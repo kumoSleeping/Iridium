@@ -105,6 +105,7 @@ type Server struct {
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
+	halts   halts   // the turns stopped by another than their agent (halts.go)
 	// channelsSeq: the state "channels", up by one at each change of a channel's members.
 	channelsSeq atomic.Int64
 	// scripts: the channels' scripts running and waiting (scripts.go); scriptsSeq, the state
@@ -641,6 +642,9 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 		who += " agent " + c.session
 	}
 	s.logf("server: %s: interrupt asked by %s", id, who)
+	if c.session != id {
+		s.halted(id, c.session)
+	}
 	s.done(w, s.m.Interrupt(ctx, id))
 }
 
@@ -659,7 +663,11 @@ func (s *Server) stopTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
-	s.done(w, s.m.Stop(r.Context(), r.PathValue("id")))
+	id := r.PathValue("id")
+	if c := callerOf(r); c.session != id {
+		s.halted(id, c.session)
+	}
+	s.done(w, s.m.Stop(r.Context(), id))
 }
 
 var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|memory|roles|favorites|cards|scripts|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)

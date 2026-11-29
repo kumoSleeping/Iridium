@@ -292,6 +292,7 @@ export const zh = {
   "channel.goOn": "继续",
   "channel.event.silent": "#{seq} {nick} 未发话",
   "channel.event.silentWhy": "#{seq} {nick} 未发话：{reason}",
+  "channel.event.interrupted": "#{seq} {nick} 已中断",
   "channel.reason.balance": "余额不足",
   "channel.reason.auth": "认证失败",
   "channel.reason.rate": "请求太频繁",

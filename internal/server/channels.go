@@ -497,6 +497,7 @@ func (s *Server) turnBegan(id string) {
 	over := s.calls.take(id, func(c called) bool { return c.old })
 	unlock()
 	s.closeCalls(id, over)
+	s.halts.over(id)
 }
 
 // turnEnded: a turn of session's agent ended (also one cut short, its process gone); taken, the
@@ -605,15 +606,25 @@ func (s *Server) answering(id string, taken []string, self bool) (called, bool) 
 }
 
 // closeCalls closes calls over of session id, whose turn ended (turnEnded): each it said nothing
-// for is told in its channel.
+// for is told in its channel; one whose turn was stopped (by a person, another agent) as stopped,
+// not as said nothing (otae-c, 2026-11-29).
 func (s *Server) closeCalls(id string, over []called) {
 	done := map[string]bool{}
+	by, stopped := s.halts.by(id)
 	for _, c := range over {
 		if c.Spoke || done[c.Channel] || !s.ch.Speaks(c.Channel, id) {
 			continue
 		}
 		done[c.Channel] = true
 		nick := s.ch.Nick(id)
+		if stopped {
+			s.sat.Note(c.Channel, fmt.Sprintf("@%s 被叫起（#%d），已中断", nick, c.Seq), "", &channel.Event{Type: "interrupted", Member: store.AgentMember(id), Nick: nick, Seq: c.Seq})
+			// Started by another agent for this channel, and not stopped by it: that one is told.
+			if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.By != by && sp.Channel == c.Channel {
+				s.tellSilent(sp.By, id, nick, c)
+			}
+			continue
+		}
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
 		// (kumo, 2026-11-15: not a bare 未发话).
 		why, words := s.turnError(id), ""
@@ -628,14 +639,22 @@ func (s *Server) closeCalls(id string, over []called) {
 		s.sat.Note(c.Channel, fmt.Sprintf("@%s 被叫起（#%d），未在频道发话%s", nick, c.Seq, words), "", &channel.Event{Type: "silent", Member: store.AgentMember(id), Nick: nick, Seq: c.Seq, Reason: why})
 		// Started by another agent for this channel: that one is told too.
 		if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel {
-			if in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq); err == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				if _, _, err := s.m.SendAs(ctx, sp.By, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
-					s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, sp.By, id, err)
-				}
-				cancel()
-			}
+			s.tellSilent(sp.By, id, nick, c)
 		}
+	}
+}
+
+// tellSilent tells session by, which started session id for c's channel, that id said nothing
+// there for c.
+func (s *Server) tellSilent(by, id, nick string, c called) {
+	in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, _, err := s.m.SendAs(ctx, by, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
+		s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, by, id, err)
 	}
 }
 

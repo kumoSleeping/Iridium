@@ -287,7 +287,9 @@ type Work struct {
 // its old), "on" (Member, Nick, On: its subscriptions now; "recv" before them, Recv its receive set), "people" (Added, Removed: member strings; Everyone:
 // now everyone), "undelivered" (Seq not given to Nick), "stopped" (Seq not passed on: too many
 // agents in a row), "silent" (Member, Nick was called for Seq and said nothing in the channel;
-// Reason: why, when its turn ended in an error: 余额不足, an API's words…), "recall" (Seq was
+// Reason: why, when its turn ended in an error: 余额不足, an API's words…), "interrupted"
+// (Member, Nick was called for Seq, said nothing there, and its turn was stopped by another than
+// its agent: a person, another agent), "recall" (Seq was
 // taken back by Member: recall.go). By: who did it, by name.
 type Event struct {
 	Type     string        `json:"type"`
