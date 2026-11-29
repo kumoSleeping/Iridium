@@ -60,9 +60,6 @@ function Points({ fig }: { fig: Fig }) {
 export const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill data-popup-open:bg-fill pointer-coarse:h-9";
 export const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 
-/** How many agents a channel holds (internal/server MaxAgents). */
-export const MAX_AGENTS = 8;
-
 /** What wakes one added beside its @ (kumo, 2026-11-25): only the one adding it (self: the
  *  channel's first agent's at first), only an @ (at: one added after it), or every member's
  *  words (all). A press goes on to the next. */
@@ -124,8 +121,8 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const kinds = AGENTS.filter((k) => every.has(k));
   const roles = useRoles();
   const { busy, add } = useAdd(id, wake, done);
-  const full = (row?.agents?.length ?? 1) >= MAX_AGENTS;
-  const off = full || busy !== null;
+  // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
+  const off = busy !== null;
   // Where one added runs when not at the channel's own computer: the one picked, its home folder.
   const to = m && picked !== own ? m : undefined;
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
