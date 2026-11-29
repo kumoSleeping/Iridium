@@ -175,9 +175,12 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// are said where it was called before the call closes.
 	s.sat.OnTaken(s.answers.took)
 	s.sat.OnTurnStart(func(id string) { s.answers.add(id, func() { s.twins.drop(id); s.turnBegan(id) }) })
-	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool) {
+	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool, failed string) {
 		taken, self := s.answers.ended(id)
-		s.answers.add(id, func() { s.turnEnded(id, taken, self, background) })
+		s.answers.add(id, func() {
+			s.halts.fail(id, failed)
+			s.turnEnded(id, taken, self, background)
+		})
 	})
 	m.SetInChannel(s.inSharedChannel)
 	m.SetChannelOf(s.channelOf)

@@ -12,6 +12,30 @@ import (
 type halts struct {
 	mu sync.Mutex
 	m  map[string]string // session: the session that stopped it ("" a person, an app)
+	// failed: session: why its turn failed, as its agent told it (session.Notice.Failed); kept
+	// till its next turn begins, as m is.
+	failed map[string]string
+}
+
+// fail: session id's turn just over failed, why ("" it did not).
+func (h *halts) fail(id, why string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if why == "" {
+		delete(h.failed, id)
+		return
+	}
+	if h.failed == nil {
+		h.failed = map[string]string{}
+	}
+	h.failed[id] = why
+}
+
+// why is why session id's last turn failed, as its agent told it; "" it did not, or it is not told.
+func (h *halts) why(id string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.failed[id]
 }
 
 // halted: session id's turn is being stopped by session by ("" not an agent). Only one at work:
@@ -42,4 +66,5 @@ func (h *halts) over(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.m, id)
+	delete(h.failed, id)
 }

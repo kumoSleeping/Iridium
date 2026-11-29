@@ -819,3 +819,18 @@ func TestChannelStoppedNotSilent(t *testing.T) {
 	l.send("web", ch, api.Send{Text: "@claude2 again (say nothing)"})
 	l.waitSaid("web", ch, "iridium", "@claude2 被叫起", "未在频道发话")
 }
+
+// One called in a channel whose turn failed, as its agent told it (every agent but Claude, whose
+// record says): the channel is told why, and its own channel has its error line (otae-c,
+// 2026-11-29: dsh, pi stopped with no word of why).
+func TestChannelTurnFailedTold(t *testing.T) {
+	t.Parallel()
+	l, ch, second := two(t)
+	if code, r := l.send("web", ch, api.Send{Text: "@claude2 HOLD"}); code != 200 || r.Seq == 0 {
+		t.Fatalf("calling it: %d %+v", code, r)
+	}
+	l.running(second)
+	l.s.sat.Notice(session.Notice{Session: second, Kind: session.NoticeTurnEnd, Failed: "401 Unauthorized: invalid api key"})
+	l.waitSaid("web", ch, "iridium", "@claude2 被叫起", "未在频道发话：认证失败")
+	l.waitSaid("web", second, "401 Unauthorized: invalid api key")
+}
