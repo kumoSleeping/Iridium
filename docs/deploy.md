@@ -10,7 +10,7 @@
 | 配置 | `~/.config/iridium/config.json` |
 | 状态（库、托管进程的输出、上传兜底） | `~/.local/state/iridium/` |
 | 服务 | `~/.config/systemd/user/iridium.service`，听 `127.0.0.1:7810` |
-| 隧道服务（`ir public` 建） | 用户级单元，不碰系统的 cloudflared |
+| 隧道（`ir public` 建） | Iridium 按托管进程跑，凭证在状态目录；不碰系统的 cloudflared |
 
 ## 装和升级
 
@@ -54,15 +54,15 @@ CI 里三台机器同时编（2026-11-23，kumo：原来一台编全部平台要
 ## 上公网（可选）
 
 ```sh
-ir public        # 在真正的终端里跑
+ir public        # 在真正的终端里跑；或网页 管理 › Iridium › 公网访问
 ```
 
-1. 打开它给的 Cloudflare 登录链接，选域名。
-2. 填子域名（默认 `ir`）。已有同名 DNS 记录时会问，先确认不是别的服务在用。
-3. 它建隧道、加 DNS、起隧道服务、从外网检查，最后打印第一个面板邀请（链接 + 二维码）。
-4. 手机打开邀请，起名、注册 Passkey。
+1. 选方式：Cloudflare（要一个托管在 Cloudflare 上的域名），或自己的地址（反代、Tailscale Funnel 等，指向 `http://127.0.0.1:7810`）。
+2. Cloudflare：打开它给的登录链接选域名，填子域名（默认 `ir`），它建隧道、加 DNS、跑隧道。自己的地址：填地址。
+3. 外网检查通过后才开 Passkey。
+4. `ir invite` 拿邀请，手机打开，起名、注册 Passkey。
 
-撤掉：`ir public off`（DNS 记录要去 Cloudflare 控制台删）。
+撤掉：`ir public off`（Cloudflare 的隧道和 DNS 记录一起删）。细节见 `docs/public.md`。
 
 ## 检查
 
