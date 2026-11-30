@@ -274,6 +274,15 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	go srv.Prices.Run(ctx)
 	srv.Tunnel = newTunnel(cfgPath, cfg, launcher(state))
 	go srv.Tunnel.Run(ctx)
+	if o, err := cli.PublicOptions(cfgPath, io.Discard); err != nil {
+		log.Printf("public: %v", err)
+	} else {
+		srv.Flow = &public.Flow{O: o, Logf: log.Printf, Tunnel: srv.Tunnel.Check,
+			SetOrigin: func(_ context.Context, origin string) error { return srv.SetPublicOrigin(origin) },
+			Publish:   func(st api.PublicFlow) { h.Set("public", srv.PublicState(context.Background())) }}
+		srv.Flow.Load()
+		h.Set("public", srv.PublicState(ctx))
+	}
 	if err := srv.Serve(ctx, kt, ku); err != nil {
 		log.Print(err)
 		return 1, nil

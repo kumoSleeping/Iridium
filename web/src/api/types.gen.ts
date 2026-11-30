@@ -1306,6 +1306,72 @@ export interface SetPublic {
 export interface PublicState {
   origin?: string;
   passkeys: boolean; // some login of ir_web has a passkey
+  /**
+   * Method is how the public address is had: "cloudflare" or "url"; "" when off.
+   */
+  method?: string;
+  /**
+   * Tunnel: Iridium's Cloudflare tunnel runs (Method cloudflare).
+   */
+  tunnel?: boolean;
+  /**
+   * Flow is turning it on, step by step (docs/public.md "步骤"); also the hub's "public".
+   */
+  flow: PublicFlow;
+}
+/**
+ * PublicFlow is the way to a public address being made: its steps and where it is.
+ */
+export interface PublicFlow {
+  method?: string; // "cloudflare" or "url"; "": not begun
+  steps: PublicStep[];
+  /**
+   * Running: a step is at work; Done: all done, the address is set.
+   */
+  running?: boolean;
+  done?: boolean;
+  /**
+   * Link is Cloudflare's login link while it waits for it.
+   */
+  link?: string;
+  /**
+   * Ask: the subdomain is asked for (PublicAnswer), this the answer offered; Domain the
+   * domain it goes under.
+   */
+  ask?: string;
+  domain?: string;
+  /**
+   * Local is where a reverse proxy or a tunnel of one's own sends requests (Method url).
+   */
+  local?: string;
+}
+/**
+ * PublicStep is one step: cloudflared, login, host, tunnel, check.
+ */
+export interface PublicStep {
+  key: string;
+  state: string; // wait, run, ask, done, fail
+  /**
+   * Note is the step's word at its right: a version, a domain, an address, 已连接, or what
+   * went wrong (下载中 37%, 已有 DNS 记录, 超时, 不可达 502, 不是这台 Iridium, 不是 HTTPS,
+   * 无法区分外网请求).
+   */
+  note?: string;
+}
+/**
+ * StartPublic begins (or goes on with) turning the public address on: Method cloudflare, Host
+ * the address wanted (its subdomain not asked); Method url, URL the address one has.
+ */
+export interface StartPublic {
+  method: string;
+  host?: string;
+  url?: string;
+}
+/**
+ * PublicAnswer answers the subdomain asked for.
+ */
+export interface PublicAnswer {
+  host: string;
 }
 
 //////////

@@ -74,6 +74,8 @@ type Server struct {
 	Updater *update.Updater
 	// Tunnel runs the Cloudflare tunnel ir public set up (internal/public); nil: none here.
 	Tunnel *public.Tunnel
+	// Flow turns the public address on (internal/public); nil: not here.
+	Flow *public.Flow
 	// Prices, if set, prices the usage the agents gave no cost (GET /v1/internal/usage).
 	Prices *pricing.Catalog
 

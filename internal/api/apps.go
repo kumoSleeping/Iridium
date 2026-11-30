@@ -475,4 +475,50 @@ type SetPublic struct {
 type PublicState struct {
 	Origin   string `json:"origin,omitempty"`
 	Passkeys bool   `json:"passkeys"` // some login of ir_web has a passkey
+	// Method is how the public address is had: "cloudflare" or "url"; "" when off.
+	Method string `json:"method,omitempty"`
+	// Tunnel: Iridium's Cloudflare tunnel runs (Method cloudflare).
+	Tunnel bool `json:"tunnel,omitempty"`
+	// Flow is turning it on, step by step (docs/public.md "步骤"); also the hub's "public".
+	Flow PublicFlow `json:"flow"`
+}
+
+// PublicFlow is the way to a public address being made: its steps and where it is.
+type PublicFlow struct {
+	Method string       `json:"method,omitempty"` // "cloudflare" or "url"; "": not begun
+	Steps  []PublicStep `json:"steps"`
+	// Running: a step is at work; Done: all done, the address is set.
+	Running bool `json:"running,omitempty"`
+	Done    bool `json:"done,omitempty"`
+	// Link is Cloudflare's login link while it waits for it.
+	Link string `json:"link,omitempty"`
+	// Ask: the subdomain is asked for (PublicAnswer), this the answer offered; Domain the
+	// domain it goes under.
+	Ask    string `json:"ask,omitempty"`
+	Domain string `json:"domain,omitempty"`
+	// Local is where a reverse proxy or a tunnel of one's own sends requests (Method url).
+	Local string `json:"local,omitempty"`
+}
+
+// PublicStep is one step: cloudflared, login, host, tunnel, check.
+type PublicStep struct {
+	Key   string `json:"key"`
+	State string `json:"state"` // wait, run, ask, done, fail
+	// Note is the step's word at its right: a version, a domain, an address, 已连接, or what
+	// went wrong (下载中 37%, 已有 DNS 记录, 超时, 不可达 502, 不是这台 Iridium, 不是 HTTPS,
+	// 无法区分外网请求).
+	Note string `json:"note,omitempty"`
+}
+
+// StartPublic begins (or goes on with) turning the public address on: Method cloudflare, Host
+// the address wanted (its subdomain not asked); Method url, URL the address one has.
+type StartPublic struct {
+	Method string `json:"method"`
+	Host   string `json:"host,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
+// PublicAnswer answers the subdomain asked for.
+type PublicAnswer struct {
+	Host string `json:"host"`
 }

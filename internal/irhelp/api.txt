@@ -216,8 +216,12 @@ GET internal/exec - -> ws  an executor's connection; its app TOKEN only
 # settings (admin)
 GET internal/settings - -> Settings  idle reaping, default modes, language; host or web
 PUT internal/settings {idleReap?, quotaHidden?, modes?, lang?} -> Settings  person only
-GET internal/public - -> {origin?, passkeys}  public address; host or web
-PUT internal/public {origin} -> {origin?, passkeys}  set the public origin ("" off); the host's own ir, person only
+GET internal/public - -> PublicState  public address, how it is had (method), the tunnel, the steps to it (flow); host or web
+PUT internal/public {origin} -> PublicState  set the public origin ("" off); the host's own ir, person only
+POST internal/public/flow {method, host?, url?} -> PublicState  turn the public address on, step by step: method cloudflare (host: the address wanted) or url (the address one has); a person only
+POST internal/public/flow/answer {host} -> PublicState  the subdomain asked for (flow.ask); a person only
+POST internal/public/flow/retry - -> PublicState  go on from the step that stopped; a person only
+DELETE internal/public - -> PublicState  turn it off: origin cleared; the Cloudflare tunnel and its DNS record deleted; a person only
 POST internal/public/tunnel - -> {ok}  start or stop the tunnel to match what ir public set up; the host's own ir
 GET internal/update - -> UpdateState  versions and update progress  view=current,latest,available,phase,error
 POST internal/update/check - -> UpdateState  check for a release now (downloads nothing); person only

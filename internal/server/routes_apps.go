@@ -65,6 +65,52 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		s.setPublic(w, r)
 	})
+	// Turning the public address on, step by step (public.Flow, docs/public.md): a person only.
+	mux.HandleFunc("POST /v1/internal/public/flow", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		var req api.StartPublic
+		if !readJSON(w, r, &req) || !s.hasFlow(w) {
+			return
+		}
+		if err := s.Flow.Start(req); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.publicState(w, r)
+	}))
+	mux.HandleFunc("POST /v1/internal/public/flow/answer", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		var req api.PublicAnswer
+		if !readJSON(w, r, &req) || !s.hasFlow(w) {
+			return
+		}
+		if err := s.Flow.Answer(req.Host); err != nil {
+			fail(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.publicState(w, r)
+	}))
+	mux.HandleFunc("POST /v1/internal/public/flow/retry", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hasFlow(w) {
+			return
+		}
+		if err := s.Flow.Retry(); err != nil {
+			fail(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.publicState(w, r)
+	}))
+	mux.HandleFunc("DELETE /v1/internal/public", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hasFlow(w) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		if err := s.Flow.Off(ctx); err != nil {
+			fail(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		s.logf("server: %s turned the public address off", callerOf(r).Name)
+		s.publicState(w, r)
+	}))
 	// The tunnel made to match public.json now (ir public, after writing or removing it).
 	mux.HandleFunc("POST /v1/internal/public/tunnel", func(w http.ResponseWriter, r *http.Request) {
 		if !callerOf(r).machine() {
@@ -633,10 +679,40 @@ func (s *Server) askChange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publicState(w http.ResponseWriter, r *http.Request) {
-	st := api.PublicState{Origin: s.origin()}
-	st.Passkeys = s.web().HasPasskey()
-	reply(w, http.StatusOK, st)
+	reply(w, http.StatusOK, s.PublicState(r.Context()))
 }
+
+// PublicState is the public address, how it is had and the way to it.
+func (s *Server) PublicState(ctx context.Context) api.PublicState {
+	st := api.PublicState{Origin: s.origin(), Flow: api.PublicFlow{Steps: []api.PublicStep{}}}
+	st.Passkeys = s.web().HasPasskey()
+	if s.Flow != nil {
+		st.Flow = s.Flow.State()
+		st.Method = s.Flow.Method()
+	}
+	if s.Tunnel != nil {
+		st.Tunnel = s.Tunnel.Running(ctx)
+		if st.Method == "" && st.Origin != "" && st.Tunnel {
+			st.Method = "cloudflare"
+		}
+	}
+	if st.Method == "" && st.Origin != "" {
+		st.Method = "url"
+	}
+	return st
+}
+
+// hasFlow answers 409 where there is no flow (a daemon set up without one: tests).
+func (s *Server) hasFlow(w http.ResponseWriter) bool {
+	if s.Flow == nil {
+		fail(w, http.StatusConflict, "no public flow here")
+		return false
+	}
+	return true
+}
+
+// probing: token is a public address's check under way (webapp.Config.Probe).
+func (s *Server) probing(token string) bool { return s.Flow != nil && s.Flow.Probing(token) }
 
 func (s *Server) origin() string {
 	s.gmu.Lock()

@@ -36,6 +36,7 @@ func (c *clock) Advance(d time.Duration) {
 // harness runs ir_web in front of the core, in front of an app that echoes the caller's identity.
 type harness struct {
 	t         *testing.T
+	probe     string // the token of a check under way (Config.Probe)
 	g         *gate.Gate
 	w         *Web
 	h         http.Handler
@@ -57,6 +58,51 @@ type appReply struct {
 	Host   bool
 	Web    bool
 	ID     string
+}
+
+// A public address's check (public.Flow): answered whatever the Host while its token is live,
+// saying whether the request is seen as from outside (docs/public.md "外网检查").
+func TestProbe(t *testing.T) {
+	for _, origin := range []string{"", testOrigin} {
+		h := newHarness(t, origin)
+		h.probe = "tok1"
+		ask := func(host, remote, probe string, header map[string]string) (int, health) {
+			r := httptest.NewRequest("GET", "/_ir/health?probe="+probe, nil)
+			r.Host, r.RemoteAddr = host, remote
+			for k, v := range header {
+				r.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			h.h.ServeHTTP(w, r)
+			var got health
+			json.Unmarshal(w.Body.Bytes(), &got)
+			return w.Code, got
+		}
+		cf := map[string]string{"Cf-Connecting-Ip": "203.0.113.1"}
+		for _, c := range []struct {
+			host, remote, probe string
+			header              map[string]string
+			code                int
+			outside             bool
+		}{
+			{"ir.new.example", "127.0.0.1:5000", "tok1", cf, 200, true},                             // the tunnel, the public Host
+			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", cf, 200, true},                             // loopback Host, but passed on
+			{"ir.new.example", "203.0.113.1:5000", "tok1", nil, 200, true},                          // a reverse proxy elsewhere
+			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", nil, 200, false},                           // looks like this machine
+			{"ir.new.example", "127.0.0.1:5000", "other", cf, http.StatusMisdirectedRequest, false}, // not a check of ours
+		} {
+			code, got := ask(c.host, c.remote, c.probe, c.header)
+			if code != c.code || (code == 200 && (got.Probe != c.probe || got.Outside != c.outside)) {
+				t.Errorf("origin %q: %s from %s probe %s %v: %d %+v", origin, c.host, c.remote, c.probe, c.header, code, got)
+			}
+		}
+	}
+}
+
+type health struct {
+	OK      bool   `json:"ok"`
+	Probe   string `json:"probe"`
+	Outside bool   `json:"outside"`
 }
 
 func newHarness(t *testing.T, origin string) *harness {
@@ -109,6 +155,7 @@ func (h *harness) open(origin string) {
 		Logger:       log,
 		Now:          h.clock.Now,
 		OnJoin:       func(j Joined) { h.joined = append(h.joined, j) },
+		Probe:        func(t string) bool { return h.probe != "" && t == h.probe },
 	})
 	if err != nil {
 		h.t.Fatal(err)

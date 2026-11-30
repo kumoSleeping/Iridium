@@ -177,6 +177,7 @@ func (s *Server) newWeb(origin string) (*webapp.Web, error) {
 		Store:        s.st.Web(),
 		StateDir:     s.cfg.StatePath(),
 		Hosts:        s.cfg.Hosts,
+		Probe:        s.probing,
 		OnJoin:       s.joined,
 		OnPasskey:    func(string) { s.terminalsChanged() },
 		Open:         openPath,

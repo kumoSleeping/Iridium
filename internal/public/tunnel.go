@@ -112,6 +112,12 @@ func (t *Tunnel) Check(ctx context.Context) error {
 	return nil
 }
 
+// Running says whether the tunnel's unit runs.
+func (t *Tunnel) Running(ctx context.Context) bool {
+	us, err := t.Launcher.State(ctx, t.Name)
+	return err == nil && us.Exists
+}
+
 // gone waits till the unit no longer exists (10 seconds at most).
 func (t *Tunnel) gone(ctx context.Context) error {
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {

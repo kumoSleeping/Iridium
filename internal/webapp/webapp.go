@@ -81,6 +81,9 @@ type Config struct {
 	// login. Empty: no setup file (CreateInvite still works).
 	StateDir string
 
+	// Probe says whether a token is a public address's check under way (public.Flow.Probing):
+	// /_ir/health?probe=<it> is answered whatever the Host, with how this request is seen.
+	Probe func(token string) bool
 	// Hosts adds accepted Host header values: "name" for any port, or "name:port". By default
 	// the public mode accepts the public origin's host only, and the local mode loopback names.
 	Hosts []string
@@ -358,6 +361,13 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 		// An app's TOKEN is a secret no rebound page has: it may come by a loopback name (a plugin
 		// on this machine) even when the public origin is the only host.
 		token := hasBearer(r)
+		if p := r.URL.Query().Get("probe"); p != "" && r.URL.Path == "/_ir/health" && w.cfg.Probe != nil && w.cfg.Probe(p) {
+			// Outside: not what this machine's own window would send (loopback or its own address,
+			// no proxy's headers). A tunnel that makes requests look so would let the internet in
+			// as this machine: the check refuses it (docs/public.md "外网检查").
+			writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "probe": p, "outside": !localWindow(r) && !ownAddress(r)})
+			return
+		}
 		if w.public && w.cfg.LocalWindow && !token && localWindow(r) {
 			w.serveLocal(rw, r, site)
 			return
