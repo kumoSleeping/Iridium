@@ -274,7 +274,7 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 	f.step("cloudflared", "run", "")
 	cf, err := o.cloudflared(ctx)
 	if err != nil {
-		return f.fail("cloudflared", "下载失败", err)
+		return f.fail("cloudflared", "download_failed", err)
 	}
 	v, _ := cloudflaredVersion(ctx, cf)
 	f.step("cloudflared", "done", versionWord(v))
@@ -283,21 +283,21 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 	if _, err := os.Stat(o.cert()); err != nil {
 		o.OnLink = func(link string) { f.set(func(st *api.PublicFlow) { st.Link = link }) }
 		if err := os.MkdirAll(filepath.Join(o.Dir, ".cloudflared"), 0o700); err != nil {
-			return f.fail("login", "出错", err)
+			return f.fail("login", "error", err)
 		}
 		err := o.login(ctx, cf)
 		f.set(func(st *api.PublicFlow) { st.Link = "" })
 		if err != nil {
-			return f.fail("login", "未授权", err)
+			return f.fail("login", "unauthorized", err)
 		}
 	}
 	z, err := readCert(o.cert())
 	if err != nil {
-		return f.fail("login", "未授权", err)
+		return f.fail("login", "unauthorized", err)
 	}
 	domain := o.zoneName(ctx, z)
 	if domain == "" {
-		return f.fail("login", "读不到域名", nil)
+		return f.fail("login", "no_domain", nil)
 	}
 	f.step("login", "done", domain)
 	f.set(func(st *api.PublicFlow) { st.Domain = domain })
@@ -318,19 +318,19 @@ func (f *Flow) cloudflare(ctx context.Context, saved flowFile) error {
 		f.step("tunnel", "run", "")
 		taken, err := f.tunnelTo(ctx, cf, z, host)
 		if err != nil {
-			return f.fail("tunnel", "出错", err)
+			return f.fail("tunnel", "error", err)
 		}
 		if !taken {
 			break
 		}
 		f.step("tunnel", "wait", "")
-		note, host = "已有 DNS 记录", ""
+		note, host = "dns_taken", ""
 	}
 	f.mu.Lock()
 	f.saved.Host = host
 	_ = writeJSON(f.file(), f.saved)
 	f.mu.Unlock()
-	f.step("tunnel", "done", "运行中")
+	f.step("tunnel", "done", "running")
 	// 5. From outside.
 	return f.check(ctx, "https://"+host)
 }
@@ -363,7 +363,7 @@ func (f *Flow) ask(ctx context.Context, domain, note string) (string, error) {
 				a = "ir"
 			}
 			if !validSub(a) {
-				f.step("host", "fail", "只用字母、数字和 -")
+				f.step("host", "fail", "bad_name")
 				continue
 			}
 			f.set(func(st *api.PublicFlow) { st.Ask = "" })
@@ -427,10 +427,10 @@ func (f *Flow) check(ctx context.Context, origin string) error {
 	f.step("check", "run", "")
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" {
-		return f.fail("check", "不是地址", err)
+		return f.fail("check", "not_address", err)
 	}
 	if u.Scheme != "https" {
-		return f.fail("check", "不是 HTTPS", nil)
+		return f.fail("check", "not_https", nil)
 	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
@@ -448,16 +448,16 @@ func (f *Flow) check(ctx context.Context, origin string) error {
 	}()
 	start := time.Now()
 	deadline := start.Add(f.O.HealthWait)
-	last := "超时"
+	last := "timeout"
 	for {
-		f.step("check", "run", fmt.Sprintf("检查中 %d 秒", int(time.Since(start).Seconds())))
+		f.step("check", "run", fmt.Sprintf("checking %d", int(time.Since(start).Seconds())))
 		got, why := f.probe(ctx, origin, token)
 		switch {
 		case got.Probe == token && !got.Outside:
-			return f.fail("check", "无法区分外网请求", nil)
+			return f.fail("check", "not_outside", nil)
 		case got.Probe == token:
 			if err := f.SetOrigin(ctx, "https://"+u.Host); err != nil {
-				return f.fail("check", "出错", err)
+				return f.fail("check", "error", err)
 			}
 			f.step("check", "done", "")
 			f.mu.Lock()
@@ -487,14 +487,14 @@ func (f *Flow) probe(ctx context.Context, origin, token string) (health, string)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/_ir/health?probe="+token, nil)
 	resp, err := f.O.HTTP.Do(req)
 	if err != nil {
-		return h, "超时"
+		return h, "timeout"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return h, fmt.Sprintf("不可达 %d", resp.StatusCode)
+		return h, fmt.Sprintf("unreachable %d", resp.StatusCode)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&h) != nil || h.Probe != token {
-		return health{}, "不是这台 Iridium"
+		return health{}, "not_this"
 	}
 	return h, ""
 }

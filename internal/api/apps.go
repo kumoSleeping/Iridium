@@ -504,9 +504,10 @@ type PublicFlow struct {
 type PublicStep struct {
 	Key   string `json:"key"`
 	State string `json:"state"` // wait, run, ask, done, fail
-	// Note is the step's word at its right: a version, a domain, an address, 已连接, or what
-	// went wrong (下载中 37%, 已有 DNS 记录, 超时, 不可达 502, 不是这台 Iridium, 不是 HTTPS,
-	// 无法区分外网请求).
+	// Note is the step's word at its right: a version, a domain, an address; or a code, with a
+	// number after a space for some, each page and ir saying it in its own language: running,
+	// checking <seconds>, download_failed, unauthorized, no_domain, dns_taken, bad_name, error,
+	// not_address, not_https, timeout, unreachable <status>, not_this, not_outside.
 	Note string `json:"note,omitempty"`
 }
 

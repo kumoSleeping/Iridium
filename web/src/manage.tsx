@@ -27,6 +27,7 @@ import { GitHubFold, GitHubMark, GitHubWho, githubQ } from "./github";
 import { t, useLang } from "./i18n";
 import { modeName } from "./modes";
 import { Pills } from "./pills";
+import { PublicField } from "./publicaccess";
 import { RoleFace, RoleLine, useRoles } from "./roles";
 import { NewRoleFold, placeOf, RoleFold } from "./rolespage";
 import { Field, Unfold } from "./rows";
@@ -83,7 +84,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   // The row a part of the old routes (#/settings/apps …, a need's) stands for.
   const firstOf = (x: ManageTab): string => {
     const mine = logins.find((l) => l.id === me?.login) ?? logins[0];
-    if (x === "ir") return IR;
+    if (x === "ir" || x === "public") return IR;
     if (x === "apps" && apps[0]) return `p:${apps[0].id}`;
     if ((x === "computers" || x === "secrets") && host) return `c:${host.id}`;
     if ((x === "agents" || x === "roles" || !mine) && infos[0]) return `a:${infos[0].agent}`;
@@ -168,7 +169,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
 
   const detail =
     at === IR ? (
-      <IrDetail theme={theme} setTheme={setTheme} />
+      <IrDetail theme={theme} setTheme={setTheme} publicOpen={tab === "public"} />
     ) : at === NEW_INVITE ? (
       <NewInvite done={(made) => setSel(made ? `i:${made}` : "")} />
     ) : at === NEW_APP ? (
@@ -432,7 +433,7 @@ const NEW_ROLE_HERE = "\u0000new";
 
 /** This page's and its Iridium's: how it looks, its language, what this device keeps, the update,
  *  installing it, signing out. */
-function IrDetail({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemePref) => void }) {
+function IrDetail({ theme, setTheme, publicOpen }: { theme: ThemePref; setTheme: (v: ThemePref) => void; publicOpen?: boolean }) {
   const lang = useLang();
   const me = useMe().data;
   const [cache, setCache] = useState(false);
@@ -452,6 +453,7 @@ function IrDetail({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemePr
         <Unfold open={cache}>
           <CacheRows />
         </Unfold>
+        {managesApps(me) && <PublicField key={String(publicOpen)} open={publicOpen} />}
         <InstallItem />
         <UpdateItem manages={managesApps(me)} shown />
         {me && !me.host && <SignOut />}

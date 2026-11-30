@@ -125,7 +125,7 @@ func TestFlowCloudflare(t *testing.T) {
 		t.Fatalf("asked: %+v", st)
 	}
 	r.f.Answer("ir")
-	st = r.until("asks again", func(st api.PublicFlow) bool { return stepOf(st, "host").Note == "已有 DNS 记录" && st.Ask != "" })
+	st = r.until("asks again", func(st api.PublicFlow) bool { return stepOf(st, "host").Note == "dns_taken" && st.Ask != "" })
 	if len(r.origins) != 0 {
 		t.Fatalf("origin set before the check: %v", r.origins)
 	}
@@ -176,14 +176,14 @@ func TestFlowURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := r.until("stops", idle)
-	if stepOf(st, "check").Note != "不是 HTTPS" || st.Local != "http://127.0.0.1:7810" {
+	if stepOf(st, "check").Note != "not_https" || st.Local != "http://127.0.0.1:7810" {
 		t.Fatalf("http: %+v", st)
 	}
 	// A tunnel that makes requests look as this machine's own: refused, nothing set.
 	r.outside = false
 	r.f.Start(api.StartPublic{Method: "url", URL: "ir.example.com"})
 	st = r.until("stops", idle)
-	if stepOf(st, "check").State != "fail" || stepOf(st, "check").Note != "无法区分外网请求" || len(r.origins) != 0 {
+	if stepOf(st, "check").State != "fail" || stepOf(st, "check").Note != "not_outside" || len(r.origins) != 0 {
 		t.Fatalf("not outside: %+v %v", st, r.origins)
 	}
 	// Seen as from outside: set.
@@ -201,7 +201,7 @@ func TestFlowNotThisIridium(t *testing.T) {
 	// Something else answers there: its health has no probe.
 	r.f.Start(api.StartPublic{Method: "url", URL: "https://other.example.org"})
 	st := r.until("stops", idle)
-	if stepOf(st, "check").Note != "不是这台 Iridium" || len(r.origins) != 0 {
+	if stepOf(st, "check").Note != "not_this" || len(r.origins) != 0 {
 		t.Fatalf("%+v", st)
 	}
 }
