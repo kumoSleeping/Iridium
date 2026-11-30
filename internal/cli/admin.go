@@ -272,6 +272,9 @@ func publicOptions(e adminEnv, stdout io.Writer) (public.Options, error) {
 		Out:    stdout,
 		Daemon: daemon{e},
 	}
+	if runtime.GOOS == "windows" {
+		o.BinDir = o.Dir // no ~/.local/bin on the PATH there
+	}
 	if runtime.GOOS == "darwin" {
 		o.Launchd, o.UnitDir, o.Launchctl = true, launchd.Dir(home), launchd.Run
 		o.Domain, o.Log = launchd.Domain(context.Background()), launchd.LogFile(home, "iridium-cloudflared")
@@ -291,6 +294,11 @@ type daemon struct{ e adminEnv }
 
 func (d daemon) SetOrigin(_ context.Context, origin string) error {
 	_, err := d.e.call("PUT", "/v1/internal/public", api.SetPublic{Origin: origin}, nil)
+	return err
+}
+
+func (d daemon) Tunnel(context.Context) error {
+	_, err := d.e.call("POST", "/v1/internal/public/tunnel", nil, nil)
 	return err
 }
 

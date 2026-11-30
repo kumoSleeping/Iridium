@@ -65,6 +65,24 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		s.setPublic(w, r)
 	})
+	// The tunnel made to match public.json now (ir public, after writing or removing it).
+	mux.HandleFunc("POST /v1/internal/public/tunnel", func(w http.ResponseWriter, r *http.Request) {
+		if !callerOf(r).machine() {
+			forbid(w, errors.New("only the host's ir runs the tunnel"))
+			return
+		}
+		if s.Tunnel == nil {
+			fail(w, http.StatusConflict, "no tunnel here")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		if err := s.Tunnel.Check(ctx); err != nil {
+			fail(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		reply(w, http.StatusOK, map[string]bool{"ok": true})
+	})
 }
 
 // errManageApps answers an app that would manage the others.

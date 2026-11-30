@@ -33,6 +33,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	"github.com/kumoSleeping/iridium/internal/pricing"
+	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -71,6 +72,8 @@ type Server struct {
 	ConfigPath string
 	// Updater, if set, serves /v1/internal/update and carries the state "update".
 	Updater *update.Updater
+	// Tunnel runs the Cloudflare tunnel ir public set up (internal/public); nil: none here.
+	Tunnel *public.Tunnel
 	// Prices, if set, prices the usage the agents gave no cost (GET /v1/internal/usage).
 	Prices *pricing.Catalog
 

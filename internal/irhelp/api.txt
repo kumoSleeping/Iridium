@@ -218,6 +218,7 @@ GET internal/settings - -> Settings  idle reaping, default modes, language; host
 PUT internal/settings {idleReap?, quotaHidden?, modes?, lang?} -> Settings  person only
 GET internal/public - -> {origin?, passkeys}  public address; host or web
 PUT internal/public {origin} -> {origin?, passkeys}  set the public origin ("" off); the host's own ir, person only
+POST internal/public/tunnel - -> {ok}  start or stop the tunnel to match what ir public set up; the host's own ir
 GET internal/update - -> UpdateState  versions and update progress  view=current,latest,available,phase,error
 POST internal/update/check - -> UpdateState  check for a release now (downloads nothing); person only
 POST internal/update {force?} -> UpdateState  install the update and restart; person only

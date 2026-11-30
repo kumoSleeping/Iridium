@@ -121,11 +121,19 @@ func fakeCloudflared(args []string) int {
 type fakeDaemon struct {
 	mu      sync.Mutex
 	origins []string
+	tunnels int // Tunnel calls
 }
 
 func (d *fakeDaemon) SetOrigin(_ context.Context, o string) error {
 	d.mu.Lock()
 	d.origins = append(d.origins, o)
+	d.mu.Unlock()
+	return nil
+}
+
+func (d *fakeDaemon) Tunnel(context.Context) error {
+	d.mu.Lock()
+	d.tunnels++
 	d.mu.Unlock()
 	return nil
 }
@@ -243,13 +251,13 @@ func TestOnAndOff(t *testing.T) {
 		!strings.Contains(string(cfg), "tunnel: 00000001-") || !strings.Contains(string(cfg), "credentials-file: "+filepath.Join(r.o.Dir, "tunnel.json")) {
 		t.Errorf("config:\n%s", cfg)
 	}
-	unit, _ := os.ReadFile(filepath.Join(r.o.UnitDir, "iridium-test-cloudflared.service"))
-	if !strings.Contains(string(unit), "ExecStart="+filepath.Join(r.o.BinDir, "cloudflared")+" tunnel --no-autoupdate --config "+filepath.Join(r.o.Dir, "config.yml")+" run") ||
-		!strings.Contains(string(unit), "WantedBy=default.target") {
-		t.Errorf("unit:\n%s", unit)
+	// No system service: the daemon runs the tunnel (Tunnel).
+	if len(r.units) != 0 || r.daemon.tunnels != 1 {
+		t.Errorf("systemctl %v, the daemon asked %d times", r.units, r.daemon.tunnels)
 	}
-	if fmt.Sprint(r.units) != "[[daemon-reload] [enable iridium-test-cloudflared.service] [restart iridium-test-cloudflared.service]]" {
-		t.Errorf("systemctl: %v", r.units)
+	var st State
+	if err := readJSON(filepath.Join(r.o.Dir, "public.json"), &st); err != nil || st.Unit != "" || st.Host != "ir-test.example.com" {
+		t.Errorf("public.json: %+v %v", st, err)
 	}
 	if fmt.Sprint(r.daemon.origins) != "[https://ir-test.example.com]" {
 		t.Errorf("origins %v", r.daemon.origins)
@@ -280,11 +288,8 @@ func TestOnAndOff(t *testing.T) {
 	if err := Off(context.Background(), r.o); err != nil {
 		t.Fatalf("off: %v", err)
 	}
-	if fmt.Sprint(r.units) != "[[disable --now iridium-test-cloudflared.service] [daemon-reload]]" {
-		t.Errorf("systemctl: %v", r.units)
-	}
-	if _, err := os.Stat(filepath.Join(r.o.UnitDir, "iridium-test-cloudflared.service")); !os.IsNotExist(err) {
-		t.Error("the unit stayed")
+	if len(r.units) != 0 || r.daemon.tunnels != 3 {
+		t.Errorf("systemctl %v, the daemon asked %d times", r.units, r.daemon.tunnels)
 	}
 	if r.daemon.origins[len(r.daemon.origins)-1] != "" || !strings.Contains(r.calls(), "delete -f 00000001-") {
 		t.Errorf("off: %v\n%s", r.daemon.origins, r.calls())
@@ -418,9 +423,6 @@ func TestNames(t *testing.T) {
 		if got := TunnelName(in); got != want {
 			t.Errorf("TunnelName(%q) = %q", in, got)
 		}
-	}
-	if q := systemdQuote("/home/a b/cloudflared"); q != `"/home/a b/cloudflared"` {
-		t.Errorf("quote %s", q)
 	}
 }
 

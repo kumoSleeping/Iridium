@@ -33,6 +33,9 @@ type Daemon interface {
 	SetOrigin(ctx context.Context, origin string) error
 	// Invite makes a panel invite: the join link and until when it works.
 	Invite(ctx context.Context) (url string, expires time.Time, err error)
+	// Tunnel has the daemon make its tunnel match public.json now (Tunnel.Check): started, or
+	// stopped once the file is gone.
+	Tunnel(ctx context.Context) error
 }
 
 type Options struct {
@@ -124,14 +127,6 @@ func (o *Options) unitFile() string {
 		return launchd.File(o.UnitDir, o.Unit)
 	}
 	return filepath.Join(o.UnitDir, o.Unit+".service")
-}
-
-// status is how to look at the tunnel's service.
-func (o *Options) status() string {
-	if o.Launchd {
-		return "launchctl print " + o.Domain + "/" + o.Unit
-	}
-	return "systemctl --user status " + o.Unit
 }
 
 func (o *Options) say(format string, a ...any) { fmt.Fprintf(o.Out, format+"\n", a...) }
@@ -278,14 +273,18 @@ func On(ctx context.Context, o Options) error {
 	if err := o.writeConfig(ctx, cf, id, host); err != nil {
 		return err
 	}
-	st := State{Host: host, Tunnel: id, Name: name, Unit: o.Unit, Cloudflared: cf}
+	// An old system service of an earlier ir public stays named, for the daemon to take down.
+	var was State
+	_ = readJSON(o.stateFile(), &was)
+	st := State{Host: host, Tunnel: id, Name: name, Unit: was.Unit, Cloudflared: cf}
 	if err := writeJSON(o.stateFile(), st); err != nil {
 		return err
 	}
-	// 5. Its own user service.
-	if err := o.installUnit(ctx, cf, host); err != nil {
-		return err
+	// 5. The daemon runs it (Tunnel).
+	if err := o.Daemon.Tunnel(ctx); err != nil {
+		return fmt.Errorf("起隧道：%w", err)
 	}
+	o.say("隧道在跑（由 Iridium 托管）。")
 	// 6. public.origin, then from outside until it answers.
 	origin := "https://" + host
 	if err := o.Daemon.SetOrigin(ctx, origin); err != nil {
@@ -566,58 +565,27 @@ func (o *Options) writeConfig(ctx context.Context, cf, id, host string) error {
 	return nil
 }
 
-// Unit is the tunnel's user systemd unit.
-func Unit(cf, config, host string) string {
-	return fmt.Sprintf(`# Written by ir public: Iridium's own tunnel, not the machine's cloudflared.
-[Unit]
-Description=Iridium Cloudflare Tunnel (%[3]s)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=%[1]s tunnel --no-autoupdate --config %[2]s run
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-`, systemdQuote(cf), systemdQuote(config), host)
-}
-
-// systemdQuote quotes a word of ExecStart= when it needs it.
-func systemdQuote(s string) string {
-	if !strings.ContainsAny(s, " \t\"'\\%$;") {
-		return s
-	}
-	s = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$").Replace(s)
-	return `"` + s + `"`
-}
-
-func (o *Options) installUnit(ctx context.Context, cf, host string) error {
+// RemoveService takes down unit, the tunnel's system service of an ir public before 2026-11-30:
+// stopped, its file removed.
+func (o *Options) RemoveService(ctx context.Context, unit string) error {
+	o.defaults()
+	o.Unit = unit
 	if o.Launchd {
-		job := launchd.Job{Label: o.Unit, Argv: []string{cf, "tunnel", "--no-autoupdate", "--config", o.config(), "run"}, Log: o.Log}
-		path, err := launchd.Write(o.UnitDir, job)
-		if err != nil {
+		launchd.Unload(ctx, o.Launchctl, o.Domain, unit)
+		if err := os.Remove(o.unitFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := launchd.Load(ctx, o.Launchctl, o.Domain, o.Unit, path); err != nil {
-			return err
-		}
-		o.say("隧道服务 %s 在跑（%s）。", o.Unit, o.status())
 		return nil
 	}
-	if err := os.MkdirAll(o.UnitDir, 0o755); err != nil {
+	if o.Systemctl == nil {
+		return nil
+	}
+	_ = o.Systemctl(ctx, "disable", "--now", unit+".service")
+	_ = o.Systemctl(ctx, "stop", unit+".service") // disabled already, it was not stopped
+	if err := os.Remove(o.unitFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := writeFile(o.unitFile(), []byte(Unit(cf, o.config(), host)), 0o644); err != nil {
-		return err
-	}
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", o.Unit + ".service"}, {"restart", o.Unit + ".service"}} {
-		if err := o.Systemctl(ctx, args...); err != nil {
-			return fmt.Errorf("systemctl --user %s: %w", strings.Join(args, " "), err)
-		}
-	}
-	o.say("隧道服务 %s 在跑（systemctl --user status %s）。", o.Unit, o.Unit)
+	_ = o.Systemctl(ctx, "daemon-reload")
 	return nil
 }
 
@@ -644,7 +612,7 @@ func (o *Options) health(ctx context.Context, host string) error {
 		}
 		last = err
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s 还不通（%v）：DNS 可能要几分钟才生效；看 %s，过会儿再跑 ir public", url, last, o.status())
+			return fmt.Errorf("%s 还不通（%v）：DNS 可能要几分钟才生效；过会儿再跑 ir public", url, last)
 		}
 		select {
 		case <-ctx.Done():
@@ -669,23 +637,19 @@ func Off(ctx context.Context, o Options) error {
 		}
 		return err
 	}
-	if st.Unit == "" {
-		st.Unit = o.Unit
+	// The daemon stops the tunnel once public.json is gone; an old system service goes too.
+	if err := os.Remove(o.stateFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	o.Unit = st.Unit
-	if o.Launchd {
-		launchd.Unload(ctx, o.Launchctl, o.Domain, st.Unit)
-		if err := os.Remove(o.unitFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := o.Daemon.Tunnel(ctx); err != nil {
+		return fmt.Errorf("停隧道：%w", err)
+	}
+	if st.Unit != "" {
+		if err := o.RemoveService(ctx, st.Unit); err != nil {
 			return err
 		}
-	} else {
-		_ = o.Systemctl(ctx, "disable", "--now", st.Unit+".service")
-		if err := os.Remove(o.unitFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		_ = o.Systemctl(ctx, "daemon-reload")
 	}
-	o.say("停了隧道服务 %s。", st.Unit)
+	o.say("停了隧道。")
 	if err := o.Daemon.SetOrigin(ctx, ""); err != nil {
 		return fmt.Errorf("清 public.origin：%w", err)
 	}
@@ -697,7 +661,7 @@ func Off(ctx context.Context, o Options) error {
 			o.say("删了隧道 %s。", st.Name)
 		}
 	}
-	for _, p := range []string{o.creds(), o.config(), o.stateFile()} {
+	for _, p := range []string{o.creds(), o.config()} {
 		os.Remove(p)
 	}
 	o.say("DNS 记录 %s 还在（cloudflared 删不了）：去 Cloudflare 控制台的 DNS 页删掉它。", st.Host)

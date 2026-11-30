@@ -31,8 +31,8 @@ func (o *Options) cloudflared(ctx context.Context) (string, error) {
 		if dir == "" {
 			continue
 		}
-		p := filepath.Join(dir, "cloudflared")
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+		p := filepath.Join(dir, exeName)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && (runtime.GOOS == "windows" || fi.Mode()&0o111 != 0) {
 			if v, err := cloudflaredVersion(ctx, p); err == nil {
 				o.say("cloudflared：%s（%s）", p, v)
 				return p, nil
@@ -66,11 +66,18 @@ func cloudflaredVersion(ctx context.Context, p string) (string, error) {
 	return v, nil
 }
 
-// AssetName is the release file for this machine: the binary itself, on macOS a .tgz with it.
+// exeName is cloudflared's file name here.
+var exeName = map[bool]string{true: "cloudflared.exe", false: "cloudflared"}[runtime.GOOS == "windows"]
+
+// AssetName is the release file for this machine: the binary itself (an .exe on Windows), on
+// macOS a .tgz with it.
 func AssetName() string {
 	name := "cloudflared-" + runtime.GOOS + "-" + runtime.GOARCH
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		name += ".tgz"
+	case "windows":
+		name += ".exe"
 	}
 	return name
 }
@@ -165,7 +172,7 @@ func (o *Options) download(ctx context.Context) (string, error) {
 	if _, err := cloudflaredVersion(ctx, bin); err != nil {
 		return "", fmt.Errorf("the download does not run here: %w", err)
 	}
-	p := filepath.Join(o.BinDir, "cloudflared")
+	p := filepath.Join(o.BinDir, exeName)
 	if err := os.Rename(bin, p); err != nil {
 		return "", err
 	}

@@ -403,6 +403,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `GET /v1/internal/public` | → `PublicState` | `public.origin`，有没有面板注册过 Passkey |
+| `POST /v1/internal/public/tunnel` | → `{ok}` | 隧道当场对上 `ir public` 写的 `public.json`（起或停）；只限主机的 `ir`。见 `docs/public.md`“隧道” |
 | `PUT /v1/internal/public` | `SetPublic` → `PublicState` | 设 `public.origin`（`""` 关掉）：写进配置文件，门马上换成新的，旧门放进来的连接全断开。要面板权 |
 
 `ir public` 在终端里跑（不是终端、或者是 agent 调的，就拒绝），一步步做到能用为止：

@@ -95,10 +95,11 @@ $ ir public
 
 cloudflared 由 Iridium 跑，不再装成单独的系统服务（以前 Mac 是 launchd 任务、Linux 是 systemd 用户单元，Windows 没有）：
 
-- 按托管进程那一套起（`internal/hold`、`platform.Launcher`，同 agent）：Iridium 重启、更新时它不断，新的 Iridium 接着管；退出了就重启。Iridium 停（`ir stop`、服务停）它也停。三个系统一份代码。
-- 配置照旧靠 `tunnel login` 拿的凭证建隧道；跑的时候把转发写在参数里（转到 `127.0.0.1:<端口>`，Host 改成公网主机名），不再写 `config.yml`。不改成在 Cloudflare 后台建隧道、贴令牌的方式。
-- 状态在“公网访问”里看（已连接、已断开），日志在状态目录。
-- 旧的系统服务：升级后 Iridium 看到 `public.json` 里记着旧单元，就停掉、删掉它，用同一条隧道自己起。不重新授权，地址不变。
+- 按托管进程那一套起（`platform.Launcher`，同 agent；单元名 `iridium-tunnel-<状态目录的哈希>`，同一账户的两个 Iridium 各一个）：经 `iridium tunnel <cloudflared> …` 跑 cloudflared（Mac、Windows 的监管要求单元的第一个程序是 iridium）。Iridium 每 5 秒看一次 `public.json`：有隧道而单元不在就起，没有了就停；cloudflared 退出了下次就再起。`ir public` 写完、删掉 `public.json` 后经 `POST /v1/internal/public/tunnel` 让它当场对上。
+- Iridium 重启、更新时隧道不断；Iridium 停了隧道照跑（外面看到 Cloudflare 的错误页，同以前），`ir public off` 才停它。
+- 配置照旧：`tunnel login` 拿的凭证建隧道，`config.yml` 写转发（转到 `127.0.0.1:<端口>`，Host 改成公网主机名，其余 404），`cloudflared tunnel --config config.yml run`。不改成在 Cloudflare 后台建隧道、贴令牌的方式。
+- Windows：下载 `cloudflared-windows-<架构>.exe`，放在状态目录的 `cloudflared` 下。
+- 旧的系统服务：`public.json` 里还记着它的（`unit`），Iridium 先起自己的隧道（Cloudflare 允许同一条隧道几个连接同时在），再停掉、删掉旧的，`unit` 清空。不重新授权，地址不变。
 
 ## 更新不断连
 

@@ -31,6 +31,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/machineid"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/pricing"
+	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/server"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -82,6 +83,8 @@ func main() {
 		os.Exit(runtimeMain(args[1:]))
 	case "app":
 		os.Exit(desktop.Main(desktop.Options{}))
+	case "tunnel":
+		os.Exit(public.RunCloudflared(args[1:]))
 	case "hold":
 		os.Exit(hold.Main(args[1:]))
 	case "ir":
@@ -269,6 +272,8 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	}()
 	go srv.Updater.Clean()
 	go srv.Prices.Run(ctx)
+	srv.Tunnel = newTunnel(cfgPath, cfg, launcher(state))
+	go srv.Tunnel.Run(ctx)
 	if err := srv.Serve(ctx, kt, ku); err != nil {
 		log.Print(err)
 		return 1, nil
@@ -277,4 +282,24 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		return 0, []handoff.Socket{{Name: "tcp", L: kt}, {Name: "unix", L: ku}}
 	}
 	return 0, nil
+}
+
+// newTunnel runs the tunnel ir public set up, as a unit of its own (docs/public.md "隧道"); an
+// old system service of an earlier ir public is taken down once it runs.
+func newTunnel(cfgPath string, cfg config.Config, l platform.Launcher) *public.Tunnel {
+	self, _ := os.Executable()
+	if p, err := filepath.EvalSymlinks(self); err == nil {
+		self = p
+	}
+	state := cfg.StatePath()
+	return &public.Tunnel{
+		Dir: filepath.Join(state, "cloudflared"), Launcher: l, Name: public.UnitName(state), Self: self, Logf: log.Printf,
+		Legacy: func(ctx context.Context, unit string) error {
+			o, err := cli.PublicOptions(cfgPath, io.Discard)
+			if err != nil {
+				return err
+			}
+			return o.RemoveService(ctx, unit)
+		},
+	}
 }
