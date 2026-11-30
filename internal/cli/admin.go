@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -194,22 +193,22 @@ type multipartBody struct {
 	ct  string
 }
 
-func publicOptions(e adminEnv, stdout io.Writer) (public.Options, error) {
+// publicOptions are what the daemon's public.Flow works with: Iridium's own directories, its port.
+func publicOptions(cfg config.Config) (public.Options, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return public.Options{}, err
 	}
-	_, portText, err := net.SplitHostPort(e.cfg.Listen)
+	_, portText, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
-		return public.Options{}, fmt.Errorf("listen %q: %w", e.cfg.Listen, err)
+		return public.Options{}, fmt.Errorf("listen %q: %w", cfg.Listen, err)
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil {
 		return public.Options{}, err
 	}
-	in := bufio.NewReader(e.stdin)
 	o := public.Options{
-		Dir:     filepath.Join(e.cfg.StatePath(), "cloudflared"),
+		Dir:     filepath.Join(cfg.StatePath(), "cloudflared"),
 		BinDir:  filepath.Join(home, ".local", "bin"),
 		UnitDir: filepath.Join(xdgConfig(home), "systemd", "user"),
 		Port:    port,
@@ -218,23 +217,6 @@ func publicOptions(e adminEnv, stdout io.Writer) (public.Options, error) {
 		Systemctl: func(ctx context.Context, args ...string) error {
 			return runSystemctl(ctx, args...)
 		},
-		Ask: func(q, def string) (string, error) {
-			if def != "" && !strings.HasSuffix(q, "]") {
-				q += " [" + def + "]"
-			}
-			fmt.Fprint(stdout, q+" ")
-			line, err := in.ReadString('\n')
-			if err != nil && line == "" {
-				return "", err
-			}
-			line = strings.TrimSpace(line)
-			if line == "" {
-				line = def
-			}
-			return line, nil
-		},
-		Out:    stdout,
-		Daemon: daemon{e},
 	}
 	if runtime.GOOS == "windows" {
 		o.BinDir = o.Dir // no ~/.local/bin on the PATH there
@@ -251,25 +233,4 @@ func xdgConfig(home string) string {
 		return d
 	}
 	return filepath.Join(home, ".config")
-}
-
-// daemon is the running Iridium as `ir public` needs it.
-type daemon struct{ e adminEnv }
-
-func (d daemon) SetOrigin(_ context.Context, origin string) error {
-	_, err := d.e.call("PUT", "/v1/internal/public", api.SetPublic{Origin: origin}, nil)
-	return err
-}
-
-func (d daemon) Tunnel(context.Context) error {
-	_, err := d.e.call("POST", "/v1/internal/public/tunnel", nil, nil)
-	return err
-}
-
-func (d daemon) Invite(context.Context) (string, time.Time, error) {
-	var inv api.Invite
-	if _, err := d.e.call("POST", "/v1/internal/invites", api.NewInvite{}, &inv); err != nil {
-		return "", time.Time{}, err
-	}
-	return inv.URL, time.UnixMilli(inv.ExpiresAt), nil
 }

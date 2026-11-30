@@ -41,8 +41,7 @@ type ui struct {
 	joins    *Joins
 	icon     []byte // the windows' own (Linux, Windows; a Mac's is its bundle's)
 
-	here localState  // this computer's own Iridium (local.go)
-	pub  publicState // its 公网访问 (public.go)
+	here localState // this computer's own Iridium (local.go)
 
 	upd *selfUpdate // the app's own update (selfupdate.go)
 
@@ -523,12 +522,6 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 			}
 			reply(p, h)
 		}()
-	case "public":
-		// 公网访问 on or off: the steps go to the page as they come.
-		go u.pub.set(arg == "on", func() {
-			c, _ := loadConfig()
-			reply(p, u.hello(c, server))
-		}, logf)
 	case "server":
 		// This computer's own Iridium on or off (ir server): the runtime follows the settings.
 		if err := SetServer(arg == "on"); err == nil && arg == "on" {
@@ -676,10 +669,8 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 		reply(p, state(c))
 		u.redraw()
 	case "public":
-		go u.pub.set(arg == "on", func() {
-			c, _ := loadConfig()
-			reply(p, state(c))
-		}, appLog())
+		// 公网访问 (docs/public.md "桌面应用"): this computer's page, 管理 › Iridium with it unfolded.
+		go u.showPublic()
 	case "enter":
 		// The first page's 进入: who this is, then this computer's own Iridium, started and shown.
 		var me Me
@@ -820,7 +811,7 @@ func (u *ui) pageState(c Config) map[string]any {
 	}
 	cu, _ := user.Current()
 	return u.upd.view().fields(map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
-		"me": c.Me, "sysName": ownName(cu), "agents": agents, "server": c.serverOn(), "public": publicOn(), "publicState": u.pub.view(),
+		"me": c.Me, "sysName": ownName(cu), "agents": agents, "server": c.serverOn(), "public": publicOn(),
 		"publicAddress": publicAddress(), "hideLocal": c.HideLocal})
 }
 
@@ -856,7 +847,7 @@ func (u *ui) hello(c Config, server string) map[string]any {
 		title = s.Title
 	}
 	return u.upd.view().fields(map[string]any{"app": "ir-app", "version": version.Short(version.Version), "name": name, "servers": list, "hasLocal": c.local() != nil, "server": !c.NoServer,
-		"public": publicOn(), "publicState": u.pub.view(), "title": title, "os": runtime.GOOS,
+		"public": publicOn(), "title": title, "os": runtime.GOOS,
 		// The app's own key is the rail's (mainwin.go): the page draws none (web/src/appkey.tsx).
 		"rail": true})
 }

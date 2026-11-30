@@ -212,3 +212,38 @@ func TestFlowNotThisIridium(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// A tunnel of the name made elsewhere is taken up with fresh credentials; a record Cloudflare's API
+// did not show but cloudflared finds asks for another name.
+func TestFlowExistingTunnelAndRecord(t *testing.T) {
+	r := newFlowRig(t)
+	os.WriteFile(filepath.Join(r.state, "tunnels.json"), []byte(`{"iridium-kumo2-local":"aaaaaaaa-0000-4000-8000-000000000000"}`), 0o600)
+	t.Setenv("FAKE_CF_DNS_EXISTS", "1")
+	r.f.Start(api.StartPublic{Method: "cloudflare", Host: "ir.example.com"})
+	st := r.until("asks again", func(st api.PublicFlow) bool { return st.Ask != "" })
+	if stepOf(st, "host").Note != "dns_taken" || len(r.origins) != 0 {
+		t.Fatalf("taken: %+v", st)
+	}
+	if !strings.Contains(r.calls(), "token --cred-file") || !strings.Contains(r.calls(), "list -o json --name iridium-kumo2-local") {
+		t.Errorf("the tunnel there was not taken up:\n%s", r.calls())
+	}
+	if strings.Contains(r.calls(), "--overwrite-dns") {
+		t.Error("a record was overwritten")
+	}
+	r.f.Stop()
+	r.until("stops", idle)
+}
+
+// Without a domain on Cloudflare the login gives no cert: it stops there.
+func TestFlowNoZone(t *testing.T) {
+	r := newFlowRig(t)
+	failing := filepath.Join(t.TempDir(), "bin")
+	os.MkdirAll(failing, 0o755)
+	os.WriteFile(filepath.Join(failing, "cloudflared"), []byte("#!/bin/sh\ncase \"$*\" in *--version*) echo cloudflared version 1;; *) echo 'no zones' >&2; exit 1;; esac\n"), 0o755)
+	r.f.O.BinDir = failing
+	r.f.Start(api.StartPublic{Method: "cloudflare"})
+	st := r.until("stops", idle)
+	if s := stepOf(st, "login"); s.State != "fail" || s.Note != "unauthorized" || len(r.origins) != 0 {
+		t.Fatalf("no zone: %+v", st)
+	}
+}

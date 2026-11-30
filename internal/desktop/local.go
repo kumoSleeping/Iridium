@@ -41,11 +41,8 @@ func localAddress() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The window stays on loopback when its Iridium lets it (public.localWindow, set as the app
-	// turns 公网访问 on): no login for it there.
-	if cfg.Public.Origin != "" && !cfg.Public.LocalWindow {
-		return normalize(cfg.Public.Origin)
-	}
+	// Always this machine's own address, a public one or not: no login for the window there
+	// (otae-c, 2026-11-30: on the public address it had to log in, and seemed gone till then).
 	host, port, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
 		return "", fmt.Errorf("listen %q: %w", cfg.Listen, err)

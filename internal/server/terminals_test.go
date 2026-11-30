@@ -351,8 +351,15 @@ func TestPublicOrigin(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(l.cfg.StatePath(), "setup-token")); err != nil || !strings.HasPrefix(string(b), "https://ir.example.com/_ir/join#") {
 		t.Fatalf("setup link: %v", err)
 	}
-	l.want(421, "web", "GET", "/v1/internal/agents", nil, nil)
+	// This machine's own window on loopback stays the host's (otae-c, 2026-11-30); the same
+	// passed on by a tunnel does not.
+	l.want(200, "web", "GET", "/v1/internal/agents", nil, nil)
 	req, _ := http.NewRequest("GET", l.base+"/v1/internal/agents", nil)
+	req.Header.Set("Cf-Connecting-Ip", "203.0.113.9")
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 421 {
+		t.Fatalf("passed on: %v %v", resp.StatusCode, err)
+	}
+	req, _ = http.NewRequest("GET", l.base+"/v1/internal/agents", nil)
 	req.Host = "ir.example.com"
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 401 {
 		t.Fatalf("no login: %v %v", resp.StatusCode, err)

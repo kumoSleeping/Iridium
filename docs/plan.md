@@ -128,7 +128,7 @@ ir run [--secret 名,…] -- 命令 …   {{名}}、{{file:名}} 换进参数，
 ## 接入（参考 Rhodium 网关）
 
 - 默认只听本机，不做登录。
-- 上公网可选；上公网必须开 Passkey。配了 `public.origin` 后所有网页请求都要 Passkey，回环也一样。
+- 上公网可选；上公网必须开 Passkey。配了 `public.origin` 后经网络来的网页请求都要 Passkey；本机自己的窗口除外（`docs/gate.md`）。
 - 新面板：`https://<域名>/_ir/join#<token>`（10 分钟、一次性；`#` 后不进服务器日志），打开直接起名（查重）+ 注册 Passkey。
 - Cookie `__Host-`、HttpOnly、SameSite=Strict；180 天有效（2026-11-22，原来空闲 12 小时、最长 7 天）。失败限速；POST 和 WebSocket 查 Origin；主机名白名单。
 - 最后一个 Passkey 不能删；全丢了在本机 `ir invite` 重来。

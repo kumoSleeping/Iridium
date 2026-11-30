@@ -177,6 +177,8 @@ func (c *Config) setLocal(address string, shown bool) {
 			c.Current = address
 		}
 		l.URL = address
+		// Another entry at that address would be the same one twice: 移除 on either took both.
+		c.Servers = slices.DeleteFunc(c.Servers, func(s Server) bool { return !s.Local && s.URL == address })
 	} else {
 		c.Servers = append([]Server{{URL: address, Local: true}}, slices.DeleteFunc(c.Servers, func(s Server) bool { return s.URL == address })...)
 	}

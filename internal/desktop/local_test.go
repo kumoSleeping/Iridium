@@ -32,6 +32,22 @@ func TestSetLocal(t *testing.T) {
 	}
 }
 
+// As a report had it (macOS, 2026-11-30): this computer's entry left at its public address by an
+// older app, the public address also in the list as a server of its own. Back on loopback, one entry.
+func TestSetLocalBackToLoopback(t *testing.T) {
+	c := Config{Current: "https://ir.otae.cc", Servers: []Server{{URL: "https://ir.ir1.xyz", Local: true}, {URL: "https://ir.otae.cc", Off: true, LoggedIn: true}}}
+	c.setLocal("http://127.0.0.1:7810", false)
+	if len(c.Servers) != 2 || c.local().URL != "http://127.0.0.1:7810" || c.current() != "https://ir.otae.cc" {
+		t.Fatalf("back: %+v current %q", c.Servers, c.current())
+	}
+	// Its address in the list twice: one entry left, this computer's.
+	c = Config{Servers: []Server{{URL: "https://me.example.com", Local: true}, {URL: "http://127.0.0.1:7810", LoggedIn: true}}}
+	c.setLocal("http://127.0.0.1:7810", false)
+	if len(c.Servers) != 1 || !c.Servers[0].Local {
+		t.Fatalf("twice: %+v", c.Servers)
+	}
+}
+
 func TestLocalAddress(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -43,8 +59,9 @@ func TestLocalAddress(t *testing.T) {
 	if a, err := localAddress(); err != nil || a != "http://127.0.0.1:7899" {
 		t.Fatalf("any address: %q %v", a, err)
 	}
+	// On the internet too: the window stays on loopback, no login (otae-c, 2026-11-30).
 	os.WriteFile(path, []byte(`{"listen": "127.0.0.1:7899", "public": {"origin": "https://me.example.com"}}`), 0o600)
-	if a, err := localAddress(); err != nil || a != "https://me.example.com" {
+	if a, err := localAddress(); err != nil || a != "http://127.0.0.1:7899" {
 		t.Fatalf("public: %q %v", a, err)
 	}
 }

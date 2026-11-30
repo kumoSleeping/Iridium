@@ -1082,13 +1082,15 @@ func TestLocalModeOwnAddress(t *testing.T) {
 			t.Errorf("%s from %s %v: %d, want %d", c.host, c.remote, c.header, got, c.want)
 		}
 	}
-	// With a public origin it is not enough.
+	// With a public origin too: the machine's own window, as on loopback; another machine not.
 	p := newHarness(t, testOrigin)
-	r := httptest.NewRequest("GET", "/v1/internal/x", nil)
-	r.Host, r.RemoteAddr = "192.168.1.5:7810", "192.168.1.5:5000"
-	w := httptest.NewRecorder()
-	p.h.ServeHTTP(w, r)
-	if w.Code != 421 {
-		t.Fatalf("public: %d", w.Code)
+	for remote, want := range map[string]int{"192.168.1.5:5000": 200, "192.168.1.9:5000": 421} {
+		r := httptest.NewRequest("GET", "/v1/internal/x", nil)
+		r.Host, r.RemoteAddr = "192.168.1.5:7810", remote
+		w := httptest.NewRecorder()
+		p.h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("public, from %s: %d, want %d", remote, w.Code, want)
+		}
 	}
 }

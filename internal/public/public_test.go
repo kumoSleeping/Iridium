@@ -118,30 +118,6 @@ func fakeCloudflared(args []string) int {
 	return 0
 }
 
-type fakeDaemon struct {
-	mu      sync.Mutex
-	origins []string
-	tunnels int // Tunnel calls
-}
-
-func (d *fakeDaemon) SetOrigin(_ context.Context, o string) error {
-	d.mu.Lock()
-	d.origins = append(d.origins, o)
-	d.mu.Unlock()
-	return nil
-}
-
-func (d *fakeDaemon) Tunnel(context.Context) error {
-	d.mu.Lock()
-	d.tunnels++
-	d.mu.Unlock()
-	return nil
-}
-
-func (d *fakeDaemon) Invite(context.Context) (string, time.Time, error) {
-	return "https://ir-test.example.com/_ir/join#INVITE-SECRET", time.Now().Add(10 * time.Minute), nil
-}
-
 // rig: the fake cloudflared in bin, Cloudflare's API and the public host served by one fake.
 type rig struct {
 	t       *testing.T
@@ -150,7 +126,6 @@ type rig struct {
 	answers []string
 	asked   []string
 	units   [][]string
-	daemon  *fakeDaemon
 	state   string
 	home    string
 	health  int // health checks so far
@@ -158,7 +133,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	root := t.TempDir()
-	r := &rig{t: t, out: &bytes.Buffer{}, daemon: &fakeDaemon{}, state: filepath.Join(root, "fake"), home: filepath.Join(root, "home")}
+	r := &rig{t: t, out: &bytes.Buffer{}, state: filepath.Join(root, "fake"), home: filepath.Join(root, "home")}
 	os.MkdirAll(r.state, 0o700)
 	os.MkdirAll(r.home, 0o700)
 	t.Setenv("FAKE_CF_STATE", r.state)
@@ -213,7 +188,7 @@ func newRig(t *testing.T) *rig {
 			r.answers = r.answers[1:]
 			return a, nil
 		},
-		Out: r.out, Daemon: r.daemon, HealthWait: 5 * time.Second, HealthEvery: 10 * time.Millisecond,
+		Out: r.out, HealthWait: 5 * time.Second, HealthEvery: 10 * time.Millisecond,
 	}
 	return r
 }
@@ -223,154 +198,6 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func (r *rig) calls() string { b, _ := os.ReadFile(filepath.Join(r.state, "calls")); return string(b) }
-
-func TestOnAndOff(t *testing.T) {
-	r := newRig(t)
-	r.answers = []string{"ir-test"}
-	if err := On(context.Background(), r.o); err != nil {
-		t.Fatalf("on: %v\n%s", err, r.out)
-	}
-	out := r.out.String()
-	for _, want := range []string{"https://dash.cloudflare.com/argotunnel", "地址：https://ir-test.example.com", "iridium-kumo2-local", "通了", "https://ir-test.example.com/_ir/join#INVITE-SECRET"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the output has no %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "cert-api-token") {
-		t.Error("the login's API token was printed")
-	}
-	// The login went to Iridium's own directory, not the user's ~/.cloudflared.
-	if _, err := os.Stat(filepath.Join(r.o.Dir, ".cloudflared", "cert.pem")); err != nil {
-		t.Errorf("no cert in Iridium's directory: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(r.home, ".cloudflared")); err == nil {
-		t.Error("the user's ~/.cloudflared was written")
-	}
-	cfg, _ := os.ReadFile(filepath.Join(r.o.Dir, "config.yml"))
-	if !strings.Contains(string(cfg), "hostname: ir-test.example.com\n    service: http://127.0.0.1:7810\n    originRequest:\n      httpHostHeader: ir-test.example.com\n  - service: http_status:404") ||
-		!strings.Contains(string(cfg), "tunnel: 00000001-") || !strings.Contains(string(cfg), "credentials-file: "+filepath.Join(r.o.Dir, "tunnel.json")) {
-		t.Errorf("config:\n%s", cfg)
-	}
-	// No system service: the daemon runs the tunnel (Tunnel).
-	if len(r.units) != 0 || r.daemon.tunnels != 1 {
-		t.Errorf("systemctl %v, the daemon asked %d times", r.units, r.daemon.tunnels)
-	}
-	var st State
-	if err := readJSON(filepath.Join(r.o.Dir, "public.json"), &st); err != nil || st.Unit != "" || st.Host != "ir-test.example.com" {
-		t.Errorf("public.json: %+v %v", st, err)
-	}
-	if fmt.Sprint(r.daemon.origins) != "[https://ir-test.example.com]" {
-		t.Errorf("origins %v", r.daemon.origins)
-	}
-	calls := r.calls()
-	for _, want := range []string{"tunnel login", "create --credentials-file", "route dns 00000001-0000-4000-8000-000000000000 ir-test.example.com", "ingress validate"} {
-		if !strings.Contains(calls, want) {
-			t.Errorf("no call %q:\n%s", want, calls)
-		}
-	}
-	if strings.Contains(calls, "/etc/cloudflared") {
-		t.Error("touched /etc/cloudflared")
-	}
-
-	// Again: the login and the tunnel are reused.
-	r.answers = []string{"n", "ir-test"}
-	r.units = nil
-	if err := On(context.Background(), r.o); err != nil {
-		t.Fatalf("on again: %v\n%s", err, r.out)
-	}
-	if strings.Count(r.calls(), "tunnel login") != 1 || strings.Count(r.calls(), " create ") != 1 {
-		t.Errorf("not reused:\n%s", r.calls())
-	}
-
-	// Off.
-	r.out.Reset()
-	r.units = nil
-	if err := Off(context.Background(), r.o); err != nil {
-		t.Fatalf("off: %v", err)
-	}
-	if len(r.units) != 0 || r.daemon.tunnels != 3 {
-		t.Errorf("systemctl %v, the daemon asked %d times", r.units, r.daemon.tunnels)
-	}
-	if r.daemon.origins[len(r.daemon.origins)-1] != "" || !strings.Contains(r.calls(), "delete -f 00000001-") {
-		t.Errorf("off: %v\n%s", r.daemon.origins, r.calls())
-	}
-	if !strings.Contains(r.out.String(), "DNS 记录 ir-test.example.com 还在") {
-		t.Errorf("no word on the DNS record:\n%s", r.out)
-	}
-	for _, f := range []string{"tunnel.json", "config.yml", "public.json"} {
-		if _, err := os.Stat(filepath.Join(r.o.Dir, f)); !os.IsNotExist(err) {
-			t.Errorf("%s stayed", f)
-		}
-	}
-}
-
-// With no terminal (the desktop app): Host given, no question asked, the login link and the first
-// invite handed over.
-func TestNoTerminal(t *testing.T) {
-	r := newRig(t)
-	r.o.Ask, r.o.Host = nil, "panel.example.com"
-	var links, invites []string
-	r.o.OnLink = func(u string) { links = append(links, u) }
-	r.o.OnInvite = func(u string, _ time.Time) { invites = append(invites, u) }
-	if err := On(context.Background(), r.o); err != nil {
-		t.Fatalf("on: %v\n%s", err, r.out)
-	}
-	if len(links) != 1 || !strings.HasPrefix(links[0], "https://dash.cloudflare.com/argotunnel") {
-		t.Errorf("links %q", links)
-	}
-	if fmt.Sprint(invites) != "[https://ir-test.example.com/_ir/join#INVITE-SECRET]" { // the fake daemon's
-		t.Errorf("invites %q", invites)
-	}
-	if fmt.Sprint(r.daemon.origins) != "[https://panel.example.com]" {
-		t.Errorf("origins %v", r.daemon.origins)
-	}
-	// A record there already: no is the answer, said in the error.
-	r2 := newRig(t)
-	t.Setenv("FAKE_CF_DNS_EXISTS", "1")
-	r2.o.Ask = nil
-	if err := On(context.Background(), r2.o); err == nil || !strings.Contains(err.Error(), "已经有别的记录") {
-		t.Fatalf("existing record: %v", err)
-	}
-}
-
-// A record already there is replaced only when you say so; a tunnel of the name made elsewhere
-// is taken up with fresh credentials.
-func TestExistingRecordAndTunnel(t *testing.T) {
-	r := newRig(t)
-	t.Setenv("FAKE_CF_DNS_EXISTS", "1")
-	os.WriteFile(filepath.Join(r.state, "tunnels.json"), []byte(`{"iridium-kumo2-local":"aaaaaaaa-0000-4000-8000-000000000000"}`), 0o600)
-	r.answers = []string{"", "n"} // the default subdomain, then no
-	err := On(context.Background(), r.o)
-	if err == nil || !strings.Contains(err.Error(), "已经有别的记录") {
-		t.Fatalf("no overwrite: %v\n%s", err, r.out)
-	}
-	if !strings.Contains(strings.Join(r.asked, "\n"), "ir.example.com 已经有 DNS 记录") || len(r.daemon.origins) != 0 {
-		t.Fatalf("asked %v, origins %v", r.asked, r.daemon.origins)
-	}
-	if !strings.Contains(r.calls(), "token --cred-file") || !strings.Contains(r.calls(), "list -o json --name iridium-kumo2-local") {
-		t.Errorf("the tunnel there was not taken up:\n%s", r.calls())
-	}
-	r.answers = []string{"n", "ir", "y"}
-	if err := On(context.Background(), r.o); err != nil {
-		t.Fatalf("overwrite: %v\n%s", err, r.out)
-	}
-	if !strings.Contains(r.calls(), "route dns --overwrite-dns aaaaaaaa-0000-4000-8000-000000000000 ir.example.com") {
-		t.Errorf("no overwrite:\n%s", r.calls())
-	}
-}
-
-// Without a domain on Cloudflare the login gives no cert: stop and say what is missing.
-func TestNoZone(t *testing.T) {
-	r := newRig(t)
-	failing := filepath.Join(t.TempDir(), "bin")
-	os.MkdirAll(failing, 0o755)
-	os.WriteFile(filepath.Join(failing, "cloudflared"), []byte("#!/bin/sh\ncase \"$*\" in *--version*) echo cloudflared version 1;; *) echo 'no zones' >&2; exit 1;; esac\n"), 0o755)
-	r.o.BinDir = failing
-	err := On(context.Background(), r.o)
-	if err == nil || !strings.Contains(err.Error(), "托管在 Cloudflare 上的域名") {
-		t.Fatalf("no zone: %v", err)
-	}
-}
 
 func TestDownload(t *testing.T) {
 	bin := []byte("#!/bin/sh\necho 'cloudflared version 2026.10.0 (built 2026-10-05)'\n")

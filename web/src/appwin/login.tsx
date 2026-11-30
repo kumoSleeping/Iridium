@@ -32,7 +32,7 @@ import { Menu } from "@base-ui/react/menu";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Agent } from "../api/types.gen";
 import { Crop } from "../profile";
-import { agentName, cn, CopyKey, MENU_ITEM, FaceChangeOver, IconKey, IrMark, Logo, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
+import { agentName, cn, MENU_ITEM, FaceChangeOver, IconKey, IrMark, Logo, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
 import { ask, clipboardKeys, followTheme, onAnswer, whenReady } from "./bridge";
 import { Fold, useFolding } from "./fold";
 import { AppSplash } from "./splash";
@@ -58,13 +58,6 @@ type Server = {
   said?: string;
 };
 type Me = { name?: string; avatar?: string };
-type Pub = {
-  busy: boolean;
-  note: string;
-  link: string;
-  invite: string;
-  error: string;
-};
 type State = {
   os?: string; // the app's system: darwin, windows, linux
   servers: Server[];
@@ -74,7 +67,6 @@ type State = {
   agents?: string[];
   server?: boolean;
   public?: boolean;
-  publicState?: Pub;
   publicAddress?: string;
   hideLocal?: boolean; // 此电脑 hidden here (the tray's 此电脑 › 隐藏)
   update?: string; // the app's update ready, for a restart (selfupdate.go); "": none
@@ -634,7 +626,6 @@ function Servers({
       : [];
   const rows = useFolding(remote, (s) => s.url);
   const on = !!local && st.server !== false;
-  const p = st.publicState;
   const mineOf = (url?: string) =>
     note && url && note.server === url ? note : null;
   const localNote = mineOf(local?.url);
@@ -682,9 +673,7 @@ function Servers({
                   }
                 />
                 {on ? (local?.status ?? "运行中") : "已停止"}
-                {on && p?.busy && p.note
-                  ? " · " + p.note
-                  : on && st.public && st.publicAddress
+                {on && st.public && st.publicAddress
                     ? " · " + st.publicAddress.replace(/^https?:\/\//, "")
                     : ""}
               </>
@@ -693,32 +682,17 @@ function Servers({
           onClick={local && on ? () => ask("ir:open:" + local.url) : undefined}
           end={
             <>
-              {on &&
-                (p?.busy ? (
-                  <span className="grid size-8 place-items-center">
-                    <LoaderCircle
-                      size={15}
-                      className="animate-spin text-ink-3"
-                    />
-                  </span>
-                ) : st.public ? (
-                  <SureKey
-                    label="公网访问：已开启"
-                    sure="确认关闭公网访问"
-                    run={() => ask("ir:public:off")}
-                    className="text-plus hover:text-plus"
-                  >
-                    <Globe size={16} />
-                  </SureKey>
-                ) : (
-                  <IconKey
-                    label="开启公网访问"
-                    onClick={() => ask("ir:public:on")}
-                    className="text-ink-4"
-                  >
-                    <Globe size={16} />
-                  </IconKey>
-                ))}
+              {/* 公网访问 (docs/public.md "桌面应用"): lit when on; pressed, this computer's page
+                  at 管理 › Iridium with it unfolded, where it is turned on or off. */}
+              {on && (
+                <IconKey
+                  label="公网访问"
+                  onClick={() => ask("ir:public:show")}
+                  className={st.public ? "text-plus hover:text-plus" : "text-ink-4"}
+                >
+                  <Globe size={16} />
+                </IconKey>
+              )}
               {on ? (
                 <SureKey
                   label="停止"
@@ -735,27 +709,6 @@ function Servers({
             </>
           }
         />
-        <Fold state={on ? "in" : "out"}>
-          <Fold state={p?.link ? "in" : "out"}>
-            <Row
-              icon={<span />}
-              title="Cloudflare 授权"
-              sub={p?.link}
-              end={p?.link && <CopyKey text={p.link} />}
-            />
-          </Fold>
-          <Fold state={p?.invite ? "in" : "out"}>
-            <Row
-              icon={<span />}
-              title="邀请"
-              sub={p?.invite}
-              end={p?.invite && <CopyKey text={p.invite} />}
-            />
-          </Fold>
-          <Fold state={p?.error ? "in" : "out"}>
-            <Row icon={<span />} title={p?.error} tone="text-err" />
-          </Fold>
-        </Fold>
         {/* In the rail or not (Config.HideLocal; the tray's 此电脑 › 隐藏): nothing of it stops. */}
         <Fold state={local ? "in" : "out"}>
           <Row

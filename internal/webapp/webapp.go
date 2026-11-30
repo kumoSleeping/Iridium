@@ -99,7 +99,8 @@ type Config struct {
 	// Open says which requests pass with no login, as no one (gate.Config.Open's).
 	Open func(*http.Request) bool
 
-	// LocalWindow: with a public origin, a request to a loopback name from a loopback peer that
+	// LocalWindow is no longer read: the rule it turned on always holds (otae-c, 2026-11-30;
+	// docs/public.md "本机窗口"). Was: with a public origin, a request to a loopback name from a loopback peer that
 	// did not come through a proxy (no forwarding headers) is served as in the local-only mode:
 	// the host. The desktop app's window on http://127.0.0.1 (config public.localWindow).
 	LocalWindow bool
@@ -368,7 +369,10 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 			writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "probe": p, "outside": !localWindow(r) && !ownAddress(r)})
 			return
 		}
-		if w.public && w.cfg.LocalWindow && !token && localWindow(r) {
+		// This machine's own window (loopback, or its own address, not passed on by a proxy): as
+		// in the local-only mode, a public origin or not. The public address's check refuses a
+		// tunnel whose requests look like this (Probe above).
+		if w.public && !token && (localWindow(r) || ownAddress(r)) {
 			w.serveLocal(rw, r, site)
 			return
 		}

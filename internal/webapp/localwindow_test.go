@@ -28,11 +28,8 @@ func TestLocalWindow(t *testing.T) {
 	}
 	local := "127.0.0.1:50000"
 
-	// Off: a loopback Host is refused as before.
-	if rw := do("GET", "127.0.0.1:7810", local, nil, "/v1/x"); rw.Code != http.StatusMisdirectedRequest {
-		t.Fatalf("off: %d %s", rw.Code, rw.Body)
-	}
-	h.w.cfg.LocalWindow = true
+	// The window on loopback is this machine's, a public origin or not: no switch for it any
+	// more (otae-c, 2026-11-30: public.localWindow unset, the window got bad_host).
 	if rw := do("GET", "127.0.0.1:7810", local, nil, "/v1/x"); !isHost(rw) {
 		t.Fatalf("window: %d %s", rw.Code, rw.Body)
 	}

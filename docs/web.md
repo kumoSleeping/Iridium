@@ -6,7 +6,7 @@
 
 - 开：设了公网地址（`ir public`）。关：没设（`ir public off`），只能在主机的 CLI 上（决定 3）。不另设开关。
 - 关着时：TCP 上不出登录页（`/_ir/login`、`/_ir/join` 跳回 `/`），不收 `/_ir/api/*` 的 Passkey 请求，不认 Cookie；本机浏览器是主机的页面，查过 Host（只认回环名字和 `hosts`）和 Origin 后经 `gate.AsHost` 交给核心。带 TOKEN 的照样进。
-- 开着时：浏览器要 Cookie；回环也一样（cloudflared 从回环连进来）。Host 只认公网地址的主机名；带 Bearer TOKEN 的另认回环名字。
+- 开着时：浏览器要 Cookie；回环上带转发头的也一样（cloudflared 从回环连进来）。本机自己的窗口（回环 Host、回环来源、没有转发头）照旧是主机，见 `docs/gate.md`“本机的窗口”。Host 只认公网地址的主机名；带 Bearer TOKEN 的另认回环名字。
 
 ## 一个请求怎么走
 

@@ -27,17 +27,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/launchd"
 )
 
-// Daemon is the running Iridium, over its socket.
-type Daemon interface {
-	// SetOrigin sets public.origin ("" turns it off); the passkey gate takes over at once.
-	SetOrigin(ctx context.Context, origin string) error
-	// Invite makes a panel invite: the join link and until when it works.
-	Invite(ctx context.Context) (url string, expires time.Time, err error)
-	// Tunnel has the daemon make its tunnel match public.json now (Tunnel.Check): started, or
-	// stopped once the file is gone.
-	Tunnel(ctx context.Context) error
-}
-
 type Options struct {
 	Dir     string // Iridium's own cloudflared files; created 0700
 	BinDir  string // where cloudflared goes if there is none: ~/.local/bin
@@ -60,20 +49,13 @@ type Options struct {
 	Launchctl launchd.Launchctl
 	Domain    string
 	Log       string
-	// Host is the address wanted (iridium install -public): the subdomain not asked for when it is
-	// under the domain chosen at Cloudflare. "": asked.
-	Host string
-	// Ask asks the person at the terminal; def is the answer to an empty line. nil (the desktop
-	// app, no terminal): every question takes its default: the subdomain Host's or ir, no to any
-	// yes/no (an existing DNS record stops it, saying so).
+	// Ask asks a question; def is the answer to an empty line. nil: every question takes its
+	// default (the daemon's Flow: no question is a person's there).
 	Ask func(question, def string) (string, error)
 	// OnLink is given the Cloudflare login link as cloudflared says it (cloudflared tries to open a
-	// browser itself; the app shows the link in case it could not); OnInvite, the first invite once
-	// it is up. Either may be nil.
-	OnLink   func(url string)
-	OnInvite func(url string, expires time.Time)
-	Out      io.Writer
-	Daemon   Daemon
+	// browser itself; the page shows the link in case it could not).
+	OnLink func(url string)
+	Out    io.Writer
 
 	HealthWait  time.Duration // "" is 3 minutes
 	HealthEvery time.Duration // "" is 3 seconds
@@ -226,87 +208,6 @@ func TunnelName(machine string) string {
 	return "iridium-" + m
 }
 
-// On sets the public way in up, step by step, asking where it must; run again, it reuses what is
-// there.
-func On(ctx context.Context, o Options) error {
-	o.defaults()
-	if err := os.MkdirAll(filepath.Join(o.Dir, ".cloudflared"), 0o700); err != nil {
-		return err
-	}
-	// 1. cloudflared.
-	cf, err := o.cloudflared(ctx)
-	if err != nil {
-		return err
-	}
-	// 2. The login: Cloudflare has you pick the domain (zone) there.
-	if err := o.login(ctx, cf); err != nil {
-		return err
-	}
-	zone, err := readCert(o.cert())
-	if err != nil {
-		return err
-	}
-	domain := o.zoneName(ctx, zone)
-	if domain == "" {
-		if domain, err = o.Ask("你在 Cloudflare 上选的域名是？", ""); err != nil {
-			return err
-		}
-		domain = strings.Trim(strings.ToLower(strings.TrimSpace(domain)), ".")
-		if domain == "" {
-			return errors.New("没有域名：要一个托管在 Cloudflare 上的域名")
-		}
-	}
-	// 3. The host name.
-	host, err := o.hostName(domain)
-	if err != nil {
-		return err
-	}
-	// 4. The tunnel, its DNS record, its config.
-	name := TunnelName(o.Machine)
-	id, err := o.tunnel(ctx, cf, name)
-	if err != nil {
-		return err
-	}
-	if err := o.route(ctx, cf, id, host); err != nil {
-		return err
-	}
-	if err := o.writeConfig(ctx, cf, id, host); err != nil {
-		return err
-	}
-	// An old system service of an earlier ir public stays named, for the daemon to take down.
-	var was State
-	_ = readJSON(o.stateFile(), &was)
-	st := State{Host: host, Tunnel: id, Name: name, Unit: was.Unit, Cloudflared: cf}
-	if err := writeJSON(o.stateFile(), st); err != nil {
-		return err
-	}
-	// 5. The daemon runs it (Tunnel).
-	if err := o.Daemon.Tunnel(ctx); err != nil {
-		return fmt.Errorf("起隧道：%w", err)
-	}
-	o.say("隧道在跑（由 Iridium 托管）。")
-	// 6. public.origin, then from outside until it answers.
-	origin := "https://" + host
-	if err := o.Daemon.SetOrigin(ctx, origin); err != nil {
-		return fmt.Errorf("设置 public.origin：%w（Iridium 在运行吗？）", err)
-	}
-	o.say("public.origin = %s：Passkey 已开，现在所有网页请求都要登录。", origin)
-	if err := o.health(ctx, host); err != nil {
-		return err
-	}
-	// 7. The first panel.
-	link, expires, err := o.Daemon.Invite(ctx)
-	if err != nil {
-		return fmt.Errorf("邀请：%w", err)
-	}
-	if o.OnInvite != nil {
-		o.OnInvite(link, expires)
-	}
-	o.say("\n第一个网页面板：在浏览器里打开这个链接，起名、建 Passkey（%s 前有效，只能用一次）：\n\n  %s\n", expires.Format("15:04"), link)
-	o.say("过期了就在这台机器上跑 ir invite 再拿一个。关掉：ir public off")
-	return nil
-}
-
 func (o *Options) login(ctx context.Context, cf string) error {
 	if _, err := os.Stat(o.cert()); err == nil {
 		again, err := o.yes("已经登录过 Cloudflare。重新登录（换域名）？", false)
@@ -407,45 +308,6 @@ func (o *Options) zoneName(ctx context.Context, z zone) string {
 	return strings.ToLower(body.Result.Name)
 }
 
-func (o *Options) hostName(domain string) (string, error) {
-	if h := strings.Trim(strings.ToLower(strings.TrimSpace(o.Host)), "."); h != "" {
-		if sub := strings.TrimSuffix(h, "."+domain); sub != h && sub != "" {
-			ok := true
-			for _, l := range strings.Split(sub, ".") {
-				ok = ok && label.MatchString(l)
-			}
-			if ok {
-				o.say("地址：https://%s", h)
-				return h, nil
-			}
-		}
-		o.say("%s 不在 %s 下。", h, domain)
-	}
-	for {
-		a, err := o.Ask(fmt.Sprintf("子域名（地址是 <子域名>.%s）", domain), "ir")
-		if err != nil {
-			return "", err
-		}
-		a = strings.Trim(strings.ToLower(strings.TrimSpace(a)), ".")
-		if a == "" {
-			a = "ir"
-		}
-		if a == domain || strings.HasSuffix(a, "."+domain) {
-			a = strings.TrimSuffix(strings.TrimSuffix(a, domain), ".")
-		}
-		ok := a != ""
-		for _, l := range strings.Split(a, ".") {
-			ok = ok && label.MatchString(l)
-		}
-		if ok {
-			host := a + "." + domain
-			o.say("地址：https://%s", host)
-			return host, nil
-		}
-		o.say("%q 不是子域名：只用字母、数字和 -。", a)
-	}
-}
-
 // tunnel is the tunnel's UUID: the one made before (its credentials here), else a new one, else
 // the account's of that name with its credentials fetched again.
 func (o *Options) tunnel(ctx context.Context, cf, name string) (string, error) {
@@ -513,32 +375,6 @@ func jsonPart(out string) string {
 	return out
 }
 
-// route points host at the tunnel, asking before it replaces a record that is there.
-func (o *Options) route(ctx context.Context, cf, id, host string) error {
-	base := []string{"tunnel", "--origincert", o.cert(), "route", "dns"}
-	out, err := o.quiet(ctx, cf, append(base, id, host)...)
-	if err == nil {
-		o.say("DNS：%s → 隧道。", host)
-		return nil
-	}
-	low := strings.ToLower(out)
-	if !strings.Contains(low, "already exists") && !strings.Contains(low, "code: 1003") {
-		return fmt.Errorf("cloudflared tunnel route dns: %v: %s", err, clean(out))
-	}
-	over, aerr := o.yes(fmt.Sprintf("%s 已经有 DNS 记录。改成指向 Iridium 的隧道？", host), false)
-	if aerr != nil {
-		return aerr
-	}
-	if !over {
-		return fmt.Errorf("%s 已经有别的记录，没动它。换个子域名再跑 ir public", host)
-	}
-	if out, err := o.quiet(ctx, cf, append(base, "--overwrite-dns", id, host)...); err != nil {
-		return fmt.Errorf("cloudflared tunnel route dns --overwrite-dns: %v: %s", err, clean(out))
-	}
-	o.say("DNS：%s → 隧道（覆盖了原来的记录）。", host)
-	return nil
-}
-
 // Config is the tunnel's config file: host to the daemon, the rest 404. The Host it sends is the
 // public host, said outright: never a loopback name, which the desktop app's window may use as the
 // host's own (public.localWindow).
@@ -586,85 +422,6 @@ func (o *Options) RemoveService(ctx context.Context, unit string) error {
 		return err
 	}
 	_ = o.Systemctl(ctx, "daemon-reload")
-	return nil
-}
-
-// health waits until https://host/_ir/health answers from outside.
-func (o *Options) health(ctx context.Context, host string) error {
-	url := "https://" + host + "/_ir/health"
-	o.say("等 %s 从外网能通……", url)
-	deadline := time.Now().Add(o.HealthWait)
-	var last error
-	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		resp, err := o.HTTP.Do(req)
-		if err == nil {
-			var body struct {
-				OK bool `json:"ok"`
-			}
-			derr := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body)
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK && derr == nil && body.OK {
-				o.say("通了。")
-				return nil
-			}
-			err = fmt.Errorf("%s", resp.Status)
-		}
-		last = err
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%s 还不通（%v）：DNS 可能要几分钟才生效；过会儿再跑 ir public", url, last)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(o.HealthEvery):
-		}
-	}
-}
-
-// Off takes the public way in down: the unit, the tunnel, public.origin. The DNS record stays:
-// cloudflared cannot delete one.
-func Off(ctx context.Context, o Options) error {
-	o.defaults()
-	var st State
-	if err := readJSON(o.stateFile(), &st); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			o.say("没有 ir public 开的公网入口。")
-			if o.Daemon != nil {
-				return o.Daemon.SetOrigin(ctx, "")
-			}
-			return nil
-		}
-		return err
-	}
-	// The daemon stops the tunnel once public.json is gone; an old system service goes too.
-	if err := os.Remove(o.stateFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := o.Daemon.Tunnel(ctx); err != nil {
-		return fmt.Errorf("停隧道：%w", err)
-	}
-	if st.Unit != "" {
-		if err := o.RemoveService(ctx, st.Unit); err != nil {
-			return err
-		}
-	}
-	o.say("停了隧道。")
-	if err := o.Daemon.SetOrigin(ctx, ""); err != nil {
-		return fmt.Errorf("清 public.origin：%w", err)
-	}
-	o.say("public.origin 清掉了：只听本机。")
-	if st.Tunnel != "" && st.Cloudflared != "" {
-		if out, err := o.quiet(ctx, st.Cloudflared, "tunnel", "--origincert", o.cert(), "delete", "-f", st.Tunnel); err != nil {
-			o.say("删隧道 %s 没成功（%v）：%s\n去 Cloudflare 控制台的 Networks → Tunnels 删。", st.Name, err, clean(out))
-		} else {
-			o.say("删了隧道 %s。", st.Name)
-		}
-	}
-	for _, p := range []string{o.creds(), o.config()} {
-		os.Remove(p)
-	}
-	o.say("DNS 记录 %s 还在（cloudflared 删不了）：去 Cloudflare 控制台的 DNS 页删掉它。", st.Host)
 	return nil
 }
 

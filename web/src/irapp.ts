@@ -29,13 +29,6 @@ export type AppState = {
   hasLocal?: boolean; // this computer's own Iridium is in the list
   server?: boolean; // this computer's own Iridium is on (ir server on|off)
   public?: boolean; // it is on the internet (公网访问)
-  publicState?: {
-    busy: boolean;
-    note: string; // the last step, short
-    link: string; // Cloudflare's login link, while waiting for it
-    invite: string; // the first invite, once there
-    error: string;
-  };
   title?: string; // this Iridium's name in the app (its windows' titles); "": Iridium
   os?: string; // the app's system: darwin, windows, linux
   rail?: boolean; // the app's own key is its window's rail (internal/desktop/rail.go): none here
