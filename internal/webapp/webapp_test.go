@@ -1004,3 +1004,44 @@ func TestNameScopes(t *testing.T) {
 		t.Error("the login went with the app")
 	}
 }
+
+// listen set to a LAN address: the machine itself, asking at that address from it, is the local
+// mode's; another machine of the LAN, or a proxy passing one on, is not (otae-c, 2026-11-30: the
+// desktop window got bad_host).
+func TestLocalModeOwnAddress(t *testing.T) {
+	h := newHarness(t, "")
+	do := func(host, remote string, header map[string]string) int {
+		r := httptest.NewRequest("GET", "/v1/internal/x", nil)
+		r.Host, r.RemoteAddr = host, remote
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, c := range []struct {
+		host, remote string
+		header       map[string]string
+		want         int
+	}{
+		{"192.168.1.5:7810", "192.168.1.5:5000", nil, 200},
+		{"[fd7a:115c::5]:7810", "[fd7a:115c::5]:5000", nil, 200},
+		{"192.168.1.5:7810", "192.168.1.9:5000", nil, 421},                                                 // another machine
+		{"192.168.1.5:7810", "192.168.1.5:5000", map[string]string{"X-Forwarded-For": "203.0.113.1"}, 421}, // passed on
+		{"evil.example:7810", "192.168.1.5:5000", nil, 421},
+	} {
+		if got := do(c.host, c.remote, c.header); got != c.want {
+			t.Errorf("%s from %s %v: %d, want %d", c.host, c.remote, c.header, got, c.want)
+		}
+	}
+	// With a public origin it is not enough.
+	p := newHarness(t, testOrigin)
+	r := httptest.NewRequest("GET", "/v1/internal/x", nil)
+	r.Host, r.RemoteAddr = "192.168.1.5:7810", "192.168.1.5:5000"
+	w := httptest.NewRecorder()
+	p.h.ServeHTTP(w, r)
+	if w.Code != 421 {
+		t.Fatalf("public: %d", w.Code)
+	}
+}
