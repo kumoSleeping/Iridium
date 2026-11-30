@@ -436,10 +436,28 @@ const NEW_ROLE_HERE = "\u0000new";
 function IrDetail({ theme, setTheme, publicOpen }: { theme: ThemePref; setTheme: (v: ThemePref) => void; publicOpen?: boolean }) {
   const lang = useLang();
   const me = useMe().data;
+  const irFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   const [cache, setCache] = useState(false);
   return (
     <div className="flex flex-col">
-      <Head face={<IrMark size={40} className="text-ink" />} name="Iridium" />
+      {/* Iridium's face: the picture set for it, else its mark; for one who manages, the key to
+          change it, as 电脑 › Iridium's (one implementation: api.serverFace; otae-c, 2026-11-30). */}
+      <Head
+        face={
+          managesApps(me) ? (
+            <Tip label={t("apps.serverFace")}>
+              <button type="button" aria-label={t("apps.serverFace")} onClick={irFace.open} className="group g-press grid shrink-0 rounded-full">
+                <ServerFace size={40} over={<FaceChangeOver size={40} />} />
+              </button>
+            </Tip>
+          ) : (
+            <ServerFace size={40} />
+          )
+        }
+        name="Iridium"
+      />
+      {irFace.crop}
+      {irFace.input}
       <Block>
         <Field label={t("me.theme")}>
           <ThemeSwitch theme={theme} setTheme={setTheme} />

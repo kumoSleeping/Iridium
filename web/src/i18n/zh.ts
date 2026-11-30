@@ -704,6 +704,8 @@ export const zh = {
   "public.cloudflare": "Cloudflare",
   "public.url": "自己的地址",
   "public.start": "开始",
+  "public.address": "地址",
+  "public.link": "授权链接",
   "public.cloudflareSteps": "Cloudflare 上的域名",
   "public.check": "检查",
   "public.go": "继续",
