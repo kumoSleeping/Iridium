@@ -737,6 +737,14 @@ func (s *Server) setPublic(w http.ResponseWriter, r *http.Request) {
 
 // SetPublicOrigin opens ir_web for origin ("" is off: this machine only) in place of the one there.
 func (s *Server) SetPublicOrigin(origin string) error {
+	if err := s.setPublicOrigin(origin); err != nil {
+		return err
+	}
+	s.publishPublic() // after gmu: it reads the origin under it
+	return nil
+}
+
+func (s *Server) setPublicOrigin(origin string) error {
 	s.gmu.Lock()
 	defer s.gmu.Unlock()
 	web, err := s.newWeb(origin)
@@ -751,6 +759,13 @@ func (s *Server) SetPublicOrigin(origin string) error {
 	old.CloseAll()
 	old.Close()
 	return nil
+}
+
+// publishPublic carries the public address's state anew (the hub's "public").
+func (s *Server) publishPublic() {
+	if s.hub != nil {
+		s.hub.Set("public", s.PublicState(context.Background()))
+	}
 }
 
 // gateDone answers a gate call's outcome.

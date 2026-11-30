@@ -28,6 +28,8 @@ type Tunnel struct {
 	Legacy func(ctx context.Context, unit string) error
 	Every  time.Duration // how often it looks; "" is 5 seconds
 	Logf   func(string, ...any)
+	// Changed is told when the unit started or went (the page shows whether it runs).
+	Changed func()
 
 	mu sync.Mutex // one Check at a time
 }
@@ -90,7 +92,9 @@ func (t *Tunnel) Check(ctx context.Context) error {
 		if err := t.Launcher.Stop(ctx, t.Name); err != nil {
 			return err
 		}
-		return t.gone(ctx)
+		err := t.gone(ctx)
+		t.changed()
+		return err
 	}
 	if !us.Exists {
 		t.logf("public: starting the tunnel to %s", st.Host)
@@ -98,6 +102,7 @@ func (t *Tunnel) Check(ctx context.Context) error {
 		if err := t.Launcher.Start(ctx, u); err != nil {
 			return err
 		}
+		t.changed()
 	}
 	// The old system service: down once this one runs (both may serve the tunnel a moment, as
 	// Cloudflare lets several connectors), and no longer named.
@@ -135,6 +140,12 @@ func (t *Tunnel) gone(ctx context.Context) error {
 		}
 	}
 	return errors.New("the tunnel did not stop")
+}
+
+func (t *Tunnel) changed() {
+	if t.Changed != nil {
+		t.Changed()
+	}
 }
 
 func (t *Tunnel) logf(format string, a ...any) {

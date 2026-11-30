@@ -2,19 +2,17 @@
 // the way to choose (Cloudflare or one's own address) and its steps, done by the daemon
 // (public.Flow) and carried as "public"; on, how it is had and the key to turn it off.
 
-import { Check, Circle, CircleAlert, ExternalLink, LoaderCircle, RotateCw } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { ExternalLink, LoaderCircle, Power, RotateCw } from "lucide-react";
+import { useState, type ComponentProps } from "react";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
-import type { PublicFlow, PublicState, PublicStep } from "./api/types.gen";
-import { MainKey } from "./card";
+import type { PublicFlow, PublicState } from "./api/types.gen";
 import { t } from "./i18n";
-import { Field, Unfold } from "./rows";
+import { Pills } from "./pills";
+import { Field, Item, Unfold } from "./rows";
 import { useCarried } from "./store";
 import { errText, toast } from "./toast";
-import { cn, CopyKey, IconKey } from "./ui";
-
-const CF_STEPS = ["cloudflared", "login", "host", "tunnel", "check"];
+import { cn, CopyKey, IconKey, SureKey } from "./ui";
 
 /** The public address's state: carried ("public"), else asked once. */
 export function usePublic(): PublicState | undefined {
@@ -59,107 +57,90 @@ export function PublicField({ open: first = false }: { open?: boolean }) {
   );
 }
 
-function Line({ icon, label, end }: { icon?: ReactNode; label: ReactNode; end?: ReactNode }) {
-  return (
-    <div className="flex min-h-9 items-center gap-2.5 text-sm">
-      <span className="grid w-4 shrink-0 place-items-center">{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {end && <span className="flex min-w-0 shrink items-center gap-1.5 text-xs text-ink-3">{end}</span>}
-    </div>
-  );
-}
-
 /** What went wrong while it was asked. */
 const failed = (e: unknown) => toast(t("public.title"), { error: true, description: errText(e) });
 
+/** Off: the method, then one line for the steps (otae-c, 2026-11-30: five rows were too long):
+ *  the one at work, stopped at or next, its note and n/5; done ones are not drawn. Under it, what
+ *  that step needs (Cloudflare's login link, the subdomain asked). Flat rows, as 缓存's. */
 function Steps({ flow }: { flow: PublicFlow }) {
-  const [method, setMethod] = useState(flow.method || "cloudflare");
+  const [method, setMethod] = useState<"cloudflare" | "url">(flow.method === "url" ? "url" : "cloudflare");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const mine = flow.method === method;
   const run = (p: Promise<unknown>) => (setBusy(true), void p.catch(failed).finally(() => setBusy(false)));
-  const steps: PublicStep[] = mine ? flow.steps : method === "cloudflare" ? CF_STEPS.map((key) => ({ key, state: "wait" })) : [{ key: "check", state: "wait" }];
+  const steps = mine ? flow.steps : [];
   const begun = mine && (flow.running || steps.some((s) => s.state !== "wait"));
-  const retry = () => run(api.publicRetry());
+  const at = steps.findIndex((s) => s.state !== "done");
+  const cur = at >= 0 ? steps[at] : undefined;
+  const local = flow.local || location.origin;
   return (
-    <div className="flex flex-col pl-1">
-      <div className="flex min-h-10 items-center gap-3 text-sm">
-        <span className="flex-1">{t("public.method")}</span>
-        <div role="radiogroup" aria-label={t("public.method")} className="flex rounded-md bg-fill p-0.5">
-          {(["cloudflare", "url"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={method === m}
-              disabled={flow.running}
-              onClick={() => setMethod(m)}
-              className={cn("g-press h-7 rounded-[5px] px-2.5 text-xs pointer-coarse:h-9", method === m ? "bg-paper text-ink shadow-[0_0_0_0.5px_var(--edge),0_1px_2px_var(--edge)]" : "text-ink-3 hover:text-ink")}
-            >
-              {t(m === "cloudflare" ? "public.cloudflare" : "public.url")}
-            </button>
-          ))}
-        </div>
-      </div>
+    <>
+      <Item label={t("public.method")}>
+        <Pills
+          label={t("public.method")}
+          value={method}
+          onChange={(m) => !flow.running && setMethod(m)}
+          options={[
+            { value: "cloudflare", label: t("public.cloudflare") },
+            { value: "url", label: t("public.url") },
+          ]}
+        />
+      </Item>
       {method === "url" && (
         <>
-          <Line label={t("public.local")} end={<><span className="font-mono">{flow.local || location.origin}</span><CopyKey text={flow.local || location.origin} /></>} />
+          <Item label={t("public.local")}>
+            <span className="flex items-center gap-1.5 text-xs text-ink-3">
+              <span className="font-mono">{local}</span>
+              <CopyKey text={local} />
+            </span>
+          </Item>
           <form
-            className="flex items-center gap-2 py-1 pl-6.5"
+            className="flex items-center gap-2 py-1"
             onSubmit={(e) => {
               e.preventDefault();
               run(api.publicStart({ method: "url", url }));
             }}
           >
-            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ir.example.com" aria-label={t("public.url")} className="no-ring h-8 min-w-0 flex-1 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-4" />
-            <MainKey type="submit" busy={busy || (mine && flow.running)} disabled={!url.trim()}>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ir.example.com" aria-label={t("public.url")} className="no-ring h-8 min-w-0 flex-1 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-4 pointer-coarse:h-10" />
+            <RowKey type="submit" busy={busy || (mine && flow.running)} disabled={!url.trim()}>
               {t("public.check")}
-            </MainKey>
+            </RowKey>
           </form>
         </>
       )}
-      {steps.map((s) => (
-        <div key={s.key}>
-          <Line
-            icon={<StepIcon s={s} />}
-            label={t(`public.step.${s.key}` as Parameters<typeof t>[0])}
-            end={
-              <>
-                {s.note && <span className={cn("truncate", s.state === "fail" && "text-err")}>{noteText(s.note)}</span>}
-                {s.state === "fail" && !flow.running && mine && !(s.key === "host" && flow.ask) && (
-                  <IconKey label={t("public.retry")} onClick={retry} className="-my-2 size-6">
-                    <RotateCw size={13} />
-                  </IconKey>
-                )}
-              </>
-            }
-          />
-          {s.key === "login" && mine && flow.link && <LinkLine link={flow.link} />}
-          {s.key === "host" && mine && flow.ask && <AskLine flow={flow} />}
-        </div>
-      ))}
       {method === "cloudflare" && !begun && (
-        <div className="flex justify-end pt-1 pb-1">
-          <MainKey busy={busy} onClick={() => run(api.publicStart({ method: "cloudflare" }))}>
+        <Item label={t("public.cloudflareSteps")}>
+          <RowKey busy={busy} onClick={() => run(api.publicStart({ method: "cloudflare" }))}>
             {t("public.start")}
-          </MainKey>
-        </div>
+          </RowKey>
+        </Item>
       )}
-    </div>
+      {begun && cur && (
+        <Item label={<span className="flex items-center gap-2">{t(`public.step.${cur.key}` as Parameters<typeof t>[0])}</span>}>
+          <span className="flex items-center gap-2 text-xs text-ink-3 tabular-nums">
+            {cur.note && <span className={cn("truncate", cur.state === "fail" && "text-err")}>{noteText(cur.note)}</span>}
+            {steps.length > 1 && <span>{`${at + 1}/${steps.length}`}</span>}
+            {flow.running ? (
+              <LoaderCircle size={14} className="animate-spin" />
+            ) : cur.state === "fail" && !(cur.key === "host" && flow.ask) ? (
+              <IconKey label={t("public.retry")} onClick={() => run(api.publicRetry())} className="-my-2 size-7">
+                <RotateCw size={14} />
+              </IconKey>
+            ) : null}
+          </span>
+        </Item>
+      )}
+      {mine && flow.link && <LinkLine link={flow.link} />}
+      {mine && flow.ask && <AskLine flow={flow} />}
+    </>
   );
-}
-
-function StepIcon({ s }: { s: PublicStep }) {
-  if (s.state === "done") return <Check size={14} className="text-plus" />;
-  if (s.state === "run") return <LoaderCircle size={14} className="animate-spin text-ink-3" />;
-  if (s.state === "fail") return <CircleAlert size={14} className="text-err" />;
-  return <Circle size={11} className="text-ink-4" />;
 }
 
 /** Cloudflare's login link, while it waits (cloudflared opens it too, where it can). */
 function LinkLine({ link }: { link: string }) {
   return (
-    <div className="flex min-h-8 items-center gap-1.5 pl-6.5 text-xs text-ink-2">
+    <div className="flex min-h-8 items-center gap-1.5 pb-1 text-xs text-ink-2">
       <span className="no-bar min-w-0 flex-1 overflow-x-auto font-mono whitespace-nowrap">{link}</span>
       <CopyKey text={link} />
       <a href={link} target="_blank" rel="noreferrer" aria-label={t("public.openLink")} className="g-press grid size-6 place-items-center rounded-md text-ink-3 hover:text-ink">
@@ -176,7 +157,7 @@ function AskLine({ flow }: { flow: PublicFlow }) {
   const bad = flow.steps.find((s) => s.key === "host")?.state === "fail";
   return (
     <form
-      className="flex items-center gap-2 py-1 pl-6.5"
+      className="flex items-center gap-2 pb-1"
       onSubmit={(e) => {
         e.preventDefault();
         setBusy(true);
@@ -187,39 +168,40 @@ function AskLine({ flow }: { flow: PublicFlow }) {
         <input autoFocus value={sub} onChange={(e) => setSub(e.target.value)} aria-label={t("public.step.host")} className="no-ring w-0 min-w-8 flex-1 bg-transparent" />
         <span className="shrink-0 text-ink-3">.{flow.domain}</span>
       </label>
-      <MainKey type="submit" busy={busy}>
+      <RowKey type="submit" busy={busy}>
         {t("public.go")}
-      </MainKey>
+      </RowKey>
     </form>
   );
 }
 
+/** On: one line, how it is had and (Cloudflare) whether the tunnel runs, the key that turns it
+ *  off at its right (pressed twice, as 缓存's clearing). */
 function OnPart({ st }: { st: PublicState }) {
-  const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const off = () => {
-    if (!sure) return setSure(true);
-    setBusy(true);
-    void api.publicOff().catch(failed).finally(() => (setBusy(false), setSure(false)));
-  };
   return (
-    <div className="flex flex-col pl-1">
-      <Line label={t("public.method")} end={t(st.method === "cloudflare" ? "public.cloudflare" : "public.url")} />
-      {st.method === "cloudflare" && (
-        <Line
-          label={t("public.state")}
-          end={
-            <>
-              <span className={cn("size-1.5 rounded-full", st.tunnel ? "bg-run" : "bg-ink-4")} />
-              {t(st.tunnel ? "public.running" : "public.stopped")}
-            </>
-          }
-        />
-      )}
-      <button type="button" onClick={off} onBlur={() => setSure(false)} disabled={busy} className="g-press -mx-2 flex min-h-9 items-center gap-2 rounded-md px-2 text-left text-sm text-err hover:bg-wash">
-        {busy && <LoaderCircle size={13} className="animate-spin" />}
-        {t(sure ? "public.turnOffSure" : "public.turnOff")}
-      </button>
-    </div>
+    <Item label={t("public.method")}>
+      <span className="flex items-center gap-2 text-xs text-ink-3">
+        {t(st.method === "cloudflare" ? "public.cloudflare" : "public.url")}
+        {st.method === "cloudflare" && (
+          <>
+            <span className={cn("ml-1 size-1.5 rounded-full", st.tunnel ? "bg-run" : "bg-ink-4")} />
+            {t(st.tunnel ? "public.running" : "public.stopped")}
+          </>
+        )}
+        <SureKey label={t("public.turnOff")} sure={t("public.turnOffSure")} run={() => void api.publicOff().catch(failed)} className="size-7">
+          <Power size={14} />
+        </SureKey>
+      </span>
+    </Item>
+  );
+}
+
+/** A small key at a row's right, as Pills are small (otae-c, 2026-11-30: the main key was heavy). */
+function RowKey({ busy, className, children, ...p }: ComponentProps<"button"> & { busy?: boolean }) {
+  return (
+    <button type="button" disabled={busy || p.disabled} {...p} className={cn("g-press flex h-6 shrink-0 items-center gap-1 rounded-full bg-fill px-2.5 text-[11px] font-medium text-ink-2 hover:bg-fill-2 hover:text-ink disabled:opacity-50 pointer-coarse:h-8", className)}>
+      {busy && <LoaderCircle size={11} className="animate-spin" />}
+      {children}
+    </button>
   );
 }

@@ -704,6 +704,7 @@ export const en: Dict = {
   "public.cloudflare": "Cloudflare",
   "public.url": "Own address",
   "public.start": "Start",
+  "public.cloudflareSteps": "A domain on Cloudflare",
   "public.check": "Check",
   "public.go": "Continue",
   "public.retry": "Retry",
