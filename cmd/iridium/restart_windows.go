@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"os/exec"
 	"strconv"
@@ -10,15 +11,16 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/platform"
 )
 
-// waitPID names the daemon a restarted one waits for, which holds the daemon's lock till it ends.
-const waitPID = "IRIDIUM_WAIT_PID"
-
 func init() {
-	if s := os.Getenv(waitPID); s != "" {
-		os.Unsetenv(waitPID)
+	// A restarted daemon takes the sockets the old one hands it first (it waits for this), then
+	// waits for it to end: it holds the daemon's lock till then.
+	handoff.Adopt()
+	if s := os.Getenv(handoff.WaitEnv); s != "" {
+		os.Unsetenv(handoff.WaitEnv)
 		if pid, err := strconv.Atoi(s); err == nil {
 			for end := time.Now().Add(15 * time.Second); platform.Alive(pid) && time.Now().Before(end); {
 				time.Sleep(50 * time.Millisecond)
@@ -28,28 +30,43 @@ func init() {
 	hideConsole()
 }
 
-// restart runs the binary on disk (the new one, after an update) with this daemon's arguments,
-// on its own, and ends this one; the new one starts once this one has gone. The holders run on
-// their own and keep running.
-func restart() error {
+// handover runs the binary on disk (the new one, after an update) with this daemon's arguments,
+// on its own, its sockets duplicated into it (docs/public.md "更新不断连"); this one ends once
+// it has them, and the new one starts serving once this one has gone. The holders run on their
+// own and keep running.
+func handover(socks []handoff.Socket) int {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		log.Printf("update: %v", err)
+		return 1
 	}
-	start := func(flags uint32) error {
+	newCmd := func(flags uint32) *exec.Cmd {
 		cmd := exec.Command(exe, os.Args[1:]...)
-		cmd.Env = append(os.Environ(), waitPID+"="+strconv.Itoa(os.Getpid()))
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
-		return cmd.Start()
+		return cmd
 	}
 	const noWindow = 0x08000000 // CREATE_NO_WINDOW
-	if err := start(noWindow | windows.CREATE_BREAKAWAY_FROM_JOB); err != nil {
-		if err := start(noWindow); err != nil {
-			return err
-		}
+	started, err := handoff.Spawn(newCmd(noWindow|windows.CREATE_BREAKAWAY_FROM_JOB), socks)
+	if !started {
+		started, err = handoff.Spawn(newCmd(noWindow), socks)
 	}
-	os.Exit(0)
-	return nil
+	if err != nil {
+		log.Printf("update: hand the sockets over: %v", err)
+	}
+	if started {
+		return 0
+	}
+	// Not started at all: on its own sockets, the old way.
+	for _, s := range socks {
+		s.L.Release()
+	}
+	cmd := newCmd(noWindow)
+	cmd.Env = append(os.Environ(), handoff.WaitEnv+"="+strconv.Itoa(os.Getpid()))
+	if err := cmd.Start(); err != nil {
+		log.Printf("update: start the new binary: %v", err)
+		return 1
+	}
+	return 0
 }
 
 var (

@@ -29,6 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	"github.com/kumoSleeping/iridium/internal/pricing"
@@ -303,35 +304,40 @@ func (s *Server) Handler(local bool) http.Handler {
 	return s.webHandler(s.sessionGuard(mux))
 }
 
-// Listen opens the TCP address and the unix socket. A socket file left by a daemon that is gone
-// is replaced; one a running daemon answers on is an error.
+// Listen opens the TCP address and the unix socket, or takes those the previous daemon handed
+// over across a restart (internal/handoff). A socket file left by a daemon that is gone is
+// replaced; one a running daemon answers on is an error.
 func (s *Server) Listen() (tcp, unix net.Listener, err error) {
 	if s.initErr != nil {
 		return nil, nil, s.initErr
 	}
-	tcp, err = net.Listen("tcp", s.cfg.Listen)
-	if err != nil {
-		return nil, nil, err
+	if tcp = handoff.Take("tcp"); tcp == nil {
+		if tcp, err = net.Listen("tcp", s.cfg.Listen); err != nil {
+			return nil, nil, err
+		}
 	}
 	path := s.cfg.SocketPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		tcp.Close()
-		return nil, nil, err
+	if unix = handoff.Take("unix"); unix == nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			tcp.Close()
+			return nil, nil, err
+		}
+		if c, err := net.Dial("unix", path); err == nil {
+			c.Close()
+			tcp.Close()
+			return nil, nil, fmt.Errorf("another daemon serves %s", path)
+		}
+		_ = os.Remove(path)
+		unix, err = net.Listen("unix", path)
+		if err == nil {
+			err = os.Chmod(path, 0o600)
+		}
+		if err != nil {
+			tcp.Close()
+			return nil, nil, err
+		}
 	}
-	if c, err := net.Dial("unix", path); err == nil {
-		c.Close()
-		tcp.Close()
-		return nil, nil, fmt.Errorf("another daemon serves %s", path)
-	}
-	_ = os.Remove(path)
-	unix, err = net.Listen("unix", path)
-	if err == nil {
-		err = os.Chmod(path, 0o600)
-	}
-	if err != nil {
-		tcp.Close()
-		return nil, nil, err
-	}
+	handoff.Drop()
 	if ws := remote.LocalExecWSURL(tcp.Addr().String()); ws != "" && s.cfg.StatePath() != "" {
 		if a, lerr := remote.WriteLocalExec(s.cfg.StatePath(), ws); lerr == nil {
 			s.localExec.Store(a)
