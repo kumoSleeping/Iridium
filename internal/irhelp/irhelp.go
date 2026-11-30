@@ -13,7 +13,7 @@ Admin, a person at a terminal:
   ir start [--headless] [--no-server] [--join <address>]... | stop | status   ir as this computer's service (at login too), its window unless --headless | stopped and taken away | what runs here
   ir server on|off | join <address> [--no-shell] [--agents a,b] [--roots d,…] [--proxy] | leave <address>   this computer's own Iridium on or off | joined to another Iridium, kept | not any more
   ir serve [--no-server] [--join <address>]...   the same in this terminal, till it closes
-  ir public [--host <host>] | off | pair [<address>] --name n --env file:VAR   go public through Cloudflare | an app's TOKEN and login by pairing, into a file; no address: here (--help on each)
+  ir public [cloudflare [--host <host>] | url <address> | off] | pair [<address>] --name n --env file:VAR   the public address (on: how; off: turned on step by step, a person at a terminal) | an app's TOKEN and login by pairing, into a file; no address: here (--help on each)
 `
 
 // Agent is Help's agent part: the commands an agent uses, without Admin.

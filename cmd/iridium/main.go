@@ -280,7 +280,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		srv.Flow = &public.Flow{O: o, Logf: log.Printf, Tunnel: srv.Tunnel.Check,
 			SetOrigin: func(_ context.Context, origin string) error { return srv.SetPublicOrigin(origin) },
 			Publish:   func(st api.PublicFlow) { h.Set("public", srv.PublicState(context.Background())) }}
-		srv.Flow.Load()
+		srv.Flow.Load(cfg.Public.Origin)
 		h.Set("public", srv.PublicState(ctx))
 	}
 	if err := srv.Serve(ctx, kt, ku); err != nil {

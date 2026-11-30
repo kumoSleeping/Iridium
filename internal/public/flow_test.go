@@ -86,7 +86,7 @@ func newFlowRig(t *testing.T) *flowRig {
 		return nil
 	}
 	r.f = f
-	f.Load()
+	f.Load("")
 	return r
 }
 
@@ -147,10 +147,17 @@ func TestFlowCloudflare(t *testing.T) {
 	}
 	// A new daemon finds it done.
 	again := &Flow{O: r.o}
-	again.Load()
+	again.Load("https://ir2.example.com")
 	if again.Method() != "cloudflare" || !again.State().Done {
 		t.Fatalf("loaded: %+v", again.State())
 	}
+	// The address taken out of the config by hand: forgotten.
+	gone := &Flow{O: r.o}
+	gone.Load("")
+	if gone.Method() != "" || gone.State().Done {
+		t.Fatalf("loaded with no origin: %+v", gone.State())
+	}
+	writeJSON(r.f.file(), flowFile{Method: "cloudflare", Host: "ir2.example.com", Done: true})
 
 	// Off: the origin, the tunnel, its DNS record.
 	r.records["ir2.example.com"] = "00000001-0000-4000-8000-000000000000.cfargotunnel.com"

@@ -58,12 +58,18 @@ var (
 func (f *Flow) file() string { return filepath.Join(f.O.Dir, "flow.json") }
 
 // Load takes up what flow.json says, at the daemon's start: a flow cut short shows its steps
-// waiting, to be taken up again.
-func (f *Flow) Load() {
+// waiting, to be taken up again. origin is public.origin now: one done whose address is no longer
+// set (the config changed by hand) is forgotten.
+func (f *Flow) Load(origin string) {
 	f.O.defaults()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if readJSON(f.file(), &f.saved) != nil {
+		return
+	}
+	if f.saved.Done && origin == "" {
+		f.saved = flowFile{}
+		os.Remove(f.file())
 		return
 	}
 	f.st = api.PublicFlow{Method: f.saved.Method, Steps: stepsFor(f.saved.Method), Done: f.saved.Done, Local: f.local()}
@@ -107,6 +113,7 @@ func (f *Flow) Method() string {
 
 func (f *Flow) copyLocked() api.PublicFlow {
 	st := f.st
+	st.Local = f.local()
 	st.Steps = append([]api.PublicStep(nil), f.st.Steps...)
 	if st.Steps == nil {
 		st.Steps = []api.PublicStep{}

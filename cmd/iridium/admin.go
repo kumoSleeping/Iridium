@@ -165,12 +165,12 @@ func goPublic(exe, cfgPath, host string) int {
 			break
 		}
 		if time.Now().After(end) {
-			fmt.Fprintln(os.Stderr, "iridium install: 服务 30 秒内没有启动；之后可再运行 ir public --host "+host)
+			fmt.Fprintln(os.Stderr, "iridium install: 服务 30 秒内没有启动；之后可再运行 ir public cloudflare --host "+host)
 			return 1
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	cmd := exec.Command(exe, "ir", "public", "--host", host)
+	cmd := exec.Command(exe, "ir", "public", "cloudflare", "--host", host)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), "IRIDIUM_CONFIG="+cfgPath)
 	if err := cmd.Run(); err != nil {

@@ -194,42 +194,6 @@ type multipartBody struct {
 	ct  string
 }
 
-// publicCmd: ir public [--host <host>] | off. Interactive: a person at a terminal only.
-func publicCmd(e adminEnv, args []string, stdout, stderr io.Writer) int {
-	off := len(args) == 1 && args[0] == "off"
-	host := ""
-	if len(args) == 2 && (args[0] == "--host" || args[0] == "-host") {
-		host, args = args[1], nil
-	}
-	if len(args) > 1 || (len(args) == 1 && !off) {
-		fmt.Fprintln(stderr, "用法：ir public [--host <地址>] | off")
-		return 2
-	}
-	if !e.tty || e.agent {
-		fmt.Fprintln(stderr, "ir public 要你在终端里亲自跑（它会问问题、要你登录 Cloudflare）；agent 不能替你跑。")
-		return 2
-	}
-	// The daemon sets public.origin at the end: make sure it is there before anything is made.
-	if _, err := e.call("GET", "/v1/internal/me", nil, nil); err != nil {
-		return failed(stderr, "public", err)
-	}
-	o, err := publicOptions(e, stdout)
-	if err != nil {
-		return failed(stderr, "public", err)
-	}
-	o.Host = host
-	ctx := context.Background()
-	if off {
-		err = public.Off(ctx, o)
-	} else {
-		err = public.On(ctx, o)
-	}
-	if err != nil {
-		return failed(stderr, "public", err)
-	}
-	return 0
-}
-
 func publicOptions(e adminEnv, stdout io.Writer) (public.Options, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -248,10 +248,15 @@ func TestAdmin(t *testing.T) {
 		}
 	}
 
-	// ir public is a person's, at a terminal.
+	// ir public: looking is anyone's; turning it on or off a person's, at a terminal.
 	for _, e := range []adminEnv{agent, func() adminEnv { p := person; p.tty = false; return p }()} {
-		if code, _, errs := runAs(e, "public"); code != 2 || !strings.Contains(errs, "终端") {
-			t.Fatalf("public without a terminal: %d %q", code, errs)
+		if code, out, _ := runAs(e, "public"); code != 0 || !strings.Contains(out, "地址  https://ir.example.com") {
+			t.Fatalf("public's state without a terminal: %d %q", code, out)
+		}
+		for _, args := range [][]string{{"public", "off"}, {"public", "url", "https://x.example"}, {"public", "cloudflare"}} {
+			if code, _, errs := runAs(e, args...); code != 2 || !strings.Contains(errs, "终端") {
+				t.Fatalf("%v without a terminal: %d %q", args, code, errs)
+			}
 		}
 	}
 	// What ir public works with: Iridium's own directories, the daemon over the socket.
