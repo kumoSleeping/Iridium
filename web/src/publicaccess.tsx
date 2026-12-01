@@ -52,7 +52,11 @@ export function PublicField({ open: first = false }: { open?: boolean }) {
       <Field label={t("public.title")} onClick={() => setOpen(!open)} open={open}>
         {state}
       </Field>
-      <Unfold open={open}>{st && (on ? <OnPart st={st} /> : <Steps flow={flow!} />)}</Unfold>
+      {/* What unfolds is its own, on a soft ground of its own (otae-c, 2026-12-01: flat, its rows
+          read as the page's own, a level up). */}
+      <Unfold open={open}>
+        {st && <div className="flex flex-col rounded-lg bg-wash px-3 py-0.5">{on ? <OnPart st={st} /> : <Steps flow={flow!} />}</div>}
+      </Unfold>
     </>
   );
 }
@@ -126,7 +130,7 @@ function UrlRow({ flow, mine }: { flow: PublicFlow; mine: boolean }) {
         }}
       >
         {tried && <CheckState flow={flow} run={run} />}
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ir.example.com" aria-label={t("public.address")} className="no-ring h-8 w-56 min-w-0 rounded-md bg-fill px-2.5 text-sm text-ink placeholder:text-ink-4" />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ir.example.com" aria-label={t("public.address")} className="no-ring h-8 w-56 min-w-0 rounded-md bg-paper px-2.5 text-sm text-ink placeholder:text-ink-4" />
         {!(mine && flow.running) && (
           <TextKey type="submit" busy={busy} disabled={!url.trim()}>
             {t("public.check")}
@@ -186,7 +190,7 @@ function AskRow({ flow }: { flow: PublicFlow }) {
         }}
       >
         {host?.state === "fail" && host.note && <span className="truncate text-err">{noteText(host.note)}</span>}
-        <label className={cn("flex h-8 w-56 min-w-0 items-center rounded-md bg-fill px-2.5 text-sm", host?.state === "fail" && "shadow-[inset_0_0_0_1px_var(--err)]")}>
+        <label className={cn("flex h-8 w-56 min-w-0 items-center rounded-md bg-paper px-2.5 text-sm", host?.state === "fail" && "shadow-[inset_0_0_0_1px_var(--err)]")}>
           <input autoFocus value={sub} onChange={(e) => setSub(e.target.value)} aria-label={t("public.step.host")} className="no-ring w-0 min-w-6 flex-1 bg-transparent text-ink" />
           <span className="shrink-0 text-ink-3">.{flow.domain}</span>
         </label>
