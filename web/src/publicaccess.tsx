@@ -3,7 +3,7 @@
 // (public.Flow) and carried as "public"; on, how it is had and the key to turn it off.
 
 import { ExternalLink, LoaderCircle, Power, RotateCw } from "lucide-react";
-import { useState, type ComponentProps } from "react";
+import { useState } from "react";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { PublicFlow, PublicState } from "./api/types.gen";
@@ -12,7 +12,8 @@ import { Segmented } from "./me";
 import { Field, Unfold } from "./rows";
 import { useCarried } from "./store";
 import { errText, toast } from "./toast";
-import { cn, CopyKey, IconKey } from "./ui";
+import { SecondKey } from "./card";
+import { cn, CopyKey, IconKey, SureKey } from "./ui";
 
 /** The public address's state: carried ("public"), else asked once. */
 export function usePublic(): PublicState | undefined {
@@ -52,11 +53,8 @@ export function PublicField({ open: first = false }: { open?: boolean }) {
       <Field label={t("public.title")} onClick={() => setOpen(!open)} open={open}>
         {state}
       </Field>
-      {/* What unfolds is its own, on a soft ground of its own (otae-c, 2026-12-01: flat, its rows
-          read as the page's own, a level up). */}
-      <Unfold open={open}>
-        {st && <div className="flex flex-col rounded-lg bg-wash px-3 py-0.5">{on ? <OnPart st={st} /> : <Steps flow={flow!} />}</div>}
-      </Unfold>
+      {/* Flat, as every unfolding row of the page (缓存, GitHub, Passkey): docs/前端设计规范.md "不分层级". */}
+      <Unfold open={open}>{st && (on ? <OnPart st={st} /> : <Steps flow={flow!} />)}</Unfold>
     </>
   );
 }
@@ -130,11 +128,11 @@ function UrlRow({ flow, mine }: { flow: PublicFlow; mine: boolean }) {
         }}
       >
         {tried && <CheckState flow={flow} run={run} />}
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ir.example.com" aria-label={t("public.address")} className="no-ring h-8 w-56 min-w-0 rounded-md bg-paper px-2.5 text-sm text-ink placeholder:text-ink-4" />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ir.example.com" aria-label={t("public.address")} className="no-ring h-9 w-56 min-w-0 rounded-md bg-fill px-2.5 text-sm text-ink placeholder:text-ink-3" />
         {!(mine && flow.running) && (
-          <TextKey type="submit" busy={busy} disabled={!url.trim()}>
+          <SecondKey type="submit" disabled={busy || !url.trim()}>
             {t("public.check")}
-          </TextKey>
+          </SecondKey>
         )}
       </form>
     </div>
@@ -149,9 +147,9 @@ function CloudflareRow({ flow, mine }: { flow: PublicFlow; mine: boolean }) {
   if (!begun)
     return (
       <Field label={t("public.cloudflareSteps")}>
-        <TextKey busy={busy} onClick={() => run(api.publicStart({ method: "cloudflare" }))}>
+        <SecondKey disabled={busy} onClick={() => run(api.publicStart({ method: "cloudflare" }))}>
           {t("public.start")}
-        </TextKey>
+        </SecondKey>
       </Field>
     );
   if (flow.ask) return <AskRow flow={flow} />;
@@ -190,51 +188,33 @@ function AskRow({ flow }: { flow: PublicFlow }) {
         }}
       >
         {host?.state === "fail" && host.note && <span className="truncate text-err">{noteText(host.note)}</span>}
-        <label className={cn("flex h-8 w-56 min-w-0 items-center rounded-md bg-paper px-2.5 text-sm", host?.state === "fail" && "shadow-[inset_0_0_0_1px_var(--err)]")}>
+        <label className={cn("flex h-9 w-56 min-w-0 items-center rounded-md bg-fill px-2.5 text-sm", host?.state === "fail" && "shadow-[inset_0_0_0_1px_var(--err)]")}>
           <input autoFocus value={sub} onChange={(e) => setSub(e.target.value)} aria-label={t("public.step.host")} className="no-ring w-0 min-w-6 flex-1 bg-transparent text-ink" />
           <span className="shrink-0 text-ink-3">.{flow.domain}</span>
         </label>
-        <TextKey type="submit" busy={busy}>
+        <SecondKey type="submit" disabled={busy}>
           {t("public.go")}
-        </TextKey>
+        </SecondKey>
       </form>
     </Field>
   );
 }
 
-/** On: how it is had and whether the tunnel runs; under it, turning it off, drawn as 退出登录
- *  is (pressed twice: the first says 确认关闭). */
+/** On: how it is had and whether the tunnel runs; at the row's right the key that turns it off,
+ *  pressed twice, as GitHub's 解绑 is. */
 function OnPart({ st }: { st: PublicState }) {
-  const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const off = () => (sure ? (setBusy(true), void api.publicOff().catch(failed).finally(() => (setBusy(false), setSure(false)))) : setSure(true));
   return (
-    <>
-      <Field label={t("public.method")}>
-        {t(st.method === "cloudflare" ? "public.cloudflare" : "public.url")}
-        {st.method === "cloudflare" && (
-          <span className="flex items-center gap-1.5 text-ink-3">
-            <span className={cn("size-1.5 rounded-full", st.tunnel ? "bg-run" : "bg-ink-4")} />
-            {t(st.tunnel ? "public.running" : "public.stopped")}
-          </span>
-        )}
-      </Field>
-      <div className="flex justify-end">
-        <button type="button" onClick={off} onBlur={() => setSure(false)} disabled={busy} className={cn("g-press -mr-1.5 flex h-8 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-fill pointer-coarse:h-10", sure ? "text-err" : "text-ink-3 hover:text-ink")}>
-          {busy ? <LoaderCircle size={14} className="animate-spin" /> : <Power size={14} />}
-          <span key={String(sure)} className="g-fade">{t(sure ? "public.turnOffSure" : "public.turnOff")}</span>
-        </button>
-      </div>
-    </>
-  );
-}
-
-/** A key of words at a row's right, as 退出登录's: no ground till pointed at. */
-function TextKey({ busy, className, children, ...p }: ComponentProps<"button"> & { busy?: boolean }) {
-  return (
-    <button type="button" disabled={busy || p.disabled} {...p} className={cn("g-press -mr-1.5 flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink hover:bg-fill disabled:text-ink-4 pointer-coarse:h-10", className)}>
-      {busy && <LoaderCircle size={13} className="animate-spin" />}
-      {children}
-    </button>
+    <Field label={t("public.method")}>
+      {t(st.method === "cloudflare" ? "public.cloudflare" : "public.url")}
+      {st.method === "cloudflare" && (
+        <span className="flex items-center gap-1.5 text-ink-3">
+          <span className={cn("size-1.5 rounded-full", st.tunnel ? "bg-run" : "bg-ink-4")} />
+          {t(st.tunnel ? "public.running" : "public.stopped")}
+        </span>
+      )}
+      <SureKey label={t("public.turnOff")} sure={t("public.turnOffSure")} run={() => void api.publicOff().catch(failed)} className="-my-2 size-8">
+        <Power size={15} />
+      </SureKey>
+    </Field>
   );
 }
