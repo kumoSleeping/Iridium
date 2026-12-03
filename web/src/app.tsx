@@ -22,7 +22,8 @@ import { agentsQ, LOCAL_ME, manages, type Me, selfQ, useApps, useGuestFollow, us
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, FileBrowserTrigger, loadFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
-import { applyTheme, initialTheme, keepTheme, MeKey, useTellLang, type ThemePref } from "./me";
+import { onAppTheme } from "./irapp";
+import { applyTheme, initialTheme, keepTheme, keepThemeHere, MeKey, useTellLang, type ThemePref } from "./me";
 import { motion, movesAhead, pageTurn, usePaced } from "./motion";
 import { prefetch, settled } from "./prefetch";
 import { prefetchRoles } from "./roles";
@@ -201,6 +202,8 @@ export function App() {
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   const [theme, setTheme] = useState<ThemePref>(initialTheme);
   useEffect(() => applyTheme(theme, systemDark), [theme, systemDark]);
+  // Chosen on another Iridium's page in the app: this one follows, as the rail beside it does.
+  useEffect(() => onAppTheme((v) => (setTheme(v), keepThemeHere(v))), []);
   const r = useRoute();
   // Under the settings' dialog, the page open before it.
   const [under, setUnder] = useState<Route>(over(r) ? { name: "home" } : r);

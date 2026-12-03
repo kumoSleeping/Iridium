@@ -462,6 +462,7 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		if arg == "dark" || arg == "light" || arg == "auto" {
 			_, _ = updateConfig(func(c *Config) { c.Theme = arg })
 			u.railRefresh()
+			go u.tellTheme(p, arg)
 		}
 	case "me":
 		// Who the window is there, for the app's own page.

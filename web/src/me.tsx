@@ -108,7 +108,9 @@ export function applyTheme(v: ThemePref, systemDark: boolean) {
     m.content = theme === "dark" ? "#121212" : "#fdfdfd";
   }
 }
-export const keepTheme = (v: ThemePref) => (keep("theme", v === "auto" ? null : v), tellTheme(v));
+/** The theme kept on this page; keepTheme tells the app too. */
+export const keepThemeHere = (v: ThemePref) => keep("theme", v === "auto" ? null : v);
+export const keepTheme = (v: ThemePref) => (keepThemeHere(v), tellTheme(v));
 
 export function ThemeSwitch({ theme, setTheme }: { theme: ThemePref; setTheme: (v: ThemePref) => void }) {
   return (

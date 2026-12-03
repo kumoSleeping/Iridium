@@ -607,6 +607,26 @@ func (u *ui) hideLocal(on bool) {
 	u.redraw()
 }
 
+// tellTheme tells every page open but from (whose choice it is) the day or night chosen: an
+// Iridium's page reads it from its address once, as it loads (themed), and one loaded before
+// stayed as it was beside a rail of the new one (otae-c, 2026-12-03). {"theme"} alone: a page
+// from before this does nothing with it (web/src/irapp.ts).
+func (u *ui) tellTheme(from *mygo.Page, theme string) {
+	u.mu.Lock()
+	var ps []*mygo.Page
+	for _, p := range u.panes {
+		if p.view.Load() != nil {
+			if pg := p.page(); pg != from {
+				ps = append(ps, pg)
+			}
+		}
+	}
+	u.mu.Unlock()
+	for _, p := range ps {
+		reply(p, map[string]string{"theme": theme})
+	}
+}
+
 // tellTitle tells address's pages the name it goes by here, given in the rail.
 func (u *ui) tellTitle(address string) {
 	c, _ := loadConfig()

@@ -99,8 +99,14 @@ window.addEventListener("ir-app", (e) => {
   const d = (e as CustomEvent).detail as Partial<AppState> & {
     max?: boolean;
     download?: Download;
+    theme?: string;
   };
   if (d.download) return showDownload(d.download);
+  // The day or night chosen on another Iridium's page in the app (gui.go tellTheme): this one too.
+  if (!d.app && (d.theme === "light" || d.theme === "dark" || d.theme === "auto")) {
+    for (const f of themed) f(d.theme);
+    return;
+  }
   // Favorites and the pages side by side: crossfav.ts's, not the app's state.
   if ("favs" in d || "favput" in d || "favdrop" in d || "assemble" in d || "sidebarW" in d) return;
   // The window maximised or not (chrome.go followMax): its key's look alone.
@@ -133,6 +139,13 @@ greet();
  *  the page as it opens follows what the app gave it. */
 export function tellTheme(pref: "auto" | "light" | "dark") {
   if (greeted) ask("theme", pref);
+}
+
+const themed = new Set<(pref: "auto" | "light" | "dark") => void>();
+/** Told the day or night chosen on another Iridium's page in the app. Returns what stops it. */
+export function onAppTheme(fn: (pref: "auto" | "light" | "dark") => void): () => void {
+  themed.add(fn);
+  return () => void themed.delete(fn);
 }
 
 let max = false;
