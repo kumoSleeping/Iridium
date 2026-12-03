@@ -73,15 +73,21 @@ type railEdit struct {
 // railPalette: web/src/styles.css's greys (--paper, --ink…), day and night.
 type railPalette struct {
 	bg, edge, ink, ink2, ink3, fill, fill2, paper, plus, warn mui.Color
+	// The menus' (web/src/styles.css): a menu's ground (--glass-thick-solid), its item under the
+	// pointer (--picked, with --picked-in's hairline and shadow), a removal's red (--err).
+	menu, picked, err mui.Color
+	dark              bool
 }
 
 var (
 	railDay = railPalette{bg: mui.Hex("#f7f7f7"), edge: mui.RGBA(0, 0, 0, 0.08), ink: mui.Hex("#1b1b1b"),
 		ink2: mui.Hex("#585858"), ink3: mui.Hex("#808080"), fill: mui.Hex("#ebebeb"), fill2: mui.Hex("#e4e4e4"),
-		paper: mui.Hex("#fdfdfd"), plus: mui.Hex("#2e8a55"), warn: mui.Hex("#d9902a")}
+		paper: mui.Hex("#fdfdfd"), plus: mui.Hex("#2e8a55"), warn: mui.Hex("#d9902a"),
+		menu: mui.Hex("#fdfdfd"), picked: mui.Hex("#ffffff"), err: mui.Hex("#ea3d38")}
 	railNight = railPalette{bg: mui.Hex("#0c0c0c"), edge: mui.RGBA(255, 255, 255, 0.09), ink: mui.Hex("#ebebeb"),
 		ink2: mui.Hex("#b7b7b7"), ink3: mui.Hex("#8f8f8f"), fill: mui.Hex("#232323"), fill2: mui.Hex("#2a2a2a"),
-		paper: mui.Hex("#121212"), plus: mui.Hex("#4fb57a"), warn: mui.Hex("#e0a03c")}
+		paper: mui.Hex("#121212"), plus: mui.Hex("#4fb57a"), warn: mui.Hex("#e0a03c"),
+		menu: mui.Hex("#1e1e1e"), picked: mui.Hex("#2a2a2a"), err: mui.Hex("#f45a51"), dark: true}
 )
 
 // faces are the Iridiums' faces decoded, by their data: URL.
@@ -205,6 +211,42 @@ func (u *ui) railRefresh() {
 	}()
 }
 
+// theme is the main window's theme in p's colors: the rail's menus (railMenu) and popovers drawn
+// as the pages' are, ink on paper, the item under the pointer lifted, not the theme's blue.
+func (p railPalette) theme() *mui.Theme {
+	t := mui.LightTheme()
+	if p.dark {
+		t = mui.DarkTheme()
+	}
+	t.Background, t.Border, t.Text, t.TextMuted = p.menu, p.edge, p.ink, p.ink3
+	t.Accent, t.AccentText, t.Danger = p.picked, p.ink, p.err
+	return t
+}
+
+// railMenu is the look of a rail item's menu (web/src/ui.tsx MENU_ITEM in a PopSurface): 8 points
+// round, 6 inside, the float's shadow; rows 32 high, 6 round, the one under the pointer lifted as
+// the pages' (g-picked-in).
+func railMenu(p railPalette) mui.PopoverMenuOptions {
+	hair, near, far := mui.RGBA(0, 0, 0, 0.1), mui.RGBA(0, 0, 0, 0.06), mui.RGBA(0, 0, 0, 0.08)
+	floatNear, floatFar := mui.RGBA(0, 0, 0, 0.05), mui.RGBA(0, 0, 0, 0.08)
+	if p.dark {
+		hair, near, far = mui.RGBA(255, 255, 255, 0.08), mui.RGBA(0, 0, 0, 0.3), mui.RGBA(0, 0, 0, 0)
+		floatNear, floatFar = mui.RGBA(0, 0, 0, 0.25), mui.RGBA(0, 0, 0, 0.35)
+	}
+	return mui.PopoverMenuOptions{
+		Panel: func(panel mui.Element) {
+			panel.Radius(8).Padding(6).Background(p.menu).Border(1, p.edge).
+				NoShadow().Shadow(0, 2, 6, 0, floatNear).Shadow(0, 12, 32, 0, floatFar)
+		},
+		Item: func(item mui.Element) {
+			item.Height(32).Padding(0, 10).Radius(6)
+			if item.Highlighted() {
+				item.Background(p.picked).Shadow(0, 0, 0, 0.5, hair).Shadow(0, 1, 2, 0, near).Shadow(0, 2, 5, -2, far)
+			}
+		},
+	}
+}
+
 // railDark: is the rail drawn at night (the Iridiums' pages' theme, Config.Theme; auto: the
 // system's)?
 func railDark(c Config) bool {
@@ -221,6 +263,10 @@ func railDark(c Config) bool {
 func (m *mainWin) content(u *ui) mygo.Content {
 	return mui.View(func(c *mui.Context) {
 		d := m.draw
+		if d.rail != nil {
+			// The rail's menus and its popovers in the pages' look, not the theme's blue.
+			c.SetTheme(d.rail.pal.theme())
+		}
 		root := mui.Row(c).Fill().AlignItems(mui.Stretch)
 		root.Children(func() {
 			if d.rail != nil {
@@ -403,7 +449,8 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		go u.switchTo(it.url)
 	}
 	url := it.url
-	slot.ContextMenu(func(menu *mui.Menu) {
+	// Drawn in the window as the pages' menus (otae-c, 2026-12-03: the system's on Windows).
+	slot.PopoverMenu(func(menu *mui.Menu) {
 		if it.away {
 			if menu.Item("合回主窗口").Chosen() {
 				go u.merge(url)
@@ -433,7 +480,7 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		} else if menu.Item("移除").Danger().Chosen() {
 			go u.removeServer(url, it.label)
 		}
-	})
+	}, railMenu(p))
 	if m.edit.url == it.url {
 		mui.Popover(c, slot, &m.edit.open, func() {
 			in := mui.TextInput(c, &m.edit.text).Width(200).AutoFocus().Placeholder(it.label)
