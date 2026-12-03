@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -55,15 +56,77 @@ func readLogin(home string) (*login, error) {
 // quotaSummary is retrieveUserQuotaSummary's answer: groups of models sharing their quota, each a
 // bucket per window ("5h", "weekly").
 type quotaSummary struct {
-	Groups []struct {
-		Name    string `json:"displayName"`
-		Buckets []struct {
-			ID        string   `json:"bucketId"`
-			Window    string   `json:"window"`
-			Remaining *float64 `json:"remainingFraction"`
-			Reset     string   `json:"resetTime"`
-		} `json:"buckets"`
-	} `json:"groups"`
+	Groups []quotaGroup `json:"groups"`
+}
+
+type quotaGroup struct {
+	Name    string        `json:"displayName"`
+	Buckets []quotaBucket `json:"buckets"`
+}
+
+type quotaBucket struct {
+	ID        string   `json:"bucketId"`
+	Window    string   `json:"window"`
+	Remaining *float64 `json:"remainingFraction"`
+	Reset     string   `json:"resetTime"`
+}
+
+// usageOut is `agy -p /usage --output-format json`'s answer (agy 1.5.16): the same summary under
+// command.data, its names snake_case.
+type usageOut struct {
+	Command struct {
+		Name string `json:"name"`
+		Data struct {
+			Groups []struct {
+				Name    string `json:"name"`
+				Buckets []struct {
+					ID        string   `json:"id"`
+					Window    string   `json:"window"`
+					Remaining *float64 `json:"remaining_fraction"`
+					Reset     string   `json:"reset_time"`
+				} `json:"buckets"`
+			} `json:"groups"`
+		} `json:"data"`
+	} `json:"command"`
+}
+
+func (u usageOut) summary() quotaSummary {
+	var sum quotaSummary
+	for _, g := range u.Command.Data.Groups {
+		q := quotaGroup{Name: g.Name}
+		for _, b := range g.Buckets {
+			q.Buckets = append(q.Buckets, quotaBucket(b))
+		}
+		sum.Groups = append(sum.Groups, q)
+	}
+	return sum
+}
+
+// Usage is the account's quota as agy's own /usage shows it, asked of argv (agy, as the session
+// runs it) with env: `-p /usage --output-format json`, no conversation and no tokens. Its Gemini
+// group is there where retrieveUserQuotaSummary, asked by Windows, has lately left it out
+// (2026-12-03). An error where agy says no usage (an agy before /usage's JSON, an API key's
+// session: no account quota).
+func Usage(ctx context.Context, argv, env []string) ([]api.QuotaWindow, error) {
+	if Endpoint == "" || len(argv) == 0 {
+		return nil, nil
+	}
+	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:len(argv):len(argv)], "-p", "/usage", "--output-format", "json")...)
+	cmd.Env = env
+	cmd.Dir = os.TempDir()
+	noWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("agy: /usage: %w", err)
+	}
+	var u usageOut
+	if err := json.Unmarshal(out, &u); err != nil {
+		return nil, fmt.Errorf("agy: /usage: %w", err)
+	}
+	if u.Command.Name != "usage" || len(u.Command.Data.Groups) == 0 {
+		return nil, errors.New("agy: /usage: no quota groups")
+	}
+	return windowsOf(u.summary()), nil
 }
 
 // Windows is the account's quota as Antigravity shows it in its own usage page, read with agy's

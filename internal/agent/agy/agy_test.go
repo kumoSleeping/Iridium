@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -691,6 +692,60 @@ func TestWindows(t *testing.T) {
 	defer func() { Endpoint = "" }()
 	if _, err := Windows(context.Background(), t.TempDir(), "1.5.9"); err != ErrNoLogin {
 		t.Errorf("Windows without a login: %v", err)
+	}
+}
+
+// agy -p /usage --output-format json as agy 1.5.16 gave it (2026-12-03), cut down: the Gemini
+// group retrieveUserQuotaSummary no longer gives, and the other.
+const usageJSON = `{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t57%\n","num_turns":0,
+	"command":{"name":"usage","data":{"description":"Within each group...","groups":[
+		{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon","buckets":[
+			{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.5696427822113037,"reset_time":"2026-12-08T06:21:57Z"},
+			{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8369152545928955,"reset_time":"2026-12-03T06:18:51Z"}]},
+		{"name":"Claude and GPT models","buckets":[
+			{"id":"3p-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-06T02:14:47Z"},
+			{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}`
+
+func TestUsage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for agy")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.json")
+	args := filepath.Join(dir, "args")
+	prog := filepath.Join(dir, "agy")
+	if err := os.WriteFile(out, []byte(usageJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\necho \"$@\" > "+args+"\ncat "+out+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	Endpoint = "http://127.0.0.1:1"
+	defer func() { Endpoint = "" }()
+	ws, err := Usage(context.Background(), []string{prog}, os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range ws {
+		got = append(got, fmt.Sprintf("%s %s %.0f %d", w.Model, w.Group, w.Percent, w.ResetsAt))
+	}
+	want := []string{
+		"Claude · GPT session 0 0",
+		fmt.Sprintf("Claude · GPT weekly 50 %d", time.Date(2026, 12, 6, 2, 14, 47, 0, time.UTC).UnixMilli()),
+		fmt.Sprintf("Gemini session 16 %d", time.Date(2026, 12, 3, 6, 18, 51, 0, time.UTC).UnixMilli()),
+		fmt.Sprintf("Gemini weekly 43 %d", time.Date(2026, 12, 8, 6, 21, 57, 0, time.UTC).UnixMilli()),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("windows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if b, _ := os.ReadFile(args); strings.TrimSpace(string(b)) != "-p /usage --output-format json" {
+		t.Errorf("agy run with %q", b)
+	}
+	// An agy whose /usage says no quota (an API key's session exits 2): an error, Windows asked.
+	_ = os.WriteFile(out, []byte(`{"status":"ERROR"}`), 0o600)
+	if _, err := Usage(context.Background(), []string{prog}, os.Environ()); err == nil {
+		t.Error("no groups: no error")
 	}
 }
 

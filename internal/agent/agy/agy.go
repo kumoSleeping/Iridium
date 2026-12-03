@@ -137,6 +137,8 @@ type Driver struct {
 	ready    chan struct{} // closed once the session is open, or failed to (readyErr)
 	readyErr error
 	version  string
+	usage    []string // agy's argv and env as Spawn runs it here, for /usage (Usage); nil at an executor
+	usageEnv []string
 	session  string
 	model    string // agy's model (a configOptions value), as it last said
 	effort   string // its thinking level
@@ -305,6 +307,11 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	d.pick.model, d.pick.effort = model, cmp.Or(effort, o.Effort)
 	d.mu.Unlock()
 	env = agent.SetEnv(env, "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+	if o.Remote == nil {
+		d.mu.Lock()
+		d.usage, d.usageEnv = argv, env
+		d.mu.Unlock()
+	}
 	env = agent.SetEnv(env, "IRIDIUM_SESSION", o.Session)
 	return hold.Spec{Argv: append(argv, "acp"), Env: env, Cwd: o.Cwd}, nil
 }
@@ -903,9 +910,9 @@ func (d *Driver) Context(ctx context.Context) (*api.Context, error) {
 	return &api.Context{Used: d.context, Max: d.window, At: time.Now().UnixMilli()}, nil
 }
 
-// Quota is the account's quota windows, read as agy reads them (quota.go), once the session is
-// open; none where agy runs at
-// an executor (its login is there) or its token has run out. Each turn's tokens come with
+// Quota is the account's quota windows, once the session is open: agy's own /usage (Usage), or
+// where that fails retrieveUserQuotaSummary (Windows); none where agy runs at an executor (its
+// login is there) or neither answers. Each turn's tokens come with
 // TurnUsage; agy keeps no totals.
 func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error) {
 	// After the handshake: the account the windows are kept under is known by then. A process
@@ -929,15 +936,26 @@ func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error) {
 	}
 	u := &agent.Usage{Models: map[string]agent.ModelUsage{}}
 	d.mu.Lock()
-	remote, version := d.remote, d.version
+	remote, version, argv, env := d.remote, d.version, d.usage, d.usageEnv
 	d.mu.Unlock()
 	if remote {
 		return u, nil
 	}
-	ws, err := Windows(ctx, d.home, version)
-	if err != nil {
-		d.logf("agy: quota: %v", err)
-		return u, nil
+	if argv == nil { // a process an earlier daemon started: agy as found here
+		env = agent.SetEnv(agent.ForeignEnv(os.Environ()), "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+		if p, err := agent.LookPath("agy", env); err == nil {
+			argv = []string{p}
+		}
+	}
+	ws, err := Usage(ctx, argv, env)
+	if err != nil || len(ws) == 0 {
+		if err != nil {
+			d.logf("agy: quota: %v", err)
+		}
+		if ws, err = Windows(ctx, d.home, version); err != nil {
+			d.logf("agy: quota: %v", err)
+			return u, nil
+		}
 	}
 	u.Windows = ws
 	return u, nil
