@@ -419,6 +419,15 @@ func TestTurn(t *testing.T) {
 	if err != nil || c.Used != 140 || c.Max != 1048576 {
 		t.Errorf("context %+v %v", c, err)
 	}
+	// A resumed session's dsh does not say its window again (request/context comes once, as its
+	// model is first asked): the catalog's for its model stands in.
+	h.d.mu.Lock()
+	h.d.window = 0
+	h.d.catalog = agent.Catalog{Models: []agent.Model{{Value: "deepseek-official/deepseek-flash", Context: 524288}}}
+	h.d.mu.Unlock()
+	if c, err := h.d.Context(context.Background()); err != nil || c.Max != 524288 {
+		t.Errorf("context from the catalog %+v %v", c, err)
+	}
 	if _, err := h.d.Quota(context.Background()); !errors.Is(err, ErrNoQuota) {
 		t.Errorf("quota: %v", err)
 	}

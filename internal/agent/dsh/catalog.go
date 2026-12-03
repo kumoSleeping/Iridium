@@ -37,6 +37,7 @@ export function apply(ctx) {
         models.push({
           id: m.id, name: m.name, description: m.description,
           efforts: r?.reasoning?.efforts?.map((e) => ({ id: e.id, name: e.name })), defaultEffort: r?.reasoning?.defaultEffort,
+          contextWindow: r?.context?.contextWindow,
         })
       }
       providers.push({ id: p.id, name: p.name, models })
@@ -93,6 +94,7 @@ func ParseProbe(out []byte) (agent.Catalog, error) {
 				ID, Name, Description string
 				Efforts               []effort
 				DefaultEffort         string
+				ContextWindow         int
 			}
 		}
 		Default *struct{ Provider, Model string }
@@ -106,7 +108,7 @@ func ParseProbe(out []byte) (agent.Catalog, error) {
 			if pr.ID == "" || m.ID == "" {
 				continue
 			}
-			x := agent.Model{Value: pr.ID + "/" + m.ID, Name: m.Name, Description: m.Description, Group: cmp.Or(pr.Name, pr.ID), NoEffort: len(m.Efforts) == 0}
+			x := agent.Model{Value: pr.ID + "/" + m.ID, Name: m.Name, Description: m.Description, Group: cmp.Or(pr.Name, pr.ID), NoEffort: len(m.Efforts) == 0, Context: m.ContextWindow}
 			for _, e := range m.Efforts {
 				if e.ID == "" {
 					continue

@@ -39,6 +39,7 @@ type DesktopModel struct {
 	EffortNames map[string]string `json:"effortNames,omitempty"`
 	Group       string            `json:"group,omitempty"`
 	Default     bool              `json:"default,omitempty"`
+	Context     int               `json:"context,omitempty"` // its context window (plugin 0.3.2)
 }
 
 func (r DesktopModelsReply) toCatalog() agent.Catalog {
@@ -53,6 +54,7 @@ func (r DesktopModelsReply) toCatalog() agent.Catalog {
 			EffortNames: m.EffortNames,
 			Group:       m.Group,
 			Default:     m.Default,
+			Context:     m.Context,
 		})
 	}
 	return out

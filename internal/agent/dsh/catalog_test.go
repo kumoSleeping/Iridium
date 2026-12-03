@@ -13,13 +13,13 @@ import (
 // older probe's) or with their names.
 func TestParseProbe(t *testing.T) {
 	out := "[llm-deepseek-api-key] model listing loaded 2 model(s)\n" +
-		`IRIDIUM-CATALOG {"providers":[{"id":"deepseek-official","name":"DeepSeek","models":[{"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash","efforts":["off","low","high","max"],"defaultEffort":"high"},{"id":"deepseek-v4-pro","name":"DeepSeek-V4-Pro","description":"Stronger.","efforts":["off","low","high","max"]}]},{"id":"deepseek-account","name":"DeepSeek Account","models":[]}],"default":{"provider":"deepseek-official","model":"deepseek-flash"}}` + "\n"
+		`IRIDIUM-CATALOG {"providers":[{"id":"deepseek-official","name":"DeepSeek","models":[{"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash","efforts":["off","low","high","max"],"defaultEffort":"high","contextWindow":1048576},{"id":"deepseek-v4-pro","name":"DeepSeek-V4-Pro","description":"Stronger.","efforts":["off","low","high","max"]}]},{"id":"deepseek-account","name":"DeepSeek Account","models":[]}],"default":{"provider":"deepseek-official","model":"deepseek-flash"}}` + "\n"
 	c, err := ParseProbe([]byte(out))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := agent.Catalog{Default: "deepseek-official/deepseek-flash", Models: []agent.Model{
-		{Value: "deepseek-official/deepseek-flash", Name: "DeepSeek-V4.1-Flash", Group: "DeepSeek", Efforts: []string{"off", "low", "high", "max"}, Default: true},
+		{Value: "deepseek-official/deepseek-flash", Name: "DeepSeek-V4.1-Flash", Group: "DeepSeek", Efforts: []string{"off", "low", "high", "max"}, Default: true, Context: 1048576},
 		{Value: "deepseek-official/deepseek-v4-pro", Name: "DeepSeek-V4-Pro", Group: "DeepSeek", Description: "Stronger.", Efforts: []string{"off", "low", "high", "max"}},
 	}}
 	if !reflect.DeepEqual(c, want) {

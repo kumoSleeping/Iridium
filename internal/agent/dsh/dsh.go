@@ -954,14 +954,22 @@ type queryResult struct {
 }
 
 // Context is the last request's prompt (its answer's input, cached or not) against the model's
-// window. Right after a compaction dsh says none until its next answer.
+// window: as dsh said it (request/context, once a session, when its model is first asked: a
+// resumed one does not say it again), else as its catalog has it. Right after a compaction dsh
+// says none until its next answer.
 func (d *Driver) Context(ctx context.Context) (*api.Context, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.context == 0 {
 		return nil, errors.New("dsh: no context usage until the next answer")
 	}
-	return &api.Context{Used: d.context, Max: d.window, At: time.Now().UnixMilli()}, nil
+	window := d.window
+	if window == 0 {
+		if m := modelIn(d.model, d.catalog); m != nil {
+			window = m.Context
+		}
+	}
+	return &api.Context{Used: d.context, Max: window, At: time.Now().UnixMilli()}, nil
 }
 
 // Quota: dsh reports no quota windows, nor running totals.

@@ -101,7 +101,7 @@ func TestInprocChannelCatalogPrepareAndEvents(t *testing.T) {
 			}
 			return DesktopModelsReply{
 				Default: "deepseek-official/deepseek-flash",
-				Models:  []DesktopModel{{Value: "deepseek-official/deepseek-flash", Name: name, Default: true}},
+				Models:  []DesktopModel{{Value: "deepseek-official/deepseek-flash", Name: name, Default: true, Context: 1048576}},
 			}, nil
 		case "desktop.workspaces":
 			return DesktopWorkspacesReply{
@@ -139,7 +139,7 @@ func TestInprocChannelCatalogPrepareAndEvents(t *testing.T) {
 
 	// 3. Catalog fetches via desktop.models once, stays cached (zero subprocess probe), and updates on event.
 	cat, err := ch.Catalog(context.Background(), "")
-	if err != nil || len(cat.Models) != 1 || cat.Models[0].Name != "DeepSeek Flash" {
+	if err != nil || len(cat.Models) != 1 || cat.Models[0].Name != "DeepSeek Flash" || cat.Models[0].Context != 1048576 {
 		t.Fatalf("Catalog 1: cat=%+v err=%v", cat, err)
 	}
 	if _, err := ch.Catalog(context.Background(), ""); err != nil {

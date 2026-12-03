@@ -311,6 +311,8 @@ type Model struct {
 	Group string `json:"group,omitempty"`
 	// Default: the one the agent runs when none is set (Codex's isDefault, dsh's default).
 	Default bool `json:"default,omitempty"`
+	// Context: its context window in tokens, where the agent's catalog says it (dsh); 0 not known.
+	Context int `json:"context,omitempty"`
 }
 
 type Command struct {

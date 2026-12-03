@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -152,7 +154,11 @@ func (h *Hosted) refreshContext() {
 		return
 	}
 	if c.Max == 0 {
-		// An agent not told its window yet (dsh resumed, or this daemon new): the last one known.
+		// An agent not told its window yet (dsh resumed, or this daemon new): its model's as its
+		// machine's catalog has it, else the last one known.
+		c.Max = h.catalogWindow()
+	}
+	if c.Max == 0 {
 		if old := h.savedContext(); old != nil {
 			c.Max = old.Max
 		}
@@ -165,6 +171,28 @@ func (h *Hosted) refreshContext() {
 	h.mu.Unlock()
 	h.m.o.Hub.Set("context:"+h.id, c)
 	h.publish()
+}
+
+// catalogWindow is the context window of the model the session runs, as its machine's catalog
+// lists it (dsh: harness.Models); 0 if not known.
+func (h *Hosted) catalogWindow() int {
+	h.mu.Lock()
+	now := cmp.Or(h.model, h.meta.Model)
+	h.mu.Unlock()
+	mo, ok := channelOf[harness.Models](h.m, h.meta.Agent)
+	if !ok {
+		return 0
+	}
+	cat, ok := mo.Cached(h.meta.Machine)
+	if !ok {
+		return 0
+	}
+	for _, m := range cat.Models {
+		if m.Value == now {
+			return m.Context
+		}
+	}
+	return 0
 }
 
 // savedContext is the last context read, nil if none.
