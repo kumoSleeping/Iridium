@@ -350,8 +350,9 @@ func (d *Driver) SetUltracode(ctx context.Context, on bool) error {
 	return err
 }
 
-// Applied reads get_settings' applied: the model, the effort level, ultracode. A CLI without
-// get_settings says nothing (Known false), which is no error.
+// Applied reads get_settings' applied: the model, the effort level, ultracode; and the model the
+// settings files name (Default: effective's, unless only flag settings name it, which are this
+// process's alone). A CLI without get_settings says nothing (Known false), which is no error.
 func (d *Driver) Applied(ctx context.Context) (agent.Applied, error) {
 	r, err := d.request(ctx, "get_settings", nil, true)
 	if err != nil {
@@ -360,7 +361,21 @@ func (d *Driver) Applied(ctx context.Context) (agent.Applied, error) {
 		}
 		return agent.Applied{}, err
 	}
+	return appliedOf(r.raw()), nil
+}
+
+// appliedOf is get_settings' answer as agent.Applied.
+func appliedOf(raw []byte) agent.Applied {
 	var body struct {
+		Effective struct {
+			Model string `json:"model"`
+		} `json:"effective"`
+		Sources []struct {
+			Source   string `json:"source"`
+			Settings struct {
+				Model string `json:"model"`
+			} `json:"settings"`
+		} `json:"sources"`
 		Applied *struct {
 			Model              string `json:"model"`
 			Effort             string `json:"effort"`
@@ -369,12 +384,18 @@ func (d *Driver) Applied(ctx context.Context) (agent.Applied, error) {
 			UltracodeAvailable bool   `json:"ultracodeAvailable"`
 		} `json:"applied"`
 	}
-	_ = json.Unmarshal(r.raw(), &body)
+	_ = json.Unmarshal(raw, &body)
 	if body.Applied == nil {
-		return agent.Applied{}, nil
+		return agent.Applied{}
 	}
 	a := body.Applied
-	return agent.Applied{Model: a.Model, Effort: a.Effort, Ultracode: a.UltracodeRequested, UltracodeOn: a.Ultracode, UltracodeAvailable: a.UltracodeAvailable, Known: true}, nil
+	def := body.Effective.Model
+	for _, src := range body.Sources {
+		if src.Source == "flagSettings" && src.Settings.Model != "" {
+			def = "" // not known apart from this process's flags
+		}
+	}
+	return agent.Applied{Model: a.Model, Effort: a.Effort, Default: def, Ultracode: a.UltracodeRequested, UltracodeOn: a.Ultracode, UltracodeAvailable: a.UltracodeAvailable, Known: true}
 }
 
 // Context asks get_context_usage, from the last answer's usage (summary: no count call per part).

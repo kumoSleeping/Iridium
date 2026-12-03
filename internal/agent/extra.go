@@ -21,9 +21,11 @@ type Efforter interface {
 
 // Applied is what a running process says it applies now (Claude's get_settings): the model it
 // runs (a full id), its effort level, and ultracode: asked for (Ultracode), asked for and in effect
-// (UltracodeOn), whether the model can take it. Known: it said; an older CLI says nothing.
+// (UltracodeOn), whether the model can take it. Default: the model its settings name, which a
+// session given no model runs (Claude's own "default" entry names the account's, not this one).
+// Known: it said; an older CLI says nothing.
 type Applied struct {
-	Model, Effort                              string
+	Model, Effort, Default                     string
 	Ultracode, UltracodeOn, UltracodeAvailable bool
 	Known                                      bool
 }

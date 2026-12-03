@@ -389,6 +389,21 @@ func (m *Manager) leftProbes(machine string) {
 }
 
 // apiModels are an agent's models as the API gives them.
+// settingsDefault points models' "default" (Claude's: the account's model) at def, the model the
+// agent's settings name (agent.Applied.Default), which is what a session given none runs: a
+// user's "model": "claude-opus-5-5" over Fable 5.2, the account's. NameModel then marks that one,
+// and one picked as the default runs as named.
+func settingsDefault(models []api.Model, def string) {
+	if def == "" || def == "default" {
+		return
+	}
+	for i := range models {
+		if models[i].Value == "default" {
+			models[i].Resolved, models[i].Description = def, ""
+		}
+	}
+}
+
 func apiModels(ms []agent.Model) []api.Model {
 	out := make([]api.Model, 0, len(ms))
 	for _, m := range ms {

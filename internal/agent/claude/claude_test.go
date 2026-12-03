@@ -569,7 +569,7 @@ func TestSpawn(t *testing.T) {
 // /effort lists (get_settings' applied.effort), then sets a level with ultracode as it was.
 func TestEffort(t *testing.T) {
 	h := replay(t, "cmd-effort")
-	if got, _ := h.result["get_settings"].(agent.Applied); got.Effort != "medium" || got.Model != "claude-haiku-5-5" || !got.Known || !got.UltracodeAvailable || got.Ultracode {
+	if got, _ := h.result["get_settings"].(agent.Applied); got.Effort != "medium" || got.Model != "claude-haiku-5-5" || got.Default != "" || !got.Known || !got.UltracodeAvailable || got.Ultracode {
 		t.Errorf("applied: %+v", h.result["get_settings"])
 	}
 	if _, ok := h.result["set_effort"]; !ok {
@@ -581,6 +581,20 @@ func TestEffort(t *testing.T) {
 	spec, err := d.Spawn(agent.SpawnOptions{Session: "s", Env: []string{"PATH=" + bin}, Program: "claude", SystemPromptFile: "/p", Effort: "high"})
 	if err != nil || !strings.Contains(strings.Join(spec.Argv, " "), " --effort high ") {
 		t.Errorf("spawn: %v %v", spec.Argv, err)
+	}
+}
+
+// The model the settings files name is what a session given none runs (Claude 2.1, 2026-12-03:
+// "model": "claude-opus-5-5" in ~/.claude/settings.json, the account's default Fable 5.2, after
+// set_model fable); one only flag settings name is this process's alone.
+func TestAppliedDefault(t *testing.T) {
+	got := appliedOf([]byte(`{"effective":{"includeCoAuthoredBy":false,"model":"claude-opus-5-5"},"sources":[{"source":"userSettings","settings":{"model":"claude-opus-5-5"}},{"source":"flagSettings","settings":{}}],"applied":{"model":"claude-fable-5-2","effort":"medium","advisor":null,"ultracode":false,"ultracodeRequested":false,"ultracodeAvailable":true}}`))
+	if got.Model != "claude-fable-5-2" || got.Default != "claude-opus-5-5" || !got.Known {
+		t.Errorf("applied: %+v", got)
+	}
+	got = appliedOf([]byte(`{"effective":{"model":"sonnet"},"sources":[{"source":"flagSettings","settings":{"model":"sonnet"}}],"applied":{"model":"claude-sonnet-5-5"}}`))
+	if got.Default != "" {
+		t.Errorf("flag settings' model taken for the default: %+v", got)
 	}
 }
 

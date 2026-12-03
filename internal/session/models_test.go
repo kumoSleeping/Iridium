@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -91,5 +92,24 @@ func TestProbeBackoff(t *testing.T) {
 	waitFor(t, "a probe after it connected again", func() bool { _ = probe(true); return count() == 5 })
 	if dirs, _ := filepath.Glob(filepath.Join(r.m.holdRoot(), "models-*")); len(dirs) != 0 {
 		t.Errorf("probes' directories left: %v", dirs)
+	}
+}
+
+// Claude's "default" says the account's model (Fable 5.2); the settings' "model" is what one given
+// none runs: that one is marked, in the list as a new session's menu has it (NamedModels).
+func TestSettingsDefault(t *testing.T) {
+	ms := []api.Model{
+		{Value: "default", Name: "Default (recommended)", Description: "Fable 5.2", Resolved: "claude-fable-5-2"},
+		{Value: "opus", Name: "Opus 5.5", Resolved: "claude-opus-5-5"},
+		{Value: "fable", Name: "Fable 5.2", Resolved: "claude-fable-5-2"},
+		{Value: "sonnet", Name: "Sonnet 5.5", Resolved: "claude-sonnet-5-5"},
+	}
+	for _, c := range []struct{ settings, want string }{{"", "fable"}, {"claude-opus-5-5", "opus"}, {"sonnet", "sonnet"}, {"claude-made-up", "claude-made-up"}} {
+		got := slices.Clone(ms)
+		settingsDefault(got, c.settings)
+		def, ok := api.DefaultModel(api.NamedModels(got))
+		if !ok || def.Value != c.want {
+			t.Errorf("settings %q: default %+v, want %s", c.settings, def, c.want)
+		}
 	}
 }
