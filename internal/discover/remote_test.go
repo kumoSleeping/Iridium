@@ -3,6 +3,7 @@ package discover
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,6 +119,15 @@ func (r *remoteRig) write(p, data string) {
 }
 
 // zlines is a dsh transcript: its header, then lines, a zstd frame each.
+// said is a line of what the user said, n its seq.
+func said(n int) string {
+	return fmt.Sprintf(`{"type":"user/message","seq":%d,"data":{"content":[{"type":"text","text":"hi"}],"source":{"kind":"user"}}}`, n)
+}
+
+// unsaid is what DSH Desktop writes in a new session before anything is said: its settings, the
+// approval mode run as a command of the user's.
+var unsaid = []string{`{"type":"permission/preset","seq":0,"data":{"preset":"workspace-write"}}`, `{"type":"command/run","seq":1,"data":{"commandId":"c1","name":"permission","args":" danger-full-access","source":{"kind":"user"}}}`}
+
 func zlines(t *testing.T, head string, lines ...string) string {
 	t.Helper()
 	enc, err := zstd.NewWriter(nil)
@@ -171,8 +181,8 @@ func quote(s string) string {
 // session; a transcript mirrored when read.
 func TestRemoteDshSessions(t *testing.T) {
 	r := newRemoteRig(t)
-	r.session("--x-work--", "s1", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, `{"type":"event","seq":1}`))
-	r.session("--x-work--", "s2", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`,"origin":"subagent","parentSession":"s1"}`))
+	r.session("--x-work--", "s1", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, said(1)))
+	r.session("--x-work--", "s2", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`,"origin":"subagent","parentSession":"s1"}`, said(1)))
 	r.session("--x-old--", "s3", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`))
 	os.MkdirAll(filepath.Join(r.home, "sessions", "--x-work--", "s4"), 0o700) // not written yet
 	r.registry("s3", r.work, filepath.Join(r.work, "gone"))
@@ -210,6 +220,18 @@ func TestRemoteDshSessions(t *testing.T) {
 	if !r.shown("s1") || !r.shown("s2") || r.shown("s3") {
 		t.Errorf("shown: s1 %v s2 %v s3 %v", r.shown("s1"), r.shown("s2"), r.shown("s3"))
 	}
+	// Nothing said in it (a new session of DSH Desktop's): not shown till something is.
+	r.session("--x-work--", "s5", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, unsaid...))
+	r.told(DesktopSession{ID: "s5", Cwd: r.work, Last: later})
+	if r.shown("s5") {
+		t.Error("shown with nothing said")
+	}
+	r.session("--x-work--", "s5", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, append(unsaid, said(2))...))
+	r.x.remotes["m1"].Sessions["s5"].looked = time.Time{}
+	r.told(DesktopSession{ID: "s5", Last: later + 1})
+	if !r.shown("s5") {
+		t.Error("not shown once something was said")
+	}
 	ws, err := r.x.DshWorkspaces(context.Background(), "pc")
 	if err != nil || len(ws) != 1 || ws[0].Path != r.work || ws[0].Title != "work" {
 		t.Fatalf("workspaces %+v %v", ws, err)
@@ -227,7 +249,7 @@ func TestRemoteDshSessions(t *testing.T) {
 	if err != nil || n == 0 {
 		t.Fatalf("mirror: %d %v", n, err)
 	}
-	r.session("--x-work--", "s1", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, `{"type":"event","seq":1}`, `{"type":"event","seq":2}`))
+	r.session("--x-work--", "s1", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, said(1), said(2)))
 	r.x.remotes["m1"].Sessions["s1"].looked = time.Time{}
 	r.told(DesktopSession{ID: "s1", Title: "fix the build again"})
 	if m, _ := f.Size(); m <= n || r.sessions()["s1"].Title != "fix the build again" {
@@ -247,11 +269,11 @@ func TestRemoteDshSessions(t *testing.T) {
 	// A restart lists them before the machine says anything; deleted there, gone here.
 	r.x = r.index()
 	r.x.loadRemote()
-	if len(r.sessions()) != 3 || !r.x.Sync("m1") {
+	if len(r.sessions()) != 4 || !r.x.Sync("m1") {
 		t.Fatalf("after a restart %+v, sync %v", r.sessions(), r.x.Sync("m1"))
 	}
 	r.x.ToldSessions(context.Background(), "m1", DesktopSessions{Gone: []string{"s3"}})
-	if _, ok := r.sessions()["s3"]; ok || len(r.sessions()) != 2 {
+	if _, ok := r.sessions()["s3"]; ok || len(r.sessions()) != 3 {
 		t.Errorf("s3 gone there: %+v", r.sessions())
 	}
 }
@@ -260,7 +282,7 @@ func TestRemoteDshSessions(t *testing.T) {
 // keeps its folder's sessions in; one that is not there is an error.
 func TestRemoteDshAdopt(t *testing.T) {
 	r := newRemoteRig(t)
-	r.session(transcript.DshProjectDir(r.work), "s1", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`))
+	r.session(transcript.DshProjectDir(r.work), "s1", zlines(t, `{"type":"session","cwd":`+quote(r.work)+`}`, said(1)))
 	if err := r.x.Adopt(context.Background(), "pc", DesktopSession{ID: "s1", Cwd: r.work, Title: "old work", Archived: true}); err != nil {
 		t.Fatal(err)
 	}

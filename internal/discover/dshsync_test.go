@@ -47,8 +47,8 @@ func TestDshDesktopSync(t *testing.T) {
 	session("desk")
 	session("term")
 	r.x.Scan()
-	session("desk", `{"type":"event","seq":1}`)
-	session("term", `{"type":"event","seq":1}`)
+	session("desk", said(1))
+	session("term", said(1))
 	r.x.Scan()
 	if len(r.sessions()) < 2 || r.shown(api.AgentDsh, "desk") || !r.shown(api.AgentDsh, "term") {
 		t.Fatalf("off: desk shown %v, term shown %v", r.shown(api.AgentDsh, "desk"), r.shown(api.AgentDsh, "term"))
@@ -68,10 +68,24 @@ func TestDshDesktopSync(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(filepath.Join(dsh, "sessions", "--x-work--", "desk2", "session.v4.jsonl.zstd"), old, old)
 	r.x.Scan()
-	session("desk", `{"type":"event","seq":1}`, `{"type":"event","seq":2}`)
+	session("desk", said(1), said(2))
 	r.x.Scan()
 	if !r.shown(api.AgentDsh, "desk") || r.shown(api.AgentDsh, "desk2") {
 		t.Errorf("on: desk shown %v, desk2 (not touched since) shown %v", r.shown(api.AgentDsh, "desk"), r.shown(api.AgentDsh, "desk2"))
+	}
+	// On, a new session of Desktop's with nothing said in it (its settings alone) stays out till
+	// something is; a terminal's too.
+	registry("desk", "desk2", "desk3")
+	session("desk3", unsaid...)
+	session("term2", unsaid...)
+	r.x.Scan()
+	if r.shown(api.AgentDsh, "desk3") || r.shown(api.AgentDsh, "term2") {
+		t.Errorf("nothing said: desk3 shown %v, term2 shown %v", r.shown(api.AgentDsh, "desk3"), r.shown(api.AgentDsh, "term2"))
+	}
+	session("desk3", append(unsaid, said(2))...)
+	r.x.Scan()
+	if !r.shown(api.AgentDsh, "desk3") {
+		t.Error("desk3 not shown once something was said")
 	}
 	// Adopting an unsynced local Desktop session shows it immediately, even when sync is turned off.
 	r.x.SetSync("", false)

@@ -182,6 +182,52 @@ func ParseSummary(b []byte) (Summary, error) {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// SaidBytes: a transcript longer than this (compressed) has said something; a shorter one is read
+// whole to tell (Said). One with nothing said (DSH Desktop's new session: its settings alone) is
+// under 1 KiB.
+const SaidBytes = 16 << 10
+
+// Said says whether anything was said in the whole transcript b (a run of zstd frames), as
+// transcript.Dsh keeps it: a message of the user's (source "user": the others are dsh's for the
+// model), the model's, or a command the user ran other than the mode ones DSH Desktop runs at
+// every start (permission, plan) and compact.
+func Said(b []byte) (bool, error) {
+	d, err := zstd.NewReader(bytes.NewReader(b), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
+	if err != nil {
+		return false, err
+	}
+	defer d.Close()
+	sc := bufio.NewScanner(d)
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	for sc.Scan() {
+		var l struct {
+			Type string `json:"type"`
+			Data struct {
+				Name   string `json:"name"`
+				Source struct {
+					Kind string `json:"kind"`
+				} `json:"source"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) != nil {
+			continue
+		}
+		switch l.Type {
+		case "assistant/message":
+			return true, nil
+		case "user/message":
+			if l.Data.Source.Kind == "user" {
+				return true, nil
+			}
+		case "command/run":
+			if l.Data.Source.Kind == "user" && l.Data.Name != "" && l.Data.Name != "permission" && l.Data.Name != "plan" && l.Data.Name != "compact" {
+				return true, nil
+			}
+		}
+	}
+	return false, sc.Err()
+}
+
 // HeadBytes is how much of a transcript ParseHead wants: its first frame holds the header.
 const HeadBytes = 64 << 10
 

@@ -495,7 +495,9 @@ func (x *Index) look(f onDisk) bool {
 	x.entries[f.id] = &entry{onDisk: f, glimpse: g, size: st.Size(), mtime: st.ModTime()}
 	x.changed[f.id] = true
 	x.mu.Unlock()
-	if !x.desktopKept(f, g, st.ModTime(), e == nil) {
+	// A dsh session nothing was said in (DSH Desktop's new one, its settings alone) is no
+	// activity: it shows once something is.
+	if !x.desktopKept(f, g, st.ModTime(), e == nil) && !(f.agent == api.AgentDsh && g.last == nil && g.title == "") {
 		x.activity(f.agent, f.id, st.Size(), st.ModTime(), e != nil && e.path == f.path && st.Size() > e.size)
 	}
 	return e == nil

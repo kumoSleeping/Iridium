@@ -107,7 +107,10 @@ type remoteSession struct {
 	Parent   string `json:"parent,omitempty"`
 	Ended    bool   `json:"ended,omitempty"`
 	Archived bool   `json:"archived,omitempty"` // as its machine said
-	looked   time.Time
+	// Said: something was said in it (dshhome.Said); one with nothing (DSH Desktop's new session,
+	// never written in) is not synced.
+	Said   bool `json:"said,omitempty"`
+	looked time.Time
 }
 
 const (
@@ -713,6 +716,16 @@ func (x *Index) lookRemote(ctx context.Context, mc *remote.Machine, d *dshAt, id
 			}
 		}
 	}
+	if !s.Said {
+		s.Said = true // long, or not read: taken as said
+		if s.Size <= dshhome.SaidBytes {
+			if b, err := mc.ReadAt(ctx, d.there(id, s), 0, dshhome.SaidBytes); err == nil && int64(len(b)) <= dshhome.SaidBytes {
+				if said, err := dshhome.Said(b); err == nil {
+					s.Said = said
+				}
+			}
+		}
+	}
 }
 
 // scanRegistry reads the workspace registry there again if its file changed, and then (or if
@@ -869,7 +882,7 @@ func (x *Index) remoteShown(d *dshAt, id string, s *remoteSession, wasArchived, 
 	case ok && r.Shown:
 	case adopt:
 		changed, err = st.Show(agent, id)
-	case !synced:
+	case !synced, !s.Said:
 	case !ok, active > r.At && time.Now().UnixMilli() >= r.QuietUntil:
 		changed, err = st.Show(agent, id)
 	}
