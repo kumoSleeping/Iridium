@@ -55,6 +55,15 @@ describe("events", () => {
     expect(log.msgs.at(-1)).toMatchObject({ n: 2, text: "I will look.", writing: true });
   });
 
+  test("finishing the turn clock updates its row even if the words and work are unchanged", async () => {
+    const { log } = server([person(1), agent(2, "a", "Working.", { timing: { since: 1000, ms: 0, total: 4000 } })]);
+    await log.newer();
+    const key = log.groups(mine).at(-1)!.key;
+    log.heard(agent(2, "a", "Working.", { timing: { ms: 3000, total: 7000 } }), "message-updated");
+    expect(log.groups(mine).at(-1)!.key).toBe(key);
+    expect(log.msgs.at(-1)?.timing).toEqual({ ms: 3000, total: 7000 });
+  });
+
   test("one further on than the next number: those between are read", async () => {
     const all = [person(1)];
     const { log, asked } = server(all);

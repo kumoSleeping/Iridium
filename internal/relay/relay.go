@@ -55,6 +55,9 @@ type Log interface {
 	Forget(ch string, seq int64)
 	Final(m channel.Message) channel.Message
 	SettleLive()
+	StartTiming(session string, at int64)
+	BindTiming(session, ch string, seq, previous int64) (channel.Message, bool)
+	FinishTiming(session string, at int64) (channel.Message, bool)
 }
 
 // Events are the channels' writes told out (Satori's events; package satori's Service): each

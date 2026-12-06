@@ -8,6 +8,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, FoldVertical, Plug } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import type { TurnTiming } from "../api/client";
 import type { Block, SessionState } from "../api/types.gen";
 import { api } from "../api/client";
 import { useManages } from "../data";
@@ -97,8 +98,8 @@ const useOpen = (channel: string, n: number) => useSyncExternalStore(openSub, ()
 // --- the line ---
 
 /** How long, in words: 12 秒, 3 分 5 秒. */
-const tookWords = (ms: number) => {
-  const s = Math.max(1, Math.round(ms / 1000));
+const tookWords = (ms: number, minimum = 1) => {
+  const s = Math.max(minimum, Math.round(ms / 1000));
   if (s < 60) return t("work.sec", { s });
   const m = Math.floor(s / 60);
   if (m < 60) return t("work.min", { m, s: s % 60 });
@@ -113,6 +114,32 @@ function Elapsed({ since }: { since: number }) {
     return () => clearInterval(id);
   }, []);
   return <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{tookWords(Math.max(0, now - since))}</span>;
+}
+
+/** A single clock for the turn, even when its work is split across messages. */
+export function TurnTime({ timing }: { timing: TurnTiming }) {
+  useLang();
+  const { since, ms, total } = timing;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!since) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [since]);
+  const running = since ? Math.max(0, now - since) : 0;
+  return (
+    <dl data-nopick className="mt-1 flex w-fit max-w-full flex-wrap gap-x-4 gap-y-1 rounded-md border border-edge px-2 py-1 text-xs tabular-nums">
+      <div className="flex items-baseline gap-1.5">
+        <dt className="text-ink-3">{t("work.turnTime")}</dt>
+        <dd className="whitespace-nowrap text-ink-2">{tookWords(since ? running : ms, 0)}</dd>
+      </div>
+      <div className="flex items-baseline gap-1.5">
+        <dt className="text-ink-3">{t("work.sessionTime")}</dt>
+        <dd className="whitespace-nowrap text-ink-2">{tookWords(total + running, 0)}</dd>
+      </div>
+    </dl>
+  );
 }
 
 /** What older messages say was done before them, in the line's words. */

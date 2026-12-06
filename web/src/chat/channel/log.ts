@@ -105,7 +105,7 @@ export class ChannelLog {
       this.restored = false;
       const was = this.end;
       const last = this.msgs.at(-1);
-      const tail = (m?: Msg) => m && JSON.stringify([m.text, m.files.length, m.work, m.did, m.writing ?? false]);
+      const tail = (m?: Msg) => m && JSON.stringify([m.text, m.files.length, m.work, m.did, m.writing ?? false, m.timing]);
       const lastWas = tail(last);
       this.more = p.more;
       const next = read(p.data);

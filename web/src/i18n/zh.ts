@@ -379,6 +379,8 @@ export const zh = {
   "bar.label": "工作中",
   "work.sec": "{s} 秒",
   "work.min": "{m} 分 {s} 秒",
+  "work.turnTime": "本轮",
+  "work.sessionTime": "会话累计",
   "work.hour": "{h} 小时 {m} 分",
   "channel.systemPrompt": "系统提示",
   "channel.remove": "移出",

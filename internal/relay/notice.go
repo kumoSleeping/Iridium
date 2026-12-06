@@ -45,6 +45,12 @@ type held struct {
 
 // Notice takes a session's notice (sessions.Sessions.Watch). It does not wait.
 func (r *Relay) Notice(n session.Notice) {
+	switch n.Kind {
+	case session.NoticeTurnStart, session.NoticeTurnEnd, session.NoticeEnded, session.NoticeProcessStopped:
+		if n.At == 0 {
+			n.At = time.Now().UnixMilli()
+		}
+	}
 	// The turn that takes each input known before what the agent writes is (route.Watch).
 	if r.route != nil {
 		r.route.Watch(n)
@@ -137,6 +143,7 @@ func (r *Relay) handle(n session.Notice) {
 		id := n.Session
 		r.answers.add(id, func() { r.turnBegan(id) })
 		if r.log != nil {
+			r.log.StartTiming(id, n.At)
 			r.greet(n.Session, r.turnOf(n.Session, n.Turn, n.From), n.From)
 		}
 	case session.NoticeTaken:
@@ -170,13 +177,17 @@ func (r *Relay) handle(n session.Notice) {
 		}
 		r.flush(n.Session, "reply", origin)
 		r.rest(n.Session, origin)
+		r.finishTiming(n.Session, n.At, origin)
 		// Its turn failed (an API's error, as its agent told it): the channels it was called in
 		// are told by who called it there (closeCalls), where it said nothing.
 		r.ended(n.Session, n.Turn, n.Background, n.Failed)
 	case session.NoticeEnded:
 		r.rest(n.Session, origin)
+		r.finishTiming(n.Session, n.At, origin)
 		// Cut short: nothing was its reply.
 		r.ended(n.Session, n.Turn, false, "")
+	case session.NoticeProcessStopped:
+		r.finishTiming(n.Session, n.At, origin)
 	case session.NoticeAsk:
 		if n.Ask == nil {
 			return

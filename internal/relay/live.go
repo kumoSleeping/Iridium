@@ -211,7 +211,7 @@ func (r *Relay) writing(id string, st *saying, piece, origin string) {
 		// It speaks again: what it did since it last spoke is done.
 		r.settle(id, st, st.carrier, origin)
 		st.seq, st.carrier, st.told = m.Seq, m.Seq, time.Now()
-		r.begun(st, pre, m, origin)
+		r.begun(id, st, pre, m, origin)
 		return
 	}
 	if time.Since(st.told) >= writeEvery {
@@ -278,7 +278,7 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 		}
 		m = got
 		r.settle(id, st, st.carrier, origin)
-		r.begun(st, pre, m, origin)
+		r.begun(id, st, pre, m, origin)
 	}
 	st.seq, st.carrier, st.last = 0, m.Seq, text
 	st.text.Reset()
@@ -311,7 +311,7 @@ func (r *Relay) step(id string, st *saying, tool, origin string) {
 			return
 		}
 		st.carrier = m.Seq
-		r.out.Live("message-created", m, false, origin)
+		r.out.Live("message-created", r.timed(id, m, 0), false, origin)
 		return
 	}
 	m, ok := r.log.SetWork(ch, st.carrier, func(w *channel.Work) {
@@ -370,12 +370,13 @@ func (r *Relay) greet(id string, st *saying, origin string) {
 		return
 	}
 	st.pre = m.Seq
-	r.out.Live("message-created", m, false, origin)
+	r.out.Live("message-created", r.timed(id, m, 0), false, origin)
 }
 
 // begun: m is the message st's agent begins to say: the one made as its turn began (pre), now
 // with words, or another, and then that one is not needed.
-func (r *Relay) begun(st *saying, pre int64, m channel.Message, origin string) {
+func (r *Relay) begun(id string, st *saying, pre int64, m channel.Message, origin string) {
+	m = r.timed(id, m, pre)
 	st.pre = 0
 	if pre != 0 && m.Seq == pre {
 		r.out.Live("message-updated", m, false, origin)
@@ -385,6 +386,21 @@ func (r *Relay) begun(st *saying, pre int64, m channel.Message, origin string) {
 		r.gone(st.ch, pre, origin)
 	}
 	r.out.Live("message-created", m, false, origin)
+}
+
+func (r *Relay) timed(id string, m channel.Message, previous int64) channel.Message {
+	if timed, ok := r.log.BindTiming(id, m.Channel, m.Seq, previous); ok {
+		return timed
+	}
+	return m
+}
+
+func (r *Relay) finishTiming(id string, at int64, origin string) {
+	if r.log != nil {
+		if m, ok := r.log.FinishTiming(id, at); ok {
+			r.out.Live("message-updated", m, false, origin)
+		}
+	}
 }
 
 // gone takes message seq of channel ch away, one made as a turn began that came to nothing.

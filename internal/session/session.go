@@ -244,6 +244,20 @@ func (m *Manager) Start() error {
 	return nil
 }
 
+// LastExitAt returns the last recorded exit of a stopped hosted session.
+func (m *Manager) LastExitAt(id string) int64 {
+	h, err := m.get(id)
+	if err != nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.live || h.starting {
+		return 0
+	}
+	return h.lastExitAt
+}
+
 // Close stops reading the agents' output. The holders and their agents keep running.
 func (m *Manager) Close() {
 	m.cancel()

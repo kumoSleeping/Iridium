@@ -298,12 +298,14 @@ type LogData struct {
 	Asked *channel.Asked `json:"asked,omitempty"`
 	// Edited: when its sender last changed its words (ms; channel.Data.Edited): a page marks it.
 	Edited int64 `json:"edited,omitempty"`
+	// Timing is the first message's turn clock, when recorded.
+	Timing *channel.TurnTiming `json:"timing,omitempty"`
 	// Far: an agent's words of another Iridium, carried here before 0.2.108 (channel.Data.Far).
 	Far bool `json:"far,omitempty"`
 }
 
 func logData(m channel.Message) LogData {
-	d := LogData{Writing: m.D.Writing, Far: m.D.Far, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited}
+	d := LogData{Writing: m.D.Writing, Far: m.D.Far, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited, Timing: m.D.Timing}
 	switch m.Kind {
 	case channel.KindUser:
 		if !strings.HasPrefix(m.Ref, "b:") {

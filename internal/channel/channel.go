@@ -231,6 +231,8 @@ type Data struct {
 	// Work: what the agent did after saying it (or, of a KindWork, before it said anything),
 	// counted live.
 	Work *Work `json:"work,omitempty"`
+	// Timing is the whole turn's clock, carried on its first message.
+	Timing *TurnTiming `json:"timing,omitempty"`
 	// Far: an agent's words of another Iridium, carried here live by its app's login before
 	// 0.2.108 (the mirrors, docs/link.md): drawn as an agent's are, not as a person's bubble.
 	// Nothing makes one now.
@@ -317,7 +319,7 @@ func read(m store.ChannelMessage) Message {
 }
 
 func (d Data) encode() string {
-	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Writing && d.Work == nil && d.Edited == 0 && !d.Far {
+	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Writing && d.Work == nil && d.Timing == nil && d.Edited == 0 && !d.Far {
 		return ""
 	}
 	b, _ := json.Marshal(d)

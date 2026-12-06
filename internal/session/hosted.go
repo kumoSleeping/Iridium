@@ -138,6 +138,7 @@ type Hosted struct {
 	live       bool
 	starting   bool
 	stopAsked  bool
+	lastExitAt int64
 	stopAt     time.Time // when a stop was first asked of this process; stopStep: how far it was pressed (reap)
 	stopStep   int
 	turn       agent.State // where the agent's turn is
@@ -632,10 +633,15 @@ func (h *Hosted) exited(proc int, e *hold.Exit) {
 // ended sets the state of a session whose agent is not running; e: how it ended, if known. An
 // end the daemon did not ask for, other than a clean exit, is an error.
 func (h *Hosted) ended(e *hold.Exit) {
+	stoppedAt := int64(0)
+	if st, err := os.Stat(filepath.Join(h.dir, hold.FileExit)); err == nil {
+		stoppedAt = st.ModTime().UnixMilli()
+	}
 	_, err := os.Stat(filepath.Join(h.dir, fileStop))
 	h.mu.Lock()
 	asked := h.stopAsked || err == nil
 	h.live, h.starting, h.stopAsked = false, false, false
+	h.lastExitAt = stoppedAt
 	hadTasks := len(h.tasks) > 0
 	h.turn, h.asks, h.tasks = agent.Idle, nil, nil
 	var withdrawn []Notice
@@ -671,11 +677,14 @@ func (h *Hosted) ended(e *hold.Exit) {
 	if errText != "" {
 		h.m.notify(Notice{Session: h.id, Kind: NoticeError, Text: errText})
 	}
+	// A clock may predate this daemon even if its driver never saw the old turn.
 	if hadTurn {
 		h.mu.Lock()
 		waiting := h.waitingLocked()
 		h.mu.Unlock()
-		h.m.notify(Notice{Session: h.id, Kind: NoticeEnded, Waiting: waiting})
+		h.m.notify(Notice{Session: h.id, Kind: NoticeEnded, Waiting: waiting, At: stoppedAt})
+	} else {
+		h.m.notify(Notice{Session: h.id, Kind: NoticeProcessStopped, At: stoppedAt})
 	}
 	h.m.notify(taken...)
 }

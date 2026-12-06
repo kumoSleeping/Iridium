@@ -883,6 +883,26 @@ func (s *Store) Keep(key, value string) error {
 	return err
 }
 
+// KeepTurnClock saves a session's accumulator and, if there is a message to
+// draw it on, that message's data in the same transaction.
+func (s *Store) KeepTurnClock(key, value, channel string, seq int64, data string) error {
+	if seq == 0 {
+		return s.Keep(key, value)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE channel_messages SET data = ? WHERE channel = ? AND seq = ?`, data, channel, seq); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // SettleLiveMessages unmarks every message marked as being written or as carrying work that
 // runs (channel.Data): after a restart nothing is.
 func (s *Store) SettleLiveMessages() error {

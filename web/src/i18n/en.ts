@@ -379,6 +379,8 @@ export const en: Dict = {
   "bar.label": "Working",
   "work.sec": "{s}s",
   "work.min": "{m}m {s}s",
+  "work.turnTime": "This turn",
+  "work.sessionTime": "Session total",
   "work.hour": "{h}h {m}m",
   "channel.systemPrompt": "System prompt",
   "channel.remove": "Remove",

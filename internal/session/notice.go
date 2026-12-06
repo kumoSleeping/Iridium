@@ -28,6 +28,8 @@ const (
 	// NoticeEnded: the agent process ended while a turn ran and the turn is not run again (a stop,
 	// a crash not continued): no turn_end follows. Waiting as at a turn's end.
 	NoticeEnded NoticeKind = "ended"
+	// NoticeProcessStopped also covers processes that ended while Iridium was offline.
+	NoticeProcessStopped NoticeKind = "process_stopped"
 	// NoticeModel: the model the session runs as became known or changed (its agent said it, or
 	// one was picked): what follows its model (its face) is looked at again.
 	NoticeModel NoticeKind = "model"
@@ -75,6 +77,8 @@ type Notice struct {
 	// has the id of the turn it goes into, the next one where none runs. "" for one of no turn (a
 	// lamp, an ask, between turns).
 	Turn string
+	// At is when the holder recorded a process exit (Unix milliseconds), if known.
+	At int64
 }
 
 // Watch calls f with every notice from now on, in order per session. f runs on the session's

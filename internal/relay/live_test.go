@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -69,6 +70,65 @@ func TestLiveMessage(t *testing.T) {
 	m, _ := g.log.Get("c1", 3)
 	if m.Text != "I will look." || m.D.Work == nil || m.D.Work.Running || m.D.Work.Steps != 2 || m.D.Work.Tool != "Read" {
 		t.Fatalf("the message: %q %+v", m.Text, m.D.Work)
+	}
+}
+
+func TestTurnTimingFollowsTheSessionAcrossChannels(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 2, "s1")
+	g.channel("c2", 2, "s1")
+	start := time.Now().Add(-time.Hour).UnixMilli()
+	g.called("s1", "first", "c1", 2)
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeTurnStart, At: start})
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeMessage, Text: "First progress."})
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeUserRecorded, Before: 10, After: 20})
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeMessage, Text: "Second progress."})
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeTurnEnd, At: start + 4000})
+	g.notice("s1", "", session.Notice{Kind: session.NoticeProcessStopped, At: start + 5000})
+	m, _ := g.log.Get("c1", 3)
+	if m.D.Timing == nil || *m.D.Timing != (channel.TurnTiming{Ms: 4000, Total: 4000}) {
+		t.Fatalf("completed clock: %+v", m.D.Timing)
+	}
+	for _, seq := range []int64{4, 5} {
+		if m, ok := g.log.Get("c1", seq); ok && m.D.Timing != nil {
+			t.Fatalf("clock repeated on message %d: %+v", seq, m.D.Timing)
+		}
+	}
+
+	g.called("s1", "second", "c2", 2)
+	second := start + 600_000
+	g.notice("s1", "second", session.Notice{Kind: session.NoticeTurnStart, At: second})
+	g.notice("s1", "second", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
+	m, _ = g.log.Get("c2", 3)
+	if m.D.Timing == nil || *m.D.Timing != (channel.TurnTiming{Since: second, Total: 4000}) {
+		t.Fatalf("live clock in next channel: %+v", m.D.Timing)
+	}
+	g.notice("s1", "second", session.Notice{Kind: session.NoticeEnded, At: second + 2500})
+	m, _ = g.log.Get("c2", 3)
+	if m.D.Timing == nil || *m.D.Timing != (channel.TurnTiming{Ms: 2500, Total: 6500}) {
+		t.Fatalf("stopped clock: %+v", m.D.Timing)
+	}
+}
+
+func TestTurnTimingFreezesAfterRestart(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 2, "s1")
+	start := time.Now().Add(-time.Minute).UnixMilli()
+	g.called("s1", "first", "c1", 2)
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeTurnStart, At: start})
+	g.notice("s1", "first", session.Notice{Kind: session.NoticeMessage, Text: "Working."})
+	g.r.Close()
+	r := New(Deps{Log: g.log, Sessions: g.ss, Route: g.rt, Store: g.st, Events: g.ev, Host: g.h})
+	defer r.Close()
+	ids, err := g.log.OpenTurnClocks()
+	if err != nil || len(ids) != 1 || ids[0] != "s1" {
+		t.Fatalf("open clocks: %v (%v)", ids, err)
+	}
+	r.Notice(session.Notice{Session: ids[0], Kind: session.NoticeProcessStopped, At: start + 9000})
+	r.Settled(3 * time.Second)
+	m, _ := g.log.Get("c1", 3)
+	if m.D.Timing == nil || *m.D.Timing != (channel.TurnTiming{Ms: 9000, Total: 9000}) {
+		t.Fatalf("recovered clock: %+v", m.D.Timing)
 	}
 }
 

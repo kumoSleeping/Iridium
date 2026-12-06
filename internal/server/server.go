@@ -270,6 +270,16 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.sat.Keep(satoriKeeper{s.st})
 	// The calls, what the agents write, their turns' ends (internal/relay).
 	s.ss.Watch(s.relay.Notice)
+	// A stopped holder may already have been taken up before the relay was watching.
+	if ids, err := s.ch.OpenTurnClocks(); err != nil {
+		s.logf("restore turn clocks: %v", err)
+	} else {
+		for _, id := range ids {
+			if at := m.LastExitAt(id); at != 0 {
+				s.relay.Notice(session.Notice{Session: id, Kind: session.NoticeProcessStopped, At: at})
+			}
+		}
+	}
 	s.ss.Watch(s.faceFollows)
 	// Which input each agent was handed last, as it is handed (guest.go handed).
 	s.ss.Watch(s.handed.notice)

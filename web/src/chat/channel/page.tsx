@@ -41,7 +41,7 @@ import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
 import { ChannelSplash } from "../../splash/splash";
-import { FarWork, WorkLine } from "../work";
+import { FarWork, TurnTime, WorkLine } from "../work";
 import { askQueue, atWords, quoteAt, waitingSeqs, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
 import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows";
@@ -1003,6 +1003,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                 </Foldable>
               )}
               {m.work && line({ work: m.work })}
+              {m.timing && <TurnTime timing={m.timing} />}
             </RunLine>
           );
         })}
