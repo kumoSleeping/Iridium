@@ -37,7 +37,6 @@ var upgrades = []upgradeStep{
 	{"0.2.111-usage-link", (*Server).upgradeUsageLink},
 	{"0.2.111-nicks", (*Server).upgradeNicks},
 	{"0.2.112-no-dm", (*Server).upgradeNoDM},
-	{"0.2.118-workspaces", (*Server).upgradeWorkspaces},
 }
 
 // gatedUpgrades run once the gate is open: they need the people (persons, Tag). 0.2.113's names
@@ -50,6 +49,8 @@ var gatedUpgrades = []upgradeStep{
 	{"0.2.115-owner", (*Server).upgradeOwner},
 	{"0.2.115-dsh-plugin", (*Server).upgradeDshPlugin},
 	{"0.2.115-node-name", (*Server).upgradeNodeName},
+	// After 0.2.115's: the channels it counts are those left unarchived then (the dsh plugin's).
+	{"0.2.118-workspaces", (*Server).upgradeWorkspaces},
 }
 
 // upgrade runs each step of list not yet done, in order.
