@@ -30,12 +30,15 @@ beforeEach(() => {
 afterEach(() => (w?.stop(), localStorage.clear(), setCarried("unread", null), vi.restoreAllMocks()));
 
 test("收件箱: needs, those answering me unread, those at work; 收藏: my favorites", async () => {
-  const sessions = [ses("asks", 9), ses("done", 8), ses("theirs", 7), ses("busy", 6, { status: "running" }), ses("calm", 5)];
+  // The need is of an agent working in channel asks: pressed, the channel opens, not the agent.
+  const agent = { id: "ag", cwd: "/w/sub", updatedAt: 1, agent: "claude", status: "idle", hosted: true, live: true, in: ["asks"] } as Session;
+  const sessions = [{ ...ses("asks", 9), agents: [{ session: "ag", agent: "claude" }] } as Session, agent, ses("done", 8), ses("theirs", 7), ses("busy", 6, { status: "running" }), ses("calm", 5)];
   setCarried("list", sessions);
   setCarried("unread", { done: { read: 1, end: 4, n: 2, mine: true }, theirs: { read: 1, end: 4, n: 2 } });
   w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
-  const need: Need = { id: "ask:asks:q1", kind: "ask", asker: "claude", session: "asks", createdAt: 1, expiresAt: 2 } as Need;
+  const need: Need = { id: "ask:asks:q1", kind: "ask", asker: "claude", session: "ag", createdAt: 1, expiresAt: 2 } as Need;
   const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }]);
+  const onSelect = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -43,7 +46,7 @@ test("收件箱: needs, those answering me unread, those at work; 收藏: my fav
     root.render(
       <QueryClientProvider client={queryClient}>
         <Tooltip.Provider>
-          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[need]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={onSelect} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[need]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
         </Tooltip.Provider>
       </QueryClientProvider>,
     ),
@@ -54,6 +57,8 @@ test("收件箱: needs, those answering me unread, those at work; 收藏: my fav
   expect(tab("Inbox").textContent).toContain("2");
   await act(async () => tab("Inbox").click());
   expect(flips()).toEqual(["inbox", "in:c:ask:asks:q1", "in:done", "in:busy"]);
+  await act(async () => host.querySelector<HTMLElement>('[data-flip="in:c:ask:asks:q1"]')!.click());
+  expect(onSelect).toHaveBeenCalledWith("asks");
   // Where it is listed first on its second line.
   expect(host.querySelector('[data-flip="in:done"]')?.textContent).toContain("proj/sub");
   expect(localStorage.getItem("ir.sideView")).toBe("inbox");

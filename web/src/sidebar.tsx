@@ -654,7 +654,10 @@ export function Sidebar(p: Props) {
             />
             {p.confirms.length + waits.length > 0 && <InboxPart tone="bg-need" label={t("inbox.needs")} />}
             {p.confirms.map((c) => {
-              const at = c.session ? byId.get(hungAt.get(c.session) ?? c.session) : undefined;
+              // Opened where it is listed: the channel its agent works in (tree.ts member), the
+              // launcher it hangs under; one listed nowhere, as the workspace view's (onConfirm).
+              const row = c.session && listed.has(c.session) ? (hungAt.get(c.session) ?? c.session) : undefined;
+              const at = c.session ? byId.get(row ?? c.session) : undefined;
               const sub = [at && titleOf(at), confirmName(c)].filter(Boolean).join("  ");
               return (
                 <Row
@@ -662,7 +665,8 @@ export function Sidebar(p: Props) {
                   depth={0}
                   face
                   flip={`in:c:${c.id}`}
-                  onClick={() => p.onConfirm(c)}
+                  selected={!!row && p.selected === row}
+                  onClick={() => (row ? p.onSelect(row) : p.onConfirm(c))}
                   icon={
                     <span className="grid size-9 place-items-center rounded-full bg-[color-mix(in_oklch,var(--need)_14%,transparent)] text-need">
                       <ConfirmIcon c={c} size={17} />
