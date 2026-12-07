@@ -45,6 +45,7 @@ import { channelLamp, isMulti, worksFor } from "./chat/channel/lib";
 import { useVoiceItem, VoiceDock, VoiceMark } from "./voice/dock";
 import { ANY, dropMark, dropTarget, endDrag, listDrop, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
 import { usePx } from "./chat/size";
+import { setInboxCount, setSideView, useInboxCount, useSideView, type View } from "./sideview";
 
 const STEP = 18;
 /** A group's row in from its workspace's, in steps (16px; docs/workspaces.md "画法"). */
@@ -272,7 +273,8 @@ export function Sidebar(p: Props) {
     [cross, mixed],
   );
   // The list's bottom switch (docs/workspaces.md "底部"): 工作区, 收件箱, 收藏, kept on this device.
-  const [keptView, setView] = useView();
+  const keptView = useSideView();
+  const setView = setSideView;
   // On a phone no 收藏 of its own: my favorites a block over the workspaces, as before (otae-c,
   // 2026-12-07).
   const view = p.phone && keptView === "fav" ? "ws" : keptView;
@@ -292,6 +294,7 @@ export function Sidebar(p: Props) {
   const unreadDone = done.filter((s) => answersMe(s.id));
   const going = rowsAll.filter((s) => !asked.has(s.id) && BUSY.has(lampAt(s))).sort(recent);
   const inboxN = p.confirms.length + waits.length + unreadDone.length;
+  useEffect(() => setInboxCount(inboxN), [inboxN]);
   // 收藏's badge: what is unread in them, a quiet one's only where it names me.
   const loud = (id: string) => (!isQuiet(id) || atOf(id) ? unreadOf(id) : 0);
   const favN = favs.reduce((n, s) => n + loud(s.id), 0) + (mixed ?? []).reduce((n, f) => n + (f.item?.unread ?? 0), 0);
@@ -758,7 +761,9 @@ export function Sidebar(p: Props) {
           </div>
         )}
       </div>
-      <ViewSwitch view={view} set={setView} inbox={inboxN} fav={p.phone ? undefined : favN} phone={p.phone} />
+      {/* A phone's: 收件箱 by a key on its sheet's head and a chat's bar (InboxKey), no switch
+          (otae-c, 2026-12-07). */}
+      {!p.phone && <ViewSwitch view={view} set={setView} inbox={inboxN} fav={favN} />}
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
   );
@@ -862,29 +867,16 @@ function UpdateKey() {
   );
 }
 
-type View = "ws" | "inbox" | "fav";
-const VIEW_KEY = "ir.sideView";
-/** Which of the list's three the sidebar shows (ViewSwitch), kept on this device. */
-function useView(): [View, (v: View) => void] {
-  const [v, setV] = useState<View>(() => {
-    const k = kept(VIEW_KEY);
-    return k === "inbox" || k === "fav" ? k : "ws";
-  });
-  return [v, (x) => (setV(x), keep(VIEW_KEY, x))];
-}
-
 /** The switch at the list's foot (docs/workspaces.md "底部"): 工作区 | 收件箱 | 收藏, the inbox's
  *  count amber (what waits on me and what answers me), the favorites' red (what is unread there). */
-/** fav: none, no 收藏 key (a phone's: its favorites in the workspaces' list). */
-function ViewSwitch({ view, set, inbox, fav, phone }: { view: View; set: (v: View) => void; inbox: number; fav?: number; phone?: boolean }) {
+function ViewSwitch({ view, set, inbox, fav }: { view: View; set: (v: View) => void; inbox: number; fav: number }) {
   const keys = [
     { v: "ws", Icon: Layers, label: t("nav.workspaces"), n: 0, tone: "" },
     { v: "inbox", Icon: Inbox, label: t("nav.inbox"), n: inbox, tone: "bg-need" },
-    ...(fav === undefined ? [] : [{ v: "fav", Icon: Bookmark, label: t("nav.favorites"), n: fav, tone: "bg-err" }] as const),
+    { v: "fav", Icon: Bookmark, label: t("nav.favorites"), n: fav, tone: "bg-err" },
   ] as const;
   return (
-    // On a phone the sheet's foot (no me row under it, app.tsx noFoot): off its edge, a finger's size.
-    <div role="tablist" aria-label={t("nav.views")} className={cn("mx-2 mt-1 flex shrink-0 gap-0.5 rounded-lg p-0.5 shadow-[inset_0_0_0_1px_var(--edge)]", phone && "mx-3 mb-3")}>
+    <div role="tablist" aria-label={t("nav.views")} className="mx-2 mt-1 flex shrink-0 gap-0.5 rounded-lg p-0.5 shadow-[inset_0_0_0_1px_var(--edge)]">
       {keys.map(({ v, Icon, label, n, tone }) => (
         <button
           key={v}
@@ -905,6 +897,24 @@ function ViewSwitch({ view, set, inbox, fav, phone }: { view: View; set: (v: Vie
         </button>
       ))}
     </div>
+  );
+}
+
+/** 收件箱's key, a phone's (its sheet's head, a chat's bar): its count amber at its top right;
+ *  pressed, 收件箱 shown, again the workspaces (open: given, it opens the sheet at 收件箱 too). */
+export function InboxKey({ open, className }: { open?: () => void; className?: string }) {
+  const view = useSideView();
+  const n = useInboxCount();
+  const on = view === "inbox" && !open;
+  return (
+    <IconKey label={n ? `${t("nav.inbox")}, ${badge(n)}` : t("nav.inbox")} aria-pressed={open ? undefined : on} onClick={() => (open ? (setSideView("inbox"), open()) : setSideView(on ? "ws" : "inbox"))} className={cn("relative text-ink-3", on && "g-picked text-ink", className)}>
+      <Inbox size={17} />
+      {n > 0 && (
+        <span className="g-pop absolute top-0.5 right-0 grid h-4 min-w-4 place-items-center rounded-full bg-need px-1 text-[length:calc(10px*var(--s))] leading-none font-semibold tabular-nums" style={{ color: "rgb(255 255 255 / 0.92)", boxShadow: "0 0 0 1.5px var(--row-bg, var(--paper))" }}>
+          {badge(n)}
+        </span>
+      )}
+    </IconKey>
   );
 }
 

@@ -32,7 +32,7 @@ import { quotaQ } from "./quota";
 import { back as stepBack, close, go, onTurn, needTab, openChat, openManage, openUsage, over, quietDialog, route, useRoute, type ManageTab, type Route } from "./route";
 import { atLeft, GRIP, PULL, Sheet } from "./sheet";
 import { LinkDot } from "./link";
-import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
+import { allReadItem, HeadKeys, InboxKey, MenuItems, SideKey, Sidebar } from "./sidebar";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -585,7 +585,8 @@ export function App() {
                       <BarChart3 size={17} />
                     </IconKey>
                   </span>
-                  <span className="-mr-1 -mb-1 flex">
+                  <span className="-mr-1 -mb-1 flex gap-0.5">
+                    <InboxKey />
                     <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} />
                   </span>
                 </div>

@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import { setCarried } from "../src/store";
 import type { Need, Session } from "../src/api/types.gen";
-import { Sidebar } from "../src/sidebar";
+import { InboxKey, Sidebar } from "../src/sidebar";
+import { setSideView } from "../src/sideview";
 import { buildTree } from "../src/tree";
 import { watchUnread } from "../src/unread";
 import { setFavorite } from "../src/favorites";
@@ -80,12 +81,16 @@ test("收件箱: needs, those answering me unread, those at work; 收藏: my fav
   host.remove();
 });
 
-test("on a phone no 收藏 key: my favorites a block over the workspaces, folded and opened", async () => {
+test("on a phone no switch: my favorites a block over the workspaces; 收件箱 by its key (the sheet's head, a chat's bar)", async () => {
   const sessions = [ses("a", 9), ses("b", 8)];
   setCarried("list", sessions);
-  localStorage.setItem("ir.sideView", "fav");
+  setSideView("fav");
+  vi.spyOn(api, "favorites").mockResolvedValue({ channels: ["b"] });
+  vi.spyOn(api, "putFavorites").mockResolvedValue({ channels: ["b"] });
   await act(async () => setFavorite("b", true));
   const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }]);
+  const need: Need = { id: "ask:a:q1", kind: "ask", asker: "claude", session: "a", createdAt: 1, expiresAt: 2 } as Need;
+  const opened = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -93,15 +98,28 @@ test("on a phone no 收藏 key: my favorites a block over the workspaces, folded
     root.render(
       <QueryClientProvider client={queryClient}>
         <Tooltip.Provider>
-          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} noFoot />
+          <InboxKey />
+          <InboxKey open={opened} />
+          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone searching={false} search={null} onSearch={() => {}} confirms={[need]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} noFoot />
         </Tooltip.Provider>
       </QueryClientProvider>,
     ),
   );
-  expect([...host.querySelectorAll('[role="tab"]')].map((el) => el.textContent)).toEqual(["Workspaces", "Inbox"]);
-  const flips = [...host.querySelectorAll<HTMLElement>("[data-flip]")].map((el) => el.dataset.flip);
-  expect(flips.slice(0, 2)).toEqual(["fav", "fav:b"]);
-  expect(flips).toContain("s:a");
+  expect(host.querySelectorAll('[role="tab"]').length).toBe(0);
+  const flips = () => [...host.querySelectorAll<HTMLElement>("[data-flip]")].map((el) => el.dataset.flip);
+  expect(flips().slice(0, 2)).toEqual(["fav", "fav:b"]);
+  expect(flips()).toContain("s:a");
+  // The keys say the count; the head's shows 收件箱 and the workspaces again; the bar's opens the sheet at it.
+  const [head, bar] = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Inbox"]')];
+  expect(head.getAttribute("aria-label")).toBe("Inbox, 1");
+  await act(async () => head.click());
+  expect(flips()[0]).toBe("inbox");
+  await act(async () => head.click());
+  expect(flips()[0]).toBe("fav");
+  await act(async () => bar.click());
+  expect(opened).toHaveBeenCalled();
+  expect(flips()[0]).toBe("inbox");
+  await act(async () => setSideView("ws"));
   await act(async () => root.unmount());
   host.remove();
 });

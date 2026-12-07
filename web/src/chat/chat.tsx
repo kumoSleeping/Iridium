@@ -14,7 +14,7 @@ import { useManages } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
 import { back as goBack, openChat, openUsage } from "../route";
-import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
+import { allReadItem, InboxKey, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
 import { useList, useSession } from "../store";
 import { jeb } from "../fun";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
@@ -176,6 +176,8 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
         )}
         {!s && <span aria-hidden className="size-8 shrink-0 pointer-coarse:size-10" />}
         {onSheet && <VoiceDock side="bottom" />}
+        {/* A phone's 收件箱 (otae-c, 2026-12-07): the sheet opened at it. */}
+        {onSheet && <InboxKey open={onSheet} className={late} />}
         {s && (
           <span className="relative grid">
             <Menu.Root>
