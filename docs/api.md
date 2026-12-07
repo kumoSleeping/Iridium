@@ -73,6 +73,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 - `state`：`{key, value}`，一样东西的整份。不存在时 `value` 是 `null`。
 - `draft`：`{session, proc, n, text, done?}`，agent 正在打的字，接在第 `n` 段草稿后面。`done: true`：这段写完了，不会再有字（开始调工具、写下一段），页面去掉光标；它的话随后在记录里来。
+- 思考（otae-c，2026-12-07）：同一个事件带 `thinking: true` 和 `at`（这段思考开始的毫秒）。`n` 是思考自己的段号，和字的草稿分开数；它开始写字、调工具、回合结束就算想完，不另发 `done`。Claude Code 现在不给思考的字，只有空的 `text`：只说它在想。只发给看得到这个会话本身的连接（访客只经频道看到它的话时不发）。
 
 规则：
 

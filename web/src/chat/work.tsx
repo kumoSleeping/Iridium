@@ -106,13 +106,38 @@ const tookWords = (ms: number) => {
 };
 
 /** How long since since (ms), told again each second. */
-function Elapsed({ since }: { since: number }) {
+export function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
   return <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{tookWords(Math.max(0, now - since))}</span>;
+}
+
+/** What is told of what an agent thought, as the server tells it on a channel's work
+ *  (internal/satori/live.go thoughtLine): its last paragraph that has words, on one line, from its
+ *  start, cut at THOUGHT_MAX. */
+const THOUGHT_MAX = 160;
+export function thoughtLine(text: string): string {
+  const paras = text.trim().split("\n\n");
+  let last = "";
+  for (let i = paras.length - 1; i >= 0 && !last; i--) last = paras[i]!.replaceAll("**", "").split(/\s+/).filter(Boolean).join(" ");
+  const r = [...last];
+  return r.length > THOUGHT_MAX ? r.slice(0, THOUGHT_MAX - 1).join("") + "…" : last;
+}
+
+/** That the agent thinks, and the start of the last paragraph of what it thinks, if it tells any
+ *  (otae-c, 2026-12-07: it thought for 13 minutes, said nothing, and looked stuck). One line:
+ *  the thought cut short at its end. A new stretch of thought (its key) fades in. */
+export function Thinking({ since, thought }: { since: number; thought?: string }) {
+  return (
+    <span key={since} className="g-fade flex min-w-0 flex-1 items-center gap-1.5">
+      <KindIcon kind="thinking" />
+      <span className="shrink-0">{t("work.thinking")}</span>
+      {thought && <span className="min-w-0 truncate pl-1 text-ink-4">{thought}</span>}
+    </span>
+  );
 }
 
 /** What older messages say was done before them, in the line's words. */
@@ -161,6 +186,10 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
   const to = work ? work.to : span?.to;
   const running = !!work?.running;
   const steps = work?.steps ?? 0;
+  // It thinks now: since when. Before its first step the line says so; after it, its thinking key
+  // (otae-c, 2026-12-07: what it is at between its steps, the line kept as it was).
+  const thinking = running ? (work?.thinking ?? 0) : 0;
+  const thinksOn = !!thinking && steps > 0;
   // Its steps are read from the agent's own record: a non-guest's (docs/api.md "身份"); a guest's
   // line says what it did, not opened. Its turn is stopped by one of the channel's people (may),
   // a guest too.
@@ -189,17 +218,43 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
   const hasSpan = !!blocks?.length;
   useEffect(() => {
     if (open || running || !hasSpan) void read();
-  }, [open, steps, running, to, hasSpan]);
+  }, [open, steps, running, to, hasSpan, thinking]);
   const limit = work && end === undefined ? Math.max(steps, 1) : undefined;
   const recorded = useMemo(() => (end === undefined ? blocks : blocks?.filter((b) => parseInt(b.at) < end)), [blocks, end]);
   const all = useMemo(() => (recorded ? allStepsOf(recorded, running, limit) : undefined), [recorded, running, limit]);
   const runs = useMemo(() => (all ? foldLine(all) : []), [all]);
+  // Its thinking after its first step, held till the record has it (otae-c, 2026-12-07: the key
+  // went as a stretch ended and came back a moment later, read from the record, a jerk): each
+  // stretch counted once a step follows it (one ended by writing is the next message's thinking:
+  // counted here it was taken back as the turn ended), its key where it first stood, its last
+  // words kept for the list's end.
+  const think = useRef<{ base: number; seen: Map<number, number>; at: number; last: string; lastAt: number } | null>(null);
+  const thoughts = runs.find((r) => !r.name)?.n ?? 0;
+  if (!running) think.current = null;
+  else if (thinksOn) {
+    think.current ??= { base: thoughts, seen: new Map(), at: runs.findIndex((r) => !r.name) < 0 ? runs.length : -1, last: "", lastAt: 0 };
+    if (!think.current.seen.has(thinking)) think.current.seen.set(thinking, steps);
+    think.current.last = work?.thought ?? "";
+    think.current.lastAt = thinking;
+  }
+  const held = think.current;
+  const followed = held ? [...held.seen.values()].filter((at) => at < steps).length : 0;
+  // Done, followed by a step, not yet in the record: so many more than it has.
+  const pending = held && !thinksOn ? Math.max(0, held.base + followed - thoughts) : 0;
+  const heldLast = held && pending > 0 && (held.seen.get(held.lastAt) ?? steps) < steps ? held.last : undefined;
+  const keys = useMemo(() => {
+    const n = thoughts + pending;
+    if (!thinksOn && !pending) return runs;
+    if (runs.some((r) => !r.name)) return runs.map((r) => (r.name ? r : { ...r, n }));
+    const at = held && held.at >= 0 ? Math.min(held.at, runs.length) : runs.length;
+    return [...runs.slice(0, at), { name: "", n, failed: 0 }, ...runs.slice(at)];
+  }, [runs, thoughts, pending, thinksOn, held]);
   const diff = useMemo(() => diffSum(runs), [runs]);
   // Its shell commands sent to the background: begun, not done (the work bar has them).
   const bgShells = useMemo(() => (all ?? []).filter((s) => s.kind === "tool" && bgLaunch(s) === "shell").length, [all]);
   // One step done: the step itself on the line, pressed its card; nothing to fold (kumo, 2026-11-25).
   // Running too: its first step is taken for its only one till a second comes, then its sorts' icons (kumo, 2026-11-25).
-  const one = all?.length === 1 && (!work || steps <= 1) ? all[0] : undefined;
+  const one = !thinksOn && !pending && all?.length === 1 && (!work || steps <= 1) ? all[0] : undefined;
   // A press anywhere outside the open card puts it away; when that press lands on the button that
   // owns the open card (single-step or list row), remember its key so the click that follows (on
   // mouse or touch) does not open it again. Handled in document capture phase so it runs before
@@ -294,16 +349,17 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
                 {/* No lamp of its own (its face has one): before its first step a plug being
                     reached, the thinking chip once it thinks; then its sorts as when it is done,
                     no count of steps (kumo, 2026-11-25). */}
-                {!steps && (
+                {!steps && !thinking && (
                   <span key={reached ? "r" : "c"} className="g-fade flex shrink-0 items-center gap-1.5">
                     {reached ? <KindIcon kind="thinking" /> : <Plug size={14} aria-hidden className="shrink-0 text-ink-3" />}
                     {reached ? t("work.thinking") : t("work.reaching")}
                   </span>
                 )}
-                {!!steps && !runs.length && work.tool && (
-                  <span key={`t${steps}`} className="g-fade flex min-w-0 items-center gap-1.5">
-                    <KindIcon kind={kindOf(work.tool)} shell={isShell(work.tool)} />
-                    <span className="min-w-0 truncate text-ink-2">{work.tool}</span>
+                {!!thinking && !steps && <Thinking since={thinking} thought={work.thought} />}
+                {!!steps && !runs.length && (thinksOn || work.tool) && (
+                  <span key={thinksOn ? "think" : `t${steps}`} className="g-fade flex min-w-0 items-center gap-1.5">
+                    <KindIcon kind={thinksOn ? "thinking" : kindOf(work.tool!)} shell={!thinksOn && isShell(work.tool!)} />
+                    {thinksOn ? <span className="g-breathe shrink-0 text-ink-2">{t("work.thinking")}</span> : <span className="min-w-0 truncate text-ink-2">{work.tool}</span>}
                   </span>
                 )}
                 {!!work.agents && (
@@ -331,7 +387,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
             steps alone. */}
         {!one && runs.length > 0 && all && (
           <span className="g-fade flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">
-            {runs.map((r) => {
+            {keys.map((r) => {
               const groups = r.name ? runCmds(all, r.name) : [{ cmd: undefined, n: r.n, failed: false }];
               const apart = groups.length > 1 || isShell(r.name);
               const key = (o: Only) => cn("flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm outline-none hover:text-ink-2 focus-visible:text-ink-2 pointer-coarse:h-9", open && sameOnly(o, only) && "text-ink");
@@ -350,6 +406,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
                   </span>
                 );
               const o: Only = { name: r.name };
+              if (!r.name && thinksOn) return <ThinkingKey key="think" pressed={open && sameOnly(o, only)} className={key(o)} onPress={() => toggle(o)} />;
               return (
                 <button key={r.name} type="button" onClick={() => toggle(o)} aria-pressed={open && sameOnly(o, only)} className={cn(key(o), "gap-1.5")}>
                   <KindIcon kind={r.name ? kindOf(r.name) : "thinking"} cmd={groups[0]?.cmd} failed={groups[0]?.failed} />
@@ -364,11 +421,12 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
         {!running && !!work?.agents && <span className="shrink-0 text-xs tabular-nums">{t("work.agents", { n: work.agents })}</span>}
         {!running && !one && bgShells > 0 && <span className="shrink-0 text-xs tabular-nums">{t("work.bgShell")}{bgShells > 1 && ` ×${bgShells}`}</span>}
         {!running && !!work?.ms && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{tookWords(work.ms)}</span>}
-        {/* How long it has been at it, a second at a time (kumo, 2026-11-25). */}
-        {running && !!steps && !!work?.at && <Elapsed since={work.at} />}
+        {/* How long it has been at it, a second at a time (kumo, 2026-11-25); thinking, how long
+            it has thought (otae-c, 2026-12-07). */}
+        {running && (thinking && !steps ? <Elapsed key="think" since={thinking} /> : !!steps && !!work?.at && <Elapsed since={work.at} />)}
         {running && may && <StopKey session={session} esc={esc} />}
       </div>
-      {opens && <StepList reveal={reveal} session={session} steps={all} only={only} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
+      {opens && <StepList reveal={reveal} session={session} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
     </div>
   );
 }
@@ -390,26 +448,47 @@ export function FarWork({ work: given, writing, channel, n, may }: { work?: Work
   const going = work.running || !!writing;
   if (!going && !work.steps) return null;
   const idle = going && !work.steps;
+  const thinking = work.running && !work.steps ? (work.thinking ?? 0) : 0;
   return (
     <div className={cn("flex min-w-0 items-center gap-1.5 text-sm text-ink-3 select-none", idle ? "h-(--body-line)" : "h-7 pointer-coarse:h-9")}>
-      {work.running && !work.steps && (
+      {!!thinking && <Thinking since={thinking} thought={work.thought} />}
+      {work.running && !work.steps && !thinking && (
         <span key={reached ? "r" : "c"} className="g-fade flex shrink-0 items-center gap-1.5">
           {reached ? <KindIcon kind="thinking" /> : <Plug size={14} aria-hidden className="shrink-0 text-ink-3" />}
           {reached ? t("work.thinking") : t("work.reaching")}
         </span>
       )}
-      {!!work.steps && work.tool && (
-        <span key={work.running ? `t${work.steps}` : "d"} className="g-fade flex min-w-0 items-center gap-1.5">
-          <KindIcon kind={kindOf(work.tool)} shell={isShell(work.tool)} />
-          {work.running && <span className="min-w-0 truncate text-ink-2">{work.tool}</span>}
+      {!!work.steps && work.running && !!work.thinking ? (
+        <span key="think" className="g-fade flex min-w-0 items-center gap-1.5">
+          <KindIcon kind="thinking" />
+          <span className="g-breathe shrink-0 text-ink-2">{t("work.thinking")}</span>
         </span>
+      ) : (
+        !!work.steps &&
+        work.tool && (
+          <span key={work.running ? `t${work.steps}` : "d"} className="g-fade flex min-w-0 items-center gap-1.5">
+            <KindIcon kind={kindOf(work.tool)} shell={isShell(work.tool)} />
+            {work.running && <span className="min-w-0 truncate text-ink-2">{work.tool}</span>}
+          </span>
+        )
       )}
       {!work.running && !!work.steps && <span className="shrink-0 tabular-nums">{t("work.steps", { n: work.steps })}</span>}
       {!!work.agents && <span className="shrink-0 text-xs tabular-nums">{t("work.agents", { n: work.agents })}</span>}
       {!work.running && !!work.ms && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{tookWords(work.ms)}</span>}
-      {work.running && !!work.steps && !!work.at && <Elapsed since={work.at} />}
+      {work.running && (thinking ? <Elapsed key="think" since={thinking} /> : !!work.steps && !!work.at && <Elapsed since={work.at} />)}
       {going && may && <StopKey session={`far:${channel}:${n}`} stop={() => api.button(`far:${channel}:${n}:stop`)} />}
     </div>
+  );
+}
+
+/** The thinking key of a line while its agent thinks after its first step (otae-c, 2026-12-07):
+ *  思考中, breathing; pressed, its thinking's steps as any key's, what it thinks now at their end. */
+function ThinkingKey({ pressed, className, onPress }: { pressed: boolean; className: string; onPress: () => void }) {
+  return (
+    <button type="button" aria-pressed={pressed} onClick={onPress} className={cn(className, "gap-1.5")}>
+      <KindIcon kind="thinking" />
+      <span className="g-breathe text-ink-2">{t("work.thinking")}</span>
+    </button>
   );
 }
 
@@ -429,7 +508,7 @@ const aside = (el: Element) => ({
 
 /** The steps under a line, opened in place: a row each, all of them, none scrolled in the list
  *  itself. A row pressed: its card out of the row; pressed again, or a press elsewhere, puts it away. */
-function StepList({ reveal, session, steps, only, open, card, setCard, wasOn, clearWasOn, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; only: Only | null; open: boolean; card: Card | null; setCard: (c: Card | null) => void; wasOn: RefObject<string>; clearWasOn: () => void; shut: () => void }) {
+function StepList({ reveal, session, steps, live, held, only, open, card, setCard, wasOn, clearWasOn, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; live?: string; held?: string; only: Only | null; open: boolean; card: Card | null; setCard: (c: Card | null) => void; wasOn: RefObject<string>; clearWasOn: () => void; shut: () => void }) {
   const list = useMemo(() => (steps ?? []).filter((s) => isOnly(s, only)), [steps, only]);
   // Made as it is first opened.
   const ever = useEver(open);
@@ -496,6 +575,17 @@ function StepList({ reveal, session, steps, only, open, card, setCard, wasOn, cl
                     {took([s])}
                   </>,
                 ),
+              )}
+              {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
+              {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
+              {(live ?? held) !== undefined && (!only || only.name === "") && (
+                <div className="flex min-h-7 min-w-0 items-start gap-2 py-1 text-sm text-ink-3 pointer-coarse:min-h-9">
+                  <span className="flex h-5 shrink-0 items-center gap-1.5">
+                    <KindIcon kind="thinking" />
+                    <span className={cn(live !== undefined && "g-breathe")}>{t(live !== undefined ? "work.thinking" : "msg.thinking")}</span>
+                  </span>
+                  {(live ?? held) && <span className="min-w-0 truncate text-ink-4">{live ?? held}</span>}
+                </div>
               )}
             </div>
           )}

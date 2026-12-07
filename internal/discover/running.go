@@ -92,6 +92,7 @@ func (x *Index) scanProcs() {
 		x.o.Logf("discover: %v", err)
 		return
 	}
+	hosts := x.hostPIDs()
 	all := map[int]*proc{}
 	for _, pid := range pids {
 		st, err := x.o.Procs.Stat(pid)
@@ -105,11 +106,17 @@ func (x *Index) scanProcs() {
 			continue
 		}
 		argv := x.o.Procs.Cmdline(pid)
-		if p.agent = agentOf(argv, x.o.Procs.Exe(pid)); p.agent != "" {
+		// A local executor that runs agents in itself is dsh's, whatever its name (DSH Desktop, an
+		// Electron app; dsh as node .../dsh/lib/bin.js): its sessions are the ones it holds open,
+		// so that Iridium, started again, drives them through it (otae-c, 2026-12-07: "the session
+		// runs elsewhere (its lock is held)" by the Desktop it was hosted in).
+		if p.agent = agentOf(argv, x.o.Procs.Exe(pid)); p.agent == "" && hosts[pid] {
+			p.agent = "dsh"
+		}
+		if p.agent != "" {
 			p.sessions = x.sessionsOf(pid, p, argv)
 		}
 	}
-	hosts := x.hostPIDs()
 	termPIDs, onCLI := x.cliHooks()
 	found := map[string]running{}
 	for pid, p := range all {
@@ -265,6 +272,9 @@ func contains(l []string, s string) bool {
 // hostPIDs are the local executors' own processes (Hub.LocalPIDs): a session one holds runs in
 // it for Iridium (DSH Desktop's, through the dsh plugin), not elsewhere.
 func (x *Index) hostPIDs() map[int]bool {
+	if x.hosts != nil {
+		return x.hosts()
+	}
 	if x.hub == nil {
 		return nil
 	}

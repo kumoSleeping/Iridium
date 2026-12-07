@@ -327,3 +327,30 @@ func serve(s *Sub, ctx context.Context, w io.Writer, flush func()) error {
 		return nil
 	}, flush)
 }
+
+// What an agent thinks is a draft of its own: its pieces join each other, never words of the same
+// number, and each says when that stretch of thought began.
+func TestThink(t *testing.T) {
+	h := New()
+	ch, _ := stream(t, h.Subscribe([]string{"session:a"}))
+	next(t, ch, time.Second) // the snapshot
+	h.Think("a", 1, 1, 5000, "Let me ")
+	h.Think("a", 1, 1, 5000, "look.")
+	h.Draft("a", 1, 1, "Hi")
+	var thought, words string
+	for thought != "Let me look." || words != "Hi" {
+		e, ok := next(t, ch, time.Second)
+		if !ok {
+			t.Fatalf("thought %q, words %q", thought, words)
+		}
+		d := draftOf(t, e)
+		switch {
+		case d.Thinking && d.At == 5000 && d.N == 1:
+			thought += d.Text
+		case !d.Thinking && d.At == 0 && d.N == 1:
+			words += d.Text
+		default:
+			t.Fatalf("draft %+v", d)
+		}
+	}
+}

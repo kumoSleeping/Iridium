@@ -1209,6 +1209,8 @@ func (d *Driver) notification(f *frame) {
 		RequestID       string          `json:"requestId"`
 		ParentSessionID string          `json:"parentSessionId"`
 		ChildSessionID  string          `json:"childSessionId"`
+		Kind            string          `json:"kind"`
+		Text            string          `json:"text"`
 	}
 	_ = json.Unmarshal(f.Params, &p)
 	// An adopted process's session is the first one named: the handshake opened it.
@@ -1264,6 +1266,19 @@ func (d *Driver) notification(f *frame) {
 			d.flushAfter()
 		}
 	case "session.query.completed":
+	case "session.stream":
+		// What the model writes as it comes, which dsh's SDK does not tell (its events are whole
+		// steps): told by the dsh plugin from dsh's own agent/assistant-stream, of an in-process
+		// session (docs/exec.md "dsh 插件"). The step's assistant/message seals it.
+		if p.SessionID != d.session || p.Text == "" || d.state == agent.Idle {
+			return
+		}
+		switch p.Kind {
+		case "reasoning":
+			d.emitLocked(agent.ThinkingDelta{Text: p.Text})
+		case "text":
+			d.emitLocked(agent.TextDelta{Text: p.Text})
+		}
 	default:
 		d.note(f.Method)
 	}

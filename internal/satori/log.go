@@ -236,7 +236,7 @@ func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Gu
 	out.Content += fileElements(c.App, c.Login, fileOwner(m), s.logFiles(m))
 	out.User = s.ownUser(c.App, out.User)
 	// The files' paths only for the pages (ir_web, the host): an app gets the counts.
-	out.Content += activityElement(s.placed(m), c.Only) + workElement(m.D.Work)
+	out.Content += activityElement(s.placed(m), c.Only) + s.unthought(c, workElement(m.D.Work))
 	if m.Kind == channel.KindAsk && m.D.Card != "" {
 		if d, ok := out.Data.(LogData); ok {
 			d.Ask = s.openAskData(m.D.Card)

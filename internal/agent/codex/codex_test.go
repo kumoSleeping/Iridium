@@ -650,3 +650,43 @@ func TestThreadUsage(t *testing.T) {
 		t.Errorf("usage %+v", u)
 	}
 }
+
+// The summary of what it reasons is told as it comes: a new part of it a paragraph of its own; a
+// subagent's is its own.
+func TestReasoningSummary(t *testing.T) {
+	var mu sync.Mutex
+	var thought strings.Builder
+	d := New(Options{Logf: t.Logf, Emit: func(e agent.Event) {
+		if th, ok := e.(agent.ThinkingDelta); ok {
+			mu.Lock()
+			thought.WriteString(th.Text)
+			mu.Unlock()
+		}
+	}})
+	d.Attach(func([]byte) error { return nil }, 1)
+	delta := func(thread, method, text string) string {
+		return fmt.Sprintf(`{"method":%q,"params":{"threadId":%q,"itemId":"r1","delta":%q,"summaryIndex":0}}`, method, thread, text)
+	}
+	for _, l := range []string{
+		`{"id":"ir-x","result":{"thread":{"id":"T"}}}`,
+		`{"method":"turn/started","params":{"threadId":"T","turn":{"id":"t1"}}}`,
+		`{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"T","itemId":"r1","summaryIndex":0}}`,
+		delta("T", "item/reasoning/summaryTextDelta", "**Reading** the "),
+		delta("T", "item/reasoning/summaryTextDelta", "file"),
+		delta("S", "item/reasoning/summaryTextDelta", "not mine"),
+		`{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"T","itemId":"r1","summaryIndex":1}}`,
+		delta("T", "item/reasoning/summaryTextDelta", "Then"),
+	} {
+		d.Feed([]byte(l), false)
+	}
+	want := "\n\n**Reading** the file\n\nThen"
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		got := thought.String()
+		mu.Unlock()
+		if got == want {
+			return
+		}
+	}
+	t.Errorf("thought %q, want %q", thought.String(), want)
+}

@@ -274,6 +274,10 @@ func TestTurnInAuto(t *testing.T) {
 	if ts := find[agent.TurnStart](evs); len(ts) != 1 || ts[0].Input != "in-1" {
 		t.Errorf("TurnStart %v", ts)
 	}
+	// What it thinks is told as it comes, as well as recorded whole.
+	if th := find[agent.ThinkingDelta](evs); len(th) != 2 || th[0].Text+th[1].Text != "I will run it." {
+		t.Errorf("ThinkingDelta %v", th)
+	}
 	if ts := find[agent.ToolStart](evs); len(ts) != 1 || ts[0].Name != "bash" || mustJSON(ts[0].Input) != `{"command":"echo hi","description":"Say hi"}` {
 		t.Errorf("ToolStart %+v", ts)
 	}
@@ -545,6 +549,7 @@ func TestLoadRecordsHistory(t *testing.T) {
 	}
 	r.feed(
 		upd(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hello"}}`),
+		upd(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"read it"}}`),
 		upd(`{"sessionUpdate":"tool_call","toolCallId":"c1","name":"read_file","status":"in_progress","kind":"read","title":"File a.txt","rawInput":{"Path":"/w/a.txt"}}`),
 		upd(`{"sessionUpdate":"tool_call_update","toolCallId":"c1","name":"read_file","status":"completed"}`),
 		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`),
@@ -557,7 +562,7 @@ func TestLoadRecordsHistory(t *testing.T) {
 	evs := r.take()
 	for _, e := range evs {
 		switch e.(type) {
-		case agent.TurnStart, agent.TextDelta, agent.ToolStart, agent.Taken, agent.MessageDone:
+		case agent.TurnStart, agent.TextDelta, agent.ThinkingDelta, agent.ToolStart, agent.Taken, agent.MessageDone:
 			t.Errorf("a history replayed told %T", e)
 		}
 	}
@@ -565,7 +570,7 @@ func TestLoadRecordsHistory(t *testing.T) {
 	for _, e := range records(evs) {
 		kinds = append(kinds, e.Kind+":"+e.Name+e.Text)
 	}
-	if want := []string{"user:hello", "tool:read", "result:", "assistant:hi"}; !slices.Equal(kinds, want) {
+	if want := []string{"user:hello", "thinking:read it", "tool:read", "result:", "assistant:hi"}; !slices.Equal(kinds, want) {
 		t.Errorf("records %v, want %v", kinds, want)
 	}
 }

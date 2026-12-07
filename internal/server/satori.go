@@ -331,6 +331,12 @@ func (b satoriBackend) SeesListed(c satori.Caller, ss api.Session) bool {
 	return b.s.seenBy(callerAs(c), ss)
 }
 
+// Guest: c is a login of ir_web in 访客模式.
+func (b satoriBackend) Guest(c satori.Caller) bool {
+	id := callerAs(c).Identity
+	return id.Web() && b.s.guestLogin(id.Login)
+}
+
 func (b satoriBackend) Messages(id string, before, after int64) (api.MessagePage, error) {
 	return b.s.ss.Messages(id, before, after)
 }

@@ -109,6 +109,19 @@ func (h *Hub) DraftTool(session string, proc, n int, id, name, text string) {
 	}
 }
 
+// Think appends text to stretch n of what session's agent process proc is thinking, begun at at
+// (ms), for the streams that want the session (api.DraftEvent Thinking).
+func (h *Hub) Think(session string, proc, n int, at int64, text string) {
+	key := "session:" + session
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.subs {
+		if s.wants[key] {
+			s.draft(api.DraftEvent{Session: session, Proc: proc, N: n, Text: text, Thinking: true, At: at})
+		}
+	}
+}
+
 // Seal says draft n of session's process proc is whole: no more text comes to it.
 func (h *Hub) Seal(session string, proc, n int) {
 	key := "session:" + session
@@ -174,7 +187,7 @@ func (s *Sub) draft(d api.DraftEvent) {
 		return
 	}
 	s.mu.Lock()
-	if n := len(s.drafts); n > 0 && s.drafts[n-1].Session == d.Session && s.drafts[n-1].Proc == d.Proc && s.drafts[n-1].N == d.N {
+	if n := len(s.drafts); n > 0 && s.drafts[n-1].Session == d.Session && s.drafts[n-1].Proc == d.Proc && s.drafts[n-1].N == d.N && s.drafts[n-1].Thinking == d.Thinking {
 		s.drafts[n-1].Text += d.Text
 		s.drafts[n-1].Done = s.drafts[n-1].Done || d.Done
 		if d.Tool != nil {

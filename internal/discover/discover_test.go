@@ -647,6 +647,19 @@ func TestFree(t *testing.T) {
 	if err := r.x.Free(idDsh); !errors.Is(err, ErrBusy) {
 		t.Fatalf("dsh while locked: %v", err)
 	}
+	// Locked by DSH Desktop on this computer, a local executor running it in itself, by a name
+	// that does not say dsh: driven through it, not elsewhere.
+	r.procs.set(600, &fakeProc{Stat: Stat{PPid: 1}, argv: []string{"node", "/opt/node/lib/node_modules/@deepseek-ai/dsh/lib/bin.js", "--profile", "web"}, exe: "/opt/node/bin/node",
+		files: []string{filepath.Join(r.home, ".dsh", "sessions", "--w-d--", idDsh, "session.lock")}})
+	if err := r.x.Free(idDsh); !errors.Is(err, ErrBusy) {
+		t.Fatalf("dsh locked by a process not an executor's: %v", err)
+	}
+	r.x.hosts = func() map[int]bool { return map[int]bool{600: true} }
+	if err := r.x.Free(idDsh); err != nil {
+		t.Fatalf("dsh locked by the local executor that runs it: %v", err)
+	}
+	r.x.hosts = nil
+	r.procs.set(600, nil)
 	testUnlock(f)
 	if err := r.x.Free(idDsh); err != nil {
 		t.Fatalf("dsh unlocked: %v", err)

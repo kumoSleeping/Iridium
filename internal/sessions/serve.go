@@ -159,7 +159,7 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		mu.Lock()
 		as, w := watched[n.Session]
 		mu.Unlock()
-		if w && n.Kind != session.NoticeWriting { // the words as they come go as drafts
+		if w && n.Kind != session.NoticeWriting && n.Kind != session.NoticeThinking { // as they come, they go as drafts
 			n := n
 			n.Session = as
 			if err := c.Write(ctx, Msg{S: as, Notice: &n}); err != nil {

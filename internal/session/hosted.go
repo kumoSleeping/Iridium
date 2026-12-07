@@ -170,9 +170,14 @@ type Hosted struct {
 	selfTurn bool
 	// taskFrom: by background task, whose turn it began in; taskEnded, whose the task that ended
 	// last was, till a turn takes it (payer.go).
-	taskFrom   map[string]source
-	taskEnded  *source
-	draftN     int
+	taskFrom  map[string]source
+	taskEnded *source
+	draftN    int
+	// thinkN counts the stretches of thought told as drafts (api.DraftEvent Thinking); thinking:
+	// one goes on now, begun at thinkAt (ms).
+	thinkN     int
+	thinking   bool
+	thinkAt    int64
 	toolDraft  string        // the tool call draft draftN is being written as, if one is
 	toolName   string        // its tool's name
 	ready      chan struct{} // closed once the process said its use so far (attached)
@@ -843,7 +848,24 @@ func (h *Hosted) onEvent(e agent.Event) {
 	h.mu.Lock()
 	proc := h.proc
 	list := false // whether the session list changes
+	switch e.(type) {
+	case agent.TextDelta, agent.MessageDone, agent.ToolDraft, agent.ToolStart, agent.TurnEnd, agent.Compacted:
+		h.thinking = false // it writes, calls, or is done: what it thought is over
+	}
 	switch e := e.(type) {
+	case agent.ThinkingDelta:
+		begun := !h.thinking
+		if begun {
+			h.thinking, h.thinkAt = true, time.Now().UnixMilli()
+			h.thinkN++
+		}
+		n, at := h.thinkN, h.thinkAt
+		h.mu.Unlock()
+		if !replay && (begun || e.Text != "") {
+			h.m.o.Hub.Think(h.id, proc, n, at, e.Text)
+			h.m.notify(Notice{Session: h.id, Kind: NoticeThinking, Text: e.Text})
+		}
+		return
 	case agent.TextDelta:
 		n := h.draftN
 		h.mu.Unlock()

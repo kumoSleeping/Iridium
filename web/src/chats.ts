@@ -94,9 +94,15 @@ const same = (d: Draft, block: string) => {
   return d.whole && a.length >= HEAD && b.endsWith(a);
 };
 
+/** What the agent is thinking now (a draft event of thinking): stretch n of process proc, begun at
+ *  at (ms); text, what it told of it so far (Claude tells none). */
+export type Thought = { proc: number; n: number; at: number; text: string };
+
 export class Messages {
   blocks: Block[] = [];
   drafts: Draft[] = [];
+  /** What the agent thinks now, if it does: it goes as it writes, calls a tool, or its turn ends. */
+  thought: Thought | null = null;
   start = 0;
   end = 0;
   more = false;
@@ -248,6 +254,7 @@ export class Messages {
     const byAt = new Map(t.blocks.map((b) => [b.at, b]));
     this.blocks = this.blocks.map((b) => byAt.get(b.at) ?? b);
     const added = t.blocks.filter((b) => lineOf(b) >= this.end);
+    if (added.length) this.unthink(); // its record went on: what it thought is there, or over
     this.blocks = [...this.blocks, ...added];
     this.end = t.end;
     this.took(added, true);
@@ -283,6 +290,14 @@ export class Messages {
   /** A draft event (docs/api.md): the same proc and n join; another n seals the one before; done
    *  seals its own; another proc drops them all. */
   wrote(d: DraftEvent) {
+    if (d.thinking) {
+      const t = this.thought;
+      if (t && t.proc === d.proc && t.n === d.n) t.text += d.text;
+      else if (!t || d.proc !== t.proc || d.n > t.n) this.thought = { proc: d.proc, n: d.n, at: d.at ?? Date.now(), text: d.text };
+      this.version++;
+      return;
+    }
+    this.unthink(); // it writes now
     if (d.proc === this.gone.proc && d.n <= this.gone.n) return;
     if (d.proc !== this.proc) {
       this.drafts = [];
@@ -328,9 +343,17 @@ export class Messages {
     this.forget(d);
   }
 
+  /** It thinks no more (it writes, it calls a tool, its turn is over). */
+  unthink() {
+    if (!this.thought) return;
+    this.thought = null;
+    this.version++;
+  }
+
   /** The session's process is another now: the drafts of the one before go. */
   procIs(proc: number) {
     if (proc === this.proc) return;
+    this.unthink();
     if (this.drafts.length) this.version++;
     this.drafts = [];
     this.loose = [];
@@ -346,6 +369,7 @@ export class Messages {
   /** The stream opened again, or the turn ended: drafts go, the transcript has them. upTo: only
    *  those up to a mark (the turn that ended; the next one may have begun to write). */
   dropDrafts(upTo?: { proc: number; n: number }) {
+    if (!upTo) this.unthink();
     const old = upTo ? this.drafts.filter((d) => d.proc === upTo.proc && d.n <= upTo.n) : this.drafts;
     const rest = this.drafts.filter((d) => !old.includes(d));
     // What waits for a draft is the turn's that ended, unless the next one wrote some already.

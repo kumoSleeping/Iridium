@@ -277,6 +277,10 @@ type Work struct {
 	To      int64  `json:"to,omitempty"`
 	// Agents: how many of the steps sent a subagent off (the harness's own: Claude's Agent tool).
 	Agents int `json:"agents,omitempty"`
+	// Thinking: the agent thinks now, since then (ms), and Thought is the end of what it thinks,
+	// one line; both go as it writes, calls a tool or is done (otae-c, 2026-12-07).
+	Thinking int64  `json:"thinking,omitempty"`
+	Thought  string `json:"thought,omitempty"`
 }
 
 // Event is something that happened to a channel, kept as a line of it. Type: "join" (an agent

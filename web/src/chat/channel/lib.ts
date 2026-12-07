@@ -35,8 +35,9 @@ export type Msg = { n: number; text: string; files: FileRef[]; time?: number; au
 /** What an agent did after a message of its turn (<iridium:work>, internal/satori/live.go
  *  workElement): steps, its calls so far; running, while it goes on; tool, the latest call's name;
  *  at, when the first began (ms); ms, how long it all took, once done; from, to: the lines of the
- *  agent's own record it spans (to: none while it runs). */
-export type Work = { steps: number; running: boolean; tool?: string; at?: number; ms?: number; from: number; to?: number; agents?: number };
+ *  agent's own record it spans (to: none while it runs); thinking, it thinks now, since then (ms),
+ *  and thought, the start of its last paragraph, if it tells any. */
+export type Work = { steps: number; running: boolean; tool?: string; at?: number; ms?: number; from: number; to?: number; agents?: number; thinking?: number; thought?: string };
 
 /** Something that happened to a channel, an event of it (internal/channel Event), its doer the
  *  message's author:
@@ -219,7 +220,7 @@ export function workIn(content: string): Work | undefined {
   const a: Record<string, string> = {};
   for (const m of head.matchAll(ATTR)) a[m[1]!] = unesc(m[2]!);
   const num = (k: string) => Number(a[k] ?? 0) || 0;
-  return { steps: num("steps"), running: a.running === "true", from: num("from"), ...(a.tool ? { tool: a.tool } : {}), ...(num("at") ? { at: num("at") } : {}), ...(num("ms") ? { ms: num("ms") } : {}), ...(num("agents") ? { agents: num("agents") } : {}), ...(num("to") ? { to: num("to") } : {}) };
+  return { steps: num("steps"), running: a.running === "true", from: num("from"), ...(a.tool ? { tool: a.tool } : {}), ...(num("at") ? { at: num("at") } : {}), ...(num("ms") ? { ms: num("ms") } : {}), ...(num("agents") ? { agents: num("agents") } : {}), ...(num("to") ? { to: num("to") } : {}), ...(num("thinking") ? { thinking: num("thinking"), ...(a.thought ? { thought: a.thought } : {}) } : {}) };
 }
 
 const AGENT = "agent:";

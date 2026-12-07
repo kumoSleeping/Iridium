@@ -803,6 +803,13 @@ export interface DraftEvent {
    * stream opened mid-call knows it; sealed as the call is whole, the transcript then has it by its ID.
    */
   tool?: DraftTool;
+  /**
+   * Thinking: what the agent is thinking, not words: N counts its stretches of thought apart
+   * from the drafts of words (a new N, a new stretch), At is when this one began (ms). It ends
+   * as the agent writes, calls a tool or its turn ends; nothing seals it, the record has it.
+   */
+  thinking?: boolean;
+  at?: number /* int64 */;
 }
 /**
  * DraftTool is the call a tool draft is: its ID, as the transcript's tool block has it, and the

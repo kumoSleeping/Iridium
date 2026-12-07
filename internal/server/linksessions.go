@@ -49,6 +49,8 @@ func (s *Server) wireSessions() {
 		}
 		rm.OnDraft = func(d api.DraftEvent) {
 			switch {
+			case d.Thinking:
+				s.hub.Think(d.Session, d.Proc, d.N, d.At, d.Text)
 			case d.Done:
 				s.hub.Seal(d.Session, d.Proc, d.N)
 			case d.Tool != nil:

@@ -26,6 +26,17 @@ const noticeWritten session.NoticeKind = "relay:written"
 // writeEvery is how often at most a message being written is told again.
 const writeEvery = 120 * time.Millisecond
 
+// thinkEvery: what an agent thinks is told at most this often (each time its message's work is
+// written down).
+const thinkEvery = time.Second
+
+// noticeThought: the relay's own, to itself: what an agent thought since it was last told is
+// told now.
+const noticeThought session.NoticeKind = "relay:thought"
+
+// thoughtMax: how much of what an agent thinks is told, in runes.
+const thoughtMax = 160
+
 // saying is what an agent is at in its turn.
 type saying struct {
 	// turn: the turn it is of (session.Notice.Turn); ch: the channel its words are written in
@@ -53,6 +64,13 @@ type saying struct {
 	// the time the first is told. hasFrom: whether from has been set (0 is valid for a new record).
 	from    int64
 	hasFrom bool
+	// thinking: it thinks now, since thinkAt (ms); thought, the end of what it thought so far;
+	// thoughtTold, when that was last told; thoughtDue, a noticeThought is on its way.
+	thinking    bool
+	thinkAt     int64
+	thought     string
+	thoughtTold time.Time
+	thoughtDue  bool
 }
 
 func (r *Relay) sayingOf(id string) *saying {
@@ -143,6 +161,7 @@ func (r *Relay) settleAt(id, ch string, seq, to int64, origin string) {
 	}
 	if m, ok := r.log.SetWork(ch, seq, func(w *channel.Work) {
 		w.Running = false
+		w.Thinking, w.Thought = 0, ""
 		if w.At != 0 {
 			w.Ms = max(time.Now().UnixMilli()-w.At, 1)
 		}
@@ -273,6 +292,7 @@ func (r *Relay) writing(id string, st *saying, piece, origin string) {
 			return // nothing to show yet
 		}
 		st.from, st.hasFrom = r.endOf(id), true
+		r.unthink(st, origin)
 		pre := st.pre
 		m, err := r.log.Begin(ch, id, st.text.String(), true, pre)
 		if err != nil || m.Seq == 0 {
@@ -345,6 +365,7 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 			return
 		}
 		st.from, st.hasFrom = r.endOf(id), true
+		r.unthink(st, origin)
 		pre := st.pre
 		got, err := r.log.Begin(ch, id, text, false, pre)
 		if err != nil || got.Seq == 0 {
@@ -373,6 +394,7 @@ func (r *Relay) step(id string, st *saying, tool, origin string) {
 		return
 	}
 	now := time.Now().UnixMilli()
+	st.thinking = false
 	if !st.hasFrom {
 		st.from, st.hasFrom = r.toolFrom(id, tool), true
 	}
@@ -396,10 +418,106 @@ func (r *Relay) step(id string, st *saying, tool, origin string) {
 		w.Steps++
 		w.Agents += sendsAgent(tool)
 		w.Tool, w.Running, w.Ms, w.To = tool, true, 0, 0
+		w.Thinking, w.Thought = 0, ""
 	})
 	if ok {
 		r.out.Live("message-updated", m, true, origin)
 	}
+}
+
+// thinking: session id's agent thought piece ("" it thinks, says nothing of what): the work of
+// the message that carries its work now (or of the one made as its turn began) says so, and the
+// end of what it thinks, at most once a thinkEvery.
+func (r *Relay) thinking(id string, st *saying, piece, origin string) {
+	if r.log == nil || r.where(id, st) == "" {
+		return
+	}
+	if piece == "" && st.thinking {
+		return
+	}
+	if !st.thinking {
+		st.thinking, st.thinkAt, st.thought, st.thoughtTold = true, time.Now().UnixMilli(), "", time.Time{}
+	}
+	st.thought = thoughtTail(st.thought + piece)
+	if time.Since(st.thoughtTold) >= thinkEvery {
+		r.thought(id, origin)
+		return
+	}
+	if !st.thoughtDue {
+		st.thoughtDue = true
+		time.AfterFunc(thinkEvery, func() { r.queue(session.Notice{Session: id, Kind: noticeThought}) })
+	}
+}
+
+// thought tells what id's agent is thinking now, on the message that carries its work.
+func (r *Relay) thought(id, origin string) {
+	r.mu.Lock()
+	st := r.live[id]
+	r.mu.Unlock()
+	if st == nil {
+		return
+	}
+	st.thoughtDue = false
+	seq := st.carrier
+	if seq == 0 {
+		seq = st.pre
+	}
+	if !st.thinking || seq == 0 || st.ch == "" {
+		return
+	}
+	st.thoughtTold = time.Now()
+	at, line := st.thinkAt, thoughtLine(st.thought)
+	m, ok := r.log.SetWork(st.ch, seq, func(w *channel.Work) {
+		if !w.Running {
+			w.Running, w.Ms, w.To = true, 0, 0
+		}
+		if w.Steps == 0 && w.At == 0 {
+			w.At, w.From = at, st.from
+		}
+		w.Thinking, w.Thought = at, line
+	})
+	if ok {
+		r.out.Live("message-updated", m, true, origin)
+	}
+}
+
+// unthink: st's agent thinks no more (it writes now): its work says so.
+func (r *Relay) unthink(st *saying, origin string) {
+	if !st.thinking {
+		return
+	}
+	st.thinking = false
+	for _, seq := range []int64{st.carrier, st.pre} {
+		if seq == 0 || st.ch == "" {
+			continue
+		}
+		if m, ok := r.log.SetWork(st.ch, seq, func(w *channel.Work) { w.Thinking, w.Thought = 0, "" }); ok {
+			r.out.Live("message-updated", m, true, origin)
+		}
+	}
+}
+
+// thoughtTail is the end of what an agent thought that is kept to tell: enough for its last
+// paragraph to begin in it, mostly.
+func thoughtTail(t string) string {
+	if r := []rune(t); len(r) > 2000 {
+		return string(r[len(r)-2000:])
+	}
+	return t
+}
+
+// thoughtLine is what is told of what an agent thought: its last paragraph that has words, on
+// one line, from its start (it reads as it begins, and stays as it grows), cut if long.
+func thoughtLine(t string) string {
+	paras := strings.Split(strings.TrimSpace(t), "\n\n")
+	last := ""
+	for i := len(paras) - 1; i >= 0 && last == ""; i-- {
+		last = strings.Join(strings.Fields(strings.ReplaceAll(paras[i], "**", "")), " ")
+	}
+	if r := []rune(last); len(r) > thoughtMax {
+		return string(r[:thoughtMax-1]) + "…"
+	}
+	return last
 }
 
 // rest: id's agent is at nothing (its turn ended, was cut short, or another begins): what it

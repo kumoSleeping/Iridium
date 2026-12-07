@@ -645,13 +645,19 @@ func (s *Server) draftsFor(c caller) func(api.DraftEvent) bool {
 		if d.Tool != nil {
 			return false
 		}
+		// What it thinks: as its record, to one who sees the session itself, not to one only told
+		// its words in a channel. Kept apart from its words' drafts (N counts each its own).
+		key := d.Session
+		if d.Thinking {
+			key = "think:" + d.Session
+		}
 		mu.Lock()
 		defer mu.Unlock()
-		if a, ok := latest[d.Session]; ok && a.proc == d.Proc && a.n == d.N {
+		if a, ok := latest[key]; ok && a.proc == d.Proc && a.n == d.N {
 			return a.ok
 		}
-		ok := s.seesID(c, d.Session) || s.draftToldIn(c, d.Session)
-		latest[d.Session] = at{d.Proc, d.N, ok}
+		ok := s.seesID(c, d.Session) || (!d.Thinking && s.draftToldIn(c, d.Session))
+		latest[key] = at{d.Proc, d.N, ok}
 		return ok
 	}
 }

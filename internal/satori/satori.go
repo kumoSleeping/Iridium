@@ -155,6 +155,8 @@ type Records interface {
 	// state for it (otae, 2026-11-25: a page of the list in 10 s).
 	Sees(c Caller, id string) bool
 	SeesListed(c Caller, ss api.Session) bool
+	// Guest: c is a guest login (访客): the work it reads says the agent thinks, not what.
+	Guest(c Caller) bool
 	// Messages is a page of session id's record (Manager.Messages), its blocks' files named; Full
 	// the whole text of the block at at.
 	Messages(id string, before, after int64) (api.MessagePage, error)

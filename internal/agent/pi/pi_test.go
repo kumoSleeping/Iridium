@@ -343,6 +343,14 @@ func TestSteer(t *testing.T) {
 	if !reflect.DeepEqual(taken, []string{"prompt-0", "prompt-55"}) || len(find[agent.TurnEnd](h)) != 1 {
 		t.Errorf("taken %v, ends %d", taken, len(find[agent.TurnEnd](h)))
 	}
+	// What it thinks, as it comes (thinking_delta).
+	var thought strings.Builder
+	for _, d := range find[agent.ThinkingDelta](h) {
+		thought.WriteString(d.Text)
+	}
+	if !strings.HasPrefix(thought.String(), "The user wants") {
+		t.Errorf("thought %q", thought.String())
+	}
 }
 
 func TestAbort(t *testing.T) {

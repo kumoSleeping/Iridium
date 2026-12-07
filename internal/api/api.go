@@ -665,6 +665,11 @@ type DraftEvent struct {
 	// is written): Text is its input's JSON so far, cut anywhere. Sent with every piece, so a
 	// stream opened mid-call knows it; sealed as the call is whole, the transcript then has it by its ID.
 	Tool *DraftTool `json:"tool,omitempty"`
+	// Thinking: what the agent is thinking, not words: N counts its stretches of thought apart
+	// from the drafts of words (a new N, a new stretch), At is when this one began (ms). It ends
+	// as the agent writes, calls a tool or its turn ends; nothing seals it, the record has it.
+	Thinking bool  `json:"thinking,omitempty"`
+	At       int64 `json:"at,omitempty"`
 }
 
 // DraftTool is the call a tool draft is: its ID, as the transcript's tool block has it, and the

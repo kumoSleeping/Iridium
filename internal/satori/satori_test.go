@@ -247,6 +247,8 @@ func (f *fake) SeesListed(c Caller, ss api.Session) bool {
 	return !f.hidden[ss.ID]
 }
 
+func (f *fake) Guest(c Caller) bool { return c.Login == "u2" } // Bob, a guest
+
 func (f *fake) Messages(id string, before, after int64) (api.MessagePage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

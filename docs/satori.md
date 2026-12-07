@@ -107,6 +107,7 @@
 - 它开始写一段话：`message-created`，`_data.writing: true`，内容是已经写出来的。
 - 写的过程：`message-updated`，同一个 `message.id`，内容是整份，至多 120ms 一次；写完再来一次，不带 `writing`。这些中间的更新不存，断线重连只补最后一次。
 - 它之后调工具：这条消息的内容后面跟 `<iridium:work steps running tool at ms from to/>`（`running` 只在干活时有，`tool` 是最近一次调用的名字，`from`、`to` 是它自己记录里的行号范围），每调一次来一次 `message-updated`；它再开口或回合结束时来最后一次，不带 `running`。
+- 它在想时（otae-c，2026-12-07；第一步之前、两步之间都是），元素多带 `thinking`（这段思考开始的毫秒）和 `thought`（它想的最后一段的开头，一行，至多 160 字；不给思考内容的 agent 没有），每秒至多一次 `message-updated`；调工具、开口、回合结束时去掉。访客（ir_web 访客模式的 login）推送和读到的都没有 `thought`，只有 `thinking`。
 - 回合里还没说话就调工具：一条没有字的消息，`_data.kind` 是 `work`，只有这个元素。它再说话是下一条消息。
 - 消息在它记录里找到时再来一次 `message-updated`（多了 `_data.block`）。
 - 没带 `_live` 的连接照旧：每条话写完后一次 `message-created`（`progress`、`reply`），没有 `work` 的消息事件。`message.list` 对谁都带 `_data.writing` 和 `<iridium:work>`。

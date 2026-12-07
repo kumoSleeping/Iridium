@@ -286,3 +286,57 @@ func TestLiveOpenWorkEndsAtNextInput(t *testing.T) {
 		}
 	}
 }
+
+// While its agent thinks, the message that carries its work says so and since when, with the
+// start of the last of what it thinks, at most once a second; before its first step and between
+// its steps; a step, its words or the turn's end ends it.
+func TestLiveThinking(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 2, "s1")
+	g.called("s1", "t1", "c1", 2)
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnStart, From: "app1"})
+	work := func() *channel.Work {
+		m, _ := g.log.Get("c1", 3)
+		return m.D.Work
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeThinking, Text: "Planning it.\n\n**Reading** the "})
+	if w := work(); w == nil || w.Thinking == 0 || w.Thought != "Reading the" || !w.Running {
+		t.Fatalf("thinking: %+v", w)
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeThinking, Text: "files."})
+	if w := work(); w.Thought != "Reading the" {
+		t.Fatalf("told again within a second: %+v", w)
+	}
+	g.wait("told a second after", func() bool { return work().Thought == "Reading the files." })
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})
+	if w := work(); w.Steps != 1 || w.Thinking != 0 || w.Thought != "" {
+		t.Fatalf("a step ends it: %+v", w)
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeThinking, Text: "Then the config."})
+	if w := work(); w.Steps != 1 || w.Thinking == 0 || w.Thought != "Then the config." {
+		t.Fatalf("thinking after a step: %+v", w)
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Done."})
+	if w := work(); w.Thinking != 0 || w.Thought != "" {
+		t.Fatalf("still thinking as it writes: %+v", w)
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeThinking})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnEnd, Text: "Done."})
+	if w := work(); w.Running || w.Thinking != 0 {
+		t.Fatalf("its turn's end: %+v", w)
+	}
+}
+
+func TestThoughtLine(t *testing.T) {
+	long := strings.Repeat("字", thoughtMax+10)
+	for in, want := range map[string]string{
+		"":                                 "",
+		"One.\n\n**Two** and\nthree\n\n  ": "Two and three",
+		"Only one, still being written":    "Only one, still being written",
+		"a\n\n" + long:                     strings.Repeat("字", thoughtMax-1) + "…",
+	} {
+		if got := thoughtLine(in); got != want {
+			t.Errorf("thoughtLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -754,8 +754,12 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 			d.take1(d.waiting[0])
 		}
 	case "message_update":
-		if m.Event != nil && m.Event.Type == "text_delta" {
+		switch {
+		case m.Event == nil:
+		case m.Event.Type == "text_delta":
 			d.emitLocked(agent.TextDelta{Text: m.Event.Delta})
+		case m.Event.Type == "thinking_delta" && m.Event.Delta != "":
+			d.emitLocked(agent.ThinkingDelta{Text: m.Event.Delta})
 		}
 	case "message_end":
 		d.message(&m)

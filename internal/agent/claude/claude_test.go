@@ -256,7 +256,7 @@ func (h *harness) kinds() []string {
 		switch e := e.(type) {
 		case agent.StateChange:
 			s += ":" + string(e.State)
-		case agent.TextDelta, agent.ToolDraftDelta:
+		case agent.TextDelta, agent.ToolDraftDelta, agent.ThinkingDelta:
 			if len(out) > 0 && out[len(out)-1] == s {
 				continue
 			}
@@ -289,7 +289,7 @@ func deltas(h *harness) string {
 func TestBasicTurn(t *testing.T) {
 	h := replay(t, "basic-turn")
 	const input = "00000000-0000-4000-8000-ee09bd398767"
-	want := []string{"Hello", "PendingAsks", "TurnStart", "StateChange:running", "Taken", "Started", "ToolDraft", "ToolDraftDelta", "ToolStart", "QuotaHit", "ToolDone", "TextDelta", "MessageDone", "TurnUsage", "StateChange:idle", "TurnEnd"}
+	want := []string{"Hello", "PendingAsks", "TurnStart", "StateChange:running", "Taken", "Started", "ToolDraft", "ToolDraftDelta", "ToolStart", "QuotaHit", "ToolDone", "ThinkingDelta", "TextDelta", "MessageDone", "TurnUsage", "StateChange:idle", "TurnEnd"}
 	if got := h.kinds(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("events\n  %v\nwant\n  %v", got, want)
 	}

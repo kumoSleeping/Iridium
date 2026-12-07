@@ -14,6 +14,7 @@
      g-arrive   a row comes in under the last (an agent called, taking over): it rises in, the
                 conversation above pushed up by the chat's follow (chat/stick.tsx); g-depart: it fades
      g-wait     a placeholder of what is coming, of its size: comes after a moment, breathes
+     g-breathe  what is going on now, in place (an agent's 思考中 between its steps): breathes
      g-swap     one icon for another in place, both drawn, cross-faded (a folder shut / open)
      g-lid      the archive bin's lid, hinged at its right end, springs up as it opens
      g-stagger  children of an unfolded menu rise one after another
@@ -325,6 +326,9 @@
   from {
     opacity: 0;
   }
+}
+.g-breathe {
+  animation: g-breathe 1.6s ease-in-out infinite;
 }
 @keyframes g-breathe {
   50% {

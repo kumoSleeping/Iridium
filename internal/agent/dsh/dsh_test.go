@@ -808,3 +808,50 @@ func TestSubagentTokens(t *testing.T) {
 		t.Errorf("events\n  %v\nwant\n  %v", got, want)
 	}
 }
+
+// What the model writes as it comes, told by the dsh plugin (session.stream): its thoughts and
+// its words, of its own session while its turn runs; the step's message seals the words.
+func TestStream(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	d := New(Options{Emit: func(e agent.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch e := e.(type) {
+		case agent.ThinkingDelta:
+			got = append(got, "think "+e.Text)
+		case agent.TextDelta:
+			got = append(got, "text "+e.Text)
+		case agent.MessageDone:
+			got = append(got, "done "+e.Text)
+		}
+	}, Logf: t.Logf})
+	d.Attach(func([]byte) error { return nil }, 1)
+	stream := func(session, kind, text string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","method":"session.stream","params":{"sessionId":%q,"kind":%q,"text":%q}}`, session, kind, text)
+	}
+	for _, l := range []string{
+		stream("S", "reasoning", "before"), // no turn yet, nor its session known
+		`{"jsonrpc":"2.0","method":"session.status","params":{"sessionId":"S","status":"running"}}`,
+		stream("S", "reasoning", "Let me "),
+		stream("S", "reasoning", "look."),
+		stream("C", "reasoning", "a subagent's"),
+		stream("S", "text", "Hi"),
+		stream("S", "other", "?"),
+		`{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"S","event":{"type":"assistant/message","data":{"message":{"role":"assistant","content":[{"type":"text","text":"Hi"}]}}}}}`,
+	} {
+		d.Feed([]byte(l), false)
+	}
+	want := []string{"think Let me ", "think look.", "text Hi", "done Hi"}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		ok := slices.Equal(got, want)
+		mu.Unlock()
+		if ok {
+			return
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Errorf("events %q, want %q", got, want)
+}

@@ -141,6 +141,7 @@ func (s *Service) render(e entry, app, login string) Event {
 		m := *ev.Message
 		m.Content = s.forApp(app, e.session, m.Content)
 		m.Content += fileElements(app, login, cmp.Or(e.of, e.session), e.files)
+		m.Content = s.unthought(Caller{App: app, Login: login}, m.Content)
 		m.User = s.ownUser(app, m.User)
 		ev.Message = &m
 	}

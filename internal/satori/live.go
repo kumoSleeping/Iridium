@@ -1,7 +1,9 @@
 package satori
 
 import (
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -13,6 +15,18 @@ import (
 // each time) and once more when it is whole. What it does after is that message's work
 // (<iridium:work>), changed with each call. These go to the connections that asked for them
 // (Identify.Live); the others are told each message once, whole (Whole).
+
+// thoughtAttr is the thought of a work element (workElement): its value escaped, no '"' in it.
+var thoughtAttr = regexp.MustCompile(`(<` + Adapter + `:work\b[^>]*?) thought="[^"]*"`)
+
+// unthought is content with its work's thought taken out, for a guest (otae, 2026-12-07): that
+// the agent thinks and since when stay, not what it thinks.
+func (s *Service) unthought(c Caller, content string) string {
+	if !strings.Contains(content, ` thought="`) || !s.b.Guest(c) {
+		return content
+	}
+	return thoughtAttr.ReplaceAllString(content, "$1")
+}
 
 // workElement is the work a message carries, as an element after its words: running, steps,
 // tool (the last call's name), ms, at, and from, to: the lines of the agent's record it spans.
@@ -33,6 +47,12 @@ func workElement(w *channel.Work) string {
 		}
 	}
 	num("agents", int64(w.Agents))
+	if w.Thinking != 0 {
+		num("thinking", w.Thinking)
+		if w.Thought != "" {
+			kv = append(kv, "thought", w.Thought)
+		}
+	}
 	num("at", w.At)
 	num("ms", w.Ms)
 	kv = append(kv, "from", strconv.FormatInt(w.From, 10))

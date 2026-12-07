@@ -75,6 +75,7 @@ export function useRecord(id: string, chat: Chat, asGiven = false) {
   const wasBusy = useRef(busy);
   useEffect(() => {
     if (wasBusy.current && !busy) {
+      log.unthink();
       const upTo = log.mark();
       void log.newer().then(() => (log.dropDrafts(upTo), changed()), () => {});
     }
@@ -123,7 +124,7 @@ export function RecordBody({ id, r, asGiven, plain, left, top, bottom, onJump }:
             <Draft text={d.text} live={!d.whole && busy} />
           </div>
         ))}
-        {log.loaded && busy && <Activity calls={toolDrafts} running={running} cwd={cwd} quiet={s.status !== "waiting" && !textDrafts.some((d) => !d.whole)} grew={grew} under />}
+        {log.loaded && busy && <Activity calls={toolDrafts} running={running} thought={log.thought} cwd={cwd} quiet={s.status !== "waiting" && !textDrafts.some((d) => !d.whole)} grew={grew} under />}
         {s.status === "error" && s.error && <Crash error={s.error} />}
       </div>
     </Stick>

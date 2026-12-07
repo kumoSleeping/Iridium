@@ -150,7 +150,9 @@ type Index struct {
 	since     int64 // when Iridium began watching (ms)
 
 	// Other machines' dsh (remote.go).
-	hub       *remote.Hub
+	hub *remote.Hub
+	// hosts: hostPIDs as a test says (nil: the hub's).
+	hosts     func() map[int]bool
 	remoteMu  sync.Mutex
 	remotes   map[string]*dshAt      // by machine
 	scanLocks map[string]*sync.Mutex // by machine

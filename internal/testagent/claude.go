@@ -214,6 +214,8 @@ func Claude() int {
 	}
 	stamp := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 	assistant := func(reply string) {
+		// It thinks first, telling no words of it (as Claude Code does now: "thinking_display").
+		say(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "thinking_delta", "thinking": "", "estimated_tokens": 50}}})
 		for _, d := range []string{reply[:min(4, len(reply))], reply[min(4, len(reply)):]} {
 			say(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": d}}})
 		}

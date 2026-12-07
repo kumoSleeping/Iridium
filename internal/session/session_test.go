@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -367,4 +369,67 @@ func testChannels(t *testing.T, remote *remote.Hub) harness.Set {
 	c := hdsh.New(hdsh.Options{Remote: remote, Logf: t.Logf})
 	t.Cleanup(c.Close)
 	return harness.Set{api.AgentDsh: c}
+}
+
+// What the agent thinks goes to the pages as a draft of its own, a stretch a number, since when
+// it began; and to who watches, as a notice.
+func TestThinkingDrafts(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	var nmu sync.Mutex
+	noticed := 0
+	r.m.Watch(func(n Notice) {
+		if n.Kind == NoticeThinking {
+			nmu.Lock()
+			noticed++
+			nmu.Unlock()
+		}
+	})
+	id, err := r.m.Create(context.Background(), api.NewSession{Agent: api.AgentClaude, Cwd: r.cwd, Text: "hello"}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "the first reply", func(s *api.SessionState) bool {
+		return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok: hello"
+	})
+	sub := r.hub.Subscribe([]string{"session:" + id})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drafts := make(chan api.DraftEvent, 100)
+	go sub.Run(ctx, func(event string, data []byte) error {
+		var d api.DraftEvent
+		if event == "draft" && json.Unmarshal(data, &d) == nil {
+			drafts <- d
+		}
+		return nil
+	}, func() error { return nil }, func() {})
+	before := time.Now().UnixMilli()
+	if _, err := r.m.Send(context.Background(), id, "again", "网页"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.After(5 * time.Second); ; {
+		select {
+		case d := <-drafts:
+			if !d.Thinking {
+				t.Fatalf("words before the thought: %+v", d)
+			}
+			// The second turn's stretch: the second, begun as it was.
+			if d.N != 2 || d.At < before || d.Text != "" {
+				t.Fatalf("thought %+v (sent at %d)", d, before)
+			}
+			for end := time.Now().Add(time.Second); ; time.Sleep(5 * time.Millisecond) {
+				nmu.Lock()
+				n := noticed
+				nmu.Unlock()
+				if n == 2 {
+					return
+				}
+				if time.Now().After(end) {
+					t.Fatalf("noticed %d", n)
+				}
+			}
+		case <-deadline:
+			t.Fatal("no thought")
+		}
+	}
 }
