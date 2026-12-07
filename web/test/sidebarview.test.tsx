@@ -77,9 +77,9 @@ describe("a workspace's menu and a group's", () => {
   // The items with words (not the colour dots), a picked one marked.
   const items = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].filter((el) => el.textContent).map((el) => `${el.textContent}${el.getAttribute("aria-checked") === "true" ? " ✓" : ""}`);
 
-  async function menuOf(label: string): Promise<{ items: string[]; names: string[] }> {
+  async function menuOf(label: string, gone = false): Promise<{ items: string[]; names: string[]; sure: string[]; plus: number }> {
     const list = [S("r", "/w", 1), S("s", "/w/sub", 1, { group: "/w/sub" }), S("v", "/v/proj", 2)];
-    const tree = buildTree(list, [{ id: 1, name: "proj", path: "/w" }, { id: 2, name: "proj", path: "/v/proj" }], "未归类", 0, new Map(), undefined, [{ path: "/w/sub", name: "sub" }]);
+    const tree = buildTree(list, [{ id: 1, name: "proj", path: "/w", gone }, { id: 2, name: "proj", path: "/v/proj" }], "未归类", 0, new Map(), undefined, [{ path: "/w/sub", name: "sub", gone }]);
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -95,7 +95,13 @@ describe("a workspace's menu and a group's", () => {
     const row = [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((el) => el.textContent?.startsWith(label))!;
     expect(row).toBeTruthy();
     await act(async () => void row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
-    const got = { items: items(), names: [...host.querySelectorAll<HTMLElement>('[data-flip^="w:"]')].map((el) => el.textContent ?? "") };
+    const before = items();
+    // What 移除 says before it is done: pressed once.
+    const rm = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("ws.remove"));
+    if (rm) await act(async () => rm.click());
+    const sure = items();
+    const plus = host.querySelectorAll(`[data-flip="w:w1"] button[aria-label="${t("nav.newHere", { ws: "proj" })}"]`).length;
+    const got = { items: before, names: [...host.querySelectorAll<HTMLElement>('[data-flip^="w:"]')].map((el) => el.textContent ?? ""), sure, plus };
     await act(async () => root.unmount());
     return got;
   }
@@ -112,5 +118,21 @@ describe("a workspace's menu and a group's", () => {
     expect(group).toContain(t("group.remove"));
     expect(group).not.toContain(t("new.subFolder"));
     expect(group).not.toContain(t("ws.addGroup"));
+  });
+
+  test("a workspace or a group whose folder is not on disk: said after its name, no \"+\", 移除 alone", async () => {
+    const ws = await menuOf("proj", true);
+    expect(ws.items).toEqual([t("ws.remove")]);
+    expect(ws.names[0]).toContain(t("ws.gone"));
+    expect(ws.plus).toBe(0);
+    expect((await menuOf("sub", true)).items).toEqual([t("group.remove")]);
+  });
+
+  test("移除工作区 says the guests given it lose it", async () => {
+    queryClient.removeQueries({ queryKey: ["apps"] });
+    vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [{ app: "ir_web", id: "g1", name: "ipad", online: false, usedToday: 0, guest: true, guilds: [1] }], invites: [] } as never);
+    const ws = await menuOf("proj");
+    expect(ws.sure.join("|")).toContain(t("ws.removeGuests", { names: "ipad" }));
+    queryClient.removeQueries({ queryKey: ["apps"] });
   });
 });

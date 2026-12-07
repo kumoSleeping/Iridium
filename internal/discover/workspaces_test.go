@@ -3,6 +3,7 @@ package discover
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -182,9 +183,10 @@ func TestGroups(t *testing.T) {
 	if err := x.RenameGroup("/home/u/ir/internal/store", "存储"); err != nil {
 		t.Fatal(err)
 	}
+	// Its folders are not on this machine's disk (Gone).
 	var carried api.Guilds
 	json.Unmarshal(h.Get("guilds"), &carried)
-	if len(carried.Guilds) != 2 || len(carried.Groups) != 2 || carried.Groups[0] != (api.FolderGroup{Path: "/home/u/ir/internal/store", Name: "存储"}) {
+	if len(carried.Guilds) != 2 || len(carried.Groups) != 2 || carried.Groups[0] != (api.FolderGroup{Path: "/home/u/ir/internal/store", Name: "存储", Gone: true}) {
 		t.Errorf("carried: %s", h.Get("guilds"))
 	}
 	red := api.Color("red")
@@ -243,5 +245,58 @@ func TestNoMove(t *testing.T) {
 	ws, _ := x.CreateWorkspace("/home/u/ir", "", false)
 	if err := x.Patch("s", api.SessionPatch{Workspace: &ws.ID}); !errors.Is(err, ErrMove) {
 		t.Errorf("moved: %v", err)
+	}
+}
+
+// A workspace's or a group's folder gone from disk is said so (Gone), carried again at the next
+// rescan, and is not once made again; one at another machine is never looked at.
+func TestGone(t *testing.T) {
+	x, _ := wsRig(t)
+	h := hub.New()
+	x.o.Hub = h
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "ws")
+	sub := filepath.Join(ws, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := x.CreateWorkspace(ws, "", false)
+	if _, err := x.CreateWorkspace("m:/nowhere", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.AddGroup(sub, ""); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() (wsGone, groupGone, farGone bool) {
+		t.Helper()
+		var g api.Guilds
+		if err := json.Unmarshal(h.Get("guilds"), &g); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range g.Guilds {
+			if x.ID == w.ID {
+				wsGone = x.Gone
+			} else {
+				farGone = x.Gone
+			}
+		}
+		return wsGone, g.Groups[0].Gone, farGone
+	}
+	if a, b, c := gone(); a || b || c {
+		t.Fatalf("on disk: %v %v %v", a, b, c)
+	}
+	if err := os.RemoveAll(ws); err != nil {
+		t.Fatal(err)
+	}
+	x.lookGone()
+	if a, b, c := gone(); !a || !b || c {
+		t.Fatalf("gone: %v %v %v", a, b, c)
+	}
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	x.lookGone()
+	if a, b, _ := gone(); a || b {
+		t.Fatalf("made again: %v %v", a, b)
 	}
 }

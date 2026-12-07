@@ -3,6 +3,8 @@ package discover
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -206,7 +208,7 @@ func (x *Index) Workspaces() ([]api.Workspace, error) {
 	}
 	out := make([]api.Workspace, 0, len(ws))
 	for _, w := range ws {
-		out = append(out, api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: x.only(w.Path), Folders: more[w.ID]})
+		out = append(out, api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: x.only(w.Path), Folders: more[w.ID], Gone: missing(w.Path)})
 	}
 	// In the order they were dragged to; those never dragged after them, as made.
 	rank := func(w api.Workspace) int {
@@ -477,7 +479,7 @@ func (x *Index) Groups() ([]api.FolderGroup, error) {
 	}
 	out := make([]api.FolderGroup, len(gs))
 	for i, g := range gs {
-		out[i] = api.FolderGroup{Path: g.Path, Name: g.Name}
+		out[i] = api.FolderGroup{Path: g.Path, Name: g.Name, Gone: missing(g.Path)}
 	}
 	return out, nil
 }
@@ -600,6 +602,50 @@ func (x *Index) WorkspacesChanged() {
 	x.Changed()
 }
 
+// missing: path, a folder of this machine's, is not on disk (one at another machine,
+// "<machine>:<path>", is not looked at; nor one that cannot be read for another reason).
+func missing(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// goneOf is which of g's folders are not on disk, as a key.
+func goneOf(g api.Guilds) string {
+	var b strings.Builder
+	for _, w := range g.Guilds {
+		if w.Gone {
+			b.WriteString(w.Path + "\x00")
+		}
+	}
+	for _, f := range g.Groups {
+		if f.Gone {
+			b.WriteString(f.Path + "\x00")
+		}
+	}
+	return b.String()
+}
+
+// lookGone carries the guilds again if a folder of theirs went from disk or came back since they
+// were last carried (each rescan).
+func (x *Index) lookGone() {
+	if x.o.Hub == nil {
+		return
+	}
+	g, err := x.Guilds()
+	if err != nil {
+		return
+	}
+	x.rootsMu.Lock()
+	same := goneOf(g) == x.goneKept
+	x.rootsMu.Unlock()
+	if !same {
+		x.publishGuilds()
+	}
+}
+
 func (x *Index) publishGuilds() {
 	x.rootsMu.Lock()
 	x.rootsKept, x.groupsKept = nil, nil
@@ -612,6 +658,9 @@ func (x *Index) publishGuilds() {
 		x.o.Logf("discover: guilds: %v", err)
 		return
 	}
+	x.rootsMu.Lock()
+	x.goneKept = goneOf(g)
+	x.rootsMu.Unlock()
 	x.o.Hub.Set("guilds", g)
 }
 

@@ -2270,6 +2270,11 @@ export interface Workspace {
    * Folders: the other folders given it (a worktree, say), held as its own is.
    */
   folders?: string[];
+  /**
+   * Gone: its folder, on this machine, is not on disk (docs/workspaces.md: its channels still
+   * listed, only 移除 offered; made again, it is back).
+   */
+  gone?: boolean;
 }
 /**
  * FolderGroup is a folder set apart in its workspace (分组, docs/workspaces.md): its path as
@@ -2278,6 +2283,7 @@ export interface Workspace {
 export interface FolderGroup {
   path: string;
   name: string;
+  gone?: boolean; // as Workspace's
 }
 /**
  * NewWorkspace sets a folder apart as a workspace (POST /v1/internal/guilds). Name "": the

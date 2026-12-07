@@ -12,6 +12,9 @@ type Workspace struct {
 	Only bool `json:"only,omitempty"`
 	// Folders: the other folders given it (a worktree, say), held as its own is.
 	Folders []string `json:"folders,omitempty"`
+	// Gone: its folder, on this machine, is not on disk (docs/workspaces.md: its channels still
+	// listed, only 移除 offered; made again, it is back).
+	Gone bool `json:"gone,omitempty"`
 }
 
 // FolderGroup is a folder set apart in its workspace (分组, docs/workspaces.md): its path as
@@ -19,6 +22,7 @@ type Workspace struct {
 type FolderGroup struct {
 	Path string `json:"path"`
 	Name string `json:"name"`
+	Gone bool   `json:"gone,omitempty"` // as Workspace's
 }
 
 // NewWorkspace sets a folder apart as a workspace (POST /v1/internal/guilds). Name "": the

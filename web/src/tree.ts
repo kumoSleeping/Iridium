@@ -20,12 +20,14 @@ import { isDrive } from "./places";
 /** A group (分组) of a workspace: its path, name; its channels. rank: what it is sorted by, the
  *  greatest first: where it was dragged to, else its place among the groups as made (the newest
  *  last). children: none (no group in a group), kept for the rows' code. */
-export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; rank: number };
+/** gone: its folder is not on disk (FolderGroup.gone). */
+export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; rank: number; gone?: boolean };
 export type Row = { kind: "session"; s: Session } | { kind: "folder"; f: Folder };
 /** A workspace's node (id 0: 其他, last). roots: its folders, its own first. machine: the machine
  *  its folder is at, by ID; none for this machine's. only: it holds only the channels right in its
- *  folder (Workspace.only: the home folder, /, a drive's root), so it has no groups. */
-export type WsNode = { key: string; id: number; name: string; root: string; roots: string[]; rows: Row[]; count: number; machine?: string; only?: boolean };
+ *  folder (Workspace.only: the home folder, /, a drive's root), so it has no groups. gone: its
+ *  folder is not on disk (Workspace.gone). */
+export type WsNode = { key: string; id: number; name: string; root: string; roots: string[]; rows: Row[]; count: number; machine?: string; only?: boolean; gone?: boolean };
 
 /** The key of 其他's node: folded until opened by hand. */
 export const OTHER = "w0";
@@ -251,14 +253,14 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
       for (const r of [w.path, ...(w.folders ?? [])])
         if (g.path !== r && under(g.path, r) && r.length > depth) (depth = r.length), holder.set(g.path, w.id);
   }
-  const node = (key: string, id: number, name: string, roots: string[], sessions: Session[], only?: boolean): WsNode => {
+  const node = (key: string, id: number, name: string, roots: string[], sessions: Session[], only?: boolean, gone?: boolean): WsNode => {
     const root = roots[0] ?? "";
     const machine = id ? machineOf(root) : undefined;
     // Its groups, every one listed (empty too: set by hand).
     const folders = new Map<string, Folder>();
     if (id && !only) {
       groups.forEach((g, i) => {
-        if (holder.get(g.path) === id) folders.set(g.path, { key: `${key}/${g.path}`, name: g.name, path: g.path, sessions: [], children: [], rank: places.order[g.path] || -(i + 1) });
+        if (holder.get(g.path) === id) folders.set(g.path, { key: `${key}/${g.path}`, name: g.name, path: g.path, sessions: [], children: [], rank: places.order[g.path] || -(i + 1), ...(g.gone ? { gone: true } : {}) });
       });
     }
     const rows: Row[] = [];
@@ -276,10 +278,10 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
     }
     const sub = [...folders.values()].sort((a, b) => b.rank - a.rank);
     // Its groups above the channels right in it.
-    return { key, id, name, root, roots, rows: [...sub.map((f): Row => ({ kind: "folder", f })), ...rows], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}) };
+    return { key, id, name, root, roots, rows: [...sub.map((f): Row => ({ kind: "folder", f })), ...rows], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}), ...(gone ? { gone } : {}) };
   };
   // Every workspace (set by hand), in the order dragged to; 其他 last, while a channel is in it.
-  const nodes = workspaces.map((w) => node(`w${w.id}`, w.id, w.name, [w.path, ...(w.folders ?? [])], byWs.get(w.id) ?? [], w.only));
+  const nodes = workspaces.map((w) => node(`w${w.id}`, w.id, w.name, [w.path, ...(w.folders ?? [])], byWs.get(w.id) ?? [], w.only, w.gone));
   const none = byWs.get(0);
   if (none?.length) nodes.push(node(OTHER, 0, unsorted, [], none));
   const n = places.groups.length;

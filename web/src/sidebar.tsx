@@ -28,7 +28,7 @@ import { listKept } from "./chat/channel/adding";
 import { Paged } from "./chat/channel/pages";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
-import { manages, useMachines, useMe, useSaidLine, useManages, useUpdate } from "./data";
+import { manages, useApps, useMachines, useMe, useSaidLine, useManages, useUpdate } from "./data";
 import { jeb } from "./fun";
 import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
 import { AppName } from "./appkey";
@@ -482,7 +482,7 @@ export function Sidebar(p: Props) {
             lane={lane}
             place={placeFolderAt}
             // As a workspace's: the "+" that opens a channel in the group (the user, 2026-11-06).
-            plus={makes(w) && !gone(f.path) && p.wsPlus(
+            plus={makes(w) && !f.gone && !gone(f.path) && p.wsPlus(
               { ...w, key: f.key, root: f.path },
               <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("nav.newHere", { ws: f.name })} className={plusKey(fOpen)}>
                 <Plus size={15} />
@@ -511,13 +511,15 @@ export function Sidebar(p: Props) {
           open={open}
           onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
           foldBack={foldBackOf(wKeys)}
-          addGroup={full && w.id !== 0 && !w.only && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
+          gone={w.gone}
+          addGroup={full && w.id !== 0 && !w.only && !w.gone && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
           wkey={w.key}
           place={placeGroup}
           // Not its count: the "+" that opens a session here, at the row's end (the user,
           // 2026-11-06), seen while the group is open or the row hovered (plusKey).
           end={
             w.id !== 0 &&
+            !w.gone &&
             !gone(w.root) && (
               <>
                 {/* Who is in the group's voice; the way in is its menu. */}
@@ -739,7 +741,7 @@ export function Sidebar(p: Props) {
           </div>
         )}
       </div>
-      <ViewSwitch view={view} set={setView} inbox={inboxN} fav={favN} />
+      <ViewSwitch view={view} set={setView} inbox={inboxN} fav={favN} phone={p.phone} />
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
   );
@@ -856,14 +858,15 @@ function useView(): [View, (v: View) => void] {
 
 /** The switch at the list's foot (docs/workspaces.md "底部"): 工作区 | 收件箱 | 收藏, the inbox's
  *  count amber (what waits on me and what answers me), the favorites' red (what is unread there). */
-function ViewSwitch({ view, set, inbox, fav }: { view: View; set: (v: View) => void; inbox: number; fav: number }) {
+function ViewSwitch({ view, set, inbox, fav, phone }: { view: View; set: (v: View) => void; inbox: number; fav: number; phone?: boolean }) {
   const keys = [
     { v: "ws", Icon: Layers, label: t("nav.workspaces"), n: 0, tone: "" },
     { v: "inbox", Icon: Inbox, label: t("nav.inbox"), n: inbox, tone: "bg-need" },
     { v: "fav", Icon: Bookmark, label: t("nav.favorites"), n: fav, tone: "bg-err" },
   ] as const;
   return (
-    <div role="tablist" aria-label={t("nav.views")} className="mx-2 mt-1 flex shrink-0 gap-0.5 rounded-lg p-0.5 shadow-[inset_0_0_0_1px_var(--edge)]">
+    // On a phone the sheet's foot (no me row under it, app.tsx noFoot): off its edge, a finger's size.
+    <div role="tablist" aria-label={t("nav.views")} className={cn("mx-2 mt-1 flex shrink-0 gap-0.5 rounded-lg p-0.5 shadow-[inset_0_0_0_1px_var(--edge)]", phone && "mx-3 mb-3")}>
       {keys.map(({ v, Icon, label, n, tone }) => (
         <button
           key={v}
@@ -872,7 +875,7 @@ function ViewSwitch({ view, set, inbox, fav }: { view: View; set: (v: View) => v
           aria-selected={view === v}
           aria-label={n ? `${label}, ${badge(n)}` : label}
           onClick={() => set(v)}
-          className={cn("g-press flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-xs transition-colors duration-(--dur-1) pointer-coarse:h-9", view === v ? "g-picked text-ink" : "text-ink-3 hover:text-ink")}
+          className={cn("g-press flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-xs transition-colors duration-(--dur-1) pointer-coarse:h-10 pointer-coarse:text-sm", view === v ? "g-picked text-ink" : "text-ink-3 hover:text-ink")}
         >
           <Icon size={14} className="shrink-0" />
           <span className="truncate">{label}</span>
@@ -1052,7 +1055,7 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
 /** A workspace's row, at the top; its menu (right click, long-press): its voice, its channels
  *  archived, 添加分组… (the file browser kept in its folder), rename, its path copied, its colour,
  *  移除工作区 (docs/workspaces.md "操作"). 其他 itself (id 0): its channels archived. */
-function WsRow({ flip, id, name, root, sessions, hung, machine, remote, only, open, onToggle, foldBack, addGroup, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; only?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; addGroup?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+function WsRow({ flip, id, name, root, sessions, hung, machine, remote, only, gone, open, onToggle, foldBack, addGroup, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; only?: boolean; gone?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; addGroup?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
   // Dragged among all the workspaces' rows.
   const lane = "";
   const machines = useMachines();
@@ -1072,8 +1075,13 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, only, op
   // Its colour tag, its folder's mark: here only, a colour going on a folder of this machine
   // (kumo, 2026-11-26).
   const color = useFolderColors()[root];
-  const tags: Tags | undefined = id > 0 && full && !remote ? { value: color, set: (c) => void api.markFolder(root, { color: c as Color }).catch(failed) } : undefined;
-  const items = [
+  const tags: Tags | undefined = id > 0 && full && !remote && !gone ? { value: color, set: (c) => void api.markFolder(root, { color: c as Color }).catch(failed) } : undefined;
+  // The guests given it lose it with it: said in the same line (docs/workspaces.md "移除").
+  const apps = useApps().data;
+  const guests = (apps?.logins ?? []).filter((l) => l.guest && l.guilds?.includes(id)).map((l) => l.name);
+  const remove = { icon: <Trash2 size={15} />, label: t("ws.remove"), sure: [t("ws.removeSure", { n: sessions.length }), ...(guests.length ? [t("ws.removeGuests", { names: guests.join("、") })] : [])].join(" · "), run: () => void api.deleteGuild(id).then(() => toast(t("ws.removed")), failed) };
+  // Its folder not on disk: 移除 alone (docs/workspaces.md).
+  const items = gone ? (real ? [remove] : []) : [
     ...(id > 0 ? [voice] : []),
     // Those hung under its sessions go with them (the server's cascade): counted, not sent.
     ...(full && sessions.length
@@ -1087,7 +1095,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, only, op
           { icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) },
           { icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(root, machines).real).then(() => toast(t("toast.copied")), failed) },
           // One item, said once more in red before it is done; no undo (docs/workspaces.md).
-          { icon: <Trash2 size={15} />, label: t("ws.remove"), sure: t("ws.removeSure", { n: sessions.length }), run: () => void api.deleteGuild(id).then(() => toast(t("ws.removed")), failed) },
+          remove,
         ]
       : []),
   ];
@@ -1126,6 +1134,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, only, op
           ) : (
             <span className="flex min-w-0 items-center">
               <span className={cn("truncate font-medium", jeb(name))}>{name}</span>
+              {gone && <span className="ml-2 shrink-0 text-sm text-ink-4">{t("ws.gone")}</span>}
               {/* At another machine: its Bot's face after the name, its link said at the head. */}
               {machine && (
                 <Tip label={machine.name} side="bottom">
@@ -1848,17 +1857,19 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane
   const done = (what: string) => () => toast(what);
   const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
   const color = useFolderColors()[f.path];
-  const tags: Tags | undefined = real ? { value: color, set: (c) => void api.markFolder(f.path, { color: c as Color }).catch(failed) } : undefined;
+  const tags: Tags | undefined = real && !f.gone ? { value: color, set: (c) => void api.markFolder(f.path, { color: c as Color }).catch(failed) } : undefined;
   // Archive first, as in a session's menu (the user, 2026-11-06).
   const all = folderSessions(f);
-  const items = [
+  const remove = { icon: <Trash2 size={15} />, label: t("group.remove"), sure: t("group.removeSure", { n: all.length }), run: () => void api.removeGroup(f.path).then(done(t("ws.removed")), failed) };
+  // Its folder not on disk: 移除 alone (docs/workspaces.md).
+  const items = f.gone ? (real ? [remove] : []) : [
     ...(real && all.length
       ? [{ icon: <Archive size={15} />, label: t("menu.archiveHere", { n: all.length + hung.length }), sure: t("menu.archiveSure"), run: () => void patchSessions(all.map((s) => s.id), { archived: true }).then(done(t("toast.archived")), failed) }]
       : []),
     ...(foldBack ? [{ icon: <ListCollapse size={15} />, label: t("menu.foldSessions"), run: foldBack }] : []),
     ...(real ? [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) }] : []),
     ...(real ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) }] : []),
-    ...(real ? [{ icon: <Trash2 size={15} />, label: t("group.remove"), sure: t("group.removeSure", { n: all.length }), run: () => void api.removeGroup(f.path).then(done(t("ws.removed")), failed) }] : []),
+    ...(real ? [remove] : []),
   ];
   const anchor = usePointAnchor(at);
   return (
@@ -1870,7 +1881,18 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane
         onClick={() => !renaming && onToggle()}
         // No chevron: the group itself is open or shut (the user, 2026-11-06).
         icon={<TagMark icon={Tag} color={color} remote={remotePath(f.path)} className="text-ink-2" />}
-        label={renaming ? <GroupRename path={f.path} name={f.name} done={() => setRenaming(false)} /> : label}
+        label={
+          renaming ? (
+            <GroupRename path={f.path} name={f.name} done={() => setRenaming(false)} />
+          ) : f.gone ? (
+            <span className="flex min-w-0 items-center">
+              <span className="truncate">{label}</span>
+              <span className="ml-2 shrink-0 text-sm text-ink-4">{t("ws.gone")}</span>
+            </span>
+          ) : (
+            label
+          )
+        }
         end={plus && <span className="flex items-center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{plus}</span>}
         dim={dim}
         extra={{ ...lp, onContextMenu: (e: React.MouseEvent) => !lp.onContextMenu(e) && own(e) && (e.preventDefault(), setAt({ x: e.clientX, y: e.clientY })), onClickCapture: lp.onClickCapture, ...dragging }}

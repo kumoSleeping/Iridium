@@ -33,6 +33,8 @@ export const en: Dict = {
   "ws.hasGroup": "Group {name} is in it",
   "ws.merge": "{names} already a workspace: set, it becomes a group here",
   "ws.onlyHere": "Only the channels right in this folder",
+  "ws.gone": "path not found",
+  "ws.removeGuests": "guest access of {names} ends",
   "ws.removed": "Removed",
   "nav.scratch": "Scratch",
   "nav.archive": "Archive",

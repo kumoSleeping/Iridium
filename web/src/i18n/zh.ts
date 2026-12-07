@@ -33,6 +33,8 @@ export const zh = {
   "ws.hasGroup": "里面有分组 {name}",
   "ws.merge": "{names} 已是工作区，设好后变成这里的分组",
   "ws.onlyHere": "只收正好在这一层的频道",
+  "ws.gone": "路径不存在",
+  "ws.removeGuests": "{names} 的访客授权一并取消",
   "ws.removed": "已移除",
   "nav.scratch": "临时",
   "nav.archive": "归档",

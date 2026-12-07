@@ -123,6 +123,7 @@ type Index struct {
 	rootsMu    sync.Mutex
 	rootsKept  map[int64][]string
 	groupsKept []string
+	goneKept   string // the guilds' folders not on disk as last carried (lookGone)
 
 	scanMu sync.Mutex // one scan at a time
 
@@ -303,6 +304,7 @@ func (x *Index) loop() {
 			return
 		case <-rescan.C:
 			x.Scan()
+			x.lookGone()
 		case <-procs.C:
 			x.procsOnly()
 		case <-x.kick:
