@@ -42,15 +42,15 @@ test("收件箱: needs, those answering me unread, those at work; 收藏: my fav
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () =>
+  const draw = (selected: string) =>
     root.render(
       <QueryClientProvider client={queryClient}>
         <Tooltip.Provider>
-          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={onSelect} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[need]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected={selected} onSelect={onSelect} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[need]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
         </Tooltip.Provider>
       </QueryClientProvider>,
-    ),
-  );
+    );
+  await act(async () => draw(""));
   const tab = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) => el.textContent?.includes(name))!;
   const flips = () => [...host.querySelectorAll<HTMLElement>("[data-flip]")].map((el) => el.dataset.flip);
   // The need and the one answering me: 2 in the inbox's badge.
@@ -62,6 +62,13 @@ test("收件箱: needs, those answering me unread, those at work; 收藏: my fav
   // Where it is listed first on its second line.
   expect(host.querySelector('[data-flip="in:done"]')?.textContent).toContain("proj/sub");
   expect(localStorage.getItem("ir.sideView")).toBe("inbox");
+  // Opened and read: its row stays while it is open, and goes once another is.
+  await act(async () => draw("done"));
+  await act(async () => setCarried("unread", { done: { read: 4, end: 4, n: 0, mine: true }, theirs: { read: 1, end: 4, n: 2 } }));
+  expect(flips()).toContain("in:done");
+  expect(tab("Inbox").textContent).toContain("1");
+  await act(async () => draw("calm"));
+  expect(flips()).not.toContain("in:done");
 
   await act(async () => setFavorite("theirs", true));
   await act(async () => tab("Favorites").click());

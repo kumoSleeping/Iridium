@@ -279,9 +279,14 @@ export function Sidebar(p: Props) {
   const needAt = new Set(p.confirms.flatMap((c) => (c.session ? [hungAt.get(c.session) ?? c.session] : [])));
   const recent = (a: Session, b: Session) => b.updatedAt - a.updatedAt;
   const waits = rowsAll.filter((s) => !needAt.has(s.id) && (asked.has(s.id) || lampAt(s) === "waiting")).sort(recent);
-  const done = rowsAll.filter((s) => answersMe(s.id) && !atWork(s)).sort(recent);
+  // One opened from it stays while it is open, read or not (otae-c, 2026-12-07: gone at the press
+  // was wrong); another opened, or the view left, it goes.
+  const doneHeld = useRef(new Set<string>());
+  const done = rowsAll.filter((s) => !atWork(s) && (answersMe(s.id) || (s.id === p.selected && doneHeld.current.has(s.id)))).sort(recent);
+  doneHeld.current = new Set(view === "inbox" ? done.map((s) => s.id) : []);
+  const unreadDone = done.filter((s) => answersMe(s.id));
   const going = rowsAll.filter((s) => !asked.has(s.id) && BUSY.has(lampAt(s))).sort(recent);
-  const inboxN = p.confirms.length + waits.length + done.length;
+  const inboxN = p.confirms.length + waits.length + unreadDone.length;
   // 收藏's badge: what is unread in them, a quiet one's only where it names me.
   const loud = (id: string) => (!isQuiet(id) || atOf(id) ? unreadOf(id) : 0);
   const favN = favs.reduce((n, s) => n + loud(s.id), 0) + (mixed ?? []).reduce((n, f) => n + (f.item?.unread ?? 0), 0);
@@ -642,9 +647,9 @@ export function Sidebar(p: Props) {
               end={
                 <>
                   {inboxN > 0 && <Count n={inboxN} />}
-                  {done.length > 0 && (
+                  {unreadDone.length > 0 && (
                     <Tip label={t("inbox.read")}>
-                      <button type="button" aria-label={t("inbox.read")} onClick={() => void Promise.all(done.map((s) => markRead(s.id))).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }))} className="g-press -mr-1 ml-1.5 grid size-6 place-items-center rounded-md text-ink-3 hover:text-ink">
+                      <button type="button" aria-label={t("inbox.read")} onClick={() => void Promise.all(unreadDone.map((s) => markRead(s.id))).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }))} className="g-press -mr-1 ml-1.5 grid size-6 place-items-center rounded-md text-ink-3 hover:text-ink">
                         <CheckCheck size={15} />
                       </button>
                     </Tip>
