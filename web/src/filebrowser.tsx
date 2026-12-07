@@ -236,7 +236,8 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
           <div className="absolute right-3 bottom-3 flex items-center gap-2">
             {/* This machine's folders only: a workspace at another is set there (docs/workspaces.md). */}
             {!machine && folders.data?.path && <PlaceKey key={dir} path={dir} native={nativeAt(computer, dir)} group={!!group} />}
-            {shell && (
+            {/* Opened by 添加分组: its key alone (otae-c, 2026-12-07). */}
+            {!group && shell && (
               <Tip label={t("tty.new")}>
                 <Dialog.Close
                   aria-label={t("tty.new")}
@@ -251,14 +252,14 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
                 </Dialog.Close>
               </Tip>
             )}
-            <Dialog.Close
+            {!group && <Dialog.Close
               disabled={!canCreate || (!!machine && !computer?.online)}
               onClick={() => void newChannelAt(nativeAt(computer, dir), machine || undefined, workspace).then((id) => id && openChat(id))}
               className="g-press flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg disabled:opacity-40 pointer-coarse:h-11"
             >
               <Plus size={16} />
               {t("browse.newHere")}
-            </Dialog.Close>
+            </Dialog.Close>}
           </div>
         )}
       </div>
@@ -295,8 +296,9 @@ export function placeState(path: string, ws: Workspace[], groups: FolderGroup[],
 
 const placePill = "flex h-9 max-w-64 items-center gap-1.5 rounded-full border border-edge bg-paper px-3 text-sm shadow-lg pointer-coarse:h-11";
 
-/** The key left of 在此新建: 设为工作区 or 设为分组 for the folder shown, or what it is already. One
- *  holding workspaces asks first, in place: they become its groups. */
+/** The key left of 在此新建: 设为工作区 for the folder shown, or what it is already. One holding
+ *  workspaces asks first, in place: they become its groups. group (opened by 添加分组): the only
+ *  key, in 在此新建's place and look, 设为分组, the browser shut as it is pressed. */
 function PlaceKey({ path, native, group }: { path: string; native: string; group: boolean }) {
   // As the stream carries them (docs/前端设计规范.md: never asked for on a popup's first draw).
   const g = useGuilds();
@@ -309,7 +311,7 @@ function PlaceKey({ path, native, group }: { path: string; native: string; group
   if ("name" in st) {
     const icon = st.kind === "isGroup" || st.kind === "inGroup" || st.kind === "hasGroup" ? <Tag size={15} className="shrink-0" /> : <Box size={15} className="shrink-0" />;
     return (
-      <span className={cn(placePill, st.kind === "is" || st.kind === "isGroup" ? "text-ink-2" : "text-ink-4")}>
+      <span className={cn(placePill, group ? "text-ink-3" : st.kind === "is" || st.kind === "isGroup" ? "text-ink-2" : "text-ink-4")}>
         {icon}
         <span className="truncate">{t(`ws.${st.kind}`, { name: st.name })}</span>
       </span>
@@ -330,12 +332,19 @@ function PlaceKey({ path, native, group }: { path: string; native: string; group
       )
       .finally(() => setBusy(false));
   };
+  if (st.kind === "setGroup")
+    return (
+      <Dialog.Close onClick={run} className="g-press flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg pointer-coarse:h-11">
+        <Tag size={16} />
+        {t("ws.setGroup")}
+      </Dialog.Close>
+    );
   return (
     <>
       {merge && <p role="status" className="absolute right-0 bottom-12 w-64 rounded-lg border border-edge bg-paper p-2.5 text-xs text-ink-2 shadow-lg pointer-coarse:bottom-14">{t("ws.merge", { names: merge.join("、") })}</p>}
       <button type="button" disabled={busy} onClick={run} className={cn(placePill, "g-press cursor-pointer text-ink-2 hover:text-ink disabled:opacity-40", merge && "g-picked text-err! hover:text-err!")}>
-        {busy ? <LoaderCircle size={15} className="shrink-0 animate-spin" /> : st.kind === "setGroup" ? <Tag size={15} className="shrink-0" /> : <Box size={15} className="shrink-0" />}
-        {t(st.kind === "setGroup" ? "ws.setGroup" : "ws.set")}
+        {busy ? <LoaderCircle size={15} className="shrink-0 animate-spin" /> : <Box size={15} className="shrink-0" />}
+        {t("ws.set")}
       </button>
     </>
   );

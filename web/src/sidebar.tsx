@@ -43,7 +43,7 @@ import { CloudBadge, MachineFace, shownPath, useLate, useMachine, type Machine }
 import { getCarried, setCarried, useCarried, useLink, useList, useListed } from "./store";
 import { channelLamp, isMulti, worksFor } from "./chat/channel/lib";
 import { useVoiceItem, VoiceDock, VoiceMark } from "./voice/dock";
-import { ANY, dropMark, dropTarget, endDrag, listDrop, pinFolder, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
+import { ANY, dropMark, dropTarget, endDrag, listDrop, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
 import { usePx } from "./chat/size";
 
 const STEP = 18;
@@ -277,7 +277,7 @@ export function Sidebar(p: Props) {
     const s = sibs.find((x) => x.id === id);
     if (!s) return;
     const at = placeSession(sibs, s, target, edge);
-    void patchSessions(id, { order: at.order, ...(at.pinned !== !!s.pinned ? { pinned: at.pinned } : {}) }).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }));
+    void patchSessions(id, { order: at.order }).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }));
   }, []);
   // Among my favorites: one of them moved, or one from anywhere put there.
   const placeFav = useCallback((id: string, target: Session, edge: Edge) => placeFavorite(id, target.id, edge), []);
@@ -295,14 +295,7 @@ export function Sidebar(p: Props) {
   const placeFolderAt = useCallback((path: string, target: FolderNode, edge: Edge, lane: string) => {
     const sibs = folderLanes.current.get(lane) ?? [];
     const f = sibs.find((x) => x.path === path);
-    if (f) putFolder(path, (was) => placeFolder(sibs, f, target, edge, was));
-  }, [putFolder]);
-  const pinFolderOn = useCallback((path: string, on: boolean) => putFolder(path, () => ({ pinned: on })), [putFolder]);
-  // Dropped on a session at its group's root: pinned, last of the pinned, above them.
-  const pinFolderAt = useCallback((path: string, lane: string) => {
-    const sibs = folderLanes.current.get(lane) ?? [];
-    const f = sibs.find((x) => x.path === path);
-    if (f) putFolder(path, (was) => pinFolder(sibs, f, was));
+    if (f) putFolder(path, () => placeFolder(sibs, f, target, edge));
   }, [putFolder]);
   // A group's row moved, by its key.
   const placeGroup = useCallback((key: string, target: string, edge: Edge) => {
@@ -374,10 +367,9 @@ export function Sidebar(p: Props) {
   // are not rows (kumo, 2026-11-15), nor the agents of its channel: those in its members key.
   // shown: its machine is said by the group above it (no cloud on its logo, no face after its name).
   // lane: the rows it may be dragged among (reorder.ts), none out of its place.
-  // pinLine: at a group's root, a folder dropped on it is pinned, the line at the top of the first.
   // deep: what its second line starts with, if not its folder under where it is listed (a folded
   // workspace's: its group's name first).
-  const row = (s: Session, depth: number, shown = false, flip = `s:${s.id}`, lane?: string, pinLine?: string, deep = p.tree.deep.get(s.id)) => (
+  const row = (s: Session, depth: number, shown = false, flip = `s:${s.id}`, lane?: string, deep = p.tree.deep.get(s.id)) => (
     <Fragment key={flip}>
       <SessionRow
         s={s}
@@ -393,8 +385,6 @@ export function Sidebar(p: Props) {
         machineShown={shown}
         lane={lane}
         place={place}
-        pinLine={pinLine}
-        pinFolder={pinFolderAt}
       />
     </Fragment>
   );
@@ -440,9 +430,8 @@ export function Sidebar(p: Props) {
     const laneOf = (key: string) => (full ? key : undefined);
     // Its rows under its folder at the far left.
     const base = 0;
-    const firstRoot = roots(w)[0];
     // A group (分组) of the workspace and its channels, 16px in, its channels further in
-    // (docs/workspaces.md "画法"); pinned ones above the channels right in the workspace.
+    // (docs/workspaces.md "画法"), above the channels right in the workspace.
     const folderEl = (f: FolderNode, lane: string): ReactNode => {
       const fOpen = p.expanded(f.key);
       return (
@@ -458,7 +447,6 @@ export function Sidebar(p: Props) {
             foldBack={foldBackOf([f.key])}
             lane={lane}
             place={placeFolderAt}
-            pin={pinFolderOn}
             // As a workspace's: the "+" that opens a channel in the group (the user, 2026-11-06).
             plus={makes(w) && !gone(f.path) && p.wsPlus(
               { ...w, key: f.key, root: f.path },
@@ -516,11 +504,11 @@ export function Sidebar(p: Props) {
           w.rows.flatMap((r) => {
             if (r.kind === "session") return peeks(r.s) ? [row(r.s, base, !!w.machine)] : [];
             const d = (s: Session) => [r.f.name, p.tree.deep.get(s.id)].filter(Boolean).join("/");
-            return r.f.sessions.filter(peeks).map((s) => row(s, base, !!w.machine, undefined, undefined, undefined, d(s)));
+            return r.f.sessions.filter(peeks).map((s) => row(s, base, !!w.machine, undefined, undefined, d(s)));
           })}
-        {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key)] : []))}
-        {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, laneOf(w.key), full && firstRoot ? dropMark({ kind: "s", id: firstRoot.id, lane: w.key }) : undefined))}
-        {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key)] : []))}
+        {/* Its groups, then the channels right in it (otae-c, 2026-12-07). */}
+        {open && w.rows.flatMap((r) => (r.kind === "folder" ? [folderEl(r.f, w.key)] : []))}
+        {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, laneOf(w.key)))}
       </>
     );
   };
@@ -1395,7 +1383,7 @@ function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavS
  *  sheet turned drew every row, its menu and its tip, again (the user, 2026-11-08). */
 /** said: a message of it the search found (jump.tsx), under its name and at its time in place
  *  of the last said. */
-export const SessionRow = memo(function SessionRow({ s, where, deep, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder, option, said }: { s: Session; where?: string; deep?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void; option?: string; said?: { line: ReactNode; at: number } }) {
+export const SessionRow = memo(function SessionRow({ s, where, deep, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, option, said }: { s: Session; where?: string; deep?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; option?: string; said?: { line: ReactNode; at: number } }) {
   useLang();
   const machines = useMachines();
   const unread = useUnread(s.id);
@@ -1486,7 +1474,7 @@ export const SessionRow = memo(function SessionRow({ s, where, deep, depth, flip
         },
         onDragEnd: endDrag,
         ...(lane && place
-          ? dropTarget("s", s.id, lane, (d: Dragged, edge) => place(d.id, s, edge, lane), pinLine && pinFolder ? { kind: "f", lane, line: pinLine, drop: (d) => pinFolder(d.id, lane) } : undefined, anyLane)
+          ? dropTarget("s", s.id, lane, (d: Dragged, edge) => place(d.id, s, edge, lane), undefined, anyLane)
           : {}),
       }
     : {};
@@ -1688,7 +1676,7 @@ export function sessionTags(s: Session, full = true): Tags | undefined {
 /** A group's row (分组) in a workspace: its name, the "+" for a channel in it; its menu (right
  *  click, long-press): its channels archived, rename, its path copied, pinned, its colour tag,
  *  移除分组 (docs/workspaces.md "操作"). */
-function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane, place, pin }: { f: FolderNode; depth: number; label: ReactNode; hung: Session[]; open: boolean; onToggle: () => void; foldBack?: () => void; plus: ReactNode; lane: string; place: (path: string, target: FolderNode, edge: Edge, lane: string) => void; pin: (path: string, on: boolean) => void }) {
+function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane, place }: { f: FolderNode; depth: number; label: ReactNode; hung: Session[]; open: boolean; onToggle: () => void; foldBack?: () => void; plus: ReactNode; lane: string; place: (path: string, target: FolderNode, edge: Edge, lane: string) => void }) {
   const machines = useMachines();
   const me = useMe().data;
   // Dragged among the groups of its workspace (reorder.ts).
@@ -1724,8 +1712,6 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane
     ...(foldBack ? [{ icon: <ListCollapse size={15} />, label: t("menu.foldSessions"), run: foldBack }] : []),
     ...(real ? [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) }] : []),
     ...(real ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) }] : []),
-    // Pinned: above the channels right in its workspace (reorder.ts).
-    ...(real ? [f.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: () => pin(f.path, false) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: () => pin(f.path, true) }] : []),
     ...(real ? [{ icon: <Trash2 size={15} />, label: t("group.remove"), sure: t("group.removeSure", { n: all.length }), run: () => void api.removeGroup(f.path).then(done(t("ws.removed")), failed) }] : []),
   ];
   const anchor = usePointAnchor(at);
@@ -1739,15 +1725,7 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane
         // No chevron: the group itself is open or shut (the user, 2026-11-06).
         icon={<TagMark icon={Tag} color={color} remote={remotePath(f.path)} className="text-ink-2" />}
         label={renaming ? <GroupRename path={f.path} name={f.name} done={() => setRenaming(false)} /> : label}
-        // Pinned: the pin a session's row has, where it has it (the user, 2026-11-09).
-        end={
-          (f.pinned || plus) && (
-            <span className="flex items-center gap-1.5">
-              {f.pinned && <Pin size={12} className="text-ink-4" aria-label={t("menu.pinned")} />}
-              {plus && <span className="flex items-center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{plus}</span>}
-            </span>
-          )
-        }
+        end={plus && <span className="flex items-center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{plus}</span>}
         dim={dim}
         extra={{ ...lp, onContextMenu: (e: React.MouseEvent) => !lp.onContextMenu(e) && own(e) && (e.preventDefault(), setAt({ x: e.clientX, y: e.clientY })), onClickCapture: lp.onClickCapture, ...dragging }}
       />

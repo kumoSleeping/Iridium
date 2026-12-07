@@ -33,9 +33,9 @@ describe("workspaces", () => {
     expect(dragged.workspaces.map((w) => w.key)).toEqual(["w3", "w1", "w2", OTHER]);
   });
 
-  test("a workspace's channels right in it, then its groups; none of another's folder", () => {
+  test("a workspace's groups, then the channels right in it; none of another's folder", () => {
     const ir = tree.workspaces[0]!;
-    expect(ir.rows.map((r) => (r.kind === "session" ? r.s.id : `g:${r.f.name}:${r.f.sessions.map((s) => s.id)}`))).toEqual(["a", "b", "d", "g:前端:c"]);
+    expect(ir.rows.map((r) => (r.kind === "session" ? r.s.id : `g:${r.f.name}:${r.f.sessions.map((s) => s.id)}`))).toEqual(["g:前端:c", "a", "b", "d"]);
     expect(tree.workspaces[2]!.rows.every((r) => r.kind === "session")).toBe(true);
   });
 

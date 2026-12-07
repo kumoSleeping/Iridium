@@ -2,7 +2,7 @@
 import type { Color } from "../src/api/types.gen";
 import { describe, expect, test } from "vitest";
 import type { Session } from "../src/api/types.gen";
-import { pinFolder, placeFolder, placeGroup, placeSession, sortList } from "../src/reorder";
+import { placeFolder, placeGroup, placeSession, sortList } from "../src/reorder";
 import { colorsOf, placesOf, withGroupOrder, withMark } from "../src/guilds";
 import { buildTree, foldMore, foldRest } from "../src/tree";
 
@@ -22,18 +22,20 @@ describe("reorder", () => {
   });
 
   test("a session between two, at the top, at the foot", () => {
-    expect(placeSession(sibs, c, a, "bottom")).toEqual({ order: 250, pinned: false });
-    expect(placeSession(sibs, c, a, "top", 1000)).toEqual({ order: 1000, pinned: false });
-    expect(placeSession(sibs, a, c, "bottom")).toEqual({ order: -900, pinned: false });
+    expect(placeSession(sibs, c, a, "bottom")).toEqual({ order: 250 });
+    expect(placeSession(sibs, c, a, "top", 1000)).toEqual({ order: 1000 });
+    expect(placeSession(sibs, a, c, "bottom")).toEqual({ order: -900 });
     // B above A: the key between A and the one above it would be, A's own at the top.
     const placed = placeSession(sibs, b, a, "top", 0);
     expect(sortList([...sibs.filter((x) => x.id !== "b"), { ...b, ...placed }]).map((x) => x.id)).toEqual(["p1", "p2", "b", "a", "c"]);
   });
 
-  test("dropped among the pinned, it is pinned; among the rest, not", () => {
-    const at = placeSession(sibs, c, p1, "bottom");
-    expect(at).toEqual({ order: 45, pinned: true });
-    expect(placeSession(sibs, p1, b, "top").pinned).toBe(false);
+  test("a drop pins nothing, unpins nothing: on one of the others, the nearest end of its own (otae-c, 2026-12-07)", () => {
+    // c dropped among the pinned: the top of the unpinned.
+    expect(placeSession(sibs, c, p1, "bottom", 0)).toEqual({ order: 301 });
+    // p1 dropped among the rest: the foot of the pinned.
+    expect(placeSession(sibs, p1, b, "top")).toEqual({ order: 40 - 1000 });
+    expect(placeSession(sibs, p2, p1, "top", 0)).toEqual({ order: 51 });
   });
 
   test("a group's row moved before or after another; one stored, not listed now, keeps its place", () => {
@@ -44,23 +46,14 @@ describe("reorder", () => {
 });
 
 describe("folders", () => {
-  const f = (path: string, at: number) => ({ key: path, name: path, path, sessions: [{ id: path, updatedAt: at } as Session], children: [] });
-  const x = f("/w/x", 300);
-  const y = f("/w/y", 200);
-  const z = f("/w/z", 100);
-  test("a folder between two, at the top; one dragged keeps its key", () => {
-    const none = { groups: [], order: {}, pinned: [] };
-    expect(placeFolder([x, y, z], z, x, "bottom", none)).toEqual({ order: 250, pinned: false });
-    expect(placeFolder([x, y, z], z, x, "top", none, 0)).toEqual({ order: 301, pinned: false });
-    expect(placeFolder([x, y, z], x, z, "top", { groups: [], order: { "/w/y": 150 }, pinned: [] })).toEqual({ order: 125, pinned: false });
-  });
-
-  test("pinned: among the pinned, or last of them dropped on a session at the root", () => {
-    const p = { ...x, pinned: true };
-    const none = { groups: [], order: {}, pinned: ["/w/x"] };
-    expect(placeFolder([p, y, z], z, p, "bottom", none, 0)).toEqual({ order: 300 - 1000, pinned: true });
-    expect(pinFolder([p, y, z], z, none)).toEqual({ order: -700, pinned: true });
-    expect(pinFolder([y, z], z, { groups: [], order: {}, pinned: [] })).toEqual({ pinned: true });
+  const f = (path: string, rank: number) => ({ key: path, name: path, path, sessions: [], children: [], rank });
+  const x = f("/w/x", -1);
+  const y = f("/w/y", -2);
+  const z = f("/w/z", -3);
+  test("a group between two, at the top, at the foot: its rank, never its channels' activity", () => {
+    expect(placeFolder([x, y, z], z, x, "bottom")).toEqual({ order: -1.5 });
+    expect(placeFolder([x, y, z], z, x, "top", 0)).toEqual({ order: 0 });
+    expect(placeFolder([x, y, z], x, z, "bottom")).toEqual({ order: -1003 });
   });
 
   test("the carried guilds: places and colours made from them, a mark put, the groups reordered", () => {
@@ -86,11 +79,15 @@ describe("folders", () => {
     expect(moved.workspaces.map((w) => w.key)).toEqual(["w1", "w2", "w0"]);
   });
 
-  test("pinned groups above the channels right in the workspace", () => {
-    const ses = (id: string, cwd: string, group?: string) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true, ...(group ? { group } : {}) }) as Session;
-    const groups = [{ path: "/w/a", name: "a" }, { path: "/w/b", name: "b" }];
-    const tree = buildTree([ses("r", "/w"), ses("a", "/w/a", "/w/a"), ses("b", "/w/b", "/w/b")], [{ id: 1, name: "w", path: "/w" }], "-", 0, undefined, { groups: [], order: {}, pinned: ["/w/b"] }, groups);
-    expect(tree.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["b", "r", "a"]);
+  test("groups above the channels right in the workspace: dragged ones where dropped, the others as made, the newest last", () => {
+    const ses = (id: string, cwd: string, group?: string, updatedAt = 1) => ({ id, cwd, updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true, ...(group ? { group } : {}) }) as Session;
+    const groups = [{ path: "/w/a", name: "a" }, { path: "/w/b", name: "b" }, { path: "/w/c", name: "c" }];
+    const list = [ses("r", "/w"), ses("a", "/w/a", "/w/a"), ses("b", "/w/b", "/w/b", 99)];
+    const ws = [{ id: 1, name: "w", path: "/w" }];
+    const names = (t: ReturnType<typeof buildTree>) => t.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name));
+    // b's channel the latest: it stays where it is.
+    expect(names(buildTree(list, ws, "-", 0, undefined, undefined, groups))).toEqual(["a", "b", "c", "r"]);
+    expect(names(buildTree(list, ws, "-", 0, undefined, { groups: [], order: { "/w/c": 5 }, pinned: ["/w/b"] }, groups))).toEqual(["c", "a", "b", "r"]);
   });
 });
 

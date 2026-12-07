@@ -7,9 +7,9 @@
 // is a row (kumo, 2026-12-06: a session is no channel): a session in a channel is no row, its lamp
 // that channel's; one in none (found in a terminal) is no row at all: found by the jump box.
 // Below, "session" is a row of the list, a channel as well.
-// Sessions keep the list's order (pinned first, then the latest); groups follow the channels right
-// in the workspace, by their latest channel or where they were dragged to; those pinned come
-// before them (reorder.ts). Archived ones (no shown marker) only under 归档, which says where
+// Sessions keep the list's order (pinned first, then the latest); a workspace's groups come
+// before the channels right in it, in the order they were dragged to, the newest last; never by
+// their channels' activity (otae-c, 2026-12-07: a structure that stays put; no group pinned). Archived ones (no shown marker) only under 归档, which says where
 // each was.
 // A subagent is no row of its own: it sits under the session that started it, and only while it
 // works (the user, 2026-11-06), in the order it came (2026-11-08).
@@ -17,9 +17,10 @@ import type { FolderGroup, Session, Workspace } from "./api/types.gen";
 import type { Places } from "./guilds";
 import { isDrive } from "./places";
 
-/** A group (分组) of a workspace: its path, name; its channels. pinned: above the channels right in
- *  its workspace (reorder.ts). children: none (no group in a group), kept for the rows' code. */
-export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; pinned?: boolean };
+/** A group (分组) of a workspace: its path, name; its channels. rank: what it is sorted by, the
+ *  greatest first: where it was dragged to, else its place among the groups as made (the newest
+ *  last). children: none (no group in a group), kept for the rows' code. */
+export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; rank: number };
 export type Row = { kind: "session"; s: Session } | { kind: "folder"; f: Folder };
 /** A workspace's node (id 0: 其他, last). roots: its folders, its own first. machine: the machine
  *  its folder is at, by ID; none for this machine's. only: it holds only the channels right in its
@@ -256,9 +257,9 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
     // Its groups, every one listed (empty too: set by hand).
     const folders = new Map<string, Folder>();
     if (id && !only) {
-      for (const g of groups) {
-        if (holder.get(g.path) === id) folders.set(g.path, { key: `${key}/${g.path}`, name: g.name, path: g.path, sessions: [], children: [], ...(places.pinned.includes(g.path) ? { pinned: true } : {}) });
-      }
+      groups.forEach((g, i) => {
+        if (holder.get(g.path) === id) folders.set(g.path, { key: `${key}/${g.path}`, name: g.name, path: g.path, sessions: [], children: [], rank: places.order[g.path] || -(i + 1) });
+      });
     }
     const rows: Row[] = [];
     for (const s of sessions) {
@@ -273,10 +274,9 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
       if (f) f.sessions.push(s);
       else rows.push({ kind: "session", s });
     }
-    const sub = [...folders.values()].sort((a, b) => folderKey(b, places.order) - folderKey(a, places.order));
-    const folder = (f: Folder): Row => ({ kind: "folder", f });
-    // Pinned groups above the channels right in the workspace, the rest under them.
-    return { key, id, name, root, roots, rows: [...sub.filter((f) => f.pinned).map(folder), ...rows, ...sub.filter((f) => !f.pinned).map(folder)], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}) };
+    const sub = [...folders.values()].sort((a, b) => b.rank - a.rank);
+    // Its groups above the channels right in it.
+    return { key, id, name, root, roots, rows: [...sub.map((f): Row => ({ kind: "folder", f })), ...rows], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}) };
   };
   // Every workspace (set by hand), in the order dragged to; 其他 last, while a channel is in it.
   const nodes = workspaces.map((w) => node(`w${w.id}`, w.id, w.name, [w.path, ...(w.folders ?? [])], byWs.get(w.id) ?? [], w.only));
@@ -371,14 +371,10 @@ export function foldMore(ss: Session[], kept: (s: Session) => boolean, extra: nu
 
 /** A folder's sessions and its folders', as the sidebar shows them: the pinned folders, its own,
  *  the other folders. */
-export const folderSessions = (f: Folder): Session[] => [...f.children.filter((c) => c.pinned).flatMap(folderSessions), ...f.sessions, ...f.children.filter((c) => !c.pinned).flatMap(folderSessions)];
+export const folderSessions = (f: Folder): Session[] => [...f.sessions, ...f.children.flatMap(folderSessions)];
 /** A folder and those in it, at any depth. */
 export const allFolders = (fs: Folder[]): Folder[] => fs.flatMap((f) => [f, ...allFolders(f.children)]);
 
-const latest = (f: Folder) => Math.max(0, ...folderSessions(f).map((s) => s.updatedAt));
-/** What a folder is sorted by among those in its group: where it was dragged to, else its latest
- *  session's activity (reorder.ts). */
-export const folderKey = (f: Folder, order: Places["order"]) => order[f.path] || latest(f);
 
 /** A session's row and those drawn under it: its subagents at work, its runs' agents, then the
  *  sessions hung under it (dispatched), each with its own. */

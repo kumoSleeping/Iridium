@@ -239,21 +239,21 @@ describe("buildTree", () => {
     { id: 1, name: "Iridium", path: "/w/ir" },
     { id: 2, name: "Empty", path: "/w/empty" },
   ];
-  test("workspace → group → channel: every workspace listed, empty too; 其他 last, flat; one that needs you stays in its place", () => {
+  test("workspace → group → channel: its groups first, every workspace listed, empty too; 其他 last, flat; one that needs you stays in its place", () => {
     const list = [S("a", "/w/ir", { workspace: 1 }), S("b", "/w/ir/web", { workspace: 1, group: "/w/ir/web", updatedAt: 5 }), S("c", "/w/ir/web/x", { workspace: 1, group: "/w/ir/web" }), S("d", "/w/ir/docs", { workspace: 1 }), S("e", "/w/x/one"), S("f", "/w/x/two"), S("g", "/w/x/two", { archived: true }), S("h", "/w/ir", { workspace: 1, status: "waiting" })];
     const t = buildTree(list, ws, "未归类", Date.now(), new Map(), undefined, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
     expect(t.workspaces.map((w) => w.name)).toEqual(["Iridium", "Empty", "未归类"]);
     const ir = t.workspaces[0]!;
-    // The channels right in it, then its groups (an empty one too).
-    expect(ir.rows.map((r) => (r.kind === "session" ? r.s.id : `[${r.f.name}:${r.f.sessions.map((s) => s.id)}]`))).toEqual(["a", "d", "h", "[web:b,c]", "[api:]"]);
+    // Its groups (an empty one too), then the channels right in it.
+    expect(ir.rows.map((r) => (r.kind === "session" ? r.s.id : `[${r.f.name}:${r.f.sessions.map((s) => s.id)}]`))).toEqual(["[web:b,c]", "[api:]", "a", "d", "h"]);
     expect(t.workspaces[1]!.rows).toEqual([]);
     expect(t.workspaces[2]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["e", "f"]);
     expect(t.archived.map((s) => s.id)).toEqual(["g"]);
     expect(Object.fromEntries(t.deep)).toEqual({ c: "x", d: "docs", e: "/w/x/one", f: "/w/x/two" });
-    expect(flat(t).map((s) => s.id)).toEqual(["a", "d", "h", "b", "c", "e", "f"]);
-    // A pinned group above the channels right in the workspace.
-    const pinned = buildTree(list, ws, "未归类", Date.now(), new Map(), { groups: [], order: {}, pinned: ["/w/ir/api"] }, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
-    expect(pinned.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["api", "a", "d", "h", "web"]);
+    expect(flat(t).map((s) => s.id)).toEqual(["b", "c", "a", "d", "h", "e", "f"]);
+    // A group dragged above another.
+    const dragged = buildTree(list, ws, "未归类", Date.now(), new Map(), { groups: [], order: { "/w/ir/api": 5 }, pinned: [] }, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
+    expect(dragged.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["api", "web", "a", "d", "h"]);
   });
   test("where: the folder a row says, where the tree does not", () => {
     const list = [S("a", "/w/ir", { workspace: 1 }), S("b", "/w/ir/web", { workspace: 1 }), S("c", "/w/ir/web", { workspace: 1 }), S("d", "/w/ir/docs", { workspace: 1 }), S("e", "/w/x/one"), S("f", "/w/x/two"), S("g", "/w/x/two", { archived: true }), S("h", "/w/ir/web", { workspace: 1, status: "waiting" }), S("i", "/w/ir", { workspace: 1, archived: true })];

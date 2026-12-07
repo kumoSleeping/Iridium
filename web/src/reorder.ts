@@ -12,7 +12,7 @@ import { useSyncExternalStore } from "react";
 import type { Session } from "./api/types.gen";
 import { SESSION_DROP } from "./chat/refs";
 import { NO_GUILDS, placesOf, useGuilds, type Places } from "./guilds";
-import { folderKey, type Folder } from "./tree";
+import { type Folder } from "./tree";
 
 /** What is dragged: a group (its ID), a folder or a session, and the rows it may be dropped among. */
 export type Dragged = { kind: "ws" | "f" | "s"; id: string; lane: string };
@@ -248,28 +248,21 @@ function keyAt<T>(zone: T[], j: number, key: (x: T) => number, now: number) {
 }
 
 /** Where session s goes, dropped at edge of target among sibs (the sessions beside it, as listed):
- *  the key it takes, and pinned as the target is. */
-export function placeSession(sibs: Session[], s: Session, target: Session, edge: Edge, now = Date.now()): { order: number; pinned: boolean } {
-  const pinned = !!target.pinned;
+ *  the key it takes among those pinned as it is or not (otae-c, 2026-12-07: a drop pins nothing
+ *  and unpins nothing; the menu does). Dropped on one of the others: the nearest end of its own. */
+export function placeSession(sibs: Session[], s: Session, target: Session, edge: Edge, now = Date.now()): { order: number } {
+  const pinned = !!s.pinned;
   const zone = sibs.filter((x) => !!x.pinned === pinned && x.id !== s.id);
-  const j = zone.findIndex((x) => x.id === target.id) + (edge === "bottom" ? 1 : 0);
-  return { order: keyAt(zone, j, sortKey, now), pinned };
+  const j = !!target.pinned !== pinned ? (pinned ? zone.length : 0) : zone.findIndex((x) => x.id === target.id) + (edge === "bottom" ? 1 : 0);
+  return { order: keyAt(zone, j, sortKey, now) };
 }
 
-/** Where folder f goes, dropped at edge of target among sibs (the folders of its group, as
- *  listed): the key it takes, and pinned as the target is. */
-export function placeFolder(sibs: Folder[], f: Folder, target: Folder, edge: Edge, places: Places, now = Date.now()): { order: number; pinned: boolean } {
-  const pinned = !!target.pinned;
-  const zone = sibs.filter((x) => !!x.pinned === pinned && x.path !== f.path);
+/** Where group f goes, dropped at edge of target among sibs (its workspace's groups, as listed):
+ *  the key it takes (Folder.rank). */
+export function placeFolder(sibs: Folder[], f: Folder, target: Folder, edge: Edge, now = Date.now()): { order: number } {
+  const zone = sibs.filter((x) => x.path !== f.path);
   const j = zone.findIndex((x) => x.path === target.path) + (edge === "bottom" ? 1 : 0);
-  return { order: keyAt(zone, j, (x) => folderKey(x, places.order), now), pinned };
-}
-
-/** Folder f pinned last of its group's pinned (dropped on a session at its root): the key under
- *  the last, none if it is the first. */
-export function pinFolder(sibs: Folder[], f: Folder, places: Places): { order?: number; pinned: true } {
-  const last = sibs.filter((x) => x.pinned && x.path !== f.path).at(-1);
-  return last ? { order: folderKey(last, places.order) - 1000, pinned: true } : { pinned: true };
+  return { order: keyAt(zone, j, (x) => x.rank, now) };
 }
 
 /** Where the rows were put by hand, the groups' and the folders' (the carried "guilds"). */

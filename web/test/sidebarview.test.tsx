@@ -47,11 +47,11 @@ describe("the groups", () => {
   ];
   test("every workspace at the top, one in another's folder too; its groups under it, none in one that holds only its own", () => {
     const tr = buildTree(list, ws, "未归类", 0, new Map(), undefined, groups);
-    expect(tr.top.map(shape)).toEqual(["A{a,[x]}", "B{b,bq,[s]}", "Y{y}", "R{r}", "u{u}", "proj{proj}"]);
+    expect(tr.top.map(shape)).toEqual(["A{[x],a}", "B{[s],b,bq}", "Y{y}", "R{r}", "u{u}", "proj{proj}"]);
     expect(tr.top).toEqual(tr.workspaces);
     expect([tr.deep.get("bd"), tr.deep.get("bq")]).toEqual(["t", "q/r"]);
     // Alt+↑↓ goes as drawn.
-    expect(flat(tr).map((s) => s.id)).toEqual(["a", "ax", "b", "bq", "bs", "bd", "y", "r", "u", "proj"]);
+    expect(flat(tr).map((s) => s.id)).toEqual(["ax", "a", "bs", "bd", "b", "bq", "y", "r", "u", "proj"]);
   });
   test("the order dragged to", () => {
     const places = { groups: ["w4", "w2", "w1"], order: {}, pinned: [] };

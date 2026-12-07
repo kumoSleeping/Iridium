@@ -113,7 +113,7 @@ describe("sidebar fold resets expanded sessions", () => {
       ),
     );
     const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
-    expect(rows).toEqual(["s:busy", "s:a0"]);
+    expect(rows).toEqual(["s:a0", "s:busy"]);
     expect(host.querySelector('[data-flip="s:a0"]')?.textContent).toContain("sub/deep/");
     await act(async () => root.unmount());
     host.remove();
