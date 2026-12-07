@@ -19,6 +19,8 @@ const now = (): View => {
   return view;
 };
 
+export const sideView = () => now();
+
 export function setSideView(v: View) {
   if (v === now()) return;
   view = v;

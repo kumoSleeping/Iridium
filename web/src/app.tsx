@@ -33,6 +33,7 @@ import { back as stepBack, close, go, onTurn, needTab, openChat, openManage, ope
 import { atLeft, GRIP, PULL, Sheet } from "./sheet";
 import { LinkDot } from "./link";
 import { allReadItem, HeadKeys, InboxKey, MenuItems, SideKey, Sidebar } from "./sidebar";
+import { setSideView, sideView } from "./sideview";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -237,6 +238,9 @@ export function App() {
   if (r.name === "manage") manageWas.current = r.tab;
   if (inSets(r) && setsPage !== setsPageOf(r)) setSetsPage(setsPageOf(r));
   const sheetIsOut = sheetOut;
+  // Put away, a phone's sheet comes out again at the workspaces: 收件箱 by the chat bar's key (otae-c,
+  // 2026-12-07: pulled up, the workspaces).
+  useEffect(() => void (phone && !sheetIsOut && sideView() === "inbox" && setSideView("ws")), [phone, sheetIsOut]);
   const below = phone && sheetIsOut ? sheetH : 0;
   // The panel's page drawn once the sheet has been out: the finger may drag it into sight.
   const [seen, setSeen] = useState(false);
