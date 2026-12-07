@@ -21,6 +21,8 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -746,7 +748,15 @@ func TestChannelUntitledToDo(t *testing.T) {
 // not again till it changes; renamed, given anew.
 func TestChannelGuildGiven(t *testing.T) {
 	t.Parallel()
-	l := start(t)
+	var d *discover.Index
+	srv, cfg, work := setupWith(t, func(o *session.Options) {
+		d = testIndex(t, o)
+		o.Discovery = d
+	})
+	l := serveLive(t, srv, cfg, work, func(s *Server, _ config.Config, _ string) {
+		s.Discover = d
+		d.SetOnChange(s.m.Refresh)
+	})
 	var made satori.Channel
 	l.wantSat(200, "web", "channel.create", map[string]any{"_data": map[string]any{"cwd": l.work}}, &made)
 	ch := made.ID
@@ -775,20 +785,18 @@ func TestChannelGuildGiven(t *testing.T) {
 	if got := given("two"); strings.Contains(got, "<guild") {
 		t.Errorf("given again unchanged: %s", got)
 	}
-	// Put in a group: the group.
-	id, err := l.s.st.AddWorkspace("proj", l.work)
+	// Its folder set as a workspace: the workspace.
+	ws, err := d.CreateWorkspace(l.work, "proj", false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := ws.ID
 	gid := strconv.FormatInt(id, 10)
-	if err := l.s.st.Move(ch, id); err != nil {
-		t.Fatal(err)
-	}
 	if got := given("three"); !strings.Contains(got, `<guild id="`+gid+`" name="proj" folder="host:`+l.work+`"/>`) {
 		t.Errorf("in a group: %s", got)
 	}
-	// The group renamed: given anew.
-	if err := l.s.st.RenameWorkspace(id, "renamed"); err != nil {
+	// The workspace renamed: given anew.
+	if err := d.RenameWorkspace(id, "renamed"); err != nil {
 		t.Fatal(err)
 	}
 	if got := given("four"); !strings.Contains(got, `<guild id="`+gid+`" name="renamed" folder="host:`+l.work+`"/>`) {

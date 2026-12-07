@@ -14,6 +14,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
@@ -141,7 +142,11 @@ func (s *Server) openPending(rm *sessions.Remote) {
 // over that one's (its name, group, colour; the channels it is in here; where it was started).
 func (s *Server) farHere(st *api.SessionState) {
 	o := s.st.Overlay(st.ID)
-	st.Name, st.Pinned, st.Workspace, st.Color, st.Order = o.Name, o.Pinned, o.Workspace, api.Color(o.Color), o.Order
+	st.Name, st.Pinned, st.Color, st.Order = o.Name, o.Pinned, api.Color(o.Color), o.Order
+	st.Workspace, st.Group = 0, ""
+	if s.Discover != nil && st.Cwd != "" {
+		st.Workspace, st.Group = s.Discover.Placer()(remote.GroupPath(st.Computer, st.Cwd))
+	}
 	st.Archived, st.Own, st.Launcher, st.Opener, st.Subagent, st.Parent, st.Call = false, false, "", "", false, "", ""
 	st.Agents, st.In = s.channelOf(st.ID)
 	st.Spawned = s.spawnedOf(st.ID)

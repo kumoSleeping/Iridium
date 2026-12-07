@@ -33,7 +33,7 @@ import { openChat } from "./route";
 import { useList } from "./store";
 import { errText, toast } from "./toast";
 import { Row, SessionRow } from "./sidebar";
-import { flat, type Tree } from "./tree";
+import { flat, listedAt, type Tree } from "./tree";
 import { cn, Logo, MENU_LABEL, tilde, titleOf, untitled } from "./ui";
 
 /** The sessions for what was typed: names that start with it, then names or folders that have it,
@@ -321,7 +321,7 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
       case "session":
         return (
           <div {...on(x.at)}>
-            <SessionRow s={x.s} depth={0} flip={`jump:${x.s.id}`} option={optionOf(x.s.id)} selected={!leaving && x.at === sel} onSelect={go} chatCode={chatCode} kidsAt={!!tree?.kids.get(x.s.id)?.length || !!tree?.runs.get(x.s.id)?.length} />
+            <SessionRow s={x.s} where={tree && listedAt(tree, x.s)} depth={0} flip={`jump:${x.s.id}`} option={optionOf(x.s.id)} selected={!leaving && x.at === sel} onSelect={go} chatCode={chatCode} kidsAt={!!tree?.kids.get(x.s.id)?.length || !!tree?.runs.get(x.s.id)?.length} />
           </div>
         );
       case "ext":

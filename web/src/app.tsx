@@ -14,12 +14,11 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { BarChart3, Ellipsis, FolderOpen, Gamepad2, ListTree, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { api, queryClient } from "./api/client";
-import type { Workspace } from "./api/types.gen";
 import { firstScreen, watchTurns } from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
 import { listFromDevice } from "./device/first";
-import { agentsQ, manages, NO_ME, type Me, selfQ, useApps, useGuestFollow, useHome, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
+import { agentsQ, manages, NO_ME, type Me, selfQ, useApps, useGuestFollow, useHome, useMe, useSettings, useUpdate, useWorkspaces, useGroups } from "./data";
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, FileBrowserTrigger, loadFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
@@ -38,7 +37,7 @@ import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
 import { ToastList, toasts } from "./toast";
-import { buildTree, flat, guestTree, FOLD_STEP, scratchKeys } from "./tree";
+import { buildTree, flat, guestTree, FOLD_STEP, OTHER } from "./tree";
 import { usePlaces } from "./reorder";
 import { SESSION_DROP } from "./chat/refs";
 import { reloadAgain } from "./upgrade";
@@ -180,14 +179,12 @@ const keptRecord = <T,>(name: string): Record<string, T> => {
 /** Whether a sidebar group is open, as this device left it: all are, but 归档. more: how many of
  *  a folder's folded sessions (tree.ts foldMore) were opened beyond the first few, by its key;
  *  showMore opens FOLD_STEP more, foldBack folds those of the keys given again. */
-function useExpanded(ws: Workspace[] | null | undefined) {
+function useExpanded() {
   // "more:<key>" was once here too, all of a folder's rest opened at once: no longer read.
   const [over, setOver] = useState(() => Object.fromEntries(Object.entries(keptRecord<boolean>("expanded")).filter(([k]) => !k.startsWith("more:"))));
   const [opened, setOpened] = useState(() => keptRecord<number>("more"));
-  // Open unless folded, but the archive and the scratch folders' groups (临时; kumo, 2026-12-03):
-  // they wait to be opened.
-  const scratch = scratchKeys(ws);
-  const shut = (k: string) => k === "archive" || scratch.has(k);
+  // Open unless folded, but the archive and 其他 (docs/workspaces.md): they wait to be opened.
+  const shut = (k: string) => k === "archive" || k === OTHER;
   const expanded = (k: string) => over[k] ?? !shut(k);
   const toggle = (k: string) =>
     setOver((o) => {
@@ -257,17 +254,18 @@ export function App() {
   useGuestFollow(); // 访客模式 changed: who this is, and what was asked as the other, again
   useApps(); // a message's source shows its app's or login's avatar
   const confirms = useConfirms();
-  const { expanded, toggle, more, showMore, foldBack } = useExpanded(ws.data);
+  const { expanded, toggle, more, showMore, foldBack } = useExpanded();
   // Each minute too: a subagent long quiet is let go.
   const minute = useMinute();
   const places = usePlaces();
+  const groups = useGroups();
   // Non-guest, or a guest (docs/api.md "身份"): both by their groups and folders, a guest's
   // channels given one by one flat (tree.ts guestTree).
   const full = manages(useMe().data);
   const treeNow = useMemo(() => {
-    const tree = buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places);
+    const tree = buildTree(list ?? [], ws.data ?? [], t("nav.other"), Math.max(minute, Date.now()), undefined, places, groups);
     return full ? tree : guestTree(tree);
-  }, [list, ws.data, t("nav.unsorted"), minute, places, full]);
+  }, [list, ws.data, t("nav.other"), minute, places, full, groups]);
   // The list reorders at most once a beat as sessions work (motion.ts usePaced); what you did
   // yourself (a row dragged, a session made) is drawn at once.
   const tree = usePaced(treeNow, flat(treeNow).map((s) => s.id).join());
@@ -410,7 +408,7 @@ export function App() {
               <p role="status" className="m-auto text-sm text-ink-3">{t("msg.loading")}</p>
             </>
           }>
-            <FileBrowser key={filesRound} machine={payload.machine ?? ""} path={payload.path} within={payload.within} workspace={payload.workspace} />
+            <FileBrowser key={filesRound} machine={payload.machine ?? ""} path={payload.path} within={payload.within} workspace={payload.workspace} group={payload.group} />
           </Suspense>
         </FileWindow>
       )}

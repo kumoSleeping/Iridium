@@ -65,7 +65,7 @@ describe("folders", () => {
 
   test("the carried guilds: places and colours made from them, a mark put, the groups reordered", () => {
     const ws = (id: number) => ({ id, name: `g${id}`, path: `/g${id}` });
-    const g = { guilds: [ws(1), ws(2)], folders: [{ path: "/w/x", pinned: true, color: "red" as const }] };
+    const g = { guilds: [ws(1), ws(2)], groups: [], folders: [{ path: "/w/x", pinned: true, color: "red" as const }] };
     expect(placesOf(g)).toEqual({ groups: ["w1", "w2"], order: {}, pinned: ["/w/x"] });
     expect(placesOf(g)).toBe(placesOf(g));
     expect(colorsOf(g)).toEqual({ "/w/x": "red" });
@@ -75,20 +75,21 @@ describe("folders", () => {
     expect(withGroupOrder(g, ["w2"]).guilds.map((w) => w.id)).toEqual([2, 1]);
   });
 
-  test("groups in their own order, whichever machine; one 未归类, last", () => {
+  test("workspaces in their own order, whichever machine; 其他 last, its channels flat", () => {
     const ses = (id: string, cwd: string, more: Partial<Session>) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: true, live: false, channel: true, ...more }) as Session;
     const wss = [{ id: 2, name: "dsh", path: "m:C:/w" }, { id: 1, name: "here", path: "/w" }];
     const tree = buildTree([ses("a", "/w", { workspace: 1 }), ses("b", "C:\\w", { workspace: 2, computer: "m", own: true }), ses("c", "/x", {}), ses("d", "C:\\x", { computer: "m", own: true })], wss, "-", 0);
     expect(tree.workspaces.map((w) => w.key)).toEqual(["w2", "w1", "w0"]);
-    expect(tree.workspaces[2]!.rows.map((r) => (r.kind === "folder" ? r.f.path : r.s.id))).toEqual(["/x", "m:C:/x"]);
-    // Dragged: the remote group above this machine's; a stored key no longer listed keeps its place.
+    expect(tree.workspaces[2]!.rows.map((r) => (r.kind === "folder" ? r.f.path : r.s.id))).toEqual(["c", "d"]);
+    // Dragged: this machine's above the remote one; a stored key no longer listed keeps its place.
     const moved = buildTree([ses("a", "/w", { workspace: 1 }), ses("b", "C:\\w", { workspace: 2, computer: "m", own: true }), ses("c", "/x", {})], wss, "-", 0, undefined, { groups: ["w1@m", "w1", "w2"], order: {}, pinned: [] });
     expect(moved.workspaces.map((w) => w.key)).toEqual(["w1", "w2", "w0"]);
   });
 
-  test("pinned folders above the sessions at the root", () => {
-    const ses = (id: string, cwd: string) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
-    const tree = buildTree([ses("r", "/w"), ses("a", "/w/a"), ses("b", "/w/b")], [{ id: 1, name: "w", path: "/w" }], "-", 0, undefined, { groups: [], order: {}, pinned: ["/w/b"] });
+  test("pinned groups above the channels right in the workspace", () => {
+    const ses = (id: string, cwd: string, group?: string) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true, ...(group ? { group } : {}) }) as Session;
+    const groups = [{ path: "/w/a", name: "a" }, { path: "/w/b", name: "b" }];
+    const tree = buildTree([ses("r", "/w"), ses("a", "/w/a", "/w/a"), ses("b", "/w/b", "/w/b")], [{ id: 1, name: "w", path: "/w" }], "-", 0, undefined, { groups: [], order: {}, pinned: ["/w/b"] }, groups);
     expect(tree.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["b", "r", "a"]);
   });
 });

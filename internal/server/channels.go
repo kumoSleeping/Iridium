@@ -646,11 +646,6 @@ func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSessi
 	if err := s.m.ListChannel(id, req.Computer, req.Cwd, req.Caller); err != nil {
 		s.logf("server: channel %s: listing it: %v", id, err)
 	}
-	if req.Workspace != 0 {
-		if err := s.st.Assign(id, req.Workspace, true); err != nil {
-			s.logf("server: channel %s: its group: %v", id, err)
-		}
-	}
 	setup.Nick, setup.On = "", nil
 	err = s.setUp(ctx, c, id, setup, req.Text)
 	s.m.RefreshSoon([]string{id})

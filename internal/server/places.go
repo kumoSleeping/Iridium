@@ -56,6 +56,16 @@ func (s *Server) where(ctx context.Context, c caller, req *api.NewSession) error
 	}
 	dir, machine := req.Cwd, cmp.Or(req.Computer, req.Machine) // Machine: deprecated, before 0.3
 	req.Machine = ""
+	// In a workspace, no folder given: the workspace's (docs/workspaces.md; Satori's
+	// channel.create guild_id).
+	if dir == "" && machine == "" && req.Workspace != 0 && s.st != nil {
+		w, err := s.st.Workspace(req.Workspace)
+		if err != nil {
+			return fmt.Errorf("%w: workspace %d: %w", session.ErrBadRequest, req.Workspace, err)
+		}
+		at := place.FromKey(w.Path)
+		dir, machine = at.Path, at.App
+	}
 	host := machine != "" && s.isSelf(machine)
 	if host {
 		machine = ""
@@ -138,8 +148,8 @@ func (s *Server) hostPath(c caller, p string) (string, error) {
 
 // scratchAt is the scratch folder of computer machine ("" here): Iridium in its home (~/Iridium,
 // %USERPROFILE%\Iridium), where an agent started with no folder chosen works (kumo, 2026-12-03);
-// made if it is not there (here mkdir, there its executor's fs.mkdir). Its group is 临时 in the
-// list (discover: Workspace.Scratch). Nothing in it is ever cleaned away.
+// made if it is not there (here mkdir, there its executor's fs.mkdir). Listed in 其他, as any
+// folder no workspace holds. Nothing in it is ever cleaned away.
 func (s *Server) scratchAt(ctx context.Context, machine string) (string, error) {
 	if machine == "" {
 		home, err := s.hostHome()

@@ -38,8 +38,9 @@ func (r *rig) row(id string) api.Session {
 }
 
 // A session a person opened is own: one Iridium opened through a create (an opener noted); one an
-// agent started (ir new, its launcher noted) only once taken out from under it, by its own
-// folder's group put by hand. An agent's ir new --workspace does not take it out.
+// agent started (ir new, its launcher noted) only once taken out from under it by hand. An
+// agent's ir new --workspace does not take it out, nor put it anywhere: where it is listed is its
+// folder's.
 func TestOwn(t *testing.T) {
 	t.Parallel()
 	r := groupRig(t)
@@ -65,17 +66,16 @@ func TestOwn(t *testing.T) {
 			t.Errorf("%s: own %v, launcher %q", id, s.Own, s.Launcher)
 		}
 	}
-	if s := r.row(placed); s.Workspace != ws {
-		t.Errorf("--workspace: in %d, want %d", s.Workspace, ws)
+	if s := r.row(placed); s.Workspace != 0 {
+		t.Errorf("--workspace: in %d, not its folder's (none)", s.Workspace)
 	}
 	if err := r.m.Detach(bg, placed); err != nil {
 		t.Fatal(err)
 	}
 	s := r.row(placed)
-	w, _ := r.store.Workspace(s.Workspace)
 	over, _ := r.store.Overlays()
-	if !s.Own || w.Path != r.cwd || !over[placed].Manual {
-		t.Errorf("detached: own %v, in %q (manual %v), want %q", s.Own, w.Path, over[placed].Manual, r.cwd)
+	if !s.Own || s.Workspace != 0 || !over[placed].Manual {
+		t.Errorf("detached: own %v, in %d (manual %v)", s.Own, s.Workspace, over[placed].Manual)
 	}
 	if r.row(child).Own {
 		t.Error("its sibling taken out too")

@@ -292,15 +292,15 @@ describe("a guest's page: what it may not do is not there", () => {
       as(FULL);
       expect(e.present(await e.draw())).toBe(true);
     });
-  // Given a folder group (kumo, 2026-12-03: its sidebar was a flat list, no folder): the group's
-  // row and its folders, as a non-guest's, nothing to change them by.
-  test("guest: its folder group in the sidebar, its channels and folders in it", async () => {
+  // Given a workspace (kumo, 2026-12-03: its sidebar was a flat list): the workspace's row and its
+  // groups, as a non-guest's, nothing to change them by.
+  test("guest: its workspace in the sidebar, its channels and groups in it", async () => {
     as(GUEST);
-    const list = [{ ...LIST[0]!, workspace: 1 }, { ...LIST[1]!, cwd: "/w/sub", workspace: 1 }];
-    const el = await sidebarOf(guestTree(buildTree(list, [{ id: 1, name: "kumo OC", path: "/w" }], "未归类", 0)));
+    const list = [{ ...LIST[0]!, workspace: 1 }, { ...LIST[1]!, cwd: "/w/sub", workspace: 1, group: "/w/sub" }];
+    const el = await sidebarOf(guestTree(buildTree(list, [{ id: 1, name: "kumo OC", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }])));
     const group = el.querySelector('[data-flip="w:w1"]');
     expect(group?.textContent).toContain("kumo OC");
-    expect(el.querySelector('[data-flip="f:w1/sub"]')?.textContent).toContain("sub");
+    expect(el.querySelector('[data-flip="f:w1//w/sub"]')?.textContent).toContain("sub");
     const rows = [...el.querySelectorAll('[role="treeitem"]')].map((r) => r.textContent ?? "");
     expect(rows.some((r) => r.includes("Alpha")) && rows.some((r) => r.includes("Beta"))).toBe(true);
     // A channel made in it, or in its folder (kumo, 2026-12-07).

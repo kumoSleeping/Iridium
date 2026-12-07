@@ -9,7 +9,7 @@
 // (colors.ts); a group's: rename, its path. The mouse resting
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
-import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, ChevronRight, Copy, Ellipsis, Folder, FolderOpen, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
+import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Box, Check, CheckCheck, ChevronRight, CircleDashed, Copy, Ellipsis, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, Tag, Trash2, FolderPlus } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { api } from "./api/client";
@@ -48,7 +48,8 @@ import { usePx } from "./chat/size";
 
 const STEP = 18;
 /** The deepest a folder is drawn in: those deeper are drawn as deep, the sidebar being narrow. */
-const MAX_IN = 3;
+/** A group's row in from its workspace's, in steps (16px; docs/workspaces.md "画法"). */
+const GROUP_IN = 16 / 18;
 const BUSY = new Set(["running", "compacting", "starting"]);
 /** While its agent works, an approval awaited too: then it may be stopped (the user, 2026-11-06). */
 const WORKING = new Set([...BUSY, "waiting"]);
@@ -183,6 +184,11 @@ export function Sidebar(p: Props) {
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
   const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting";
+  // A workspace or a group folded still shows those at work, waiting on you, unread, or open, flat
+  // under its row (docs/workspaces.md "画法").
+  const [, unreadTick] = useState(0);
+  useEffect(() => onUnread(() => unreadTick((n) => n + 1)), []);
+  const peeks = (s: Session) => s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting" || (unreadOf(s.id) > 0 && (!isQuiet(s.id) || !!atOf(s.id)));
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
   const fold = (ss: Session[], key: string) => {
     const f = foldMore(ss, stays, p.more(key));
@@ -369,11 +375,14 @@ export function Sidebar(p: Props) {
   // shown: its machine is said by the group above it (no cloud on its logo, no face after its name).
   // lane: the rows it may be dragged among (reorder.ts), none out of its place.
   // pinLine: at a group's root, a folder dropped on it is pinned, the line at the top of the first.
-  const row = (s: Session, depth: number, shown = false, flip = `s:${s.id}`, lane?: string, pinLine?: string) => (
+  // deep: what its second line starts with, if not its folder under where it is listed (a folded
+  // workspace's: its group's name first).
+  const row = (s: Session, depth: number, shown = false, flip = `s:${s.id}`, lane?: string, pinLine?: string, deep = p.tree.deep.get(s.id)) => (
     <Fragment key={flip}>
       <SessionRow
         s={s}
         where={p.tree.where.get(s.id)}
+        deep={deep}
         depth={depth}
         flip={flip}
         selected={p.selected === s.id}
@@ -431,34 +440,26 @@ export function Sidebar(p: Props) {
     const laneOf = (key: string) => (full ? key : undefined);
     // Its rows under its folder at the far left.
     const base = 0;
-    // A folder of the group and its sessions; pinned ones above the sessions at the root.
     const firstRoot = roots(w)[0];
-    // A folder of the group and its sessions, the folders in it under them, a step in each (none
-    // past MAX_IN); pinned ones above the sessions at the root, or at the folder they are in. Those
-    // hung under a session (dispatched) are under it wherever it is; the groups drawn under the
-    // folder last.
-    const folderEl = (f: FolderNode, lane: string, level: number): ReactNode => {
-      const at = Math.min(level, MAX_IN);
-      const first = f.sessions[0];
+    // A group (分组) of the workspace and its channels, 16px in, its channels further in
+    // (docs/workspaces.md "画法"); pinned ones above the channels right in the workspace.
+    const folderEl = (f: FolderNode, lane: string): ReactNode => {
       const fOpen = p.expanded(f.key);
-      const fKeys = folderKeys([f]);
       return (
         <div key={f.key} role="group">
           <FolderRow
             f={f}
-            depth={at}
-            label={level === 0 && w.id === 0 ? <FolderLabel path={f.path} /> : <span className={jeb(f.name)}>{f.name}</span>}
+            depth={GROUP_IN}
+            label={<span className={jeb(f.name)}>{f.name}</span>}
             hung={hungOf(folderSessions(f))}
             open={fOpen}
-            // Folding a folder folds any expanded sessions inside it too (otae-c, 2026-11-27).
-            onToggle={() => (fOpen && p.foldBack(fKeys), p.toggle(f.key))}
-            foldBack={foldBackOf(fKeys)}
+            // Folding a group folds any expanded sessions inside it too (otae-c, 2026-11-27).
+            onToggle={() => (fOpen && p.foldBack([f.key]), p.toggle(f.key))}
+            foldBack={foldBackOf([f.key])}
             lane={lane}
             place={placeFolderAt}
             pin={pinFolderOn}
-            newSub={!full || gone(f.path) ? undefined : () => setPlusOpen(f.key)}
-            // As a workspace's: not its count, the "+" that opens a session in the folder
-            // (the user, 2026-11-06).
+            // As a workspace's: the "+" that opens a channel in the group (the user, 2026-11-06).
             plus={makes(w) && !gone(f.path) && p.wsPlus(
               { ...w, key: f.key, root: f.path },
               <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("nav.newHere", { ws: f.name })} className={plusKey(fOpen)}>
@@ -468,13 +469,7 @@ export function Sidebar(p: Props) {
               (o) => setPlusOpen(o ? f.key : null),
             )}
           />
-          {fOpen && (
-            <>
-              {f.children.flatMap((c) => (c.pinned ? [folderEl(c, f.key, level + 1)] : []))}
-              {folded(f.sessions, f.key, at + 1, (s) => row(s, at + 1, !!w.machine, undefined, laneOf(f.key), full && first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined))}
-              {f.children.flatMap((c) => (c.pinned ? [] : [folderEl(c, f.key, level + 1)]))}
-            </>
-          )}
+          {fOpen ? folded(f.sessions, f.key, 2 * GROUP_IN, (s) => row(s, 2 * GROUP_IN, !!w.machine, undefined, laneOf(f.key))) : f.sessions.filter(peeks).map((s) => row(s, 2 * GROUP_IN, !!w.machine))}
         </div>
       );
     };
@@ -485,7 +480,7 @@ export function Sidebar(p: Props) {
           flip={`w:${w.key}`}
           machine={machines.find((m) => m.id === w.machine)}
           remote={!!w.machine}
-          scratch={!!w.scratch}
+          only={!!w.only}
           id={w.id}
           name={w.name}
           sessions={w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)))}
@@ -494,7 +489,7 @@ export function Sidebar(p: Props) {
           open={open}
           onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
           foldBack={foldBackOf(wKeys)}
-          newSub={full && w.id !== 0 && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
+          addGroup={full && w.id !== 0 && !w.only && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
           wkey={w.key}
           place={placeGroup}
           // Not its count: the "+" that opens a session here, at the row's end (the user,
@@ -517,9 +512,15 @@ export function Sidebar(p: Props) {
             )
           }
         />
-        {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
+        {!open &&
+          w.rows.flatMap((r) => {
+            if (r.kind === "session") return peeks(r.s) ? [row(r.s, base, !!w.machine)] : [];
+            const d = (s: Session) => [r.f.name, p.tree.deep.get(s.id)].filter(Boolean).join("/");
+            return r.f.sessions.filter(peeks).map((s) => row(s, base, !!w.machine, undefined, undefined, undefined, d(s)));
+          })}
+        {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key)] : []))}
         {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, laneOf(w.key), full && firstRoot ? dropMark({ kind: "s", id: firstRoot.id, lane: w.key }) : undefined))}
-        {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
+        {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key)] : []))}
       </>
     );
   };
@@ -781,30 +782,6 @@ function TrashLid({ open }: { open: boolean }) {
   );
 }
 
-/** A folder shut or open: both drawn, cross-faded (motion.css "swap"); tagged, in its colour and
- *  faintly filled with it. */
-function FolderMark({ open, color, remote, size = 15, className }: { open: boolean; color?: Color; remote?: boolean; size?: number; className?: string }) {
-  const mark = (
-    <span
-      data-on={open || undefined}
-      className={cn("g-swap transition-colors duration-(--dur-2)", color ? "[&_svg]:[fill:color-mix(in_oklch,currentColor_24%,transparent)]" : (className ?? "text-ink-3"))}
-      style={color ? { color: colorVar(color) } : undefined}
-      aria-hidden
-    >
-      <Folder size={size} />
-      <FolderOpen size={size} />
-    </span>
-  );
-  if (!remote) return mark;
-  // At another machine: a cloud over the folder's lower corner (the user, 2026-11-08).
-  return (
-    <span className="relative grid">
-      {mark}
-      <CloudBadge label={t("nav.remoteFolder")} />
-    </span>
-  );
-}
-
 /** Its column is every row's, a chevron in it or not, so the names line up. onClick: a key of its
  *  own (a launcher's, folding those hung under it), the row's press still the row's. */
 function Chevron({ state, onClick }: { state?: "open" | "closed"; onClick?: () => void }) {
@@ -936,46 +913,45 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
   );
 }
 
-/** A group's row, at the top; its menu (right click, long-press): its sessions archived, as a
- *  folder's (the user, 2026-11-08: a group is a folder now), rename, its path copied, open or
- *  folded. No 显示方式 and no 按子文件夹拆开 (kumo, 2026-12-01): groups are one level, the
- *  folders in one drawn in it. 未归类 itself (id 0): its sessions archived. */
-function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; scratch?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
-  // Dragged among all the groups' rows.
+/** A workspace's row, at the top; its menu (right click, long-press): its voice, its channels
+ *  archived, 添加分组… (the file browser kept in its folder), rename, its path copied, its colour,
+ *  移除工作区 (docs/workspaces.md "操作"). 其他 itself (id 0): its channels archived. */
+function WsRow({ flip, id, name, root, sessions, hung, machine, remote, only, open, onToggle, foldBack, addGroup, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; only?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; addGroup?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+  // Dragged among all the workspaces' rows.
   const lane = "";
   const machines = useMachines();
   const me = useMe().data;
-  // A guest: no change to the group or its sessions (docs/api.md "身份").
+  // A guest: no change to the workspace or its channels (docs/api.md "身份").
   const full = manages(me);
   const real = id !== 0 && full;
   const [at, setAt] = useMenuAt();
   const [renaming, setRenaming] = useState(false);
-  // Held and moved: dragged among all groups' rows, as with a mouse (reorder.ts touchDrag). A
-  // scratch folder's (临时) stays last, its name the page's: neither dragged nor renamed.
-  const movable = real && !renaming && !scratch;
+  // Held and moved: dragged among all workspaces' rows, as with a mouse (reorder.ts touchDrag).
+  const movable = real && !renaming;
   const lp = useLongPress((p) => setAt({ x: p.x, y: p.y }), { onHeldMove: movable ? (row, from, pid) => (setAt(null), touchDrag({ kind: "ws", id: wkey, lane }, row, from, pid)) : undefined });
   const anchor = usePointAnchor(at);
   const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
-  // The group's voice, its way in (kumo, 2026-11-16).
+  // The workspace's voice, its way in (kumo, 2026-11-16).
   const voice = useVoiceItem(id);
-  // Its colour tag, as a folder's (its folder's mark): here only, a colour going on a folder of
-  // this machine (kumo, 2026-11-26).
+  // Its colour tag, its folder's mark: here only, a colour going on a folder of this machine
+  // (kumo, 2026-11-26).
   const color = useFolderColors()[root];
   const tags: Tags | undefined = id > 0 && full && !remote ? { value: color, set: (c) => void api.markFolder(root, { color: c as Color }).catch(failed) } : undefined;
   const items = [
     ...(id > 0 ? [voice] : []),
-    // Those hung under its sessions go with them (the server's cascade): counted, not sent. The way
-    // a group at another machine is no longer listed (the user, 2026-11-10).
+    // Those hung under its sessions go with them (the server's cascade): counted, not sent.
     ...(full && sessions.length
       ? [{ icon: <Archive size={15} />, label: t("menu.archiveHere", { n: sessions.length + hung.length }), sure: t("menu.archiveSure"), run: () => void patchSessions(sessions.map((s) => s.id), { archived: true }).then(() => toast(t("toast.archived")), failed) }]
       : []),
     // What was opened of its folded sessions, folded again (the user, 2026-11-22).
     ...(foldBack ? [{ icon: <ListCollapse size={15} />, label: t("menu.foldSessions"), run: foldBack }] : []),
-    ...(newSub ? [{ icon: <FolderPlus size={15} />, label: t("new.subFolder"), run: newSub }] : []),
+    ...(addGroup && !only ? [{ icon: <Tag size={15} />, label: t("ws.addGroup"), run: addGroup }] : []),
     ...(real
       ? [
-          ...(scratch ? [] : [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) }]),
+          { icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) },
           { icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(root, machines).real).then(() => toast(t("toast.copied")), failed) },
+          // One item, said once more in red before it is done; no undo (docs/workspaces.md).
+          { icon: <Trash2 size={15} />, label: t("ws.remove"), sure: t("ws.removeSure", { n: sessions.length }), run: () => void api.deleteGuild(id).then(() => toast(t("ws.removed")), failed) },
         ]
       : []),
   ];
@@ -1006,7 +982,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch,
         expanded={open}
         // Its folder at the far left, its name a size up.
         reveal
-        icon={<WsMark open={open} remote={!!remote} color={color} />}
+        icon={<WsMark other={id === 0} remote={!!remote} color={color} />}
         onClick={() => !renaming && onToggle()}
         label={
           renaming ? (
@@ -1032,8 +1008,6 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch,
       <Menu.Root open={at !== null} onOpenChange={(o) => !o && setAt(null)}>
         <MenuPortal>
           <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
-            {/* No 删除 (the user, 2026-11-08): a group is the folder its sessions are in; it goes
-                once none is shown. */}
             <MenuItems items={items} tags={tags} />
           </Menu.Positioner>
         </MenuPortal>
@@ -1042,18 +1016,27 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch,
   );
 }
 
-/** A group's mark: a folder as a folder's in it is (the user, 2026-11-08: a group is only a folder),
- *  shut or open as the group is. */
-/** A folder by its path, in 未归类: ~ for home; one at another machine (a person opened a session
- *  there) by its path there. */
-function FolderLabel({ path }: { path: string }) {
-  const sp = shownPath(path, useMachines());
-  // At another machine: its path there; the group's mark says which.
-  return <span className={jeb(path)}>{sp.m ? sp.label : tilde(path)}</span>;
+/** A workspace's mark: a box (其他: a dashed circle); tagged, in its colour and faintly filled
+ *  with it (docs/workspaces.md "叫法": the folder's icon is the file browser's alone). */
+function WsMark({ other, remote, color }: { other?: boolean; remote: boolean; color?: Color }) {
+  return <TagMark icon={other ? CircleDashed : Box} remote={remote} color={color} className="text-ink-2" />;
 }
 
-function WsMark({ open, remote, color }: { open: boolean; remote: boolean; color?: Color }) {
-  return <FolderMark open={open} remote={remote} color={color} className="text-ink-2" />;
+/** A mark of the list's: its icon in a colour (faintly filled) or ink; at another machine a cloud
+ *  over its corner. */
+function TagMark({ icon: Icon, remote, color, className }: { icon: typeof Box; remote?: boolean; color?: Color; className?: string }) {
+  const mark = (
+    <span className={cn("grid transition-colors duration-(--dur-2)", color ? "[&_svg]:[fill:color-mix(in_oklch,currentColor_24%,transparent)]" : (className ?? "text-ink-3"))} style={color ? { color: colorVar(color) } : undefined} aria-hidden>
+      <Icon size={15} />
+    </span>
+  );
+  if (!remote) return mark;
+  return (
+    <span className="relative grid">
+      {mark}
+      <CloudBadge label={t("nav.remoteFolder")} />
+    </span>
+  );
 }
 
 /** My favorites' row (favorites.ts): open or folded; a session dropped on it goes first among
@@ -1142,6 +1125,36 @@ function FavRename({ name, done }: { name: string; done: () => void }) {
 }
 
 /** A workspace's new name, in place of its row's: Enter or leaving it renames, Esc leaves it. */
+/** A group's new name in place of its row's (WsRename's way). */
+function GroupRename({ path, name, done }: { path: string; name: string; done: () => void }) {
+  const over = useRef(false);
+  const end = async (value?: string) => {
+    if (over.current) return;
+    over.current = true;
+    const to = value?.trim();
+    done();
+    if (to && to !== name) await api.renameGroup(path, to).catch((e: unknown) => toast(t("err.rename"), { error: true, description: errText(e) }));
+  };
+  return (
+    <input
+      autoFocus
+      aria-label={t("menu.rename")}
+      defaultValue={name}
+      maxLength={80}
+      onFocus={(e) => e.currentTarget.select()}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter") void end(e.currentTarget.value);
+        else if (e.key === "Escape") void end();
+      }}
+      onBlur={(e) => void end(e.currentTarget.value)}
+      className="no-ring h-6 w-full min-w-0 rounded-sm bg-fill px-1.5 text-base"
+    />
+  );
+}
+
 function WsRename({ id, name, done }: { id: number; name: string; done: () => void }) {
   const over = useRef(false);
   const end = async (value?: string) => {
@@ -1382,7 +1395,7 @@ function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavS
  *  sheet turned drew every row, its menu and its tip, again (the user, 2026-11-08). */
 /** said: a message of it the search found (jump.tsx), under its name and at its time in place
  *  of the last said. */
-export const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder, option, said }: { s: Session; where?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void; option?: string; said?: { line: ReactNode; at: number } }) {
+export const SessionRow = memo(function SessionRow({ s, where, deep, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder, option, said }: { s: Session; where?: string; deep?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void; option?: string; said?: { line: ReactNode; at: number } }) {
   useLang();
   const machines = useMachines();
   const unread = useUnread(s.id);
@@ -1555,7 +1568,13 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
           )
         }
         end={end}
-        sub={said ? said.line : at ? <><span className="text-err">{t(at.everyone ? "row.atAll" : "row.atMe")}</span>{line ? ` ${line}` : ""}</> : line}
+        sub={
+          <>
+            {/* Deeper than where it is listed: the folders between, grey, at the head (docs/workspaces.md "画法"). */}
+            {deep && <span className="text-ink-4">{deepLabel(deep, machines)} </span>}
+            {said ? said.line : at ? <><span className="text-err">{t(at.everyone ? "row.atAll" : "row.atMe")}</span>{line ? ` ${line}` : ""}</> : line}
+          </>
+        }
         face
         dim={dim}
         option={option}
@@ -1565,6 +1584,19 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
     </>
   );
 });
+
+/** A channel's folder at the head of its second line (tree.ts Tree.deep): under where it is
+ *  listed, "a/b/" (a long one its last name, "…/b/"); in 其他 its whole place (~ for home, the
+ *  computer's name at another, 临时 for the scratch folder). */
+function deepLabel(deep: string, machines: Machine[]): string {
+  // "<machine>:…" (another machine's, in 其他); a relative one has no colon before its first "/".
+  if (/^[^/]+:/.test(deep) && remotePath(deep)) return shownPath(deep, machines).label;
+  if (deep.startsWith("/") || /^[A-Za-z]:/.test(deep)) {
+    const p = tilde(deep);
+    return p === "~/Iridium" ? t("nav.scratch") : p;
+  }
+  return deep.length > 24 ? `…/${deep.split("/").pop()}/` : `${deep}/`;
+}
 
 /** The new name, in place of the row's: Enter or leaving it renames, Esc leaves it as it was. */
 export function Rename({ s, done, className }: { s: Session; done: () => void; className?: string }) {
@@ -1653,21 +1685,22 @@ export function sessionTags(s: Session, full = true): Tags | undefined {
   return { value: s.color, set: (c) => void patchSessions(s.id, { color: c as Color }).catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 
-/** A folder's row in a workspace: its name, the "+" for a session in it; its menu (right click,
- *  long-press): a session here, its path copied, open or folded, its sessions archived, its colour
- *  tag. */
-function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, plus, lane, place, pin }: { f: FolderNode; depth: number; label: ReactNode; hung: Session[]; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; plus: ReactNode; lane: string; place: (path: string, target: FolderNode, edge: Edge, lane: string) => void; pin: (path: string, on: boolean) => void }) {
+/** A group's row (分组) in a workspace: its name, the "+" for a channel in it; its menu (right
+ *  click, long-press): its channels archived, rename, its path copied, pinned, its colour tag,
+ *  移除分组 (docs/workspaces.md "操作"). */
+function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, plus, lane, place, pin }: { f: FolderNode; depth: number; label: ReactNode; hung: Session[]; open: boolean; onToggle: () => void; foldBack?: () => void; plus: ReactNode; lane: string; place: (path: string, target: FolderNode, edge: Edge, lane: string) => void; pin: (path: string, on: boolean) => void }) {
   const machines = useMachines();
   const me = useMe().data;
-  // Dragged among the folders of its group (reorder.ts): the panels' and 本机's, as a group.
+  // Dragged among the groups of its workspace (reorder.ts).
   const dim = useDragged("f", f.path);
   const real = manages(me);
-  const dragging = real
+  const [renaming, setRenaming] = useState(false);
+  const dragging = real && !renaming
     ? {
         draggable: fine(),
         onDragStart: (e: React.DragEvent) => {
           e.dataTransfer.setData("text/plain", f.path);
-          e.dataTransfer.setData(PLACE_DRAG, JSON.stringify({ path: f.path, name: f.path.split("/").filter(Boolean).pop() ?? f.path }));
+          e.dataTransfer.setData(PLACE_DRAG, JSON.stringify({ path: f.path, name: f.name }));
           e.dataTransfer.effectAllowed = "copyMove";
           startDrag({ kind: "f", id: f.path, lane }, e.currentTarget as HTMLElement);
         },
@@ -1676,24 +1709,24 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, pl
       }
     : {};
   const [at, setAt] = useMenuAt();
-  // Held and moved: dragged among the folders of its group, as with a mouse (reorder.ts touchDrag).
+  // Held and moved: dragged among the groups of its workspace, as with a mouse (reorder.ts touchDrag).
   const lp = useLongPress((p) => setAt({ x: p.x, y: p.y }), { onHeldMove: real ? (row, from, pid) => (setAt(null), touchDrag({ kind: "f", id: f.path, lane }, row, from, pid)) : undefined });
   const done = (what: string) => () => toast(what);
   const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
   const color = useFolderColors()[f.path];
   const tags: Tags | undefined = real ? { value: color, set: (c) => void api.markFolder(f.path, { color: c as Color }).catch(failed) } : undefined;
-  // Archive first, as in a session's menu (the user, 2026-11-06); those of the folders in it too
-  // (the user, 2026-11-10).
+  // Archive first, as in a session's menu (the user, 2026-11-06).
   const all = folderSessions(f);
   const items = [
     ...(real && all.length
       ? [{ icon: <Archive size={15} />, label: t("menu.archiveHere", { n: all.length + hung.length }), sure: t("menu.archiveSure"), run: () => void patchSessions(all.map((s) => s.id), { archived: true }).then(done(t("toast.archived")), failed) }]
       : []),
     ...(foldBack ? [{ icon: <ListCollapse size={15} />, label: t("menu.foldSessions"), run: foldBack }] : []),
-    ...(newSub ? [{ icon: <FolderPlus size={15} />, label: t("new.subFolder"), run: newSub }] : []),
+    ...(real ? [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) }] : []),
     ...(real ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) }] : []),
-    // Pinned: above the sessions at its group's root (reorder.ts).
+    // Pinned: above the channels right in its workspace (reorder.ts).
     ...(real ? [f.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: () => pin(f.path, false) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: () => pin(f.path, true) }] : []),
+    ...(real ? [{ icon: <Trash2 size={15} />, label: t("group.remove"), sure: t("group.removeSure", { n: all.length }), run: () => void api.removeGroup(f.path).then(done(t("ws.removed")), failed) }] : []),
   ];
   const anchor = usePointAnchor(at);
   return (
@@ -1702,10 +1735,10 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, pl
         depth={depth}
         flip={`f:${f.key}`}
         expanded={open}
-        onClick={onToggle}
-        // No chevron: the folder itself is open or shut (the user, 2026-11-06).
-        icon={<FolderMark open={open} color={color} remote={remotePath(f.path)} />}
-        label={label}
+        onClick={() => !renaming && onToggle()}
+        // No chevron: the group itself is open or shut (the user, 2026-11-06).
+        icon={<TagMark icon={Tag} color={color} remote={remotePath(f.path)} className="text-ink-2" />}
+        label={renaming ? <GroupRename path={f.path} name={f.name} done={() => setRenaming(false)} /> : label}
         // Pinned: the pin a session's row has, where it has it (the user, 2026-11-09).
         end={
           (f.pinned || plus) && (

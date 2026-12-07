@@ -18,7 +18,7 @@ import { t } from "../src/i18n";
 import { en } from "../src/i18n/en";
 import { zh } from "../src/i18n/zh";
 import { jumpList } from "../src/jump";
-import { buildTree, commonDir, flat, foldersHolding, groupHolding, groupPath, hungUnder, isOwn, listedRemote, remotePath, standing, type Folder } from "../src/tree";
+import { buildTree, commonDir, flat, foldersHolding, groupHolding, groupPath, hungUnder, isOwn, listedRemote, remotePath, standing } from "../src/tree";
 import * as machines from "../src/machines";
 import { entryOf, reloadNow } from "../src/upgrade";
 import { workspaceOf } from "../src/warm";
@@ -233,34 +233,27 @@ describe("sourceOf", () => {
 const S = (id: string, cwd: string, more: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd, status: "idle", hosted: true, live: true, updatedAt: 0, title: id, channel: !more.subagent, ...more });
 
 describe("buildTree", () => {
+  // The workspaces with a row (every one is listed, empty too).
+  const shown = (t: ReturnType<typeof buildTree>) => t.workspaces.filter((w) => w.rows.length);
   const ws = [
     { id: 1, name: "Iridium", path: "/w/ir" },
     { id: 2, name: "Empty", path: "/w/empty" },
   ];
-  test("workspace → folder → session; a folder of one shown too; 未归类 named from its common folder; one that needs you stays in its place", () => {
-    const list = [S("a", "/w/ir", { workspace: 1 }), S("b", "/w/ir/web", { workspace: 1, updatedAt: 5 }), S("c", "/w/ir/web", { workspace: 1 }), S("d", "/w/ir/docs", { workspace: 1 }), S("e", "/w/x/one"), S("f", "/w/x/two"), S("g", "/w/x/two", { archived: true }), S("h", "/w/ir", { workspace: 1, status: "waiting" })];
-    const t = buildTree(list, ws, "未归类");
-    // A group with no session shown is not listed (the user, 2026-11-08).
-    expect(t.workspaces.map((w) => w.name)).toEqual(["Iridium", "未归类"]);
+  test("workspace → group → channel: every workspace listed, empty too; 其他 last, flat; one that needs you stays in its place", () => {
+    const list = [S("a", "/w/ir", { workspace: 1 }), S("b", "/w/ir/web", { workspace: 1, group: "/w/ir/web", updatedAt: 5 }), S("c", "/w/ir/web/x", { workspace: 1, group: "/w/ir/web" }), S("d", "/w/ir/docs", { workspace: 1 }), S("e", "/w/x/one"), S("f", "/w/x/two"), S("g", "/w/x/two", { archived: true }), S("h", "/w/ir", { workspace: 1, status: "waiting" })];
+    const t = buildTree(list, ws, "未归类", Date.now(), new Map(), undefined, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
+    expect(t.workspaces.map((w) => w.name)).toEqual(["Iridium", "Empty", "未归类"]);
     const ir = t.workspaces[0]!;
-    expect(ir.rows.map((r) => (r.kind === "session" ? r.s.id : `[${r.f.name}:${r.f.sessions.map((s) => s.id)}]`))).toEqual(["a", "h", "[web:b,c]", "[docs:d]"]);
-    expect(t.workspaces[1]!.root).toBe("/w/x");
+    // The channels right in it, then its groups (an empty one too).
+    expect(ir.rows.map((r) => (r.kind === "session" ? r.s.id : `[${r.f.name}:${r.f.sessions.map((s) => s.id)}]`))).toEqual(["a", "d", "h", "[web:b,c]", "[api:]"]);
+    expect(t.workspaces[1]!.rows).toEqual([]);
+    expect(t.workspaces[2]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["e", "f"]);
     expect(t.archived.map((s) => s.id)).toEqual(["g"]);
-    expect(t.workspaces[1]!.rows.map((r) => (r.kind === "session" ? r.s.id : `[${r.f.name}:${r.f.sessions.map((s) => s.id)}]`))).toEqual(["[one:e]", "[two:f]"]);
-    expect(flat(t).map((s) => s.id)).toEqual(["a", "h", "b", "c", "d", "e", "f"]);
-  });
-  test("a folder in another under it, by its path there; the directories between in its name", () => {
-    const list = [
-      S("a", "/w/ir/web", { workspace: 1, updatedAt: 1 }),
-      S("b", "/w/ir/web/api", { workspace: 1, updatedAt: 9 }),
-      S("c", "/w/ir/web/src/deep", { workspace: 1, updatedAt: 3 }),
-      S("d", "/w/ir/docs/x/y", { workspace: 1, updatedAt: 2 }),
-    ];
-    const t = buildTree(list, ws, "未归类", Date.now(), new Map(), { groups: [], order: {}, pinned: ["/w/ir/web/src/deep"] });
-    const show = (f: Folder): string => `${f.name}:${f.sessions.map((s) => s.id)}${f.children.length ? `(${f.children.map(show)})` : ""}`;
-    // web sorted by its latest, b's, in it; its folders: the pinned first.
-    expect(t.workspaces[0]!.rows.map((r) => (r.kind === "folder" ? show(r.f) : r.s.id))).toEqual(["web:a(src/deep:c,api:b)", "docs/x/y:d"]);
-    expect(flat(t).map((s) => s.id)).toEqual(["c", "a", "b", "d"]);
+    expect(Object.fromEntries(t.deep)).toEqual({ c: "x", d: "docs", e: "/w/x/one", f: "/w/x/two" });
+    expect(flat(t).map((s) => s.id)).toEqual(["a", "d", "h", "b", "c", "e", "f"]);
+    // A pinned group above the channels right in the workspace.
+    const pinned = buildTree(list, ws, "未归类", Date.now(), new Map(), { groups: [], order: {}, pinned: ["/w/ir/api"] }, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
+    expect(pinned.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["api", "a", "d", "h", "web"]);
   });
   test("where: the folder a row says, where the tree does not", () => {
     const list = [S("a", "/w/ir", { workspace: 1 }), S("b", "/w/ir/web", { workspace: 1 }), S("c", "/w/ir/web", { workspace: 1 }), S("d", "/w/ir/docs", { workspace: 1 }), S("e", "/w/x/one"), S("f", "/w/x/two"), S("g", "/w/x/two", { archived: true }), S("h", "/w/ir/web", { workspace: 1, status: "waiting" }), S("i", "/w/ir", { workspace: 1, archived: true })];
@@ -304,7 +297,7 @@ describe("buildTree", () => {
     expect(commonDir(["m:C:/Code/a", "m:C:/Code/b"])).toBe("m:C:/Code");
     expect(commonDir(["m:C:/Code/a", "/w/a"])).toBe("");
   });
-  test("a session at another computer: grouped by its machine's path, not one folder more with its path", () => {
+  test("a session at another computer: in its workspace by its machine's path, the folders between at its head", () => {
     const wss = [{ id: 7, name: "Starmod", path: "m:C:/Code/Starmod" }];
     const list = [S("a", "C:\\Code\\Starmod", { workspace: 7, computer: "m", own: true }), S("b", "C:\\Code\\Starmod\\web", { workspace: 7, computer: "m" }), S("c", "C:\\Code\\jl", { computer: "m", own: true }), S("d", "C:\\Code\\Starmod", { workspace: 7, computer: "m", archived: true })];
     const t = buildTree(list, wss, "未归类");
@@ -312,13 +305,14 @@ describe("buildTree", () => {
       ["w7", "m"],
       ["w0", undefined],
     ]);
-    expect(t.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : `[${r.f.name}:${r.f.path}]`))).toEqual(["a", "[web:m:C:/Code/Starmod/web]"]);
-    expect(t.workspaces[1]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.path))).toEqual(["m:C:/Code/jl"]);
+    expect(t.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["a", "b"]);
+    expect(t.workspaces[1]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["c"]);
+    expect([t.deep.get("b"), t.deep.get("c")]).toEqual(["web", "m:C:/Code/jl"]);
     expect(t.where.get("d")).toBe("Starmod");
     expect(groupPath(list[1]!)).toBe("m:C:/Code/Starmod/web");
     expect([remotePath("m:C:/Code"), remotePath("/w"), remotePath("")]).toEqual([true, false, false]);
   });
-  test("a group at another computer: listed while it holds one a person opened, not archived; then all of it", () => {
+  test("a group at another computer: listed, its channels while it holds one a person opened, not archived; then all of them", () => {
     const wss = [...ws, { id: 7, name: "Starmod", path: "m:C:/Code/Starmod" }, { id: 9, name: "Other", path: "m:C:/Other" }];
     const list = [
       S("a", "C:\\Code\\Starmod", { workspace: 7, computer: "m", own: true }),
@@ -336,9 +330,9 @@ describe("buildTree", () => {
       S("l", "/w/ir", { workspace: 1, hosted: false }),
     ];
     const t = buildTree(list, wss, "未归类");
-    expect(t.workspaces.map((w) => w.name)).toEqual(["Iridium", "Starmod", "未归类"]);
-    expect(t.workspaces[1]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.sessions.map((s) => s.id).join()))).toEqual(["a", "b"]);
-    expect(t.workspaces[2]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.sessions.map((s) => s.id).join()))).toEqual(["g"]);
+    expect(shown(t).map((w) => w.name)).toEqual(["Iridium", "Starmod", "未归类"]);
+    expect(shown(t)[1]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.sessions.map((s) => s.id).join()))).toEqual(["a", "b"]);
+    expect(shown(t)[2]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.sessions.map((s) => s.id).join()))).toEqual(["g"]);
     expect(t.archived.map((s) => s.id)).toEqual(["d"]);
     expect([...t.unlisted].sort()).toEqual(["e", "f", "fs", "h"]);
     expect(flat(t).map((s) => s.id)).toEqual(["l", "a", "b", "g"]);
@@ -346,7 +340,7 @@ describe("buildTree", () => {
     expect([...listedRemote(list, wss)]).toEqual(["m:C:/Code/Starmod"]);
     // Its own one archived (归档这里的): the group no longer listed; that one in 归档 to bring back.
     const off = buildTree(list.map((s) => (s.id === "a" ? { ...s, archived: true } : s)), wss, "未归类");
-    expect(off.workspaces.map((w) => w.name)).toEqual(["Iridium", "未归类"]);
+    expect(shown(off).map((w) => w.name)).toEqual(["Iridium", "未归类"]);
     expect(off.archived.map((s) => s.id)).toEqual(["a"]);
   });
   test("one started by another (ir new): under its launcher, listed always, its group listed or not; a chain under the topmost", () => {
@@ -361,8 +355,8 @@ describe("buildTree", () => {
       S("sa", "/w/ir", { subagent: true, parent: "p", launcher: "p", updatedAt: now - 1000 }),
     ];
     const t = buildTree(list, wss, "未归类", now);
-    expect(t.workspaces.map((w) => w.name)).toEqual(["Iridium"]);
-    expect(t.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["p"]);
+    expect(shown(t).map((w) => w.name)).toEqual(["Iridium"]);
+    expect(shown(t)[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["p"]);
     expect(Object.fromEntries([...t.hung].map(([k, v]) => [k, v.map((s) => s.id)]))).toEqual({ p: ["k1", "k2"] });
     expect(t.kids.get("p")?.map((s) => s.id)).toEqual(["sa"]);
     expect(flat(t).map((s) => s.id)).toEqual(["p", "sa", "k1", "k2"]);
@@ -372,7 +366,7 @@ describe("buildTree", () => {
     // Taken out (detach: own, in its own folder's group): a row there, that group listed whole.
     const out = list.map((s) => (s.id === "k1" ? { ...s, own: true } : s));
     const t2 = buildTree(out, wss, "未归类", now);
-    expect(t2.workspaces.map((w) => [w.name, w.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))])).toEqual([
+    expect(shown(t2).map((w) => [w.name, w.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))])).toEqual([
       ["Iridium", ["p"]],
       ["Starmod", ["k1", "z"]],
     ]);
@@ -381,7 +375,7 @@ describe("buildTree", () => {
   });
   test("one whose launcher is not listed: as a person opened it, so none is lost", () => {
     const wss = [...ws, { id: 7, name: "Starmod", path: "m:C:/Code/Starmod" }, { id: 9, name: "Other", path: "m:C:/Other" }];
-    const rows = (t: ReturnType<typeof buildTree>) => t.workspaces.map((w) => [w.name, w.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))]);
+    const rows = (t: ReturnType<typeof buildTree>) => shown(t).map((w) => [w.name, w.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))]);
     // Gone, or archived: on its own, its group listed for it.
     const gone = [S("x", "C:\\Code\\Starmod", { workspace: 7, computer: "m", launcher: "gone" })];
     expect(rows(buildTree(gone, wss, "未归类"))).toEqual([["Starmod", ["x"]]]);
@@ -411,34 +405,33 @@ describe("buildTree", () => {
       expect([[...st.rows], Object.fromEntries([...st.hung].map(([k, v]) => [k, v.map((s) => s.id)])), [...st.groups].sort((a, b) => a - b)], c.name).toEqual([c.rows, c.hung, c.groups]);
     }
   });
-  test("groupHolding: the group a place is in, as the server groups: a home or split one holds only its own folder; the deepest", () => {
-    const node = (id: number, root: string, only?: boolean) => ({ key: `w${id}`, id, name: root, root, rows: [], count: 1, ...(only ? { only } : {}) });
-    const nodes = [node(1, "/home/otae", true), node(2, "/home/otae/ir"), node(3, "/home/otae/ir/web"), node(4, "m:C:/Users/o", true), node(0, "")];
+  test("groupHolding: the workspace a place is in, as the server places: a home one holds only its own folder; the deepest of its folders", () => {
+    const node = (id: number, root: string, only?: boolean, more: string[] = []) => ({ key: `w${id}`, id, name: root, root, roots: root ? [root, ...more] : [], rows: [], count: 1, ...(only ? { only } : {}) });
+    const nodes = [node(1, "/home/otae", true), node(2, "/home/otae/ir", false, ["/home/otae/ir-wt"]), node(3, "/home/otae/ir/web"), node(4, "m:C:/Users/o", true), node(0, "")];
+    expect(groupHolding(nodes, "/home/otae/ir-wt/x")?.id).toBe(2);
     expect(groupHolding(nodes, "/home/otae/newproj")).toBeUndefined();
     expect(groupHolding(nodes, "/home/otae")?.id).toBe(1);
     expect(groupHolding(nodes, "/home/otae/ir/web/src")?.id).toBe(3);
     expect(groupHolding(nodes, "/home/otae/ir/docs")?.id).toBe(2);
     expect(groupHolding(nodes, "m:C:/Users/o/Code")).toBeUndefined();
   });
-  test("a folder in another, in a group at another computer: a launcher in it with the one it started hung under it", () => {
+  test("a group at another computer: a launcher in it with the one it started hung under it", () => {
     const wss = [...ws, { id: 7, name: "Starmod", path: "m:C:/Code/Starmod" }];
+    const web = "m:C:/Code/Starmod/web";
     const list = [
-      S("a", "C:\\Code\\Starmod\\web", { workspace: 7, computer: "m", own: true, updatedAt: 1 }),
-      S("L", "C:\\Code\\Starmod\\web\\api\\v2", { workspace: 7, computer: "m", own: true, updatedAt: 5 }),
+      S("a", "C:\\Code\\Starmod\\web", { workspace: 7, group: web, computer: "m", own: true, updatedAt: 1 }),
+      S("L", "C:\\Code\\Starmod\\web\\api\\v2", { workspace: 7, group: web, computer: "m", own: true, updatedAt: 5 }),
       S("h", "/w/ir/web", { workspace: 1, launcher: "L", updatedAt: 9 }),
     ];
-    const t = buildTree(list, wss, "未归类");
-    const show = (f: Folder): string => `${f.name}:${f.sessions.map((s) => s.id)}${f.children.length ? `(${f.children.map(show)})` : ""}`;
-    // h's own group is not listed for it: it hangs under L, in the folder in web.
-    expect(t.workspaces.map((w) => [w.name, w.rows.map((r) => (r.kind === "folder" ? show(r.f) : r.s.id))])).toEqual([["Starmod", ["web:a(api/v2:L)"]]]);
+    const t = buildTree(list, wss, "未归类", Date.now(), new Map(), undefined, [{ path: web, name: "web" }]);
+    const st = t.workspaces.find((w) => w.id === 7)!;
+    expect(st.rows.map((r) => (r.kind === "folder" ? `${r.f.name}:${r.f.sessions.map((s) => s.id)}` : r.s.id))).toEqual(["web:a,L"]);
+    expect(t.deep.get("L")).toBe("api/v2");
     expect(t.hung.get("L")?.map((s) => s.id)).toEqual(["h"]);
     expect(flat(t).map((s) => s.id)).toEqual(["a", "L", "h"]);
     expect(workspaceOf(t, "h")).toBe(7);
-    // A place in it: the folders it is in, to open; one between them not listed, the outer one.
-    const w = t.workspaces[0]!;
-    expect(foldersHolding(w, "m:C:/Code/Starmod/web/api/v2/src").map((f) => f.name)).toEqual(["web", "api/v2"]);
-    expect(foldersHolding(w, "m:C:/Code/Starmod/web/api").map((f) => f.name)).toEqual(["web"]);
-    expect(foldersHolding(w, "m:C:/Code/Starmod")).toEqual([]);
+    expect(foldersHolding(st, "m:C:/Code/Starmod/web/api/v2/src").map((f) => f.name)).toEqual(["web"]);
+    expect(foldersHolding(st, "m:C:/Code/Starmod")).toEqual([]);
     expect(groupHolding(t.workspaces, "m:C:/Code/Starmod/web/api/v2")?.id).toBe(7);
   });
   test("launchers in a cycle: the least ID on its own, the rest under it; no endless walk", () => {

@@ -55,11 +55,11 @@ func TestGuestRoute(t *testing.T) {
 	w := newAccessWorld(t)
 	l := w.l
 	path := "/v1/internal/apps/ir_web/logins/" + w.guest + "/guest"
-	g, err := l.s.st.CreateWorkspace("gb", l.work+"/gb")
+	gb, err := l.s.Discover.CreateWorkspace(l.work+"/gb", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.s.st.Assign(w.b, g, true)
+	g := gb.ID
 	var st api.GuestState
 	l.want(200, "socket", "PUT", path, api.SetGuest{Guest: true, Guilds: []int64{g, g}, Channels: []string{w.a, w.a}}, &st)
 	if len(st.Channels) != 1 || len(st.Guilds) != 1 || len(st.Warn) != 3 || st.Warn[0].Mode != "auto" || st.Warn[0].Agent != api.AgentClaude || st.Warn[0].Channel != w.a || st.Warn[0].Nick != l.s.ch.Name(w.helperA) || st.Warn[1].Channel != w.a || st.Warn[2].Channel != w.b {
@@ -123,11 +123,11 @@ func TestInviteAsGuest(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
 	l := w.l
-	g, err := l.s.st.CreateWorkspace("ga", l.work+"/ga")
+	ga, err := l.s.Discover.CreateWorkspace(l.work+"/ga", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.s.st.Assign(w.a, g, true)
+	g := ga.ID
 	var inv api.Invite
 	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true, Guilds: []int64{g}}, &inv)
 	l.want(400, "socket", "POST", "/v1/internal/invites", api.NewInvite{Guest: true, Channels: []string{w.a}}, nil)
@@ -1076,10 +1076,11 @@ func TestFolderGrants(t *testing.T) {
 	if sees(e) || listed(e) || s.guestIn(e) {
 		t.Fatal("E, in no group of its: seen")
 	}
-	// Made in A's group later (put there): seen, listed, spoken in though its people name only kumo.
-	s.st.Assign(e, w.groupA, true)
+	// One made in A's workspace's folder later: seen, listed, spoken in though its people name
+	// only kumo.
+	e = l.create(200, "socket", api.NewSession{Cwd: l.work + "/ga"})
 	if !sees(e) || !listed(e) || !s.guestIn(e) {
-		t.Fatal("E, put in A's group: not seen")
+		t.Fatal("E, made in A's workspace: not seen")
 	}
 	l.want(200, "socket", "PUT", "/v1/internal/channels/"+e+"/people", api.People{People: []string{"ir_web/" + w.kumo, "local/local"}}, nil)
 	if code := w.sat('B', "message.create", map[string]any{"channel_id": e, "content": "hi"}, nil); code != 200 {
@@ -1093,17 +1094,13 @@ func TestFolderGrants(t *testing.T) {
 	if st, _ := s.ss.State(w.helperA); listed(w.helperA) || s.seenBy(c, st.Session) {
 		t.Fatal("A's agent's own session, in the group: seen")
 	}
-	// Moved out: gone; back: there.
-	s.st.Assign(e, w.groupB, true)
-	if sees(e) || listed(e) {
-		t.Fatal("E, moved to B's group: still seen")
+	// Not moved (its folder's): one in B's workspace not seen, nor spoken in.
+	f := l.create(200, "socket", api.NewSession{Cwd: l.work + "/gb"})
+	if sees(f) || listed(f) {
+		t.Fatal("F, in B's workspace: seen")
 	}
-	if code := w.sat('B', "message.create", map[string]any{"channel_id": e, "content": "hi"}, nil); code == 200 {
-		t.Fatal("spoken in E out of its group")
-	}
-	s.st.Assign(e, w.groupA, true)
-	if !sees(e) {
-		t.Fatal("E, moved back: not seen")
+	if code := w.sat('B', "message.create", map[string]any{"channel_id": f, "content": "hi"}, nil); code == 200 {
+		t.Fatal("spoken in F out of its workspace")
 	}
 	// Its group, no other (the stream's "guilds", Satori's guild.list: guildSeen).
 	if !s.guildSeen(c, api.Workspace{ID: w.groupA}) || s.guildSeen(c, api.Workspace{ID: w.groupB}) {
@@ -1124,11 +1121,14 @@ func TestFolderGrants(t *testing.T) {
 	if i := slices.IndexFunc(rows, func(x api.Session) bool { return x.ID == e }); i < 0 || rows[i].Workspace != w.groupA {
 		t.Fatalf("its stream's list: E not in A's group: %+v", rows)
 	}
-	// The group gone: the grant with it.
-	if err := s.st.DeleteWorkspace(w.groupA); err != nil {
+	// The workspace removed: the grant with it, and E seen no more.
+	if err := s.Discover.DeleteWorkspace(w.groupA); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := s.st.LoginGuilds(w.guest); len(g) != 0 {
 		t.Fatalf("a group gone, still given: %v", g)
+	}
+	if sees(e) {
+		t.Fatal("E, its workspace removed: still seen")
 	}
 }

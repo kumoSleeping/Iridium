@@ -1,4 +1,4 @@
-// Folding a sidebar group or folder folds any expanded sessions inside it (otae-c, 2026-11-27).
+// Folding a workspace or a group (分组) folds any expanded sessions inside it (otae-c, 2026-11-27).
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, useState } from "react";
@@ -14,8 +14,8 @@ const LOCAL_ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: tr
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ses = (id: string, cwd: string, updatedAt: number) =>
-  ({ id, cwd, updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
+const ses = (id: string, cwd: string, updatedAt: number, group?: string) =>
+  ({ id, cwd, updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true, ...(group ? { group } : {}) }) as Session;
 
 describe("sidebar fold resets expanded sessions", () => {
   beforeEach(() => {
@@ -28,13 +28,13 @@ describe("sidebar fold resets expanded sessions", () => {
     vi.spyOn(api, "settings").mockResolvedValue({} as never);
   });
 
-  test("folding an open folder or group calls foldBack for itself and nested folders", async () => {
+  test("folding an open group or workspace calls foldBack for itself and its groups", async () => {
     const sessions = [
       ...Array.from({ length: 8 }, (_, i) => ses(`r${i}`, "/w", 100 - i)),
-      ...Array.from({ length: 8 }, (_, i) => ses(`a${i}`, "/w/sub", 200 - i)),
-      ...Array.from({ length: 8 }, (_, i) => ses(`b${i}`, "/w/sub/deep", 300 - i)),
+      ...Array.from({ length: 8 }, (_, i) => ses(`a${i}`, "/w/sub", 200 - i, "/w/sub")),
+      ...Array.from({ length: 8 }, (_, i) => ses(`b${i}`, "/w/sub/deep", 300 - i, "/w/sub")),
     ];
-    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }]);
     const foldBack = vi.fn();
 
     function Harness() {
@@ -77,22 +77,44 @@ describe("sidebar fold resets expanded sessions", () => {
     const findRow = (label: string) =>
       [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((el) => el.textContent?.includes(label))!;
 
-    // Folding folder "sub" folds sessions in "sub" and its nested folder "deep".
+    // Folding group "sub" folds the channels in it.
     const subRow = findRow("sub");
     expect(subRow).toBeTruthy();
     await act(async () => subRow.click());
     expect(foldBack).toHaveBeenCalledTimes(1);
-    expect(foldBack).toHaveBeenLastCalledWith(["w1/sub", "w1/sub/deep"]);
+    expect(foldBack).toHaveBeenLastCalledWith(["w1//w/sub"]);
 
     // Expanding "sub" again does NOT call foldBack.
     await act(async () => findRow("sub").click());
     expect(foldBack).toHaveBeenCalledTimes(1);
 
-    // Folding group "proj" folds sessions at the group root and all nested folders.
+    // Folding workspace "proj" folds the channels right in it and its groups'.
     await act(async () => findRow("proj").click());
     expect(foldBack).toHaveBeenCalledTimes(2);
-    expect(foldBack).toHaveBeenLastCalledWith(["w1", "w1/sub", "w1/sub/deep"]);
+    expect(foldBack).toHaveBeenLastCalledWith(["w1", "w1//w/sub"]);
 
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  test("folded, a workspace still shows the open channel and one at work, its group's name at the head of its line", async () => {
+    const sessions = [ses("r0", "/w", 10), ses("r1", "/w", 9), { ...ses("busy", "/w/x", 8), status: "running" } as Session, ses("a0", "/w/sub/deep", 7, "/w/sub"), ses("a1", "/w/sub", 6, "/w/sub")];
+    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Sidebar tree={tree} expanded={() => false} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="a0" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      ),
+    );
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
+    expect(rows).toEqual(["s:busy", "s:a0"]);
+    expect(host.querySelector('[data-flip="s:a0"]')?.textContent).toContain("sub/deep/");
     await act(async () => root.unmount());
     host.remove();
   });

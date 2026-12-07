@@ -56,17 +56,30 @@ func TestWorkspacesAndFolders(t *testing.T) {
 		t.Errorf("outside the home: %d", code)
 	}
 
-	// Groups: none made by hand (the user, 2026-11-08); a channel made with an agent in a folder
-	// makes its group, which is renamed and listed. The channel and its agent's session are each
-	// a row, both in the group.
-	if code := call(t, c, "POST", base+"/v1/internal/workspaces", map[string]string{"path": made.Path}, nil); code != http.StatusNotFound {
-		t.Errorf("a workspace made by hand: %d", code)
-	}
+	// Workspaces (docs/workspaces.md): none made by a channel; set by hand, its channel and its
+	// agent's session are listed in it, each a row, by their folder.
 	created, code := createAt(t, c, base, api.NewSession{Agent: api.AgentClaude, Cwd: made.Path, Text: "hi"})
 	if code != 200 {
 		t.Fatalf("new session: %d", code)
 	}
 	agent := agentAt(t, c, base, created)
+	if list, _ := d.Workspaces(); len(list) != 0 {
+		t.Fatalf("a workspace made by a channel: %+v", list)
+	}
+	var ws api.Workspace
+	if code := call(t, c, "POST", base+"/v1/internal/guilds", api.NewWorkspace{Path: made.Path}, &ws); code != 200 || ws.Name != "proj" || ws.Path != made.Path {
+		t.Fatalf("set as a workspace: %d %+v", code, ws)
+	}
+	if code := call(t, c, "POST", base+"/v1/internal/guilds", api.NewWorkspace{Path: filepath.Join(made.Path, "sub")}, nil); code != http.StatusConflict {
+		t.Errorf("one in its folder: %d", code)
+	}
+	if code := call(t, c, "POST", base+"/v1/internal/guilds", api.NewWorkspace{Path: work}, nil); code != http.StatusConflict {
+		t.Errorf("one around it, not merged: %d", code)
+	}
+	os.MkdirAll(filepath.Join(made.Path, "web"), 0o700)
+	if code := call(t, c, "POST", base+"/v1/internal/groups", api.WorkspaceFolder{Path: filepath.Join(made.Path, "web")}, nil); code != 200 {
+		t.Errorf("a group: %d", code)
+	}
 	var list []api.Workspace
 	var sessions []api.Session
 	grouped := func() bool {
@@ -83,8 +96,11 @@ func TestWorkspacesAndFolders(t *testing.T) {
 			break
 		}
 	}
-	if !grouped() || list[0].Name != "proj" || list[0].Path != made.Path {
-		t.Fatalf("the channel's and its agent's group: %+v %+v", list, sessions)
+	if !grouped() {
+		t.Fatalf("the channel's and its agent's workspace: %+v %+v", list, sessions)
+	}
+	if code := patchAt(t, c, base, agent, api.SessionPatch{Workspace: new(int64(0))}); code != http.StatusUnprocessableEntity {
+		t.Errorf("moved: %d", code)
 	}
 	if code := call(t, c, "PATCH", base+"/v1/internal/guilds/"+strconv.FormatInt(list[0].ID, 10), api.GuildPatch{Name: new("Project"), Position: new(0)}, nil); code != 200 {
 		t.Errorf("rename: %d", code)

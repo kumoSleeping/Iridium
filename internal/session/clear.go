@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -56,11 +55,7 @@ func (m *Manager) Clear(ctx context.Context, id, from string) (string, error) {
 		if o := over[h.id]; !o.AgentNamed && !h.busy() && len(h.asksNow()) == 0 {
 			name = o.Name
 		}
-		o := over[h.id]
-		if o.Workspace == 0 {
-			o = over[h.discoveredAs()]
-		}
-		req.Workspace, byHand = o.Workspace, mt.Launcher == "" || o.Manual
+		byHand = mt.Launcher == "" || over[h.id].Manual || over[h.discoveredAs()].Manual
 	}
 	nid, err := m.create(ctx, req, from, name, func(nid string) error {
 		if effort == "" && ultracode == nil {
@@ -126,18 +121,13 @@ func (m *Manager) clearedInside(h *Hosted, proc int, nid string) {
 	mt := h.meta
 	h.mu.Unlock()
 	settings, _ := m.o.Store.Settings(h.id)
-	var workspace int64
 	var name string
 	byHand := true // one hung under its launcher stays hung (not put by hand)
 	if over, err := m.o.Store.Overlays(); err == nil {
 		if !over[h.id].AgentNamed {
 			name = over[h.id].Name // the one the user gave; its agent's stays behind
 		}
-		o := over[h.id]
-		if o.Workspace == 0 {
-			o = over[h.discoveredAs()]
-		}
-		workspace, byHand = o.Workspace, mt.Launcher == "" || o.Manual
+		byHand = mt.Launcher == "" || over[h.id].Manual || over[h.discoveredAs()].Manual
 	}
 	opener := m.o.Store.Opener(h.id)
 	if err := m.SetArchived(ctx, h.id, true); err != nil {
@@ -175,14 +165,9 @@ func (m *Manager) clearedInside(h *Hosted, proc int, nid string) {
 	if err := m.o.Store.SetSettings(nid, settings); err != nil {
 		n.logf("saving its settings: %v", err)
 	}
-	if workspace != 0 {
-		if _, err := m.o.Store.Workspace(workspace); err == nil {
-			err = m.o.Store.Assign(nid, workspace, byHand)
-			if err != nil {
-				n.logf("moving it to workspace %d: %v", workspace, err)
-			}
-		} else if !errors.Is(err, store.ErrNoWorkspace) {
-			n.logf("moving it to workspace %d: %v", workspace, err)
+	if byHand && n.meta.Launcher != "" {
+		if err := m.o.Store.Assign(nid, 0, true); err != nil {
+			n.logf("taken out from under its launcher: %v", err)
 		}
 	}
 	m.relaunch(h, nid)

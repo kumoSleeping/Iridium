@@ -255,6 +255,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	srv.Prices = pricing.Open(state)
 	home, _ := os.UserHomeDir()
 	srv.Discover, srv.Folders = d, discover.DefaultFolders(home, state, filepath.Dir(*path))
+	d.WorkspacesChanged() // as the server's upgrade left them (upgradeWorkspaces)
 	if len(cfg.FolderRoots) > 0 {
 		srv.Folders.Roots = cfg.FolderRoots
 	}

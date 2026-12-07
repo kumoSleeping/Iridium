@@ -127,8 +127,9 @@ func (s *Store) RenameWorkspace(id int64, name string) error {
 // they are not classified again.
 func (s *Store) DeleteWorkspace(id int64) error {
 	return s.Tx(func(tx *sql.Tx) error {
-		// Its sessions grouped again by discovery, those you moved there too.
-		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL, manual = 0 WHERE workspace = ?`, id); err != nil {
+		// Its sessions are listed by their folders (docs/workspaces.md); one taken out from under
+		// its launcher by hand stays so (manual).
+		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL WHERE workspace = ?`, id); err != nil {
 			return err
 		}
 		// A basic login given it is given it no more (docs/api.md "身份").

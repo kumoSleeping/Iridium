@@ -109,6 +109,10 @@ type Session struct {
 	Pinned    bool  `json:"pinned,omitempty"`
 	Archived  bool  `json:"archived,omitempty"`
 	Workspace int64 `json:"workspace,omitempty"` // 0: none
+	// Group: the path of the group (分组, Guilds.groups) it is listed in in its workspace, its
+	// folder's deepest; "" right in the workspace. Worked out as the list is made, as Workspace is
+	// (docs/workspaces.md).
+	Group string `json:"group,omitempty"`
 	// Color: the colour tag it was given in its menu, if any.
 	Color Color `json:"color,omitempty"`
 	// Order: the key it was dragged to in the list (ms, as UpdatedAt), sorted by in place of

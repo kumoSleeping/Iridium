@@ -97,8 +97,8 @@ export function folderGrants(groups: Shown[], list: Session[], given: Given): Gr
 /** A folder group as the sidebar draws it: its id and its name there. */
 export type Shown = { id: number; name: string };
 
-/** The folder groups the sidebar lists, in its order and by its names (kumo, 2026-12-07: not
- *  every group ever made); the pickers offer these. */
+/** The workspaces the sidebar lists (every one set by hand, docs/workspaces.md), in its order and
+ *  by its names; the pickers offer these. */
 export function shownGroups(list: Session[], ws: Workspace[], places: ReturnType<typeof usePlaces>): Shown[] {
   return buildTree(list, ws, "", Date.now(), new Map(), places).workspaces.flatMap((n) => (n.id !== 0 ? [{ id: n.id, name: n.name }] : []));
 }

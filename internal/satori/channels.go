@@ -18,10 +18,10 @@ import (
 // newest activity first; archived ones are left out of channel.list (channel.get still gives them).
 // A session is no channel (kumo, 2026-12-06): no method of a channel takes its id.
 
-// Loose is the guild of the sessions in no folder group.
+// Loose is the guild of the channels in no workspace (其他).
 const (
 	Loose     = "loose"
-	LooseName = "未分组"
+	LooseName = "其他"
 	pageSize  = 100
 )
 
@@ -34,7 +34,7 @@ func agentUser(a api.Agent) (User, bool) {
 }
 
 // channelOf is row ss as a Satori channel; its parent what it is under: the row it hangs under
-// (Session.Parent, or its Launcher while not Own), else its folder's.
+// (Session.Parent, or its Launcher while not Own), else the group (分组) it is listed in.
 func channelOf(ss api.Session) *Channel {
 	name := cmp.Or(ss.Name, ss.Title)
 	if name == "" && ss.Cwd != "" {
@@ -44,33 +44,28 @@ func channelOf(ss api.Session) *Channel {
 	if parent == "" && !ss.Own {
 		parent = ss.Launcher
 	}
-	if parent == "" && ss.Cwd != "" {
-		parent = FolderPrefix + groupPath(ss)
+	if parent == "" && ss.Group != "" {
+		parent = FolderPrefix + ss.Group
 	}
 	return &Channel{ID: ss.ID, Type: ChannelText, Name: name, ParentID: parent}
 }
 
-// groupPath is the folder session ss is in as the list groups it: its cwd, "<machine>:<cwd>" at
-// another machine.
-func groupPath(ss api.Session) string {
-	if ss.Computer == "" {
-		return ss.Cwd
-	}
-	return ss.Computer + ":" + strings.ReplaceAll(ss.Cwd, `\`, "/")
-}
-
-// folders are the folders sessions l are in, as category channels, by first seen; their marks
-// from the backend.
+// folders are the groups (分组) sessions l are listed in, as category channels, by first seen;
+// their names and marks from the backend.
 func (s *Service) folders(l []api.Session) []Channel {
 	marks := map[string]api.FolderMark{}
 	for _, m := range s.b.Marks() {
 		marks[m.Path] = m
 	}
+	names := map[string]string{}
+	for _, g := range s.b.Groups() {
+		names[g.Path] = g.Name
+	}
 	seen := map[string]bool{}
 	var out []Channel
 	for _, ss := range l {
-		p := groupPath(ss)
-		if ss.Cwd == "" || seen[p] {
+		p := ss.Group
+		if p == "" || seen[p] {
 			continue
 		}
 		seen[p] = true
@@ -78,8 +73,8 @@ func (s *Service) folders(l []api.Session) []Channel {
 		if !ok {
 			m = api.FolderMark{Path: p}
 		}
-		name := p[strings.LastIndexAny(p, `/\:`)+1:]
-		out = append(out, Channel{ID: FolderPrefix + p, Type: ChannelCategory, Name: cmp.Or(name, p), Mark: &m})
+		name := cmp.Or(names[p], p[strings.LastIndexAny(p, `/\:`)+1:], p)
+		out = append(out, Channel{ID: FolderPrefix + p, Type: ChannelCategory, Name: name, Mark: &m})
 	}
 	return out
 }
@@ -199,16 +194,30 @@ func (s *Service) channelGet(ctx context.Context, c Caller, body []byte) (any, e
 	return s.channelFull(st.Session), nil
 }
 
-// folder is the folder channel id, if c sees a session in it.
+// folder is the folder channel id: a group (分组) c sees a session in, or the folder of a
+// workspace c sees (its colour, pin are marks of its folder too).
 func (s *Service) folder(ctx context.Context, c Caller, id string) (Channel, error) {
 	l, err := s.visible(ctx, c, false)
 	if err != nil {
 		return Channel{}, err
 	}
 	path := strings.TrimPrefix(id, FolderPrefix)
-	l = slices.DeleteFunc(l, func(ss api.Session) bool { return groupPath(ss) != path })
+	l = slices.DeleteFunc(l, func(ss api.Session) bool { return ss.Group != path })
 	if f := s.folders(l); len(f) > 0 {
 		return f[0], nil
+	}
+	if ws, err := s.b.Workspaces(); err == nil {
+		for _, w := range ws {
+			if w.Path == path && s.b.SeesGuild(c, w) {
+				m := api.FolderMark{Path: path}
+				for _, x := range s.b.Marks() {
+					if x.Path == path {
+						m = x
+					}
+				}
+				return Channel{ID: id, Type: ChannelCategory, Name: w.Name, Mark: &m}, nil
+			}
+		}
 	}
 	return Channel{}, refuse(http.StatusUnprocessableEntity, "no_such_channel", "no folder "+path)
 }

@@ -61,6 +61,7 @@ import type {
 } from "./types.gen";
 import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Agent, AgentQuota, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
+import type { NewWorkspace, WorkspaceFolder } from "./types.gen";
 import type { JoinCode, NewServerLink, ServerLink, ServerLinkPatch, Shared, SharedPage } from "./types.gen";
 import type { NewTerm, Term, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
@@ -458,6 +459,14 @@ export const api = {
   /** A folder group renamed, moved among the groups (position, 0 first), or taken apart at its
    *  folder (split: its subfolders groups of their own). */
   patchGuild: (id: number, p: GuildPatch) => writeAgain<{ ok: boolean }>("PATCH", `/v1/internal/guilds/${id}`, p),
+  /** A folder set as a workspace (docs/workspaces.md); merge: the workspaces in it made its groups. */
+  createGuild: (p: NewWorkspace) => write<Workspace>("POST", "/v1/internal/guilds", p),
+  /** A workspace removed: its channels go to 其他. */
+  deleteGuild: (id: number) => write<{ ok: boolean }>("DELETE", `/v1/internal/guilds/${id}`),
+  /** A folder in a workspace set as a group (分组). */
+  addGroup: (p: WorkspaceFolder) => write<{ ok: boolean }>("POST", "/v1/internal/groups", p),
+  renameGroup: (path: string, name: string) => write<{ ok: boolean }>("PATCH", "/v1/internal/groups", { path, name }),
+  removeGroup: (path: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/groups?path=${enc(path)}`),
   /** A folder marked: its colour tag ("" off), pinned, where it was dragged (reorder.ts): channel.update of its channel. */
   markFolder: (path: string, p: FolderPatch) => sat<object>("channel.update", { channel_id: folderChannel(path), _data: p }, true),
   /** machine: a computer (its ID); its paths '/'-separated. Asked and answered as places

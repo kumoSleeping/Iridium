@@ -119,6 +119,10 @@ type Index struct {
 	wg     sync.WaitGroup
 	w      *fsnotify.Watcher
 	kick   chan struct{} // look at /proc now
+	// rootsMu guards rootsKept: each workspace's folders as last read (roots); nil: read them.
+	rootsMu    sync.Mutex
+	rootsKept  map[int64][]string
+	groupsKept []string
 
 	scanMu sync.Mutex // one scan at a time
 
@@ -142,9 +146,6 @@ type Index struct {
 	cliMu    sync.Mutex
 	termPIDs func() map[int]string
 	onCLI    func([]CLI)
-
-	flatMu sync.Mutex
-	flat   map[string]bool // the folders of groups split (SplitWorkspace), as rootsOf last read them
 
 	sinceOnce sync.Once
 	since     int64 // when Iridium began watching (ms)
@@ -271,7 +272,7 @@ func (x *Index) Scan() {
 	x.watchingSince()
 	x.scanDisk()
 	x.scanProcs()
-	x.classify()
+
 }
 
 // watch adds dir to inotify's, quietly: a directory gone or past the limit is still looked at
@@ -326,7 +327,7 @@ func (x *Index) procsOnly() {
 	x.scanMu.Lock()
 	defer x.scanMu.Unlock()
 	x.scanProcs()
-	x.classify()
+
 }
 
 // touched looks again at what inotify said changed: Claude's registry means /proc; a transcript,
@@ -351,11 +352,11 @@ func (x *Index) touched(paths map[string]bool) {
 	for d, made := range dirs {
 		fresh = x.scanDir(d, made) || fresh
 	}
-	// A new session's launcher is known from its process: look at /proc before classifying it.
+	// A new session's launcher is known from its process: look at /proc.
 	if procs || fresh {
 		x.scanProcs()
 	}
-	x.classify()
+
 }
 
 // ---- the directories ----

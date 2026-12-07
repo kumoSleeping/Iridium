@@ -47,10 +47,29 @@ type Discovery interface {
 	Sessions(ctx context.Context) ([]api.Session, error)
 }
 
-// grouper is a Discovery that puts a new session in its folder's group at once (discover.Index).
-type grouper interface {
-	GroupFor(cwd string) int64
+// placer is discovery's: the workspace of a folder as grouped, on the workspaces as they are now.
+type placer interface {
+	Placer() func(path string) (int64, string)
 }
+
+// placeFn sets each row's workspace from its folder (docs/workspaces.md): none stored. Without
+// discovery's, the stored one stays (tests).
+func (m *Manager) placeFn() func(s *api.Session) {
+	p, ok := m.o.Discovery.(placer)
+	if !ok {
+		return func(*api.Session) {}
+	}
+	at := p.Placer()
+	return func(s *api.Session) {
+		s.Workspace, s.Group = 0, ""
+		if s.Cwd != "" {
+			s.Workspace, s.Group = at(groupPath(s.Computer, s.Cwd))
+		}
+	}
+}
+
+// place is placeFn for one row.
+func (m *Manager) place(s *api.Session) { m.placeFn()(s) }
 
 type Options struct {
 	Config config.Config
@@ -519,12 +538,12 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	h.effortPick = req.Effort // picked as it was started: its model's once it says which
 	h.mu.Unlock()
 	h.show() // Iridium's own: shown from the start
-	if req.Workspace != 0 {
-		if err := m.o.Store.Assign(mt.ID, req.Workspace, byHand); err != nil {
+	// Put by hand under no launcher (its /clear of one taken out): Own (ownOf). Where it is listed
+	// is its folder's (docs/workspaces.md).
+	if byHand && mt.Launcher != "" {
+		if err := m.o.Store.Assign(mt.ID, 0, true); err != nil {
 			return mt.ID, err
 		}
-	} else {
-		m.intoGroup(mt.ID, mt.Cwd, req.Caller)
 	}
 	if err := h.start(ctx); err != nil {
 		return mt.ID, err
@@ -738,8 +757,10 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 		}
 	}
 	work := m.working.Load()
+	place := m.placeFn()
 	for i := range out {
 		m.channelLast(&out[i])
+		place(&out[i])
 		if work != nil && out[i].Status != api.StatusIdle {
 			out[i].WorkChannel = (*work)(out[i].ID)
 		}
@@ -798,6 +819,7 @@ func (m *Manager) State(id string) (*api.SessionState, error) {
 		m.warmModels(h.meta.Agent)
 	}
 	s := h.state(m.o.Store.Overlay(id), !h.shown())
+	m.place(&s.Session)
 	return &s, nil
 }
 

@@ -120,7 +120,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
   - 没标记的就是归档：`Session.archived` 为 `true`，页面放在底部折叠的“归档”里，能搜。第一次启动时磁盘上已有、之后没动过的都在这里。
   - 归档（`channel.update` 的 `_data.archived: true`）：去掉标记，记下记录当时的长度；之后长过这个长度（有了新活动）就自动回来。托管的另外像空闲回收那样停掉 agent；它退出时写的不算活动（退出后重记长度）。恢复（`archived: false`）：设上标记。没有按时间自动归档。
   - 旧版的归档标记迁移成“没标记”。
-- 归组（2026-11-08：组就是文件夹，`Workspace` 是组，不能手建）：会话第一次显示时（第一次活动）做一次，记在库里，不给归档里的做：子代理跟父会话 → 包含它目录的最深的组 → 新建一个组：用它的目录，同一次看到的会话里有目录包含它的，用最外层那个（执行端的会话一次全看到时建一个组，不是每个子目录一个）。家目录和 `/` 的组（另一台机器不在线时，按路径认它的家目录）只收正好在那里的会话。组和组之间的上下级不存（kumo，2026-11-30）：一个组的文件夹落在另一个组里，两个组照旧各管各的会话，新建组不会改动已有的组；侧栏按路径自己算谁在谁下面（`docs/plan.md`“会话”）。2026-11-30 以前每次归组都把落在别的组文件夹里的组并进最外层那个，已经并过去的会话留在外层组里，拆不回来。在未归类（`workspace` 为 0）且不是你手动放过去的也再归一次；只有没目录的、远端 Desktop 里不在任何工作区的（`loose`）留在 0。自动归进别的机器的组的（执行端重新配对换了 ID；以前跨机器跟着拉起者归的）按自己的目录重归，子代理除外，它跟父会话（2026-11-10）。`channel.create` 开的托管会话当场归组，不等记录出现：包含它目录的最深的组，没有就按自己的目录新建（跨机器不再跟拉起者，2026-11-10）。手动移过的（`channel.update` 的 `_data.workspace`）不再自动动。
+- 归组（2026-11-08：组就是文件夹，`Workspace` 是组，不能手建；改版后工作区手动设、位置现算，见 `docs/workspaces.md`）：会话第一次显示时（第一次活动）做一次，记在库里，不给归档里的做：子代理跟父会话 → 包含它目录的最深的组 → 新建一个组：用它的目录，同一次看到的会话里有目录包含它的，用最外层那个（执行端的会话一次全看到时建一个组，不是每个子目录一个）。家目录和 `/` 的组（另一台机器不在线时，按路径认它的家目录）只收正好在那里的会话。组和组之间的上下级不存（kumo，2026-11-30）：一个组的文件夹落在另一个组里，两个组照旧各管各的会话，新建组不会改动已有的组；侧栏按路径自己算谁在谁下面（`docs/plan.md`“会话”）。2026-11-30 以前每次归组都把落在别的组文件夹里的组并进最外层那个，已经并过去的会话留在外层组里，拆不回来。在未归类（`workspace` 为 0）且不是你手动放过去的也再归一次；只有没目录的、远端 Desktop 里不在任何工作区的（`loose`）留在 0。自动归进别的机器的组的（执行端重新配对换了 ID；以前跨机器跟着拉起者归的）按自己的目录重归，子代理除外，它跟父会话（2026-11-10）。`channel.create` 开的托管会话当场归组，不等记录出现：包含它目录的最深的组，没有就按自己的目录新建（跨机器不再跟拉起者，2026-11-10）。手动移过的（`channel.update` 的 `_data.workspace`）不再自动动。
 - 人开的和挂着的（2026-11-10，`exec.md`“远端工作区”）：`Session.own` 由服务端算，是“人开的”的唯一依据。有 `launcher` 的：手动放过（拖出来、`detach`）才算；没有的：托管、且经创建开的（`openers` 表有它：网页“+”、终端里的 `ir new`、应用开的、`/clear`）。子代理、接管的（发消息接过来的）、发现的都不算。有 `launcher`、不是子代理、不是 `own` 的属于拉起者（2026-11-15 起：拉起即进频道，见 `docs/channels.md`“拉起”，`own` 不再用来分挂靠）。
 - 页面会列的会话：本机的、`own` 的、有 `launcher` 的（挂着的；拉起者不在、归档了、是子代理或没列出就当人开的）、所在组列出来的（组里有没归档的人开会话，或本机的会话），子代理随父会话。远端没人开过的组里的会话不列。服务端和页面用同一套规则（`session.standOf` 与 `tree.ts` 的 `standing`，共用 `internal/session/testdata/standing.json`，2026-11-10）。
 - 状态：`hosted` 托管；`elsewhere` 在别处运行，只读（能看状态和消息页，发消息回 409）；其余是磁盘上空闲的。别处退出后，发消息就接成托管会话（`--resume`），前提是没有别的进程在用（Claude：`sessions/` 里没有活着的同 ID 进程；dsh：`session.lock` 能拿到 flock；Codex：写锁）。现在只能接 Claude 的。
@@ -128,7 +128,16 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, position?}` → `{ok}` | 文件夹组：`name` 改名；`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
+| `POST /v1/internal/guilds` | `NewWorkspace{path, name?, merge?}` → `Workspace` | 设为工作区（`docs/workspaces.md`）。`path` 是位置。落在别的工作区文件夹里 409 `in_workspace`（家目录、`/`、盘符根除外）；里面已有工作区 409 `has_workspaces`（消息是它们的名字），`merge` 为真时把它们变成这里的分组 |
+| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, position?}` → `{ok}` | 工作区：`name` 改名；`position` 移到第几个（0 最前，和 `guilds` 的顺序一致） |
+| `DELETE /v1/internal/guilds/{id}` | → `{ok}` | 移除工作区和它的分组，频道到“其他”；磁盘不动；再设回来是新的 |
+| `POST /v1/internal/guilds/{id}/folders` | `WorkspaceFolder{path}` → `{ok}` | 给工作区加一个文件夹（worktree 之类） |
+| `DELETE /v1/internal/guilds/{id}/folders?path=` | → `{ok}` | 去掉加的文件夹 |
+| `POST /v1/internal/groups` | `WorkspaceFolder{path, name?}` → `{ok}` | 设为分组：工作区文件夹下面的子文件夹；分组里不套分组（409 `in_group`）；家目录、`/` 的工作区没有分组（422 `only_here`） |
+| `PATCH /v1/internal/groups` | `WorkspaceFolder{path, name}` → `{ok}` | 分组改名 |
+| `DELETE /v1/internal/groups?path=` | → `{ok}` | 移除分组，频道回到工作区 |
+
+以上只有面板和本机。频道在哪由目录现算（`Session.workspace`、`Session.group`），不能挪：`channel.update` 的 `_data.workspace`、`PATCH sessions {workspace}` 回 422 `not_moved`。
 | `GET /v1/internal/folders?path=` | → `Folders` | 选择器：只列文件夹，不列隐藏的，按名字排；`path` 为空或 `~` 是家目录。`parent` 为空表示到顶了 |
 | `POST /v1/internal/folders` | `NewFolder` → `{path}` | 在 `path` 里新建文件夹 `name`（不能以 `.` 开头、不能带 `/`）。已有回 409 |
 

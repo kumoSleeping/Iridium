@@ -9,7 +9,7 @@ import type { Agent, Session, Workspace } from "./api/types.gen";
 import { making } from "./pending";
 import { api } from "./api/client";
 import { askAdd, keepList } from "./chat/channel/adding";
-import { useMachines } from "./data";
+import { useGroups, useMachines } from "./data";
 import { t } from "./i18n";
 import { agentsAt, pageAt, type Machine } from "./machines";
 import { placeArg, type BrowseAt } from "./places";
@@ -75,11 +75,14 @@ export async function newChannel(path: string, ms: Machine[], workspace?: number
   return at && newChannelAt(at.cwd, at.machine, workspace);
 }
 
-/** The "+" of a group's or a folder's row. Pressed: a channel there, opened (opened). At the right
- *  button, or open set by the row's menu: 新建子文件夹, the file browser opened in the row's
- *  folder and kept in it (sub; kumo, 2026-11-25): a folder there gone into or made, 在此新建. */
+/** The "+" of a workspace's or a group's row. Pressed: a channel there, opened (opened). At the
+ *  right button: the file browser opened in the row's folder and kept in it (sub; kumo,
+ *  2026-11-25): a folder there gone into or made, 在此新建. open, set by the row's 添加分组: the
+ *  same, to set a folder in it as a group. */
 export function NewHere({ w, trigger, open, setOpen, opened, sub }: { w: Workspace; trigger: ReactElement; open: boolean; setOpen: (o: boolean) => void; opened: (id: string) => void; sub?: (at: BrowseAt) => void }) {
   const machines = useMachines();
+  // A group's "+": its folder is the group's (its path as grouped), the row drawn in it at once.
+  const group = useGroups()?.some((g) => g.path === w.path) ? w.path : undefined;
   const [busy, setBusy] = useState(false);
   const here = async () => {
     if (busy) return;
@@ -90,24 +93,24 @@ export function NewHere({ w, trigger, open, setOpen, opened, sub }: { w: Workspa
       // Its row at the top of the folder at once (pending.ts making; kumo, 2026-11-26: the "+"
       // pressed, nothing till the server had made it, a second or more), opened once made.
       const now = Date.now();
-      const row = { agent: "" as Agent, cwd: at.cwd, computer: at.machine, workspace: w.id || undefined, channel: true, status: "idle", hosted: false, live: false, updatedAt: now, createdAt: now } as Omit<Session, "id">;
+      const row = { agent: "" as Agent, cwd: at.cwd, computer: at.machine, workspace: w.id || undefined, group, channel: true, status: "idle", hosted: false, live: false, updatedAt: now, createdAt: now } as Omit<Session, "id">;
       const id = await making(row, () => newChannelAt(at.cwd, at.machine, w.id));
       if (id) opened(id);
     } finally {
       setBusy(false);
     }
   };
-  const browse = () => {
+  const browse = (group?: boolean) => {
     const there = pageAt(w.path, machines);
     if (!whereOf(w.path, machines)) return;
     const path = there ? there.path : w.path;
-    sub?.({ machine: there?.m.id, path, within: path, workspace: w.id });
+    sub?.({ machine: there?.m.id, path, within: path, workspace: w.id, ...(group ? { group } : {}) });
   };
-  // The row's menu asks by open: answered at once, nothing of this key's stays open.
+  // The row's menu asks by open (its 添加分组): answered at once, nothing of this key's stays open.
   useEffect(() => {
     if (!open) return;
     setOpen(false);
-    browse();
+    browse(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   return cloneElement(trigger as ReactElement<{ onClick?: (e: MouseEvent) => void; onContextMenu?: (e: MouseEvent) => void; "aria-busy"?: boolean }>, {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +328,85 @@ func TestUpgradeLinkLogins(t *testing.T) {
 		if _, there, _ := s.st.Login(l[0], l[1]); there != (l[2] == "y") {
 			t.Errorf("login %s/%s there: %v", l[0], l[1], there)
 		}
+	}
+}
+
+// The folder groups of before, as workspaces (docs/workspaces.md "迁移"): this computer's with 5
+// channels not archived, or given a guest, kept; one in a kept one's folder with a channel its
+// group; the rest removed; marks only on what is left.
+func TestUpgradeWorkspaces(t *testing.T) {
+	t.Parallel()
+	s, _, work := setup(t)
+	n := 0
+	ws := func(path string, shown, archived int) int64 {
+		t.Helper()
+		id, err := s.st.CreateWorkspace(filepath.Base(path), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range shown + archived {
+			n++
+			ch := "ch" + strconv.Itoa(n)
+			if err := s.ch.Create(store.Channel{ID: ch, Cwd: path}); err != nil {
+				t.Fatal(err)
+			}
+			if i < shown {
+				if _, err := s.st.Show("", ch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.st.Assign(ch, id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	ir := ws(work+"/ir", 5, 0)
+	web := ws(work+"/ir/web", 1, 0)
+	ws(work+"/ir/web/src", 1, 0) // in a group: none
+	ws(work+"/ir/empty", 0, 3)
+	few := ws(work+"/few", 2, 0)
+	ws(work+"/old", 0, 9)
+	ws("pc:/home/u/far", 6, 0)
+	given := ws(work+"/given", 1, 0)
+	info, err := s.gate().CreateWebLogin("guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.st.SetLoginGuest(info.ID, true)
+	if err := s.st.SetLoginGuilds(info.ID, []int64{given}); err != nil {
+		t.Fatal(err)
+	}
+	red := "red"
+	for _, p := range []string{work + "/ir", work + "/ir/web", work + "/few", work + "/ir/other"} {
+		if err := s.st.SetFolderColor(p, red); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.upgradeWorkspaces(); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := s.st.Workspaces()
+	var ids []int64
+	for _, w := range left {
+		ids = append(ids, w.ID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []int64{ir, given}) {
+		t.Errorf("kept: %+v (ir %d, web %d, few %d)", left, ir, web, few)
+	}
+	groups, _ := s.st.Groups()
+	if len(groups) != 1 || groups[0] != (store.Group{Path: work + "/ir/web", Name: "web"}) {
+		t.Errorf("groups: %+v", groups)
+	}
+	colors, _ := s.st.FolderColors()
+	if len(colors) != 2 || colors[work+"/ir"] != red || colors[work+"/ir/web"] != red {
+		t.Errorf("marks: %v", colors)
+	}
+	if g, _ := s.st.LoginGuilds(info.ID); len(g) != 1 || g[0] != given {
+		t.Errorf("the guest's: %v", g)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.StateDir, "iridium.db.v0.2.118.bak")); err != nil {
+		t.Errorf("no copy before it: %v", err)
 	}
 }

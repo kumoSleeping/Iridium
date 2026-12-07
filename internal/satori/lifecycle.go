@@ -202,7 +202,8 @@ func (s *Service) LoginEvent(app, typ string, l LoginInfo) {
 
 // ---- channel.update, channel.delete ----
 
-// channelUpdate renames a channel (data.name), archives, pins, tags or moves it; a folder's mark.
+// channelUpdate renames a channel (data.name), archives, pins or tags it; a folder's mark. A
+// channel is listed by its folder, never moved (docs/workspaces.md): _data.workspace is refused.
 // A session is no channel (PATCH internal/sessions/{id} is its row's).
 func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
@@ -210,8 +211,8 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 		Data      struct {
 			Name *string `json:"name"`
 		} `json:"data"`
-		// Ext: Iridium's own: archived, pinned, color, order (the key it was dragged to),
-		// workspace (a folder group by hand, 0 none); a folder's color, pinned, order.
+		// Ext: Iridium's own: archived, pinned, color, order (the key it was dragged to); a
+		// folder's color, pinned, order. Workspace: refused (not moved).
 		Ext struct {
 			Archived  *bool      `json:"archived"`
 			Pinned    *bool      `json:"pinned"`
@@ -237,15 +238,18 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 	if err != nil {
 		return nil, err
 	}
-	if x.Workspace != nil && *x.Workspace < 0 {
-		return nil, bad("_data.workspace")
+	if x.Workspace != nil {
+		return nil, errNotMoved
 	}
-	p := api.SessionPatch{Name: req.Data.Name, Archived: x.Archived, Pinned: x.Pinned, Color: x.Color, Order: x.Order, Workspace: x.Workspace}
+	p := api.SessionPatch{Name: req.Data.Name, Archived: x.Archived, Pinned: x.Pinned, Color: x.Color, Order: x.Order}
 	if p == (api.SessionPatch{}) {
 		return struct{}{}, nil
 	}
 	return struct{}{}, s.b.Patch(ctx, c, st.ID, p)
 }
+
+// errNotMoved: a channel is listed by its folder (docs/workspaces.md).
+var errNotMoved = refuse(http.StatusUnprocessableEntity, "not_moved", "a channel is listed by its folder's workspace: it is not moved")
 
 // channelDelete archives a channel: it leaves the list; nothing is erased.
 func (s *Service) channelDelete(ctx context.Context, c Caller, body []byte) (any, error) {
@@ -269,8 +273,8 @@ const snSlots = 1024
 
 func fullSN(sn int64, k int) int64 { return sn*snSlots + int64(min(k, snSlots-1)) }
 
-// channelCreate starts a session: guild_id its folder group (loose or
-// none: as its folder falls), data.name its name, data.parent_id the session it hangs under (none:
+// channelCreate starts a session: guild_id a workspace, its folder the channel's if _data.cwd
+// gives none (where it is listed is its folder's all the same), data.name its name, data.parent_id the session it hangs under (none:
 // the caller's own, if it speaks from one), _data the agent's start (agent, cwd, text, ...). The
 // channel it gives is the session as channel.get gives it.
 func (s *Service) channelCreate(ctx context.Context, c Caller, body []byte) (any, error) {

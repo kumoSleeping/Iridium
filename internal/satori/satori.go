@@ -171,6 +171,8 @@ type Backend interface {
 	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what ir_web
 	// shows beyond chat (the session list, a session's whole state, drafts), till ctx ends.
 	Watch(ctx context.Context, r *http.Request, c Caller, keys []string, emit func(kind string, data []byte) error) error
+	// Groups are the workspaces' groups (分组), by path: a category channel each.
+	Groups() []api.FolderGroup
 	// Marks are the folders marked by hand; MarkFolder marks the folder of path (as grouped) as c.
 	Marks() []api.FolderMark
 	MarkFolder(c Caller, path string, p api.FolderPatch) error

@@ -379,107 +379,39 @@ func TestRunningAndLaunchers(t *testing.T) {
 	}
 }
 
-func TestClassification(t *testing.T) {
+// Discovery makes no workspace and puts no session anywhere (docs/workspaces.md): where one is
+// listed is its folder's, worked out as the list is made. Workspaces dragged keep their place;
+// a folder marked is carried.
+func TestNothingClassified(t *testing.T) {
 	r := newRig(t)
-	// What was there before Iridium watched is the archive: not shown, and not classified.
 	r.x.Scan()
-	for _, id := range []string{idA, idB, idC, idCodex, idPi, idDsh} {
-		if a, ok := r.assignment(id); ok {
-			t.Fatalf("%s classified while hidden: %+v", id, a)
-		}
-	}
-	// A new workspace takes no session by itself.
-	wsA, _ := r.x.CreateWorkspace("/w/a", "")
-	wsB, _ := r.x.CreateWorkspace("/w/a/b", "B")
-	wsC, _ := r.x.CreateWorkspace("/w/c", "")
-	if _, ok := r.assignment(idA); ok {
-		t.Fatal("a new workspace took a session")
-	}
-	if wsA.Name != "a" || wsB.Name != "B" {
-		t.Errorf("names: %q %q", wsA.Name, wsB.Name)
-	}
-	// Activity shows a session and classifies it once: A in /w/a, the folder of a workspace.
 	r.grow(idA)
 	r.grow(idC)
 	r.x.Scan()
-	if a, _ := r.assignment(idA); a.Workspace != wsA.ID || a.Manual {
-		t.Fatalf("A in /w/a: %+v, want the workspace of that folder %d", a, wsA.ID)
+	if ws, _ := r.x.Workspaces(); len(ws) != 0 {
+		t.Fatalf("workspaces made: %+v", ws)
 	}
-	if c, _ := r.assignment(idC); c.Workspace != wsC.ID {
-		t.Fatalf("C in /w/c: %+v", c)
+	if a, err := r.store.Assignments(); err != nil || len(a) != 0 {
+		t.Fatalf("sessions put somewhere: %+v %v", a, err)
 	}
-	if _, ok := r.assignment(idB); ok {
-		t.Fatal("B, still hidden, classified")
+	wsA, _ := r.x.CreateWorkspace("/w/a", "", false)
+	wsC, _ := r.x.CreateWorkspace("/w/c", "", false)
+	wsD, _ := r.x.CreateWorkspace("/w/d", "D", false)
+	if wsA.Name != "a" || wsD.Name != "D" {
+		t.Errorf("names: %q %q", wsA.Name, wsD.Name)
 	}
-
-	// A new session in /w/a/b/c: the deepest group holding it is B's (in A's folder, a group of its
-	// own: kumo, 2026-11-30).
-	newClaude := func(id, cwd string, at time.Time) {
-		dir := filepath.Join(r.home, ".claude", "projects", filepath.Base(cwd)+"-x")
-		os.MkdirAll(dir, 0o700)
-		line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "hi"}, "cwd": cwd, "uuid": id, "timestamp": at.UTC().Format(time.RFC3339Nano)})
-		p := filepath.Join(dir, id+".jsonl")
-		os.WriteFile(p, append(line, '\n'), 0o600)
-		os.Chtimes(p, at, at)
-	}
-	idD := "44444444-4444-4444-8444-444444444444"
-	idE := "55555555-5555-4555-8555-555555555555"
-	idF := "66666666-6666-4666-8666-666666666666"
-	now := time.Now().Add(time.Second)
-	newClaude(idD, "/w/a/b/c", now)
 	r.x.Scan()
-	if d, _ := r.assignment(idD); d.Workspace != wsB.ID || d.Manual {
-		t.Errorf("D in /w/a/b/c: %+v, want the deepest folder's workspace %d", d, wsB.ID)
+	if a, _ := r.store.Assignments(); len(a) != 0 {
+		t.Fatalf("sessions put in a new workspace: %+v", a)
 	}
-	// Then one in /w (none holds it: a group of its own; A's, B's and C's stay as they are), one
-	// started by C's session outside C's folder (its own folder's group, not C's: a group is a
-	// folder).
-	newClaude(idE, "/w", now)
-	newClaude(idF, "/somewhere/else", now)
-	r.register(600, idF, "/somewhere/else")
-	r.procs.set(600, &fakeProc{Stat: Stat{PPid: 1}, argv: []string{"claude"}, env: []string{"CLAUDE_CODE_SESSION_ID=" + idC}})
-	r.x.Scan()
-	groups, _ := r.x.Workspaces()
-	at := map[string]int64{}
-	for _, w := range groups {
-		at[w.Path] = w.ID
+	if r.x.HolderOf("/w/a/b") != wsA.ID || r.x.HolderOf("/w/c") != wsC.ID {
+		t.Error("placed")
 	}
-	for id, p := range map[string]string{idA: "/w/a", idC: "/w/c", idD: "/w/a/b", idE: "/w"} {
-		if a, _ := r.assignment(id); a.Workspace == 0 || a.Workspace != at[p] || a.Manual {
-			t.Errorf("%s: %+v, want the group of %s (%v)", id, a, p, at)
-		}
-	}
-	if f, _ := r.assignment(idF); f.Workspace == 0 || f.Workspace != at["/somewhere/else"] {
-		t.Errorf("F started by C elsewhere: %+v, want a group of its folder", f)
-	}
-
-	// Only once: with A moved to F's group, a later look leaves D where it went.
-	else_ := at["/somewhere/else"]
-	r.x.Patch(idA, api.SessionPatch{Workspace: &else_})
-	r.grow(idD)
-	r.x.Scan()
-	if d, _ := r.assignment(idD); d.Workspace != at["/w/a/b"] {
-		t.Errorf("D moved: %+v", d)
-	}
-	if a, _ := r.assignment(idA); a.Workspace != else_ || !a.Manual {
-		t.Errorf("A moved back: %+v", a)
-	}
-	if ws, _ := r.x.Workspaces(); len(ws) != 5 {
-		t.Errorf("workspaces: %+v", ws)
-	}
-	r.x.publishGuilds()
 	var carried api.Guilds
 	json.Unmarshal(r.hub.Get("guilds"), &carried)
-	// By name and path, not place: the groups of /w and /somewhere/else are made in the order
-	// the scan meets E and F.
-	byPath := map[string]string{}
-	for _, w := range carried.Guilds {
-		byPath[w.Path] = w.Name
-	}
-	if len(carried.Guilds) != 5 || byPath["/w"] != "w" || byPath["/w/a/b"] != "B" || byPath["/somewhere/else"] != "else" {
+	if len(carried.Guilds) != 3 {
 		t.Errorf("carried guilds: %s", r.hub.Get("guilds"))
 	}
-	// A group moved goes there in Workspaces and the carried state; a folder marked is carried.
 	n := len(carried.Guilds)
 	last := carried.Guilds[n-1].ID
 	if err := r.x.MoveGroup(last, 0); err != nil {
@@ -504,6 +436,13 @@ func TestClassification(t *testing.T) {
 	json.Unmarshal(r.hub.Get("guilds"), &carried)
 	if len(carried.Folders) != 1 || carried.Folders[0] != (api.FolderMark{Path: "/w/a", Color: red, Pinned: true, Order: 5}) || carried.Guilds[n-1].ID != last {
 		t.Errorf("carried marks: %s", r.hub.Get("guilds"))
+	}
+	// The overlay: name, pin.
+	name := "mine"
+	r.x.Patch(idA, api.SessionPatch{Name: &name, Pinned: &yes})
+	o, _ := r.store.Overlays()
+	if o[idA].Name != "mine" || !o[idA].Pinned {
+		t.Errorf("overlay: %+v", o[idA])
 	}
 }
 
@@ -565,58 +504,6 @@ func TestShownMarker(t *testing.T) {
 	}
 	if r.shown(api.AgentClaude, idC) {
 		t.Error("C untouched: still hidden after a restart")
-	}
-}
-
-func TestMoveSticks(t *testing.T) {
-	r := newRig(t)
-	r.x.Scan()
-	r.grow(idA)
-	r.grow(idB)
-	r.x.Scan()
-	wsA, _ := r.x.CreateWorkspace("/w/a", "")
-	wsC, _ := r.x.CreateWorkspace("/w/c", "")
-	// The user moves A to C's workspace, and B out of any.
-	if err := r.x.Patch(idA, api.SessionPatch{Workspace: &wsC.ID}); err != nil {
-		t.Fatal(err)
-	}
-	none := int64(0)
-	r.x.Patch(idB, api.SessionPatch{Workspace: &none})
-	r.x.Scan()
-	if a, _ := r.assignment(idA); a.Workspace != wsC.ID || !a.Manual {
-		t.Fatalf("A: %+v", a)
-	}
-	r.x.DeleteWorkspace(wsA.ID)
-	// Deleting a group: its sessions, moved there or not, are grouped again by their folders; one
-	// you moved to none stays there.
-	if err := r.x.DeleteWorkspace(wsC.ID); err != nil {
-		t.Fatal(err)
-	}
-	r.grow(idA)
-	r.x.Scan()
-	if a, ok := r.assignment(idA); !ok || a.Workspace == 0 || a.Workspace == wsC.ID || a.Manual {
-		t.Errorf("A after its group went: %+v %v", a, ok)
-	}
-	if b, _ := r.assignment(idB); b.Workspace != 0 {
-		t.Errorf("B: %+v", b)
-	}
-	// Moving to a workspace that is not there fails.
-	bad := int64(999)
-	if err := r.x.Patch(idA, api.SessionPatch{Workspace: &bad}); !errors.Is(err, store.ErrNoWorkspace) {
-		t.Errorf("move to none: %v", err)
-	}
-	if _, err := r.x.CreateWorkspace("/w", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.x.CreateWorkspace("/w", ""); !errors.Is(err, store.ErrWorkspacePath) {
-		t.Errorf("a second workspace of /w: %v", err)
-	}
-	// The overlay: name, pin.
-	name, yes := "mine", true
-	r.x.Patch(idA, api.SessionPatch{Name: &name, Pinned: &yes})
-	o, _ := r.store.Overlays()
-	if o[idA].Name != "mine" || !o[idA].Pinned {
-		t.Errorf("overlay: %+v", o[idA])
 	}
 }
 
@@ -743,11 +630,11 @@ func TestAgentOf(t *testing.T) {
 	}
 }
 
-// A group of the home folder or of / holds only the sessions right in it; the deepest group
-// holding a folder is its group.
+// A workspace of the home folder or of / holds only the sessions right in it; the deepest folder
+// holding one is its workspace's.
 func TestGroupOf(t *testing.T) {
 	x := &Index{o: Options{Home: "/home/u"}}
-	roots := map[int64]string{1: "/home/u", 2: "/", 3: "/home/u/kumo", 4: "/home/u/kumo/Iridium"}
+	roots := map[int64][]string{1: {"/home/u"}, 2: {"/"}, 3: {"/home/u/kumo"}, 4: {"/home/u/kumo/Iridium"}}
 	for cwd, want := range map[string]int64{
 		"/home/u":                  1,
 		"/":                        2,

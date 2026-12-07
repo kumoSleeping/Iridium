@@ -14,7 +14,6 @@ import { useCarried, useList, useUpdateState } from "./store";
 import { setHome } from "./ui";
 import { useGuilds } from "./guilds";
 import { opened } from "./stream";
-import { scratchNamed } from "./tree";
 
 /** null on a 404: the route is not there. */
 const orNone =
@@ -32,13 +31,10 @@ const orNone =
 export function useWorkspaces(): { data: Workspace[] | null | undefined } {
   const carried = useGuilds()?.guilds;
   const q = useQuery({ queryKey: ["workspaces"], queryFn: orNone(api.workspaces), staleTime: Infinity, enabled: carried === undefined });
-  // The scratch folders' groups named 临时 (· the computer) wherever groups are named (tree.ts).
-  const raw = carried ?? q.data;
-  const machines = useMachines();
-  const scratch = t("nav.scratch");
-  const data = useMemo(() => raw && scratchNamed(raw, scratch, machines), [raw, scratch, machines]);
-  return { data };
+  return { data: carried ?? q.data };
 }
+/** The groups (分组) of the workspaces, by path, as the stream carries them. */
+export const useGroups = () => useGuilds()?.groups;
 export const agentsQ = { queryKey: ["agents"], staleTime: 3_600_000, ...keptQuery("agents", orNone(api.agents)) };
 /** One's own card: 编辑资料 of one's own card. */
 export const selfQ = { queryKey: ["self"], queryFn: () => api.self(), retry: false };

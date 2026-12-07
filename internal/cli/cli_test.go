@@ -448,8 +448,8 @@ func TestAgentCommands(t *testing.T) {
 	if r := ls(); r.code != 0 || !strings.HasPrefix(r.out, "id\tname\t_data.cwd\t") || !strings.Contains(r.out, "\n"+ch+"\t"+filepath.Base(work)+"\t"+work+"\t-\n") || strings.Contains(r.out, sid) {
 		t.Errorf("channel.list: %+v", r)
 	}
-	// Its folder first (a category channel), then the channel.
-	if r := ir("api", "channel.list", "--json"); r.code != 0 || !strings.HasPrefix(r.out, `{"data":[{"id":"folder:`+work+`","type":2`) || !strings.Contains(r.out, `"_data":{"id":"`+ch+`"`) {
+	// In no workspace: no group (a category channel) before it.
+	if r := ir("api", "channel.list", "--json"); r.code != 0 || !strings.HasPrefix(r.out, `{"data":[{"id":"`+ch+`"`) {
 		t.Errorf("channel.list --json: %+v", r)
 	}
 	// The agent's session is no channel: not listed with _data.all either.
@@ -593,19 +593,25 @@ func (*env) client(cfg config.Config) *env {
 	}}}}
 }
 
-// Folder groups: a session makes its folder's group; listed, renamed through the API.
+// Workspaces: set by hand (POST internal/guilds), listed, renamed; a channel is listed in its
+// folder's; one made in a workspace with no folder given works in its folder.
 func TestWorkspaceCommands(t *testing.T) {
 	_, work := rig(t)
-	if r := ir("api", "guild.list"); r.code != 0 || r.out != "id\tname\t_data.path\nloose\t未分组\t-\n" {
-		t.Errorf("guild.list, no session: %+v", r)
+	if r := ir("api", "guild.list"); r.code != 0 || r.out != "id\tname\t_data.path\nloose\t其他\t-\n" {
+		t.Errorf("guild.list, none: %+v", r)
 	}
 	dir := filepath.Join(work, "proj")
 	os.MkdirAll(dir, 0o700)
-	r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+dir, "_data.text=hello", "--wait")
-	if r.code != 0 {
+	if r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+dir, "_data.text=hello", "--wait"); r.code != 0 {
 		t.Fatalf("new: %+v", r)
 	}
-	r = ir("api", "guild.list")
+	if r := ir("api", "guild.list"); r.code != 0 || strings.Contains(r.out, dir) {
+		t.Fatalf("guild.list: a workspace made by itself: %+v", r)
+	}
+	if r := ir("api", "POST", "internal/guilds", "path="+dir); r.code != 0 {
+		t.Fatalf("set: %+v", r)
+	}
+	r := ir("api", "guild.list")
 	if r.code != 0 || !strings.Contains(r.out, "\t"+filepath.Base(dir)+"\t"+dir+"\n") {
 		t.Fatalf("guild.list: %+v", r)
 	}
@@ -619,9 +625,18 @@ func TestWorkspaceCommands(t *testing.T) {
 	if r := ir("api", "guild.get", "guild_id="+id, "--json"); r.code != 0 || !strings.Contains(r.out, `"name":"Bee"`) {
 		t.Errorf("guild.get: %+v", r)
 	}
-	// A new session put in a group by its id.
-	if r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "guild_id="+id); r.code != 0 {
-		t.Errorf("new in a group: %+v", r)
+	if r := ir("api", "channel.list", "guild_id="+id); r.code != 0 || strings.Count(r.out, "\n") != 2 {
+		t.Errorf("its channel: %+v", r)
+	}
+	// One in it, no folder given: its folder.
+	if r := ir("api", "channel.create", "guild_id="+id, "--json"); r.code != 0 || !strings.Contains(r.out, `"cwd":"`+dir+`"`) {
+		t.Errorf("new in a workspace: %+v", r)
+	}
+	if r := ir("api", "DELETE", "internal/guilds/"+id); r.code != 0 {
+		t.Errorf("remove: %+v", r)
+	}
+	if r := ir("api", "channel.list", "guild_id=loose"); r.code != 0 || strings.Count(r.out, "\n") != 3 {
+		t.Errorf("in 其他: %+v", r)
 	}
 }
 

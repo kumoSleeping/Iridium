@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -53,14 +54,10 @@ func (s *Server) sessionPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ByAgent = false
-	if p.Workspace != nil && *p.Workspace < 0 {
-		refuse(w, http.StatusBadRequest, "bad_request", "workspace")
-		return
-	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
 	if err := s.patchAs(ctx, callerOf(r), id, p); err != nil {
-		if errors.Is(err, store.ErrUserNamed) || errors.Is(err, store.ErrNoWorkspace) {
+		if errors.Is(err, store.ErrUserNamed) || errors.Is(err, store.ErrNoWorkspace) || errors.Is(err, discover.ErrMove) {
 			s.discoverError(w, err) // its row's own: 409, 422
 		} else {
 			s.error(w, err)

@@ -8,8 +8,8 @@ import (
 )
 
 // A subagent its parent starts while Iridium watches is listed at once, though Claude makes
-// <id>/subagents/ in one go, and goes in its parent's workspace wherever it works.
-func TestSubagentWatchedIntoItsParentsWorkspace(t *testing.T) {
+// <id>/subagents/ in one go.
+func TestSubagentWatched(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	if err := r.x.Start(); err != nil {
@@ -17,12 +17,8 @@ func TestSubagentWatchedIntoItsParentsWorkspace(t *testing.T) {
 	}
 	defer r.x.Close()
 	wait := r.wait
-	ws, err := r.x.CreateWorkspace("/w/c", "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	r.grow(idC)
-	wait("C in its workspace", func() bool { a, _ := r.assignment(idC); return a.Workspace == ws.ID })
+	wait("C listed", func() bool { _, ok := r.sessions()[idC]; return ok })
 
 	sub := filepath.Join(r.home, ".claude", "projects", "-w-c", idC, "subagents")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
@@ -40,7 +36,6 @@ func TestSubagentWatchedIntoItsParentsWorkspace(t *testing.T) {
 		s := r.sessions()["agent-a1"]
 		return s.Subagent && s.Parent == idC && s.Title == "count the files" && s.Call == "toolu_1"
 	})
-	wait("it in C's workspace", func() bool { a, _ := r.assignment("agent-a1"); return a.Workspace == ws.ID })
 }
 
 // A Workflow run's agents, in <id>/subagents/workflows/<run id>/, are listed as they start:

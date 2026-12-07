@@ -1,13 +1,14 @@
-// The sidebar's groups (kumo, 2026-12-01): one level, every group a row at the top, one whose
-// folder is in another's too; the folders in a group by their paths, a/b under a. No 显示方式,
-// no 按子文件夹拆开, no path after a group's name.
+// The sidebar's workspaces (docs/workspaces.md, otae-c, 2026-12-07): every workspace a row at the
+// top, one inside another's folder too; its groups (分组) under it, no subfolder a row. The menus:
+// 添加分组 and 移除 on a workspace, 移除分组 on a group; no 新建子文件夹, no 显示方式, no path
+// after a name.
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
-import type { Session, Workspace } from "../src/api/types.gen";
+import type { FolderGroup, Session, Workspace } from "../src/api/types.gen";
 import { t } from "../src/i18n";
 import { Sidebar } from "../src/sidebar";
 import { buildTree, flat, type Folder, type WsNode } from "../src/tree";
@@ -31,24 +32,26 @@ describe("the groups", () => {
     { id: 5, name: "u", path: "/home/u", only: true },
     { id: 6, name: "proj", path: "/home/u/proj" },
   ];
+  const groups: FolderGroup[] = [{ path: "/p/A/x", name: "x" }, { path: "/p/A/B/s", name: "s" }];
   const list = [
     S("a", "/p/A", 1),
-    S("ax", "/p/A/x", 1),
+    S("ax", "/p/A/x", 1, { group: "/p/A/x" }),
     S("b", "/p/A/B", 2),
-    S("bs", "/p/A/B/s", 2),
-    S("bd", "/p/A/B/s/t", 2),
+    S("bs", "/p/A/B/s", 2, { group: "/p/A/B/s" }),
+    S("bd", "/p/A/B/s/t", 2, { group: "/p/A/B/s" }),
     S("bq", "/p/A/B/q/r", 2),
     S("y", "/p/A/x/y", 3),
     S("r", "/p/A/r", 4, { computer: "m", own: true }),
     S("u", "/home/u", 5),
     S("proj", "/home/u/proj", 6),
   ];
-  test("every group at the top, those in another's folder too (kept as they are); the folders in one by their paths", () => {
-    const tr = buildTree(list, ws, "未归类", 0, new Map());
-    expect(tr.top.map(shape)).toEqual(["A{a,[x]}", "B{b,[s(t)],[q/r]}", "Y{y}", "R{r}", "u{u}", "proj{proj}"]);
+  test("every workspace at the top, one in another's folder too; its groups under it, none in one that holds only its own", () => {
+    const tr = buildTree(list, ws, "未归类", 0, new Map(), undefined, groups);
+    expect(tr.top.map(shape)).toEqual(["A{a,[x]}", "B{b,bq,[s]}", "Y{y}", "R{r}", "u{u}", "proj{proj}"]);
     expect(tr.top).toEqual(tr.workspaces);
+    expect([tr.deep.get("bd"), tr.deep.get("bq")]).toEqual(["t", "q/r"]);
     // Alt+↑↓ goes as drawn.
-    expect(flat(tr).map((s) => s.id)).toEqual(["a", "ax", "b", "bs", "bd", "bq", "y", "r", "u", "proj"]);
+    expect(flat(tr).map((s) => s.id)).toEqual(["a", "ax", "b", "bq", "bs", "bd", "y", "r", "u", "proj"]);
   });
   test("the order dragged to", () => {
     const places = { groups: ["w4", "w2", "w1"], order: {}, pinned: [] };
@@ -56,7 +59,7 @@ describe("the groups", () => {
   });
 });
 
-describe("a group's menu and a folder's", () => {
+describe("a workspace's menu and a group's", () => {
   beforeEach(() => {
     vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
     vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
@@ -75,8 +78,8 @@ describe("a group's menu and a folder's", () => {
   const items = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].filter((el) => el.textContent).map((el) => `${el.textContent}${el.getAttribute("aria-checked") === "true" ? " ✓" : ""}`);
 
   async function menuOf(label: string): Promise<{ items: string[]; names: string[] }> {
-    const list = [S("r", "/w", 1), S("s", "/w/sub", 1), S("v", "/v/proj", 2)];
-    const tree = buildTree(list, [{ id: 1, name: "proj", path: "/w" }, { id: 2, name: "proj", path: "/v/proj" }], "未归类", 0, new Map());
+    const list = [S("r", "/w", 1), S("s", "/w/sub", 1, { group: "/w/sub" }), S("v", "/v/proj", 2)];
+    const tree = buildTree(list, [{ id: 1, name: "proj", path: "/w" }, { id: 2, name: "proj", path: "/v/proj" }], "未归类", 0, new Map(), undefined, [{ path: "/w/sub", name: "sub" }]);
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -97,12 +100,17 @@ describe("a group's menu and a folder's", () => {
     return got;
   }
 
-  test("新建子文件夹 in both; no 按子文件夹拆开, no 显示方式; no path after a group's name, though two have one name", async () => {
-    const group = await menuOf("proj");
-    expect(group.items).toContain(t("new.subFolder"));
-    expect(group.items.filter((x) => /拆开|Split|显示方式|Display|平铺|Flat|层级|Nested/.test(x))).toEqual([]);
-    expect(group.names.filter((n) => n.startsWith("proj")).length).toBe(2);
-    expect(group.names.some((n) => n.includes("/") || n.includes("~"))).toBe(false);
-    expect((await menuOf("sub")).items).toContain(t("new.subFolder"));
+  test("添加分组 and 移除 on a workspace, 移除分组 on a group; no 新建子文件夹, no 显示方式; no path after a name, though two have one", async () => {
+    const ws = await menuOf("proj");
+    expect(ws.items).toContain(t("ws.addGroup"));
+    expect(ws.items).toContain(t("ws.remove"));
+    expect(ws.items).not.toContain(t("new.subFolder"));
+    expect(ws.items.filter((x) => /拆开|Split|显示方式|Display|平铺|Flat|层级|Nested/.test(x))).toEqual([]);
+    expect(ws.names.filter((n) => n.startsWith("proj")).length).toBe(2);
+    expect(ws.names.some((n) => n.includes("/") || n.includes("~"))).toBe(false);
+    const group = (await menuOf("sub")).items;
+    expect(group).toContain(t("group.remove"));
+    expect(group).not.toContain(t("new.subFolder"));
+    expect(group).not.toContain(t("ws.addGroup"));
   });
 });

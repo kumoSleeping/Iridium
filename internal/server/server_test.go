@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -378,4 +379,11 @@ func testNames(s *Server) func(string, func(string) bool) string {
 		}
 		return nick
 	}
+}
+
+// testIndex is a discovery index of the session manager's store, of no agent's records: where
+// its sessions are listed (docs/workspaces.md).
+func testIndex(t *testing.T, o *session.Options) *discover.Index {
+	empty := t.TempDir()
+	return discover.New(discover.Options{ClaudeDir: o.Config.ClaudeHome, CodexHome: empty, PiSessions: empty, DshHome: empty, Store: o.Store, Hub: o.Hub, Procs: discover.ProcFS{Root: empty}, Logf: t.Logf})
 }

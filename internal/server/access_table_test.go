@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +20,12 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/irhelp"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -127,7 +130,14 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/roles/{id}":                     {who: "HT", nf: true},
 	"GET internal/roles/{id}/avatar":                 {who: "HTBAP", nf: true},
 	"GET internal/personas":                          {who: "HTBA"},
-	"PATCH internal/guilds/{id}":                     {who: "HT", skip: true}, // not there without folder discovery (tests): manages() refuses the rest
+	"POST internal/guilds":                           {who: "HT", skip: true}, // workspaces and groups set (docs/workspaces.md): manages() refuses the rest
+	"PATCH internal/guilds/{id}":                     {who: "HT", skip: true},
+	"DELETE internal/guilds/{id}":                    {who: "HT", skip: true},
+	"POST internal/guilds/{id}/folders":              {who: "HT", skip: true},
+	"DELETE internal/guilds/{id}/folders":            {who: "HT", skip: true},
+	"POST internal/groups":                           {who: "HT", skip: true},
+	"PATCH internal/groups":                          {who: "HT", skip: true},
+	"DELETE internal/groups":                         {who: "HT", skip: true},
 	"GET internal/guilds/{id}/voice":                 {who: "HT", skip: true}, // no folder group here to see
 	"GET internal/guilds/{id}/voice/members":         {who: "HT", skip: true},
 
@@ -314,7 +324,8 @@ type accessWorld struct {
 	bot, pc             api.Token
 	webTok              string
 	meta                map[string]http.Header
-	// groupA, groupB: with folders, the folder groups A (and its agent) and B (and its) are in.
+	// groupA, groupB: with folders, the workspaces A (and its agent) and B (and its) are in, of
+	// their folders.
 	groupA, groupB int64
 }
 
@@ -329,7 +340,15 @@ func newAccessWorldAs(t *testing.T, folders bool) *accessWorld {
 
 // newAccessWorldWith is newAccessWorldAs, ready run on the server before it serves.
 func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.Config)) *accessWorld {
-	l := startWith(t, func(s *Server, cfg config.Config, _ string) {
+	// Its sessions placed as the daemon's are: by a discovery index of the store.
+	var d *discover.Index
+	srv, cfg, work := setupWith(t, func(o *session.Options) {
+		d = testIndex(t, o)
+		o.Discovery = d
+	})
+	l := serveLive(t, srv, cfg, work, func(s *Server, cfg config.Config, _ string) {
+		s.Discover, s.Folders = d, discover.DefaultFolders(filepath.Dir(work))
+		d.SetOnChange(s.m.Refresh)
 		s.Remote = &remote.Hub{}
 		s.WatchMachines()
 		if ready != nil {
@@ -337,8 +356,14 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 		}
 	})
 	w := &accessWorld{l: l, meta: map[string]http.Header{}}
+	// A in work/ga, B in work/gb (folders that may be workspaces), C in work.
+	dirs := []string{l.work + "/ga", l.work + "/gb", l.work}
+	for _, d := range dirs {
+		os.MkdirAll(d, 0o700)
+	}
 	own := func() (string, string) {
-		ch := l.create(200, "socket", api.NewSession{Cwd: l.work})
+		ch := l.create(200, "socket", api.NewSession{Cwd: dirs[0]})
+		dirs = dirs[1:]
 		var ms api.ChannelMembers
 		l.want(200, "socket", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 		agent := ""
@@ -385,20 +410,14 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	w.guest = info.ID
 	if folders {
 		for _, g := range []struct {
-			at       *int64
-			path     string
-			sessions []string
-		}{{&w.groupA, l.work + "/ga", []string{w.a, w.helperA, w.helperA2}}, {&w.groupB, l.work + "/gb", []string{w.b, w.helperB}}} {
-			id, err := l.s.st.CreateWorkspace(filepath.Base(g.path), g.path)
+			at   *int64
+			path string
+		}{{&w.groupA, l.work + "/ga"}, {&w.groupB, l.work + "/gb"}} {
+			ws, err := l.s.Discover.CreateWorkspace(g.path, "", false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			*g.at = id
-			for _, x := range g.sessions {
-				if err := l.s.st.Assign(x, id, true); err != nil {
-					t.Fatal(err)
-				}
-			}
+			*g.at = ws.ID
 		}
 		l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{"ir_web/" + w.kumo, channel.AppMember(w.bot.App.ID), "local/local"}}, nil)
 		var cs api.GuestState
@@ -569,7 +588,8 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 			case strings.HasPrefix(p, "internal/sessions/"), strings.HasPrefix(p, "internal/channels/"):
 				return t.id
 			case strings.HasPrefix(p, "internal/guilds/"):
-				return "1"
+				// With folders, B's: a workspace the guest is not given.
+				return strconv.FormatInt(max(w.groupB, 1), 10)
 			case strings.HasPrefix(p, "internal/memory/"):
 				return "0"
 			case strings.HasPrefix(p, "internal/apps/") && r.id == "$KUMO":
@@ -684,7 +704,7 @@ func accessTableOf(t *testing.T, w *accessWorld) {
 				body, ctype := w.body(k, r, tg)
 				if method == "GET" || method == "HEAD" {
 					body = nil
-					if strings.HasPrefix(p, "internal/web/files") {
+					if strings.HasPrefix(p, "internal/web/files") || p == "internal/folders" {
 						path += "?path=" + w.l.work
 					}
 				}

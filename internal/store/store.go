@@ -566,6 +566,11 @@ var schema = []string{
 	UPDATE channel_messages SET author = 'script:' || CASE WHEN json_valid(data) THEN json_extract(data, '$.script') END
 		WHERE author IN ('system', 'iridium') AND CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.script'), '') ELSE '' END != '';
 	UPDATE channel_messages SET author = '' WHERE author IN ('system', 'iridium');`,
+	// 76: workspaces set by hand (docs/workspaces.md, otae-c, 2026-12-07): a workspace's other
+	// folders, and the groups (分组): folders in a workspace set apart by hand. Which workspace
+	// and group a session is in is worked out from its folder, never stored; the workspaces made
+	// by discovery are kept or dropped once as the server starts (UpgradeWorkspaces).
+	groupsSchema,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
@@ -836,12 +841,22 @@ type Workspace struct {
 	Flat bool `json:"flat,omitempty"`
 }
 
+// AddWorkspace makes a workspace, its ID one never given before (meta "workspace_last"): one
+// removed and set again is a new one, nothing kept by its old ID (a grant, a place) its.
 func (s *Store) AddWorkspace(name, path string) (int64, error) {
-	r, err := s.db.Exec(`INSERT INTO workspaces (name, path, created_at) VALUES (?, ?, ?)`, name, path, now())
-	if err != nil {
-		return 0, err
-	}
-	return r.LastInsertId()
+	var id int64
+	err := s.Tx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT max(coalesce((SELECT max(id) FROM workspaces), 0),
+			coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'workspace_last'), 0)) + 1`).Scan(&id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO workspaces (id, name, path, created_at) VALUES (?, ?, ?, ?)`, id, name, path, now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('workspace_last', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, id)
+		return err
+	})
+	return id, err
 }
 
 func (s *Store) Workspaces() ([]Workspace, error) {

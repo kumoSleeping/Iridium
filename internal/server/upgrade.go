@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -12,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/upgrade"
 )
 
@@ -34,6 +37,7 @@ var upgrades = []upgradeStep{
 	{"0.2.111-usage-link", (*Server).upgradeUsageLink},
 	{"0.2.111-nicks", (*Server).upgradeNicks},
 	{"0.2.112-no-dm", (*Server).upgradeNoDM},
+	{"0.2.118-workspaces", (*Server).upgradeWorkspaces},
 }
 
 // gatedUpgrades run once the gate is open: they need the people (persons, Tag). 0.2.113's names
@@ -437,4 +441,98 @@ func defaultNodeName() string {
 		return ""
 	}
 	return n
+}
+
+// upgradeWorkspaces keeps of the folder groups (made as sessions went in them) those that are
+// workspaces now (docs/workspaces.md "迁移", otae-c, 2026-12-07): this computer's, with 5 channels
+// not archived, one of 100 messages or more, or given a login. One in a kept one's folder (a group
+// split off it, or one made in it) is its group (分组) if a channel not archived is in it; the
+// rest go, their channels listed in 其他. A folder's marks stay only on what is left. The
+// database is copied first.
+func (s *Server) upgradeWorkspaces() error {
+	ws, err := s.st.Workspaces()
+	if err != nil || len(ws) == 0 {
+		return err
+	}
+	bak, err := s.st.BackUp(".v0.2.118.bak")
+	if err != nil {
+		return err
+	}
+	assigned, err := s.st.Assignments()
+	if err != nil {
+		return err
+	}
+	granted, err := s.st.GuestGuilds()
+	if err != nil {
+		return err
+	}
+	count, big := map[int64]int{}, map[int64]bool{}
+	for _, c := range s.ch.Channels() {
+		a, ok := assigned[c.ID]
+		if !ok || a.Workspace == 0 {
+			continue
+		}
+		if r, ok, err := s.st.ShownRow("", c.ID); err != nil || !ok || !r.Shown {
+			continue // archived
+		}
+		count[a.Workspace]++
+		if s.ch.End(c.ID) >= 100 {
+			big[a.Workspace] = true
+		}
+	}
+	home, _ := s.hostHome()
+	only := func(p string) bool {
+		return p == "/" || p == home || filepath.Dir(p) == p // a drive's root
+	}
+	local := func(w store.Workspace) bool { return filepath.IsAbs(w.Path) }
+	// Outermost first: a kept one takes those in its folder.
+	slices.SortStableFunc(ws, func(a, b store.Workspace) int { return len(a.Path) - len(b.Path) })
+	keep, done := map[int64]bool{}, map[int64]bool{}
+	var groups []store.Workspace
+	for _, w := range ws {
+		if done[w.ID] || !local(w) || !(count[w.ID] >= 5 || big[w.ID] || granted[w.ID]) {
+			continue
+		}
+		keep[w.ID], done[w.ID] = true, true
+		if only(w.Path) {
+			continue
+		}
+		for _, x := range ws {
+			if done[x.ID] || !local(x) || !strings.HasPrefix(x.Path, w.Path+string(filepath.Separator)) {
+				continue
+			}
+			done[x.ID] = true
+			if count[x.ID] == 0 || slices.ContainsFunc(groups, func(g store.Workspace) bool {
+				return strings.HasPrefix(x.Path, g.Path+string(filepath.Separator))
+			}) {
+				continue // dropped: none in groups
+			}
+			groups = append(groups, x)
+		}
+	}
+	marks := map[string]bool{}
+	var kept, made, dropped []string
+	for _, w := range ws {
+		switch {
+		case keep[w.ID]:
+			marks[w.Path] = true
+			kept = append(kept, w.Name)
+		case slices.ContainsFunc(groups, func(g store.Workspace) bool { return g.ID == w.ID }):
+			if err := s.st.WorkspaceToGroup(w.ID); err != nil {
+				return err
+			}
+			marks[w.Path] = true
+			made = append(made, w.Name)
+		default:
+			if err := s.st.DeleteWorkspace(w.ID); err != nil {
+				return err
+			}
+			dropped = append(dropped, w.Path)
+		}
+	}
+	if err := s.st.KeepFolderMarks(marks); err != nil {
+		return err
+	}
+	s.logf("server: upgrade: workspaces kept %v; made groups %v; %d removed %v (copy before it: %s)", kept, made, len(dropped), dropped, bak)
+	return nil
 }

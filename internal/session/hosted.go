@@ -1414,6 +1414,7 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 
 func (h *Hosted) publish() {
 	s := h.state(h.m.o.Store.Overlay(h.id), !h.shown())
+	h.m.place(&s.Session)
 	h.m.o.Hub.Set("session:"+h.id, s)
 	h.mu.Lock()
 	changed := s.Status != h.lamp

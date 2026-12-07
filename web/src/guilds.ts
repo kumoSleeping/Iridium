@@ -11,7 +11,7 @@ export type Places = { groups: string[]; order: Record<string, number>; pinned: 
 /** The folders' colour tags, by path. */
 export type FolderColors = Record<string, Color>;
 
-export const NO_GUILDS: Guilds = { guilds: [], folders: [] };
+export const NO_GUILDS: Guilds = { guilds: [], groups: [], folders: [] };
 
 const placesMade = new WeakMap<Guilds, Places>();
 const colorsMade = new WeakMap<Guilds, FolderColors>();

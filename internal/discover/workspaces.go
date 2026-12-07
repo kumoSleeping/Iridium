@@ -2,12 +2,12 @@ package discover
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -16,141 +16,93 @@ import (
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
-// classify puts each session shown for the first time in a folder group (a workspace; the
-// user, 2026-11-08: a group is only a folder), once: a subagent its launcher's; else the group of
-// the deepest folder holding it; else a new group of its own folder, or of the outermost folder
-// of the sessions seen in this same look that holds it (an executor's sessions all seen at once
-// make one group, not one a subfolder). The home folder and / hold only sessions right in them, so
-// one session there does not swallow every project. Hidden ones (the archive) wait for their first
-// activity. Oldest first, so a launcher seen in the same look is put somewhere before the sessions
-// it started. A session in none (made before groups were folders, or its group deleted) is put in
-// one too, unless you moved it there; so is one discovery put in a group of another machine (its
-// executor paired again, a new terminal ID: its sessions came back under it; or put with its
-// caller's across machines, as once was: the user, 2026-11-10). A dsh session in none of DSH
-// Desktop's workspaces there (loose: its 未分组) stays in none, not listed (the user, 2026-11-10).
-// A group is never moved into another, nor its sessions (kumo, 2026-11-30; it was stored once, a
-// group made later swallowing those already in its folder); every group is drawn at the top
-// (2026-12-01).
-func (x *Index) classify() {
-	assigned, err := x.o.Store.Assignments()
-	if err != nil {
-		x.o.Logf("discover: %v", err)
-		return
-	}
-	vis, err := x.o.Store.Visibility()
-	if err != nil {
-		x.o.Logf("discover: %v", err)
-		return
-	}
-	roots := map[int64]string{}
-	if ws, err := x.o.Store.Workspaces(); err == nil {
-		roots = x.rootsOf(ws)
-	}
-	type fresh struct {
-		id, cwd, launcher string
-		sub               bool
-		at                time.Time
-		from              int64 // the group of another machine it is in; 0: in none
-	}
-	var news []fresh
-	x.mu.Lock()
-	for id, e := range x.entries {
-		if x.loose(e) {
-			continue
-		}
-		a, ok := assigned[id]
-		// Put by discovery in a group of another machine; not a subagent, which goes with its
-		// parent wherever that is.
-		root := roots[a.Workspace]
-		stray := ok && !a.Manual && !e.sub && a.Workspace != 0 && root != "" && machineOf(root) != e.machine
-		if (!ok || a.Workspace == 0 && !a.Manual || stray) && e.cwd != "" && vis.Shown(string(e.agent), id) {
-			n := fresh{id: id, cwd: remote.GroupPath(e.machine, e.cwd), launcher: x.launcherOf(e), sub: e.sub, at: e.mtime}
-			if stray {
-				n.from = a.Workspace
-			}
-			news = append(news, n)
-		}
-	}
-	x.mu.Unlock()
-	slices.SortFunc(news, func(a, b fresh) int { return a.at.Compare(b.at) })
-	for _, n := range news {
-		ws := int64(0)
-		// A subagent goes with its parent wherever it works.
-		if a, ok := assigned[n.launcher]; ok && n.sub && n.launcher != "" && a.Workspace != 0 {
-			ws = a.Workspace
-		}
-		if ws == 0 {
-			ws = x.groupOf(n.cwd, roots)
-		}
-		if ws == 0 {
-			// The outermost folder of this look's sessions holding it: made before those in its
-			// subfolders are put, so they go in it.
-			dir := n.cwd
-			for _, o := range news {
-				if len(o.cwd) < len(dir) && x.holds(o.cwd, n.cwd) {
-					dir = o.cwd
-				}
-			}
-			w, err := x.groupFor(dir)
-			if err != nil {
-				x.o.Logf("discover: a group for %s: %v", n.cwd, err)
-				continue
-			}
-			ws, roots[w.ID] = w.ID, w.Path
-		}
-		var ok bool
-		if n.from != 0 && ws == n.from {
-			continue // where it is: nothing changed
-		}
-		if n.from != 0 {
-			ok, err = x.o.Store.Regroup(n.id, n.from, ws)
-		} else {
-			ok, err = x.o.Store.AssignAuto(n.id, ws)
-		}
-		if err != nil {
-			x.o.Logf("discover: %v", err)
-			return
-		}
-		if ok {
-			assigned[n.id] = store.Assignment{Workspace: ws}
-			x.Changed(n.id)
-		}
-	}
+// Workspaces (docs/workspaces.md, otae-c, 2026-12-07): a workspace is a folder set by hand (and
+// the other folders given it), a group (分组) a folder in one set apart by hand. Nothing is made
+// by discovery. Which workspace a session is listed in is worked out from its folder each time
+// the list is made (Placer), never stored: the workspace holding it, else none (其他). The home
+// folder, / and a drive's root hold only the sessions right in them, so the folders in them may
+// be workspaces of their own; no other workspace is in another's folder.
+
+// ErrInWorkspace: the folder is in a workspace's already.
+type ErrInWorkspace struct{ Name string }
+
+func (e ErrInWorkspace) Error() string { return fmt.Sprintf("the folder is in workspace %s", e.Name) }
+
+// ErrHasWorkspaces: workspaces are in the folder; set it with merge to make them its groups.
+type ErrHasWorkspaces struct{ Names []string }
+
+func (e ErrHasWorkspaces) Error() string {
+	return "workspaces are in the folder: " + strings.Join(e.Names, ", ")
 }
 
-// holds: a group of folder root holds a session in cwd. The home folder and / hold only their own;
-// so does another machine's home, or a drive's root there.
+// ErrNoHolder: a group goes in a workspace's folder, below it.
+var ErrNoHolder = errors.New("a group is a folder in a workspace")
+
+// ErrInGroup: groups are not in groups.
+type ErrInGroup struct{ Name string }
+
+func (e ErrInGroup) Error() string { return fmt.Sprintf("the folder is in or around group %s", e.Name) }
+
+// ErrOnlyHere: the home folder, / and a drive's root hold only what is right in them: no group.
+var ErrOnlyHere = errors.New("this workspace holds only what is right in its folder: it has no groups")
+
+// holds: a workspace of folder root holds a session in cwd. The home folder and / hold only their
+// own; so does another machine's home, or a drive's root there.
 func (x *Index) holds(root, cwd string) bool {
 	if root == "" || cwd == "" {
 		return false
 	}
-	if root == "/" || root == x.o.Home || x.remoteTop(root) || x.isFlat(root) {
+	if x.only(root) {
 		return cwd == root
 	}
 	return within(cwd, root)
 }
 
-// rootsOf is each group's folder, by ID; it notes those split, for holds.
-func (x *Index) rootsOf(ws []store.Workspace) map[int64]string {
-	roots, flat := map[int64]string{}, map[string]bool{}
-	for _, w := range ws {
-		roots[w.ID] = w.Path
-		if w.Flat {
-			flat[w.Path] = true
-		}
+// only: a workspace of folder root holds only what is right in it.
+func (x *Index) only(root string) bool {
+	return root == "/" || root == x.o.Home || x.remoteTop(root)
+}
+
+// rootsOf is each workspace's folders, by ID: its own first.
+func (x *Index) rootsOf(ws []store.Workspace) map[int64][]string {
+	more, err := x.o.Store.WorkspaceFolders()
+	if err != nil {
+		x.o.Logf("discover: %v", err)
 	}
-	x.flatMu.Lock()
-	x.flat = flat
-	x.flatMu.Unlock()
+	roots := map[int64][]string{}
+	for _, w := range ws {
+		roots[w.ID] = append([]string{w.Path}, more[w.ID]...)
+	}
 	return roots
 }
 
-// isFlat: root is the folder of a group split (by 按子文件夹拆开, gone 2026-12-01), which holds
-// only its own; those split before are kept so.
-func (x *Index) isFlat(root string) bool {
-	x.flatMu.Lock()
-	defer x.flatMu.Unlock()
-	return x.flat[root]
+// roots is rootsOf the stored workspaces, kept till they change (publishGuilds): read for each
+// state a session publishes.
+func (x *Index) roots() (map[int64][]string, error) {
+	r, _, err := x.kept()
+	return r, err
+}
+
+// kept is roots and the groups' paths, kept till they change (publishGuilds).
+func (x *Index) kept() (map[int64][]string, []string, error) {
+	x.rootsMu.Lock()
+	defer x.rootsMu.Unlock()
+	if x.rootsKept != nil {
+		return x.rootsKept, x.groupsKept, nil
+	}
+	ws, err := x.o.Store.Workspaces()
+	if err != nil {
+		return nil, nil, err
+	}
+	gs, err := x.o.Store.Groups()
+	if err != nil {
+		return nil, nil, err
+	}
+	x.rootsKept, x.groupsKept = x.rootsOf(ws), make([]string, len(gs))
+	for i, g := range gs {
+		x.groupsKept[i] = g.Path
+	}
+	return x.rootsKept, x.groupsKept, nil
 }
 
 // remoteTop: root ("<machine>:<path>") is that machine's home or a root of its file system.
@@ -173,91 +125,57 @@ func (x *Index) remoteTop(root string) bool {
 	return homeLike.MatchString(p)
 }
 
-// scratch: root is a computer's scratch folder (api.ScratchDir in its home; the server's
-// scratchAt), here or at another machine ("<machine>:<path>").
-func (x *Index) scratch(root string) bool {
-	machine, p, ok := strings.Cut(root, ":")
-	if !ok || strings.HasPrefix(root, "/") || filepath.IsAbs(root) {
-		return x.o.Home != "" && root == filepath.Join(x.o.Home, api.ScratchDir)
-	}
-	if x.hub != nil {
-		if mc := x.hub.Find(machine); mc != nil {
-			if hi, _ := mc.Hello(); hi != nil && hi.Home != "" {
-				return root == remote.GroupPath(machine, remote.Join(hi.Sep, hi.Home, api.ScratchDir))
-			}
-		}
-	}
-	// Not connected now: Iridium in a folder where homes are.
-	home, ok := strings.CutSuffix(strings.TrimSuffix(p, "/"), "/"+api.ScratchDir)
-	return ok && homeLike.MatchString(home)
-}
-
 // homeLike: a home folder on Windows, macOS or Linux, '/'-separated.
 var homeLike = regexp.MustCompile(`^(?:[A-Za-z]:/Users/[^/]+|/Users/[^/]+|/home/[^/]+|/root)/?$`)
 
-// groupOf is the group of the deepest folder holding cwd; 0 if none does.
-func (x *Index) groupOf(cwd string, roots map[int64]string) int64 {
+// groupOf is the workspace of the deepest folder holding cwd; 0 if none does.
+func (x *Index) groupOf(cwd string, roots map[int64][]string) int64 {
 	best, depth := int64(0), -1
-	for ws, root := range roots {
-		if x.holds(root, cwd) && len(root) > depth {
-			best, depth = ws, len(root)
+	for ws, rs := range roots {
+		for _, root := range rs {
+			if x.holds(root, cwd) && len(root) > depth {
+				best, depth = ws, len(root)
+			}
 		}
 	}
 	return best
 }
 
-// GroupFor is the group a session in cwd goes in as it is made (the session manager, before its
-// transcript is there): the deepest holding it; else a new group of cwd. 0 if it cannot be had.
-// One started from a session at another machine is grouped by its own folder there; the page
-// hangs it under its launcher (the user, 2026-11-10).
-func (x *Index) GroupFor(cwd string) int64 {
-	ws, err := x.o.Store.Workspaces()
+// GroupFor is the workspace a session in cwd is listed in (HolderOf): none is made for it.
+func (x *Index) GroupFor(cwd string) int64 { return x.HolderOf(cwd) }
+
+// HolderOf is the workspace a folder cwd is listed in now: 0 if none holds it. cwd at another
+// machine: "<machine>:<path>".
+func (x *Index) HolderOf(cwd string) int64 {
+	roots, err := x.roots()
+	if err != nil {
+		return 0
+	}
+	return x.groupOf(cwd, roots)
+}
+
+// Placer is where a folder is listed, on the workspaces and groups as they are now, read once:
+// for each row of a list. Its workspace (HolderOf), and in it the deepest group holding it ("":
+// none).
+func (x *Index) Placer() func(path string) (int64, string) {
+	roots, groups, err := x.kept()
 	if err != nil {
 		x.o.Logf("discover: %v", err)
-		return 0
+		return func(string) (int64, string) { return 0, "" }
 	}
-	if id := x.groupOf(cwd, x.rootsOf(ws)); id != 0 {
-		return id
-	}
-	w, err := x.groupFor(cwd)
-	if err != nil {
-		x.o.Logf("discover: a group for %s: %v", cwd, err)
-		return 0
-	}
-	return w.ID
-}
-
-// HolderOf is the group a folder cwd is listed under now (the deepest holding it), made none of:
-// 0 if none holds it. cwd at another machine: "<machine>:<path>".
-func (x *Index) HolderOf(cwd string) int64 {
-	ws, err := x.o.Store.Workspaces()
-	if err != nil {
-		return 0
-	}
-	return x.groupOf(cwd, x.rootsOf(ws))
-}
-
-// groupFor makes the group of folder cwd, named as the folder; the one there if it is.
-func (x *Index) groupFor(cwd string) (store.Workspace, error) {
-	cwd = filepath.Clean(cwd)
-	id, err := x.o.Store.CreateWorkspace(oneLine(filepath.Base(cwd)), cwd)
-	if errors.Is(err, store.ErrWorkspacePath) {
-		ws, err := x.o.Store.Workspaces()
-		if err != nil {
-			return store.Workspace{}, err
+	return func(path string) (int64, string) {
+		ws := x.groupOf(path, roots)
+		if ws == 0 {
+			return 0, ""
 		}
-		for _, w := range ws {
-			if w.Path == cwd {
-				return w, nil
+		g := ""
+		for _, p := range groups {
+			if within(path, p) && len(p) > len(g) {
+				g = p
 			}
 		}
-		return store.Workspace{}, store.ErrWorkspacePath
+		return ws, g
 	}
-	if err != nil {
-		return store.Workspace{}, err
-	}
-	x.Changed()
-	return store.Workspace{ID: id, Name: filepath.Base(cwd), Path: cwd}, nil
 }
 
 // within: path is dir or below it.
@@ -282,10 +200,13 @@ func (x *Index) Workspaces() ([]api.Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	more, err := x.o.Store.WorkspaceFolders()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]api.Workspace, 0, len(ws))
 	for _, w := range ws {
-		only := w.Path == "/" || w.Path == x.o.Home || x.remoteTop(w.Path) || w.Flat
-		out = append(out, api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: only, Scratch: x.scratch(w.Path)})
+		out = append(out, api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: x.only(w.Path), Folders: more[w.ID]})
 	}
 	// In the order they were dragged to; those never dragged after them, as made.
 	rank := func(w api.Workspace) int {
@@ -301,20 +222,264 @@ func (x *Index) Workspaces() ([]api.Workspace, error) {
 // groupKey is a group's key in the stored order.
 func groupKey(id int64) string { return "w" + strconv.FormatInt(id, 10) }
 
-// CreateWorkspace makes the group of folder path (absolute); name "" is the folder's name. It
-// takes no session already grouped. Sessions make their groups (classify, GroupFor); this is for
-// tests and a group made ahead.
-func (x *Index) CreateWorkspace(path, name string) (api.Workspace, error) {
-	path = filepath.Clean(path)
+// cleanPath is a folder as grouped: here an absolute path, cleaned; at another machine
+// "<machine>:<path>", '/'-separated.
+func cleanPath(path string) (string, error) {
+	if path == "" || len(path) > 4096 {
+		return "", errors.New("no folder path")
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	if m, p, ok := strings.Cut(path, ":"); ok && m != "" && p != "" {
+		p = strings.ReplaceAll(p, `\`, "/")
+		// Its root ("/", "C:/") as a session there says it; any other with no "/" after.
+		if t := strings.TrimRight(p, "/"); t != "" && !strings.HasSuffix(t, ":") {
+			p = t
+		}
+		return m + ":" + p, nil
+	}
+	return "", errors.New("a folder is a whole path, or <computer>:<path>")
+}
+
+// nameOf is a folder's last name.
+func nameOf(path string) string {
+	p := strings.TrimSuffix(strings.ReplaceAll(path, `\`, "/"), "/")
+	if i := strings.LastIndexAny(p, "/:"); i >= 0 && i < len(p)-1 {
+		p = p[i+1:]
+	}
+	return oneLine(p)
+}
+
+// CreateWorkspace sets folder path apart as a workspace named name ("": the folder's). Not in a
+// workspace's folder (but the home's, /'s or a drive root's), not one already. Workspaces in it:
+// ErrHasWorkspaces, or with merge each made a group of it (its groups dropped: none in a group).
+func (x *Index) CreateWorkspace(path, name string, merge bool) (api.Workspace, error) {
+	path, err := cleanPath(path)
+	if err != nil {
+		return api.Workspace{}, err
+	}
 	if name = oneLine(name); name == "" {
-		name = filepath.Base(path)
+		name = nameOf(path)
+	}
+	ws, err := x.o.Store.Workspaces()
+	if err != nil {
+		return api.Workspace{}, err
+	}
+	roots := x.rootsOf(ws)
+	byID := map[int64]store.Workspace{}
+	for _, w := range ws {
+		byID[w.ID] = w
+	}
+	var inside []store.Workspace
+	for id, rs := range roots {
+		for _, r := range rs {
+			if r == path {
+				return api.Workspace{}, store.ErrWorkspacePath
+			}
+			if x.holds(r, path) {
+				return api.Workspace{}, ErrInWorkspace{byID[id].Name}
+			}
+			if !x.only(path) && within(r, path) && !slices.ContainsFunc(inside, func(w store.Workspace) bool { return w.ID == id }) {
+				inside = append(inside, byID[id])
+			}
+		}
+	}
+	if len(inside) > 0 && !merge {
+		names := make([]string, len(inside))
+		for i, w := range inside {
+			names[i] = w.Name
+		}
+		return api.Workspace{}, ErrHasWorkspaces{names}
+	}
+	if len(inside) > 0 {
+		groups, err := x.o.Store.Groups()
+		if err != nil {
+			return api.Workspace{}, err
+		}
+		for _, w := range inside {
+			var drop []string
+			for _, g := range groups {
+				for _, r := range roots[w.ID] {
+					if within(g.Path, r) {
+						drop = append(drop, g.Path)
+					}
+				}
+			}
+			if err := x.o.Store.RemoveGroups(drop...); err != nil {
+				return api.Workspace{}, err
+			}
+			if err := x.o.Store.WorkspaceToGroup(w.ID); err != nil {
+				return api.Workspace{}, err
+			}
+		}
 	}
 	id, err := x.o.Store.CreateWorkspace(name, path)
 	if err != nil {
 		return api.Workspace{}, err
 	}
+	x.publishGuilds()
 	x.Changed()
-	return api.Workspace{ID: id, Name: name, Path: path}, nil
+	return api.Workspace{ID: id, Name: name, Path: path, Only: x.only(path)}, nil
+}
+
+// AddFolder gives workspace id one more folder (a worktree, say): one no workspace holds, nor
+// holding one.
+func (x *Index) AddFolder(id int64, path string) error {
+	path, err := cleanPath(path)
+	if err != nil {
+		return err
+	}
+	ws, err := x.o.Store.Workspaces()
+	if err != nil {
+		return err
+	}
+	for wid, rs := range x.rootsOf(ws) {
+		for _, r := range rs {
+			if r == path {
+				return store.ErrWorkspacePath
+			}
+			if x.holds(r, path) || within(r, path) {
+				name := ""
+				for _, w := range ws {
+					if w.ID == wid {
+						name = w.Name
+					}
+				}
+				return ErrInWorkspace{name}
+			}
+		}
+	}
+	if err := x.o.Store.AddWorkspaceFolder(id, path); err != nil {
+		return err
+	}
+	x.publishGuilds()
+	x.Changed()
+	return nil
+}
+
+// RemoveFolder takes one more folder off its workspace, the groups in it with it.
+func (x *Index) RemoveFolder(path string) error {
+	path, err := cleanPath(path)
+	if err != nil {
+		return err
+	}
+	if err := x.dropGroupsIn(path); err != nil {
+		return err
+	}
+	if err := x.o.Store.RemoveWorkspaceFolder(path); err != nil {
+		return err
+	}
+	x.publishGuilds()
+	x.Changed()
+	return nil
+}
+
+// dropGroupsIn takes away the groups in folder root.
+func (x *Index) dropGroupsIn(root string) error {
+	groups, err := x.o.Store.Groups()
+	if err != nil {
+		return err
+	}
+	var drop []string
+	for _, g := range groups {
+		if within(g.Path, root) {
+			drop = append(drop, g.Path)
+		}
+	}
+	return x.o.Store.RemoveGroups(drop...)
+}
+
+// AddGroup sets folder path in a workspace apart as a group named name ("": the folder's): below
+// one of the workspace's folders, not in a group nor around one.
+func (x *Index) AddGroup(path, name string) error {
+	path, err := cleanPath(path)
+	if err != nil {
+		return err
+	}
+	roots, err := x.roots()
+	if err != nil {
+		return err
+	}
+	// The deepest of the workspaces' folders it is in.
+	in := ""
+	for _, rs := range roots {
+		for _, r := range rs {
+			if within(path, r) && len(r) > len(in) {
+				in = r
+			}
+		}
+	}
+	switch {
+	case in == "" || in == path:
+		return ErrNoHolder
+	case x.only(in):
+		return ErrOnlyHere
+	}
+	groups, err := x.o.Store.Groups()
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if g.Path == path {
+			return store.ErrGroupPath
+		}
+		if within(path, g.Path) || within(g.Path, path) {
+			return ErrInGroup{g.Name}
+		}
+	}
+	if name = oneLine(name); name == "" {
+		name = nameOf(path)
+	}
+	if err := x.o.Store.AddGroup(path, name); err != nil {
+		return err
+	}
+	x.publishGuilds()
+	x.Changed()
+	return nil
+}
+
+// RenameGroup names the group of path.
+func (x *Index) RenameGroup(path, name string) error {
+	if name = oneLine(name); name == "" {
+		return errors.New("a group needs a name")
+	}
+	if err := x.o.Store.RenameGroup(path, name); err != nil {
+		return err
+	}
+	x.publishGuilds()
+	x.Changed()
+	return nil
+}
+
+// RemoveGroup takes the group of path away: its channels are listed in its workspace again.
+func (x *Index) RemoveGroup(path string) error {
+	groups, err := x.o.Store.Groups()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(groups, func(g store.Group) bool { return g.Path == path }) {
+		return store.ErrNoGroup
+	}
+	if err := x.o.Store.RemoveGroups(path); err != nil {
+		return err
+	}
+	x.publishGuilds()
+	x.Changed()
+	return nil
+}
+
+// Groups are the groups, by path.
+func (x *Index) Groups() ([]api.FolderGroup, error) {
+	gs, err := x.o.Store.Groups()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.FolderGroup, len(gs))
+	for i, g := range gs {
+		out[i] = api.FolderGroup{Path: g.Path, Name: g.Name}
+	}
+	return out, nil
 }
 
 func (x *Index) RenameWorkspace(id int64, name string) error {
@@ -432,11 +597,25 @@ func (x *Index) Guilds() (api.Guilds, error) {
 	if err != nil {
 		return api.Guilds{}, err
 	}
+	groups, err := x.Groups()
+	if err != nil {
+		return api.Guilds{}, err
+	}
 	marks, err := x.Marks()
-	return api.Guilds{Guilds: ws, Folders: marks}, err
+	return api.Guilds{Guilds: ws, Groups: groups, Folders: marks}, err
+}
+
+// WorkspacesChanged is told when the workspaces, their folders or the groups changed in the store
+// (UpgradeWorkspaces): read again, and carried.
+func (x *Index) WorkspacesChanged() {
+	x.publishGuilds()
+	x.Changed()
 }
 
 func (x *Index) publishGuilds() {
+	x.rootsMu.Lock()
+	x.rootsKept, x.groupsKept = nil, nil
+	x.rootsMu.Unlock()
 	if x.o.Hub == nil {
 		return
 	}
@@ -448,22 +627,28 @@ func (x *Index) publishGuilds() {
 	x.o.Hub.Set("guilds", g)
 }
 
-// DeleteWorkspace drops a group; its sessions are grouped again by their folders (classify).
+// DeleteWorkspace takes a workspace away, and the groups in its folders: its sessions are listed
+// in 其他, or in another workspace holding them. Nothing on disk is touched.
 func (x *Index) DeleteWorkspace(id int64) error {
-	before, err := x.o.Store.Assignments()
+	roots, err := x.roots()
 	if err != nil {
 		return err
+	}
+	rs, ok := roots[id]
+	if !ok {
+		return store.ErrNoWorkspace
+	}
+	for _, r := range rs {
+		if !x.only(r) {
+			if err := x.dropGroupsIn(r); err != nil {
+				return err
+			}
+		}
 	}
 	if err := x.o.Store.DeleteWorkspace(id); err != nil {
 		return err
 	}
-	var ids []string
-	for sid, a := range before {
-		if a.Workspace == id {
-			ids = append(ids, sid)
-		}
-	}
-	x.Changed(ids...)
+	x.publishGuilds()
 	x.Changed()
 	return nil
 }
@@ -471,17 +656,19 @@ func (x *Index) DeleteWorkspace(id int64) error {
 // ErrNoName: an agent's name for its session that is nothing once cleaned.
 var ErrNoName = errors.New("no name")
 
-// Patch changes what lies over session id: its name, pin, colour, workspace (archiving is the session
-// manager's: it is the shown marker's, and stops a hosted agent). A move sticks.
+// ErrMove: a session or channel is not moved; where it is listed is its folder's
+// (docs/workspaces.md).
+var ErrMove = errors.New("a channel is listed by its folder: it is not moved")
+
+// Patch changes what lies over session id: its name, pin, colour (archiving is the session
+// manager's: it is the shown marker's, and stops a hosted agent).
 func (x *Index) Patch(id string, p api.SessionPatch) error {
 	st := x.o.Store
 	if p.Color != nil && !validColor(*p.Color) {
 		return ErrColor
 	}
 	if p.Workspace != nil {
-		if err := st.Move(id, *p.Workspace); err != nil {
-			return err
-		}
+		return ErrMove
 	}
 	if p.Name != nil && p.ByAgent {
 		name := transcript.CleanName(*p.Name)

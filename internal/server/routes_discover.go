@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
+	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
@@ -27,10 +28,116 @@ func (s *Server) discoverRoutes(mux *http.ServeMux) {
 	if s.Discover == nil {
 		return
 	}
-	// Folder groups are made as sessions go in them, never by hand (the user, 2026-11-08): their
-	// names, order, splitting the panels' and 本机's. A session's place (Satori's channel.update),
-	// a folder's marks (channel.update of folder:<path>) are Satori's.
+	// Workspaces and groups are set by hand (docs/workspaces.md, otae-c, 2026-12-07); a channel
+	// is listed by its folder, never moved. A folder's marks (channel.update of folder:<path>) are
+	// Satori's.
+	mux.HandleFunc("POST /v1/internal/guilds", s.manages(s.createGuild))
 	mux.HandleFunc("PATCH /v1/internal/guilds/{id}", s.manages(s.patchGuild))
+	mux.HandleFunc("DELETE /v1/internal/guilds/{id}", s.manages(s.deleteGuild))
+	mux.HandleFunc("POST /v1/internal/guilds/{id}/folders", s.manages(s.addGuildFolder))
+	mux.HandleFunc("DELETE /v1/internal/guilds/{id}/folders", s.manages(s.removeGuildFolder))
+	mux.HandleFunc("POST /v1/internal/groups", s.manages(s.addGroup))
+	mux.HandleFunc("PATCH /v1/internal/groups", s.manages(s.renameGroup))
+	mux.HandleFunc("DELETE /v1/internal/groups", s.manages(s.removeGroup))
+}
+
+// folderKey is folder p (a place: 名字:路径, or a whole path here) as workspaces have it: a path
+// here, "<computer>:<path>" at another.
+func (s *Server) folderKey(c caller, p string) (string, error) {
+	computer, path, err := s.placeOf(c, p)
+	if err != nil {
+		return "", err
+	}
+	if computer == "" {
+		if path, err = s.hostPath(c, path); err != nil {
+			return "", err
+		}
+		return filepath.Clean(path), nil
+	}
+	return remote.GroupPath(computer, path), nil
+}
+
+// createGuild sets a folder apart as a workspace (api.NewWorkspace).
+func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
+	var req api.NewWorkspace
+	if !readJSON(w, r, &req) {
+		return
+	}
+	p, err := s.folderKey(callerOf(r), req.Path)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	ws, err := s.Discover.CreateWorkspace(p, req.Name, req.Merge)
+	if err != nil {
+		s.discoverError(w, err)
+		return
+	}
+	reply(w, http.StatusOK, ws)
+}
+
+// deleteGuild takes a workspace away (移除): its channels are listed in 其他.
+func (s *Server) deleteGuild(w http.ResponseWriter, r *http.Request) {
+	id, ok := workspaceID(w, r)
+	if !ok {
+		return
+	}
+	s.discoverDone(w, s.Discover.DeleteWorkspace(id))
+}
+
+// addGuildFolder gives a workspace one more folder (api.WorkspaceFolder).
+func (s *Server) addGuildFolder(w http.ResponseWriter, r *http.Request) {
+	id, ok := workspaceID(w, r)
+	if !ok {
+		return
+	}
+	var req api.WorkspaceFolder
+	if !readJSON(w, r, &req) {
+		return
+	}
+	p, err := s.folderKey(callerOf(r), req.Path)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	s.discoverDone(w, s.Discover.AddFolder(id, p))
+}
+
+// removeGuildFolder takes one more folder (?path=, as Workspace.folders has it) off.
+func (s *Server) removeGuildFolder(w http.ResponseWriter, r *http.Request) {
+	if _, ok := workspaceID(w, r); !ok {
+		return
+	}
+	s.discoverDone(w, s.Discover.RemoveFolder(r.URL.Query().Get("path")))
+}
+
+// addGroup sets a folder in a workspace apart as a group (api.WorkspaceFolder: its path, name).
+func (s *Server) addGroup(w http.ResponseWriter, r *http.Request) {
+	var req api.WorkspaceFolder
+	if !readJSON(w, r, &req) {
+		return
+	}
+	p, err := s.folderKey(callerOf(r), req.Path)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	s.discoverDone(w, s.Discover.AddGroup(p, req.Name))
+}
+
+// renameGroup names a group (api.WorkspaceFolder: its path as Guilds.groups has it, a name).
+func (s *Server) renameGroup(w http.ResponseWriter, r *http.Request) {
+	var req api.WorkspaceFolder
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.discoverDone(w, s.Discover.RenameGroup(req.Path, req.Name))
+}
+
+// removeGroup takes a group (?path=, as Guilds.groups has it) away: its channels are listed in its
+// workspace again.
+func (s *Server) removeGroup(w http.ResponseWriter, r *http.Request) {
+	s.discoverDone(w, s.Discover.RemoveGroup(r.URL.Query().Get("path")))
 }
 
 func workspaceID(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -245,7 +352,28 @@ func (s *Server) discoverDone(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) discoverError(w http.ResponseWriter, err error) {
+	var in discover.ErrInWorkspace
+	var has discover.ErrHasWorkspaces
+	var inGroup discover.ErrInGroup
 	switch {
+	case errors.As(err, &has):
+		refuse(w, http.StatusConflict, "has_workspaces", strings.Join(has.Names, "\n"))
+	case errors.As(err, &in):
+		refuse(w, http.StatusConflict, "in_workspace", in.Name)
+	case errors.As(err, &inGroup):
+		refuse(w, http.StatusConflict, "in_group", inGroup.Name)
+	case errors.Is(err, discover.ErrNoHolder):
+		refuse(w, http.StatusUnprocessableEntity, "not_in_workspace", err.Error())
+	case errors.Is(err, discover.ErrOnlyHere):
+		refuse(w, http.StatusUnprocessableEntity, "only_here", err.Error())
+	case errors.Is(err, discover.ErrMove):
+		refuse(w, http.StatusUnprocessableEntity, "not_moved", err.Error())
+	case errors.Is(err, store.ErrNoGroup):
+		refuse(w, http.StatusUnprocessableEntity, "no_such_group", err.Error())
+	case errors.Is(err, store.ErrGroupPath):
+		refuse(w, http.StatusConflict, "is_group", err.Error())
+	case errors.Is(err, store.ErrWorkspacePath):
+		refuse(w, http.StatusConflict, "is_workspace", err.Error())
 	case errors.Is(err, store.ErrNoWorkspace):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_workspace", err.Error())
 	case errors.Is(err, fs.ErrNotExist):

@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -179,8 +180,21 @@ func (s *Server) guildOf(id string) (int64, bool) {
 	if s.st == nil || !s.grantable(id) {
 		return 0, false
 	}
-	g := s.st.Overlay(id).Workspace
+	g := s.workspaceOf(id)
 	return g, g != 0
+}
+
+// workspaceOf is the workspace channel id is listed in: its folder's (docs/workspaces.md); 0 in
+// none (其他), or no channel.
+func (s *Server) workspaceOf(id string) int64 {
+	if s.Discover == nil || s.ch == nil {
+		return 0
+	}
+	c, ok := s.ch.Channel(id)
+	if !ok || c.Cwd == "" {
+		return 0
+	}
+	return s.Discover.HolderOf(remote.GroupPath(c.Machine, c.Cwd))
 }
 
 // restricted: channel ch has a guest among its people: a guest login of ir_web, or an app (or

@@ -510,14 +510,36 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
   }, []);
-  // Read as far as it has been gone down to: what came under a view not at its end (scrolled up,
-  // or come all at once as the page opened) is not read by being there (kumo, 2026-11-26).
+  // Read as far as it has been seen: at the end, all; else the last message the view shows
+  // (otae-c, 2026-12-07: one left under a view that stopped short of the end, the page opened at
+  // the first unread or held as more came, kept its red dot though read). What came under the
+  // view, not yet scrolled to, is not read by being there (kumo, 2026-11-26).
   const [atEnd, setAtEnd] = useState(entry.place.top === null);
+  const [shown, setShown] = useState({ id, n: 0 });
+  const footH = useRef(stackH);
+  footH.current = stackH;
   useEffect(() => {
-    if (!end || !may || !seen || !atEnd) return;
-    const timer = setTimeout(() => void api.read(id, end).then((r) => setCarried(`reads:${id}`, r), () => {}), 600);
+    const el = scroller.current;
+    if (!el) return;
+    let frame = 0;
+    const look = () => {
+      frame = 0;
+      const n = lastShown(el, footH.current);
+      if (n) setShown((x) => (x.id === id && x.n >= n ? x : { id, n: x.id === id ? Math.max(x.n, n) : n }));
+    };
+    const soon = () => void (frame ||= requestAnimationFrame(look));
+    el.addEventListener("scroll", soon, { passive: true });
+    const grown = new ResizeObserver(soon);
+    if (el.firstElementChild) grown.observe(el.firstElementChild);
+    soon();
+    return () => (el.removeEventListener("scroll", soon), grown.disconnect(), cancelAnimationFrame(frame));
+  }, [id, hold]);
+  const readTill = atEnd ? end : Math.min(shown.id === id ? shown.n : 0, end);
+  useEffect(() => {
+    if (!readTill || !may || !seen) return;
+    const timer = setTimeout(() => void api.read(id, readTill).then((r) => setCarried(`reads:${id}`, r), () => {}), 600);
     return () => clearTimeout(timer);
-  }, [id, end, may, seen, atEnd]);
+  }, [id, readTill, may, seen]);
   // Where this reader had read to, as the page opens with more than that: opened there (stick.tsx).
   const readAt = members?.me ? reads?.readers.find((r) => r.member === members.me)?.seq : undefined;
   const openAt = readAt !== undefined && log.loaded && readAt < log.end ? readAt : undefined;
@@ -1269,4 +1291,25 @@ function EventLine({ m, also = [], channel }: { m: Msg; also?: Msg[]; channel: s
       {parts.map((p, i) => (typeof p === "string" ? p : "by" in p ? <ActorLink key={i} a={m.author} name={p.by} /> : "nick" in p ? [p.nick, ...also.map((x) => x.event?.nick ?? "")].map((nick, j) => (j ? [t("channel.event.sep"), <NickLink key={`${i}.${j}`} nick={nick} />] : <NickLink key={i} nick={nick} />)) : "recv" in p ? whole(p.recv) : "on" in p ? onWhole(p.on) : p.people.map((x) => personName(x, apps, d?.logins ?? [])).join(t("channel.event.sep"))))}
     </Line>
   );
+}
+
+/** The last message the view of el shows (its top above the stack at the foot, foot px high), by
+ *  its seq; 0: none. The rows are in order, so a halving search, not a walk of the whole log. */
+export function lastShown(el: HTMLElement, foot: number): number {
+  const rows = el.querySelectorAll<HTMLElement>("[data-seq]");
+  const box = el.getBoundingClientRect();
+  const bottom = box.bottom - foot - 24;
+  let lo = 0;
+  let hi = rows.length - 1;
+  let at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid]!.getBoundingClientRect().top < bottom) (at = mid), (lo = mid + 1);
+    else hi = mid - 1;
+  }
+  if (at < 0 || rows[at]!.getBoundingClientRect().bottom < box.top) return 0;
+  let n = 0;
+  // A group's rows hold their messages' too: the greatest among those at its place.
+  for (let i = at; i >= 0 && i > at - 4; i--) n = Math.max(n, Number(rows[i]!.dataset.seq) || 0);
+  return n;
 }

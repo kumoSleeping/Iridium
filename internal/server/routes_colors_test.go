@@ -32,6 +32,9 @@ func TestColors(t *testing.T) {
 	}
 	defer d.Close()
 	s.Discover, s.Folders = d, discover.DefaultFolders(filepath.Dir(work))
+	if _, err := d.CreateWorkspace(work, "", false); err != nil { // a workspace's folder is coloured
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(s.Handler(false))
 	defer srv.Close()
 	c, base := logged(s, srv.Client()), srv.URL

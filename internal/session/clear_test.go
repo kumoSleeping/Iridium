@@ -91,9 +91,6 @@ func TestClear(t *testing.T) {
 	if s.Cwd != r.cwd || s.Agent != api.AgentClaude || s.Effort != "high" || s.Mode != "plan" || s.Archived {
 		t.Errorf("new session: cwd %q agent %q effort %q mode %q archived %v", s.Cwd, s.Agent, s.Effort, s.Mode, s.Archived)
 	}
-	if over, _ := r.store.Overlays(); over[id].Workspace != ws {
-		t.Errorf("workspace %d, not %d", over[id].Workspace, ws)
-	}
 	if len(r.messages(id)) != 0 {
 		t.Errorf("the new session has words: %+v", r.messages(id))
 	}
@@ -137,9 +134,6 @@ func TestClearedInside(t *testing.T) {
 	// Hung under its launcher, as the old one.
 	if n.Launcher != top || n.Own {
 		t.Errorf("launcher %q own %v", n.Launcher, n.Own)
-	}
-	if over, _ := r.store.Overlays(); over[nid].Workspace != ws {
-		t.Errorf("workspace %d, not %d", over[nid].Workspace, ws)
 	}
 	// It goes on there, resumed by the id Claude gave it, in plan mode as before.
 	if _, err := r.m.Send(bg, nid, "next", "网页"); err != nil {

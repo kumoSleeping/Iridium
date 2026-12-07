@@ -119,6 +119,12 @@ export interface Session {
   archived?: boolean;
   workspace?: number /* int64 */; // 0: none
   /**
+   * Group: the path of the group (分组, Guilds.groups) it is listed in in its workspace, its
+   * folder's deepest; "" right in the workspace. Worked out as the list is made, as Workspace is
+   * (docs/workspaces.md).
+   */
+  group?: string;
+  /**
    * Color: the colour tag it was given in its menu, if any.
    */
   color?: Color;
@@ -2259,11 +2265,34 @@ export interface Workspace {
    */
   only?: boolean;
   /**
-   * Scratch: the group of a computer's scratch folder (ScratchDir in its home), where agents
-   * started with no folder chosen work; the page names it 临时 and puts it last, folded
-   * (kumo, 2026-12-03).
+   * Folders: the other folders given it (a worktree, say), held as its own is.
    */
-  scratch?: boolean;
+  folders?: string[];
+}
+/**
+ * FolderGroup is a folder set apart in its workspace (分组, docs/workspaces.md): its path as
+ * grouped, its name. Its colour, pin and order are its FolderMark's.
+ */
+export interface FolderGroup {
+  path: string;
+  name: string;
+}
+/**
+ * NewWorkspace sets a folder apart as a workspace (POST /v1/internal/guilds). Name "": the
+ * folder's. Merge: the workspaces in it become its groups (else 409 has_workspaces).
+ */
+export interface NewWorkspace {
+  path: string;
+  name?: string;
+  merge?: boolean;
+}
+/**
+ * WorkspaceFolder is one folder of a workspace's (POST /v1/internal/guilds/{id}/folders), or a
+ * group's (POST /v1/internal/groups, Name "" the folder's).
+ */
+export interface WorkspaceFolder {
+  path: string;
+  name?: string;
 }
 /**
  * ScratchDir is the scratch folder's name in a computer's home: ~/Iridium, %USERPROFILE%\Iridium.
@@ -2276,6 +2305,7 @@ export const ScratchDir = "Iridium";
  */
 export interface Guilds {
   guilds: Workspace[];
+  groups: FolderGroup[];
   folders: FolderMark[];
 }
 /**
@@ -2310,7 +2340,8 @@ export interface GuildPatch {
 }
 /**
  * SessionPatch changes what lies over a session; a field left out stays. Name "" takes the name
- * off. Workspace moves it (0: none), and it is never moved by discovery again. Color "" takes the
+ * off. Workspace is refused: a session or channel is listed by its folder, never moved
+ * (docs/workspaces.md). Color "" takes the
  * colour tag off. ByAgent: Name is the session's agent's (ir rename from a session), which does
  * not replace a name the user gave (409) and is cleaned as a title line is. Order: the key it was
  * dragged to among those beside it (Session.Order); 0 takes it off. Archived archives (or brings

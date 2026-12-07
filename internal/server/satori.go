@@ -526,6 +526,17 @@ func (b satoriBackend) Create(ctx context.Context, c satori.Caller, req api.NewS
 	return b.s.create(ctx, callerAs(c), req)
 }
 
+func (b satoriBackend) Groups() []api.FolderGroup {
+	if b.s.Discover == nil {
+		return nil
+	}
+	g, err := b.s.Discover.Groups()
+	if err != nil {
+		b.s.logf("server: groups: %v", err)
+	}
+	return g
+}
+
 func (b satoriBackend) Marks() []api.FolderMark {
 	if b.s.Discover == nil {
 		return nil

@@ -40,9 +40,11 @@ func (m *Manager) Asking() []Asking {
 	}
 	// Its name and placement, as the list has them.
 	if over, err := m.o.Store.Overlays(); err == nil {
+		place := m.placeFn()
 		for i := range out {
 			o := over[out[i].Session.ID]
-			out[i].Session.Name, out[i].Session.Workspace, out[i].Session.Pinned = o.Name, o.Workspace, o.Pinned
+			out[i].Session.Name, out[i].Session.Pinned = o.Name, o.Pinned
+			place(&out[i].Session)
 		}
 	}
 	return out

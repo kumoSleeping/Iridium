@@ -5,10 +5,10 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { type UseQueryResult } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { ArrowLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw, SquareTerminal } from "lucide-react";
+import { ArrowLeft, Box, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw, SquareTerminal, Tag } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, ApiError, queryClient } from "./api/client";
-import type { DirEntry, DirListing } from "./api/types.gen";
+import type { DirEntry, DirListing, FolderGroup, Workspace } from "./api/types.gen";
 import { nativeAt, placeMention } from "./chat/at";
 import { newChannelAt } from "./create";
 import { openChat } from "./route";
@@ -16,6 +16,7 @@ import { size } from "./chat/files";
 import { previewKind } from "./chat/preview-lib";
 import { Choose } from "./choose";
 import { useApps, useMachines, useMe } from "./data";
+import { useGuilds } from "./guilds";
 import { t } from "./i18n";
 import { MenuItems, type MenuItem } from "./sidebar";
 import { errText, toast } from "./toast";
@@ -76,9 +77,9 @@ function pathTrail(dir: string) {
 
 /** Split-pane folder list and file preview; below 620px only one pane shows at a time. */
 /** within: the folder it does not leave (no computer to change, nothing above it in the trail,
- *  no ..), opened to make a subfolder: its 新建文件夹 row open; workspace: the group a channel
- *  made by 在此新建 goes in. */
-export default function FileBrowser({ machine: initialMachine, path: initialPath, within, workspace }: { machine: string; path: string; within?: string; workspace?: number }) {
+ *  no ..), opened to make a subfolder: its 新建文件夹 row open; workspace: the workspace a channel
+ *  made by 在此新建 goes in; group: opened by 添加分组 (its key 设为分组, no 新建文件夹 row). */
+export default function FileBrowser({ machine: initialMachine, path: initialPath, within, workspace, group }: { machine: string; path: string; within?: string; workspace?: number; group?: boolean }) {
   const machines = useMachines(true);
   const [machine, setMachine] = useState(initialMachine);
   const [path, setPath] = useState(initialPath);
@@ -113,7 +114,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
   const root = within ? (rootAs.current ?? within) : undefined;
   const inside = useCallback((p: string) => !root || p === root || p.startsWith(root.replace(/\/+$/, "") + "/"), [root]);
   // A folder being named (新建文件夹), its row at the list's head.
-  const [naming, setNaming] = useState<string | null>(within ? "" : null);
+  const [naming, setNaming] = useState<string | null>(within && !group ? "" : null);
   const [making, setMaking] = useState(false);
   // Keep the row mounted while the first listing loads so within does not flash, then hide if not open.
   const showNaming = naming !== null && folders.data?.open !== false;
@@ -178,7 +179,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
         {file && <IconKey label={t("browse.toFolder")} className="@min-[620px]:hidden" onClick={() => setSelected(null)}><ArrowLeft size={17} /></IconKey>}
         {/* Its name an icon, the one of the key that opens it (kumo, 2026-11-25); said to a reader. */}
         <Dialog.Title className="flex min-w-0 flex-1 items-center text-sm font-semibold">
-          {within ? t("new.subFolder") : <span className="sr-only">{t("browse.title")}</span>}
+          {group ? t("ws.addGroupTitle") : within ? t("new.subFolder") : <span className="sr-only">{t("browse.title")}</span>}
         </Dialog.Title>
         {!within && <Choose
           label={t("device.computer")}
@@ -233,6 +234,8 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
             the terminal's window (tty/open.ts openShell, as the computer's 终端 + does). */}
         {!file && (
           <div className="absolute right-3 bottom-3 flex items-center gap-2">
+            {/* This machine's folders only: a workspace at another is set there (docs/workspaces.md). */}
+            {!machine && folders.data?.path && <PlaceKey key={dir} path={dir} native={nativeAt(computer, dir)} group={!!group} />}
             {shell && (
               <Tip label={t("tty.new")}>
                 <Dialog.Close
@@ -259,6 +262,81 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+const norm = (p: string) => {
+  const x = p.replaceAll("\\", "/");
+  return x.length > 1 && x.endsWith("/") && !x.endsWith(":/") ? x.replace(/\/+$/, "") : x;
+};
+const holds = (r: string, p: string) => p === r || p.startsWith(r.endsWith("/") ? r : r + "/");
+
+/** What the folder shown is to the sidebar (docs/workspaces.md "设为工作区"): a workspace's or a
+ *  group's folder (is, isGroup); in a workspace, so no workspace of its own (in); else one to set.
+ *  group (opened by 添加分组): in a group, or holding one (inGroup, hasGroup), else a group to set,
+ *  in a workspace that may have groups (none: nothing). */
+export type PlaceState = { kind: "set" | "setGroup" } | { kind: "is" | "isGroup" | "in" | "inGroup" | "hasGroup"; name: string } | null;
+export function placeState(path: string, ws: Workspace[], groups: FolderGroup[], group: boolean): PlaceState {
+  const p = norm(path);
+  const roots = ws.flatMap((w) => [w.path, ...(w.folders ?? [])].map((r) => [norm(r), w] as const));
+  const own = roots.find(([r]) => r === p);
+  if (own) return { kind: "is", name: own[1].name };
+  const g = groups.find((g) => norm(g.path) === p);
+  if (g) return { kind: "isGroup", name: g.name };
+  const holder = roots.filter(([r]) => holds(r, p)).sort((a, b) => b[0].length - a[0].length)[0]?.[1];
+  if (!group) return holder && !holder.only ? { kind: "in", name: holder.name } : { kind: "set" };
+  const inG = groups.find((g) => holds(norm(g.path), p));
+  if (inG) return { kind: "inGroup", name: inG.name };
+  const has = groups.find((g) => holds(p, norm(g.path)));
+  if (has) return { kind: "hasGroup", name: has.name };
+  return holder && !holder.only ? { kind: "setGroup" } : null;
+}
+
+const placePill = "flex h-9 max-w-64 items-center gap-1.5 rounded-full border border-edge bg-paper px-3 text-sm shadow-lg pointer-coarse:h-11";
+
+/** The key left of 在此新建: 设为工作区 or 设为分组 for the folder shown, or what it is already. One
+ *  holding workspaces asks first, in place: they become its groups. */
+function PlaceKey({ path, native, group }: { path: string; native: string; group: boolean }) {
+  // As the stream carries them (docs/前端设计规范.md: never asked for on a popup's first draw).
+  const g = useGuilds();
+  const ws = g?.guilds ?? [];
+  const groups = g?.groups ?? [];
+  const [busy, setBusy] = useState(false);
+  const [merge, setMerge] = useState<string[] | null>(null);
+  const st = placeState(path, ws, groups, group);
+  if (!st) return null;
+  if ("name" in st) {
+    const icon = st.kind === "isGroup" || st.kind === "inGroup" || st.kind === "hasGroup" ? <Tag size={15} className="shrink-0" /> : <Box size={15} className="shrink-0" />;
+    return (
+      <span className={cn(placePill, st.kind === "is" || st.kind === "isGroup" ? "text-ink-2" : "text-ink-4")}>
+        {icon}
+        <span className="truncate">{t(`ws.${st.kind}`, { name: st.name })}</span>
+      </span>
+    );
+  }
+  const run = () => {
+    if (busy) return;
+    setBusy(true);
+    const sent = st.kind === "setGroup" ? api.addGroup({ path: native }) : api.createGuild({ path: native, ...(merge ? { merge: true } : {}) });
+    void sent
+      .then(
+        () => setMerge(null),
+        (e) => {
+          const body = e instanceof ApiError ? (e.body as { code?: string; message?: string } | undefined) : undefined;
+          if (body?.code === "has_workspaces" && !merge) return setMerge((body.message ?? "").split("\n").filter(Boolean));
+          toast(t(st.kind === "setGroup" ? "ws.setGroup" : "ws.set"), { error: true, description: body?.message || errText(e) });
+        },
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      {merge && <p role="status" className="absolute right-0 bottom-12 w-64 rounded-lg border border-edge bg-paper p-2.5 text-xs text-ink-2 shadow-lg pointer-coarse:bottom-14">{t("ws.merge", { names: merge.join("、") })}</p>}
+      <button type="button" disabled={busy} onClick={run} className={cn(placePill, "g-press cursor-pointer text-ink-2 hover:text-ink disabled:opacity-40", merge && "g-picked text-err! hover:text-err!")}>
+        {busy ? <LoaderCircle size={15} className="shrink-0 animate-spin" /> : st.kind === "setGroup" ? <Tag size={15} className="shrink-0" /> : <Box size={15} className="shrink-0" />}
+        {t(st.kind === "setGroup" ? "ws.setGroup" : "ws.set")}
+      </button>
     </>
   );
 }

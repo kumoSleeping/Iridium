@@ -42,6 +42,7 @@ type fake struct {
 	created  []api.NewSession
 	patches  []api.SessionPatch
 	marks    map[string]api.FolderMark
+	groups   []api.FolderGroup
 	edits    []string        // "<channel> <seq> <text>", "-" for a drop (EditGiven)
 	waiting  map[string]bool // "<channel> <seq>": still waiting in a queue
 }
@@ -154,6 +155,12 @@ func (f *fake) Patch(_ context.Context, _ Caller, _ string, p api.SessionPatch) 
 	f.patches = append(f.patches, p)
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fake) Groups() []api.FolderGroup {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.groups
 }
 
 func (f *fake) Marks() []api.FolderMark {
@@ -473,7 +480,7 @@ func TestResources(t *testing.T) {
 	r.f.sessions["s2"].Workspace = 7
 	r.channel("c1")
 	r.channel("c2")
-	r.f.sessions["c2"].Workspace = 7
+	r.f.sessions["c2"].Workspace, r.f.sessions["c2"].Group = 7, "/w/c2"
 	r.f.sessions["c2"].Name = "named"
 
 	var lg Login
@@ -504,12 +511,12 @@ func TestResources(t *testing.T) {
 		t.Errorf("guilds: %+v", gl)
 	}
 	var cl List[Channel]
-	// Its folder first, then the channel; a session is none.
+	// Its group first, then the channel; a session is none. One in no group (c1) has none.
 	if r.as("u1", "channel.list", map[string]string{"guild_id": "7"}, &cl); len(cl.Data) != 2 || cl.Data[0].ID != "folder:/w/c2" || cl.Data[0].Type != ChannelCategory ||
 		cl.Data[1].ID != "c2" || cl.Data[1].Name != "named" || cl.Data[1].Data == nil || cl.Data[1].Data.ID != "c2" {
 		t.Errorf("channels of 7: %+v", cl)
 	}
-	if r.as("u1", "channel.list", map[string]string{"guild_id": Loose}, &cl); len(cl.Data) != 2 || cl.Data[1].Name != "c1" {
+	if r.as("u1", "channel.list", map[string]string{"guild_id": Loose}, &cl); len(cl.Data) != 1 || cl.Data[0].Name != "c1" || cl.Data[0].ParentID != "" {
 		t.Errorf("loose channels: %+v", cl)
 	}
 	var u User
@@ -1072,8 +1079,9 @@ func TestChannelCreate(t *testing.T) {
 	}
 }
 
-// The folders channels are in are category channels, their parent; a folder's marks and a
-// channel's place change by channel.update, a session's not (it is no channel); a message of a
+// The groups (分组) channels are listed in are category channels, their parent; a folder's marks
+// change by channel.update, a channel's place not (it is its folder's), a session's nothing (it
+// is no channel); a message of a
 // channel still waiting in a queue changes by message.update; a session's queue is no channel's.
 func TestFoldersPlacesAndQueue(t *testing.T) {
 	r := newRig(t)
@@ -1086,6 +1094,10 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	r.f.waiting = map[string]bool{"c 1": true, "c cmd1": true}
 	r.f.mu.Unlock()
 	r.channel("c")
+	r.f.mu.Lock()
+	r.f.sessions["a"].Group, r.f.sessions["c"].Group = "/w/a", "/w/c"
+	r.f.groups = []api.FolderGroup{{Path: "/w/a", Name: "A"}, {Path: "/w/c", Name: "C"}}
+	r.f.mu.Unlock()
 	var cl List[Channel]
 	r.call("app1", "app1", "u1", "channel.list", nil, &cl)
 	var kinds []string
@@ -1114,6 +1126,7 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 		`{"channel_id":"folder:/w/a","data":{"name":"x"}}`:         400,
 		`{"channel_id":"folder:/nowhere","_data":{"color":"red"}}`: 422,
 		`{"channel_id":"b","_data":{"pinned":true}}`:               422, // a session is no channel
+		`{"channel_id":"c","_data":{"workspace":7}}`:               422, // not moved
 	} {
 		var m map[string]any
 		json.Unmarshal([]byte(body), &m)

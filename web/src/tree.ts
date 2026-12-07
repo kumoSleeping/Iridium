@@ -1,56 +1,33 @@
-// The sidebar's shape (plan "会话", "网页"): workspace → folder → channel. Only a channel is a row
-// of a group (kumo, 2026-12-06: a session is no channel): a session in a channel is no row, its
-// lamp that channel's; one in none (found in a terminal, taken out of every channel) is no row at
-// all (kumo, 2026-12-06): found by the jump box, its record opened by 上下文, continued in a new
-// channel from its menu. Below, "session" is a row of the list, a channel as well.
-// A folder is a session's
-// directory under its workspace's root, shown even with one session in it: only those at the root
-// sit right under the workspace (the user, 2026-11-06); one in another folder listed, under that
-// one (2026-11-10). Sessions keep the list's order (pinned
-// first, then the latest); folders follow the sessions at the root, by their latest session, or
-// where they were dragged to; those pinned come before them (reorder.ts). Sessions in no workspace go under 未归类; archived
-// ones (no shown marker) only under 归档; those that wait on you only in 需要你, back in their place
-// once answered (the user's decision, 2026-11-05). A session's row says its folder where the tree does
-// not: those under 需要你 and 归档, out of their place (2026-11-05).
-// A subagent is no row of its own, nor in any folder: it sits under the session that started it,
-// and only while it works; done, it is gone, as Claude Code lets it go (the user, 2026-11-06).
-// Those under one session keep the order they came in, the newest last, not the order they last
-// wrote in, which swapped them back and forth (the user, 2026-11-08); so do a workflow run's agents
-// (2026-11-09).
-// This machine's groups are always listed; a group at another machine only while a person opened a
-// session in it (Session.own) not archived; a session one started (ir new, Session.launcher) hangs
-// under the topmost listed one it came from, a whole session, listed always (docs/exec.md
-// "远端工作区", the user, 2026-11-10). One 未归类, this machine's.
-import type { Workspace } from "./api/types.gen";
+// The sidebar's shape (docs/workspaces.md, otae-c, 2026-12-07): workspace → group (分组) →
+// channel, 其他 (the channels no workspace holds) at the foot, 归档 below it. Where a channel is
+// listed is its folder's, worked out by the server (Session.workspace, Session.group), never
+// moved: the deepest group holding it, else its workspace, else 其他. Every workspace and group is
+// set by hand and listed, empty too; no subfolder is a row of its own: a channel deeper than where
+// it is listed says the folders between at the head of its second line (Tree.deep). Only a channel
+// is a row (kumo, 2026-12-06: a session is no channel): a session in a channel is no row, its lamp
+// that channel's; one in none (found in a terminal) is no row at all: found by the jump box.
+// Below, "session" is a row of the list, a channel as well.
+// Sessions keep the list's order (pinned first, then the latest); groups follow the channels right
+// in the workspace, by their latest channel or where they were dragged to; those pinned come
+// before them (reorder.ts). Archived ones (no shown marker) only under 归档, which says where
+// each was.
+// A subagent is no row of its own: it sits under the session that started it, and only while it
+// works (the user, 2026-11-06), in the order it came (2026-11-08).
+import type { FolderGroup, Session, Workspace } from "./api/types.gen";
 import type { Places } from "./guilds";
-import type { Session } from "./api/types.gen";
 import { isDrive } from "./places";
 
-/** pinned: above the sessions at its group's root, or its parent's (reorder.ts). sessions: its
- *  own; children: the folders in it (pinned first), each named by its path under it. */
+/** A group (分组) of a workspace: its path, name; its channels. pinned: above the channels right in
+ *  its workspace (reorder.ts). children: none (no group in a group), kept for the rows' code. */
 export type Folder = { key: string; name: string; path: string; sessions: Session[]; children: Folder[]; pinned?: boolean };
 export type Row = { kind: "session"; s: Session } | { kind: "folder"; f: Folder };
-/** machine: the machine its folder is at, by ID; none for this machine's, nor 未归类. only: it holds
- *  only the sessions right in its folder (Workspace.only). Groups are one level, each a row at the
- *  top, one whose folder is in another's too (kumo, 2026-12-01: no 显示方式, no group in a group).
- *  scratch: a computer's scratch folder's (Workspace.scratch): 临时, last, folded at first. */
-export type WsNode = { key: string; id: number; name: string; root: string; rows: Row[]; count: number; machine?: string; only?: boolean; scratch?: boolean };
+/** A workspace's node (id 0: 其他, last). roots: its folders, its own first. machine: the machine
+ *  its folder is at, by ID; none for this machine's. only: it holds only the channels right in its
+ *  folder (Workspace.only: the home folder, /, a drive's root), so it has no groups. */
+export type WsNode = { key: string; id: number; name: string; root: string; roots: string[]; rows: Row[]; count: number; machine?: string; only?: boolean };
 
-/** The groups as the page names them: a computer's scratch folder's (~/Iridium, where an agent
- *  started with no folder chosen works; Workspace.scratch) is scratch ("临时"), at another computer
- *  "临时 · <its name>", whatever its folder is called (kumo, 2026-12-03). The same list if none is. */
-export function scratchNamed(ws: Workspace[], scratch: string, machines: readonly { id: string; name: string }[]): Workspace[] {
-  if (!ws.some((w) => w.scratch)) return ws;
-  return ws.map((w) => {
-    if (!w.scratch) return w;
-    const at = machineOf(w.path);
-    const name = at && machines.find((m) => m.id === at)?.name;
-    return { ...w, name: name ? `${scratch} · ${name}` : scratch };
-  });
-}
-
-/** The keys of the scratch folders' groups (WsNode.key): folded until opened by hand. */
-export const scratchKeys = (ws: readonly Workspace[] | null | undefined) => new Set(ws?.filter((w) => w.scratch).map((w) => `w${w.id}`));
+/** The key of 其他's node: folded until opened by hand. */
+export const OTHER = "w0";
 /** A workflow run at work under the session that started it, as Claude Code's /workflows shows it:
  *  its name, the phase its latest agent at work is in, how many of the agents seen so far are done,
  *  and those at work. */
@@ -63,7 +40,9 @@ export type Run = { id: string; name: string; phase: string; done: number; total
 /** workspaces: every group listed, in the order dragged to, each drawn at the top; top: those
  *  drawn (a guest's: guestTree). */
 /** member: a session in a channel, by the channel whose row its lamp lights. */
-export type Tree = { workspaces: WsNode[]; top: WsNode[]; archived: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
+/** deep: a channel's folder where it is deeper than where it is listed, under that (its group's or
+ *  workspace's folder, "a/b"); in 其他 its whole path ("<machine>:…" at another machine). */
+export type Tree = { workspaces: WsNode[]; top: WsNode[]; archived: Session[]; where: Map<string, string>; deep: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
 
 /** The channel a session is in whose row its lamp lights: the one it was started for, if it is in
  *  it still, else the first (Session.spawned, Session.in); none: in no channel. */
@@ -211,9 +190,9 @@ function bySeen<T>(xs: T[], key: (x: T) => string, at: (x: T) => number, seen: M
   return [...xs].sort((a, b) => seen.get(key(a))! - seen.get(key(b))!);
 }
 
-/** places: where the rows were put by hand (from the carried "guilds"): the groups' rows by key, the
- *  folders by path. */
-export function buildTree(all: Session[], workspaces: Workspace[], unsorted: string, now = Date.now(), seen = SEEN, places: Places = { groups: [], order: {}, pinned: [] }): Tree {
+/** places: where the rows were put by hand (from the carried "guilds"): the workspaces' rows by
+ *  key, the groups by path. groups: the groups (分组), by path. */
+export function buildTree(all: Session[], workspaces: Workspace[], unsorted: string, now = Date.now(), seen = SEEN, places: Places = { groups: [], order: {}, pinned: [] }, groups: FolderGroup[] = []): Tree {
   const list = all.filter((s) => !s.subagent);
   const byId = new Map(list.map((s) => [s.id, s]));
   const kids = new Map<string, Session[]>();
@@ -257,65 +236,55 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
   const live = list.filter((s) => st.rows.has(s.id) && s.channel);
   const byWs = new Map<number, Session[]>();
   const where = new Map<string, string>();
+  const deep = new Map<string, string>();
   for (const s of live) {
     const ws = workspaces.some((w) => w.id === s.workspace) ? s.workspace! : 0;
     byWs.set(ws, [...(byWs.get(ws) ?? []), s]);
   }
-  const node = (key: string, id: number, name: string, root: string, sessions: Session[], only?: boolean, scratch?: boolean): WsNode => {
+  // A group is the workspace's of the deepest folder holding it, as the server's (discover.AddGroup):
+  // not also an outer one's, a workspace in whose folder another is.
+  const holder = new Map<string, number>();
+  for (const g of groups) {
+    let depth = -1;
+    for (const w of workspaces)
+      for (const r of [w.path, ...(w.folders ?? [])])
+        if (g.path !== r && under(g.path, r) && r.length > depth) (depth = r.length), holder.set(g.path, w.id);
+  }
+  const node = (key: string, id: number, name: string, roots: string[], sessions: Session[], only?: boolean): WsNode => {
+    const root = roots[0] ?? "";
     const machine = id ? machineOf(root) : undefined;
+    // Its groups, every one listed (empty too: set by hand).
     const folders = new Map<string, Folder>();
+    if (id && !only) {
+      for (const g of groups) {
+        if (holder.get(g.path) === id) folders.set(g.path, { key: `${key}/${g.path}`, name: g.name, path: g.path, sessions: [], children: [], ...(places.pinned.includes(g.path) ? { pinned: true } : {}) });
+      }
+    }
     const rows: Row[] = [];
     for (const s of sessions) {
       const p = groupPath(s);
-      const r = under(p, root) ? rel(p, root) : p;
-      if (r === "") {
-        rows.push({ kind: "session", s });
-        continue;
+      const f = s.group ? folders.get(s.group) : undefined;
+      if (!id) deep.set(s.id, p);
+      else {
+        const base = f ? f.path : roots.filter((r) => under(p, r)).sort((x, y) => y.length - x.length)[0];
+        const r = base ? rel(p, base) : "";
+        if (r) deep.set(s.id, r);
       }
-      let f = folders.get(r);
-      if (!f) folders.set(r, (f = { key: `${key}/${r}`, name: r, path: p, sessions: [], children: [], ...(places.pinned.includes(p) ? { pinned: true } : {}) }));
-      f.sessions.push(s);
+      if (f) f.sessions.push(s);
+      else rows.push({ kind: "session", s });
     }
-    // A folder in another one listed is under it, named by its path there: the nearest one listed,
-    // the directories between with no session of their own in its name, not rows of their own
-    // ("b/c" under "a" for a/b/c) (the user, 2026-11-10).
-    const top: Folder[] = [];
-    for (const [r, f] of folders) {
-      const segs = r.split("/");
-      let parent: Folder | undefined;
-      for (let i = segs.length - 1; i > 0 && !parent; i--) {
-        const up = segs.slice(0, i).join("/");
-        parent = folders.get(up);
-        if (parent) f.name = r.slice(up.length + 1);
-      }
-      (parent ? parent.children : top).push(f);
-    }
-    const arrange = (fs: Folder[]): Folder[] => {
-      const sorted = fs.sort((a, b) => folderKey(b, places.order) - folderKey(a, places.order));
-      for (const f of sorted) f.children = arrange(f.children);
-      return [...sorted.filter((f) => f.pinned), ...sorted.filter((f) => !f.pinned)];
-    };
-    const sub = arrange(top);
+    const sub = [...folders.values()].sort((a, b) => folderKey(b, places.order) - folderKey(a, places.order));
     const folder = (f: Folder): Row => ({ kind: "folder", f });
-    // Pinned folders above the sessions at the root, the rest under them.
-    return { key, id, name, root, rows: [...sub.filter((f) => f.pinned).map(folder), ...rows, ...sub.filter((f) => !f.pinned).map(folder)], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}), ...(scratch ? { scratch } : {}) };
+    // Pinned groups above the channels right in the workspace, the rest under them.
+    return { key, id, name, root, roots, rows: [...sub.filter((f) => f.pinned).map(folder), ...rows, ...sub.filter((f) => !f.pinned).map(folder)], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}) };
   };
-  // A group is a folder sessions are in (the user, 2026-11-08): one with none shown is not listed.
-  // One row a group, wherever its sessions run (2026-11-10: no group listed at two machines).
-  const nodes = workspaces.filter((w) => byWs.get(w.id)?.length).map((w) => node(`w${w.id}`, w.id, w.name, w.path, byWs.get(w.id)!, w.only, w.scratch));
-  // 未归类 has no root: its folders are grouped under the directory all its sessions share, and shown
-  // by their whole path (~ for the home directory, not its bare name). One, this machine's: one of
-  // another machine's in it only as a person opened it (2026-11-10).
+  // Every workspace (set by hand), in the order dragged to; 其他 last, while a channel is in it.
+  const nodes = workspaces.map((w) => node(`w${w.id}`, w.id, w.name, [w.path, ...(w.folders ?? [])], byWs.get(w.id) ?? [], w.only));
   const none = byWs.get(0);
-  if (none?.length) nodes.push(node("w0", 0, unsorted, commonDir(none.map(groupPath)), none));
-  // The groups' rows in the order they were dragged to, whichever machine each is at (the user,
-  // 2026-11-09, no longer a section a machine); those never dragged after them, as the groups are
-  // listed. The scratch folders' (临时) after them all, this machine's first (kumo, 2026-12-03);
-  // 未归类 last.
+  if (none?.length) nodes.push(node(OTHER, 0, unsorted, [], none));
   const n = places.groups.length;
-  const tier = (w: WsNode) => (w.id === 0 ? 3 : w.scratch ? (w.machine ? 2 : 1) : 0);
-  const rank = (w: WsNode) => places.groups.indexOf(w.key) + 1 || n + 1;
-  nodes.sort((a, b) => tier(a) - tier(b) || rank(a) - rank(b));
+  const rank = (w: WsNode) => (w.id === 0 ? n + 2 : places.groups.indexOf(w.key) + 1 || n + 1);
+  nodes.sort((a, b) => rank(a) - rank(b));
   // In 归档: one of this machine's, one a person opened, one in a group listed, one another started
   // (restored with it); not those of a group at another machine no one opened (DSH Desktop's
   // archive there).
@@ -332,28 +301,38 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
   const hung = new Map([...st.hung].filter(([at]) => st.rows.has(at)));
   const listed = new Set([...st.rows, ...[...hung.values()].flat().map((s) => s.id), ...archived.map((s) => s.id), ...member.keys()]);
   const unlisted = new Set(all.filter((s) => (s.subagent ? !!s.parent && byId.has(s.parent) && !listed.has(s.parent) : !listed.has(s.id))).map((s) => s.id));
-  return { workspaces: nodes, top: nodes, archived, where, kids, runs, hung, unlisted, member };
+  return { workspaces: nodes, top: nodes, archived, where, deep, kids, runs, hung, unlisted, member };
 }
 
-/** The group listed that holds path (a group path, "<machine>:…" at another machine), as the server
- *  groups: the one of that folder, else the deepest whose folder it is in and that holds more than
- *  its own (not /, a home, a drive's root, one split: Workspace.only). None: no group listed does. */
+/** Where a channel is listed, as the jump box says it: its workspace, "workspace/group" in a group,
+ *  其他's name in none; an archived one where it was (Tree.where). */
+export function listedAt(t: Tree, s: Session): string | undefined {
+  if (s.archived) return t.where.get(s.id);
+  const w = t.workspaces.find((w) => w.id === (s.workspace ?? 0)) ?? t.workspaces.find((w) => w.id === 0);
+  if (!w) return undefined;
+  const g = s.group ? w.rows.find((r) => r.kind === "folder" && r.f.path === s.group) : undefined;
+  return g?.kind === "folder" ? `${w.name}/${g.f.name}` : w.name;
+}
+
+/** The workspace listed that holds path (a group path, "<machine>:…" at another machine), as the
+ *  server places: the one of the deepest of its folders holding it (one that holds only its own,
+ *  Workspace.only, only that folder). None: no workspace does (其他). */
 export function groupHolding(nodes: WsNode[], path: string): WsNode | undefined {
   let best: WsNode | undefined;
+  let depth = -1;
   for (const w of nodes) {
-    if (w.id === 0 || !(w.root === path || (!w.only && under(path, w.root)))) continue;
-    if (!best || w.root.length > best.root.length) best = w;
+    if (w.id === 0) continue;
+    for (const r of w.roots) {
+      if ((r === path || (!w.only && under(path, r))) && r.length > depth) (best = w), (depth = r.length);
+    }
   }
   return best;
 }
 
-/** The folders of group w that hold path, from its own row down to the deepest one listed in
- *  another (each opened to show it); none: right at the group's root, or in no folder listed. */
+/** The group of workspace w that holds path, as one (none: right in the workspace). */
 export function foldersHolding(w: WsNode, path: string): Folder[] {
-  const chain: Folder[] = [];
-  let fs = w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []));
-  for (let f; (f = fs.find((x) => under(path, x.path))); fs = f.children) chain.push(f);
-  return chain;
+  const fs = w.rows.flatMap((r) => (r.kind === "folder" && under(path, r.f.path) ? [r.f] : []));
+  return fs.sort((a, b) => b.path.length - a.path.length).slice(0, 1);
 }
 
 /** The deepest directory all paths are in ("" for none but the root); another machine's paths
@@ -396,7 +375,7 @@ export const folderSessions = (f: Folder): Session[] => [...f.children.filter((c
 /** A folder and those in it, at any depth. */
 export const allFolders = (fs: Folder[]): Folder[] => fs.flatMap((f) => [f, ...allFolders(f.children)]);
 
-const latest = (f: Folder) => Math.max(...folderSessions(f).map((s) => s.updatedAt));
+const latest = (f: Folder) => Math.max(0, ...folderSessions(f).map((s) => s.updatedAt));
 /** What a folder is sorted by among those in its group: where it was dragged to, else its latest
  *  session's activity (reorder.ts). */
 export const folderKey = (f: Folder, order: Places["order"]) => order[f.path] || latest(f);

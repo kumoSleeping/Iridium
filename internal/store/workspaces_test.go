@@ -34,8 +34,9 @@ func TestWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := s.Assignments()
-	// All in none, moved there or not: discovery groups them again.
-	if len(a) != 3 || a["a"].Workspace != 0 || a["a"].Manual || a["b"].Workspace != 0 || a["b"].Manual {
+	// All in none, moved there or not; the manual flag kept (now only "taken out from under its
+	// launcher", docs/workspaces.md: where one is listed goes by its folder).
+	if len(a) != 3 || a["a"].Workspace != 0 || !a["a"].Manual || a["b"].Workspace != 0 || a["b"].Manual {
 		t.Errorf("after delete: %+v", a)
 	}
 	o, _ := s.Overlays()

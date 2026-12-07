@@ -154,13 +154,11 @@ func (m *Manager) channels() []api.Session {
 	return nil
 }
 
-// ListChannel puts a new channel in the list: shown, and in its folder's group (the caller's, if
-// that holds the folder).
+// ListChannel puts a new channel in the list: shown; where is its folder's.
 func (m *Manager) ListChannel(id, machine, cwd, caller string) error {
 	if _, err := m.o.Store.Show("", id); err != nil {
 		return err
 	}
-	m.intoGroup(id, groupPath(machine, cwd), caller)
 	m.RefreshSoon([]string{id})
 	return nil
 }
@@ -270,7 +268,8 @@ func (m *Manager) foreignState(id string, over map[string]store.Overlay) (*api.S
 	if over == nil {
 		o = m.o.Store.Overlay(id)
 	}
-	s.Name, s.Pinned, s.Workspace, s.Color = o.Name, o.Pinned, o.Workspace, api.Color(o.Color)
+	s.Name, s.Pinned, s.Color = o.Name, o.Pinned, api.Color(o.Color)
+	m.place(&s)
 	// Its own marker alone, as a hosted one's is read (shown): not every marker for one session.
 	r, ok, _ := m.o.Store.ShownRow(string(s.Agent), s.ID)
 	s.Archived = !(ok && r.Shown)
@@ -358,28 +357,6 @@ func (m *Manager) publishStates(ids []string) {
 			m.o.Hub.Set("session:"+id, st)
 		} else {
 			m.o.Hub.Delete("session:" + id)
-		}
-	}
-}
-
-// intoGroup puts a new session in its folder's group at once (the deepest group holding its
-// folder): not left in none till discovery sees its transcript. Without discovery, the caller's.
-func (m *Manager) intoGroup(id, cwd, caller string) {
-	g, ok := m.o.Discovery.(grouper)
-	if !ok {
-		if caller == "" {
-			return
-		}
-		if prefer := m.o.Store.Overlay(caller).Workspace; prefer != 0 {
-			if _, err := m.o.Store.AssignIfNew(id, prefer); err != nil {
-				m.o.Logf("session %s: %v", id, err)
-			}
-		}
-		return
-	}
-	if ws := g.GroupFor(cwd); ws != 0 {
-		if _, err := m.o.Store.AssignAuto(id, ws); err != nil {
-			m.o.Logf("session %s: %v", id, err)
 		}
 	}
 }

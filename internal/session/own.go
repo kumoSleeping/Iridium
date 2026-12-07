@@ -269,9 +269,8 @@ func (m *Manager) ArchiveTree(ctx context.Context, id string, on bool) error {
 	return nil
 }
 
-// Detach takes session id out from under its launcher (SessionPatch.Detach): it goes in its own
-// folder's group (the deepest holding its folder, made if there is none, as discovery groups),
-// put there by hand, so it is Own from now on and never hangs under it again.
+// Detach takes session id out from under its launcher (SessionPatch.Detach): put by hand, so it
+// is Own from now on and never hangs under it again; listed by its folder as any.
 func (m *Manager) Detach(ctx context.Context, id string) error {
 	l, err := m.List(ctx)
 	if err != nil {
@@ -290,13 +289,7 @@ func (m *Manager) Detach(ctx context.Context, id string) error {
 	if s == nil {
 		return ErrNotFound
 	}
-	ws := s.Workspace
-	if g, ok := m.o.Discovery.(grouper); ok && s.Cwd != "" {
-		if w := g.GroupFor(groupPath(s.Computer, s.Cwd)); w != 0 {
-			ws = w
-		}
-	}
-	if err := m.o.Store.Move(s.ID, ws); err != nil {
+	if err := m.o.Store.Assign(s.ID, 0, true); err != nil {
 		return err
 	}
 	m.Refresh([]string{s.ID})

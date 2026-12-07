@@ -104,6 +104,15 @@ A 替 B 跑的会话花的是 A 的额度，算在 B 名下，不算 A 自己的
 - 升级步骤（`internal/upgrade`，加载会话之前，`server.BeforeLoad`）一次做完：种类 `link` 的托管会话记成 `far:<ID>`（标 `Pending`，最后的状态只有种类）；不知道是哪个 Iridium 的（没有 `link:<ID>`）什么都不记。都停掉 holder，目录挪到 `<状态>/released/<ID>`。A 下次连上时 B 调 `Open{resume: ID, only: true}`，A 接着用它原来那个会话。
 - 有些旧会话 B 的 ID 和 A 的不一样（A 当年另建的）：A 按 `drives:` 记录把 B 的 ID 对到自己的会话上（`Peer.Alias`），往返的 ID 都换过来。
 
+## 远端工作区（otae-c，2026-12-07；还没做）
+
+B 上可以把 A 那台电脑上的文件夹设成工作区（`docs/workspaces.md`“别的电脑上的工作区”）：频道在 B，agent 由 A 驱动、在那个路径里干活。不列 A 上的会话。为此会话接口要多两样：
+
+- 浏览 A 的文件夹：B 的文件浏览器切到 A 时经 Link 列目录（同 `GET /v1/internal/folders`，A 的选择器规则：家目录里、敏感目录不给）。
+- `Open` 带 `cwd`：B 加成员时给频道的路径，A 在那里起会话；不给时用这项提供的 `cwd`（配对时定的，没有就是 A 的临时文件夹）。路径不在 A 的选择器范围里，A 回拒绝。
+
+A 是只接了文件的电脑（没有 Iridium）时不能设工作区。
+
 ## 复活（kumo，2026-12-05；`internal/revive`，所有实例升级后整个删掉）
 
 12-04 以前，B 可以把 Agent 放到接入的电脑上跑（执行端）；之后不行了。如果那台电脑上现在跑着一个 Iridium（A），并且 A 和 B 之间有 Link，这些会话就原地改成 A 的：会话 ID、频道成员、名字、头像、频道里的历史都不变。
