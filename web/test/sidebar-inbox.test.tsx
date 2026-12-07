@@ -1,0 +1,69 @@
+// The list's bottom switch (docs/workspaces.md "底部"): 收件箱 holds what waits on me, what answers
+// me unread (the daemon's "mine"), what is at work; 收藏 my favorites; the choice kept here.
+import { Tooltip } from "@base-ui/react/tooltip";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { api, queryClient } from "../src/api/client";
+import { setCarried } from "../src/store";
+import type { Need, Session } from "../src/api/types.gen";
+import { Sidebar } from "../src/sidebar";
+import { buildTree } from "../src/tree";
+import { watchUnread } from "../src/unread";
+import { setFavorite } from "../src/favorites";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const LOCAL_ME = { id: "o1", name: "kumo", app: "ir_web", login: "o1", local: true, public: false, usedToday: 0 };
+const ses = (id: string, updatedAt: number, more: Partial<Session> = {}) =>
+  ({ id, title: id, cwd: "/w/sub", updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true, group: "/w/sub", ...more }) as Session;
+
+let w: ReturnType<typeof watchUnread> | undefined;
+beforeEach(() => {
+  vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
+  vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
+  vi.spyOn(api, "workspaces").mockResolvedValue([]);
+  vi.spyOn(api, "settings").mockResolvedValue({} as never);
+  queryClient.setQueryData(["me"], LOCAL_ME);
+});
+afterEach(() => (w?.stop(), localStorage.clear(), setCarried("unread", null), vi.restoreAllMocks()));
+
+test("收件箱: needs, those answering me unread, those at work; 收藏: my favorites", async () => {
+  const sessions = [ses("asks", 9), ses("done", 8), ses("theirs", 7), ses("busy", 6, { status: "running" }), ses("calm", 5)];
+  setCarried("list", sessions);
+  setCarried("unread", { done: { read: 1, end: 4, n: 2, mine: true }, theirs: { read: 1, end: 4, n: 2 } });
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  const need: Need = { id: "ask:asks:q1", kind: "ask", asker: "claude", session: "asks", createdAt: 1, expiresAt: 2 } as Need;
+  const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Tooltip.Provider>
+          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[need]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+  const tab = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) => el.textContent?.includes(name))!;
+  const flips = () => [...host.querySelectorAll<HTMLElement>("[data-flip]")].map((el) => el.dataset.flip);
+  // The need and the one answering me: 2 in the inbox's badge.
+  expect(tab("Inbox").textContent).toContain("2");
+  await act(async () => tab("Inbox").click());
+  expect(flips()).toEqual(["inbox", "in:c:ask:asks:q1", "in:done", "in:busy"]);
+  // Where it is listed first on its second line.
+  expect(host.querySelector('[data-flip="in:done"]')?.textContent).toContain("proj/sub");
+  expect(localStorage.getItem("ir.sideView")).toBe("inbox");
+
+  await act(async () => setFavorite("theirs", true));
+  await act(async () => tab("Favorites").click());
+  expect(flips()).toEqual(["fav", "fav:theirs"]);
+  expect(tab("Favorites").textContent).toContain("2");
+  await act(async () => tab("Workspaces").click());
+  expect(flips()).toContain("s:calm");
+  await act(async () => root.unmount());
+  host.remove();
+});

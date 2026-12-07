@@ -26,3 +26,40 @@ func TestInjectionRemovedAndKeptUnder(t *testing.T) {
 		t.Errorf("kept under calls: %+v %v", got, err)
 	}
 }
+
+// Mine: the last a person said in a channel is the reader's (its member or its login), whatever
+// agents said since; another person speaking after it, it is not.
+func TestUnreadMine(t *testing.T) {
+	s, _ := open(t)
+	add := func(author, kind string) {
+		t.Helper()
+		if _, _, err := s.AddChannelMessage(ChannelMessage{Channel: "c", Author: author, Kind: kind, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine := func() Unread {
+		t.Helper()
+		us, err := s.UnreadOf("me", "login:me")
+		if err != nil || len(us) != 1 {
+			t.Fatal(us, err)
+		}
+		return us[0]
+	}
+	add("bob", "user")
+	if _, err := s.SetChannelRead("c", "me", "me", 1); err != nil {
+		t.Fatal(err)
+	}
+	if u := mine(); u.Mine || u.N != 0 {
+		t.Errorf("nothing said by me: %+v", u)
+	}
+	add("login:me", "user")
+	add("agent:a", "said")
+	add("agent:a", "event")
+	if u := mine(); !u.Mine || u.N != 1 {
+		t.Errorf("answered: %+v", u)
+	}
+	add("bob", "user")
+	if u := mine(); u.Mine || u.N != 2 {
+		t.Errorf("another spoke since: %+v", u)
+	}
+}

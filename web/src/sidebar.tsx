@@ -9,7 +9,7 @@
 // (colors.ts); a group's: rename, its path. The mouse resting
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
-import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Box, Check, CheckCheck, ChevronRight, CircleDashed, Copy, Ellipsis, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, Tag, Trash2, FolderPlus } from "lucide-react";
+import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Box, Check, CheckCheck, ChevronRight, CircleDashed, Copy, Ellipsis, Inbox, Layers, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, Tag, Trash2, FolderPlus } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { api } from "./api/client";
@@ -21,7 +21,7 @@ import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
-import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
+import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, listedAt, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, placeArg, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
@@ -33,11 +33,11 @@ import { jeb } from "./fun";
 import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
-import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
+import { clearFavorites, favoriteAt, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
 import { crossAsk, crossOrder, favKey, keyId, keyServer, tellFavs, tellSide, useCross, type FavItem, type FavServer } from "./crossfav";
 import { useApp } from "./irapp";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
-import { atOf, badge, isQuiet, markAllRead, markRead, onUnread, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
+import { answersMe, atOf, badge, isQuiet, markAllRead, markRead, onUnread, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
 import { Face, FaceStack } from "./chat/channel/face";
 import { CloudBadge, MachineFace, shownPath, useLate, useMachine, type Machine } from "./machines";
 import { getCarried, setCarried, useCarried, useLink, useList, useListed } from "./store";
@@ -271,8 +271,21 @@ export function Sidebar(p: Props) {
     },
     [cross, mixed],
   );
-  const favOpen = p.expanded(FAV);
-  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  // The list's bottom switch (docs/workspaces.md "底部"): 工作区, 收件箱, 收藏, kept on this device.
+  const [view, setView] = useView();
+  // 收件箱: what waits on me (the needs, and rows waiting with none of them), the rows whose
+  // unread answers me (unread.ts answersMe) not at work again, and those at work; newest first.
+  const rowsAll = p.tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))));
+  const needAt = new Set(p.confirms.flatMap((c) => (c.session ? [hungAt.get(c.session) ?? c.session] : [])));
+  const recent = (a: Session, b: Session) => b.updatedAt - a.updatedAt;
+  const waits = rowsAll.filter((s) => !needAt.has(s.id) && (asked.has(s.id) || lampAt(s) === "waiting")).sort(recent);
+  const done = rowsAll.filter((s) => answersMe(s.id) && !atWork(s)).sort(recent);
+  const going = rowsAll.filter((s) => !asked.has(s.id) && BUSY.has(lampAt(s))).sort(recent);
+  const inboxN = p.confirms.length + waits.length + done.length;
+  // 收藏's badge: what is unread in them, a quiet one's only where it names me.
+  const loud = (id: string) => (!isQuiet(id) || atOf(id) ? unreadOf(id) : 0);
+  const favN = favs.reduce((n, s) => n + loud(s.id), 0) + (mixed ?? []).reduce((n, f) => n + (f.item?.unread ?? 0), 0);
+  const shape = [view, view === "fav" ? (mixed?.map((f) => f.key) ?? favs.map((s) => s.id)).join(",") : "", view === "inbox" ? [p.confirms.map((c) => c.id), [...waits, ...done, ...going].map((s) => s.id)].join("/") : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -350,7 +363,7 @@ export function Sidebar(p: Props) {
   // and nowhere to be seen (kumo, 2026-11-23). A row already in sight stays where it is.
   const selListed = listed.has(p.selected) && !hungAt.has(p.selected);
   // Opened from my favorites (in sight there): its row there in sight, its group left as it is.
-  const selFav = inOpenFavorites(p.selected, favOpen, favs.map((s) => s.id));
+  const selFav = view === "fav" && favs.some((s) => s.id === p.selected);
   // Any of its rows in sight (a favorite has two: in my favorites and in its group), none moves:
   // its group's row pressed, the list went up to the favorite's (kumo, 2026-12-02).
   const toRow = (key: string) =>
@@ -358,13 +371,15 @@ export function Sidebar(p: Props) {
       const el = list.current;
       if (!el) return;
       const box = el.getBoundingClientRect();
-      const rows = [`s:${p.selected}`, `fav:${p.selected}`].map((k) => el.querySelector<HTMLElement>(`[data-flip="${CSS.escape(k)}"]`));
+      const rows = [`s:${p.selected}`, `fav:${p.selected}`, `in:${p.selected}`].map((k) => el.querySelector<HTMLElement>(`[data-flip="${CSS.escape(k)}"]`));
       if (rows.some((r) => r && r.offsetParent !== null && (({ top, bottom }) => top >= box.top && bottom <= box.bottom)(r.getBoundingClientRect()))) return;
       el.querySelector(`[data-flip="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
   useEffect(() => {
     if (!selListed || p.searching) return;
     if (selFav) return void toRow(`fav:${p.selected}`);
+    // In 收件箱 or 收藏, the workspaces stay as they are.
+    if (view !== "ws") return;
     const { tree, expanded, toggle } = now.current;
     const w = tree.workspaces.find((x) => x.rows.some((r) => (r.kind === "session" ? r.s.id === p.selected : folderSessions(r.f).some((s) => s.id === p.selected))));
     if (!w) return;
@@ -374,7 +389,7 @@ export function Sidebar(p: Props) {
     // One just made from a row here: the list stays (chat/channel/adding.ts).
     if (listKept(p.selected)) return;
     toRow(`s:${p.selected}`);
-  }, [p.selected, selListed, p.searching]);
+  }, [p.selected, selListed, p.searching, view]);
   // A session's row (its subagents have none: kumo, 2026-11-15). The sessions it started (ir new)
   // are not rows (kumo, 2026-11-15), nor the agents of its channel: those in its members key.
   // shown: its machine is said by the group above it (no cloud on its logo, no face after its name).
@@ -400,6 +415,8 @@ export function Sidebar(p: Props) {
       />
     </Fragment>
   );
+  // A row of 收件箱: where it is listed first on its second line (tree.ts listedAt).
+  const inboxRow = (s: Session) => row(s, 0, false, `in:${s.id}`, undefined, listedAt(p.tree, s));
   // Those hung under sessions, all of them: what archiving those archives too (the server's
   // cascade, SessionPatch.archived).
   const hungOf = (ss: Session[]) => ss.flatMap((s) => p.tree.hung.get(s.id) ?? []);
@@ -528,7 +545,7 @@ export function Sidebar(p: Props) {
     // A gap after what is open above; folded groups one under another stay close (the user,
     // 2026-11-08).
     const prev = ws[i - 1];
-    const apart = prev ? shown(prev) : favs.length > 0 ? favOpen : loose.length > 0;
+    const apart = prev ? shown(prev) : loose.length > 0;
     return (
       <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
         {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
@@ -566,6 +583,8 @@ export function Sidebar(p: Props) {
       {searchShown && <SearchBox open={p.searching}>{p.search}</SearchBox>}
       <div ref={list} {...listDrop()} hidden={p.searching} onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
         <DropLine list={list} />
+        {view === "ws" && (
+          <>
         {/* 需要你's confirmations, first of all (kumo, 2026-12-05: over the favourites, not under
             them): lined up with the groups' folders, apart from the list as a group is. */}
         {loose.length > 0 && (
@@ -590,12 +609,86 @@ export function Sidebar(p: Props) {
             ))}
           </div>
         )}
-        {/* My favorites, over the groups (favorites.ts): there while it holds any. A session dragged from
-            anywhere onto its row goes first in it, onto one of its rows beside that one. */}
-        {mixed && mixed.length > 0 && (
-          <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
-            <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} />
-            {favOpen &&
+        {p.tree.top.map(group)}
+        {p.tree.archived.length > 0 && (
+          <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
+            <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
+            {archOpen && p.tree.archived.slice(0, archShown).map((s) => row(s, 0))}
+            {archOpen && p.tree.archived.length > archShown && (
+              <Row
+                key="more:archive"
+                depth={0}
+                flip="more:archive"
+                onClick={() => setArchShown((n) => n + ARCHIVE_STEP)}
+                icon={<Ellipsis size={15} className="text-ink-3" />}
+                label={<span className="text-ink-3">{t("nav.more", { n: p.tree.archived.length - archShown })}</span>}
+              />
+            )}
+          </div>
+        )}
+            {!p.tree.top.length && !loose.length && <Empty />}
+          </>
+        )}
+        {/* 收件箱 (docs/workspaces.md "底部"): 需要你, 已完成, 运行中; each row's second line starts
+            with where it is listed. */}
+        {view === "inbox" && (
+          <div className="mt-1" role="group">
+            <Row
+              depth={0}
+              flip="inbox"
+              head
+              icon={<Inbox size={15} className="text-ink-2" />}
+              label={t("nav.inbox")}
+              end={
+                <>
+                  {inboxN > 0 && <Count n={inboxN} />}
+                  {done.length > 0 && (
+                    <Tip label={t("inbox.read")}>
+                      <button type="button" aria-label={t("inbox.read")} onClick={() => void Promise.all(done.map((s) => markRead(s.id))).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }))} className="g-press -mr-1 ml-1.5 grid size-6 place-items-center rounded-md text-ink-3 hover:text-ink">
+                        <CheckCheck size={15} />
+                      </button>
+                    </Tip>
+                  )}
+                </>
+              }
+            />
+            {p.confirms.length + waits.length > 0 && <InboxPart tone="bg-need" label={t("inbox.needs")} />}
+            {p.confirms.map((c) => {
+              const at = c.session ? byId.get(hungAt.get(c.session) ?? c.session) : undefined;
+              const sub = [at && titleOf(at), confirmName(c)].filter(Boolean).join("  ");
+              return (
+                <Row
+                  key={`in:c:${c.id}`}
+                  depth={0}
+                  face
+                  flip={`in:c:${c.id}`}
+                  onClick={() => p.onConfirm(c)}
+                  icon={
+                    <span className="grid size-9 place-items-center rounded-full bg-[color-mix(in_oklch,var(--need)_14%,transparent)] text-need">
+                      <ConfirmIcon c={c} size={17} />
+                    </span>
+                  }
+                  label={<span className="truncate">{confirmTitle(c)}</span>}
+                  sub={sub || undefined}
+                  end={<Lamp status="waiting" />}
+                  aria={`${confirmTitle(c)} ${sub}, ${t("status.needs")}`}
+                />
+              );
+            })}
+            {waits.map((s) => inboxRow(s))}
+            {done.length > 0 && <InboxPart tone="bg-ink-4" label={t("inbox.done")} note={t("inbox.doneNote")} />}
+            {done.map((s) => inboxRow(s))}
+            {going.length > 0 && <InboxPart tone="bg-run" label={t("inbox.running")} />}
+            {going.map((s) => inboxRow(s))}
+            {!inboxN && !going.length && <p className="px-2 py-6 text-center text-sm text-ink-4">{t("inbox.empty")}</p>}
+          </div>
+        )}
+        {/* 收藏 (favorites.ts): mine, in my order; a row dragged onto its head goes first. In the
+            desktop app every Iridium's, in one order (crossfav.ts). */}
+        {view === "fav" && (
+          <div className="mt-1" role="group">
+            <FavHead first={favs[0]?.id ?? ""} />
+            {mixed &&
               mixed.map((f) =>
                 f.s ? (
                   <SessionRow
@@ -616,12 +709,7 @@ export function Sidebar(p: Props) {
                   <CrossRow key={`fav:${f.key}`} k={f.key} item={f.item} srv={f.srv} place={placeCross} />
                 ),
               )}
-          </div>
-        )}
-        {!mixed && favs.length > 0 && (
-          <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
-            <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]!.id} />
-            {favOpen &&
+            {!mixed &&
               favs.map((s) => (
                 <SessionRow
                   key={`fav:${s.id}`}
@@ -638,27 +726,11 @@ export function Sidebar(p: Props) {
                   place={placeFav}
                 />
               ))}
+            {!(mixed ?? favs).length && <p className="px-2 py-6 text-center text-sm text-ink-4">{t("fav.empty")}</p>}
           </div>
         )}
-        {p.tree.top.map(group)}
-        {p.tree.archived.length > 0 && (
-          <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
-            <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
-            {archOpen && p.tree.archived.slice(0, archShown).map((s) => row(s, 0))}
-            {archOpen && p.tree.archived.length > archShown && (
-              <Row
-                key="more:archive"
-                depth={0}
-                flip="more:archive"
-                onClick={() => setArchShown((n) => n + ARCHIVE_STEP)}
-                icon={<Ellipsis size={15} className="text-ink-3" />}
-                label={<span className="text-ink-3">{t("nav.more", { n: p.tree.archived.length - archShown })}</span>}
-              />
-            )}
-          </div>
-        )}
-        {!p.tree.top.length && !loose.length && <Empty />}
       </div>
+      <ViewSwitch view={view} set={setView} inbox={inboxN} fav={favN} />
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
   );
@@ -759,6 +831,61 @@ function UpdateKey() {
     <Suspense>
       <UpdateKeyPart />
     </Suspense>
+  );
+}
+
+type View = "ws" | "inbox" | "fav";
+const VIEW_KEY = "ir.sideView";
+/** Which of the list's three the sidebar shows (ViewSwitch), kept on this device. */
+function useView(): [View, (v: View) => void] {
+  const [v, setV] = useState<View>(() => {
+    const k = kept(VIEW_KEY);
+    return k === "inbox" || k === "fav" ? k : "ws";
+  });
+  return [v, (x) => (setV(x), keep(VIEW_KEY, x))];
+}
+
+/** The switch at the list's foot (docs/workspaces.md "底部"): 工作区 | 收件箱 | 收藏, the inbox's
+ *  count amber (what waits on me and what answers me), the favorites' red (what is unread there). */
+function ViewSwitch({ view, set, inbox, fav }: { view: View; set: (v: View) => void; inbox: number; fav: number }) {
+  const keys = [
+    { v: "ws", Icon: Layers, label: t("nav.workspaces"), n: 0, tone: "" },
+    { v: "inbox", Icon: Inbox, label: t("nav.inbox"), n: inbox, tone: "bg-need" },
+    { v: "fav", Icon: Bookmark, label: t("nav.favorites"), n: fav, tone: "bg-err" },
+  ] as const;
+  return (
+    <div role="tablist" aria-label={t("nav.views")} className="mx-2 mt-1 flex shrink-0 gap-0.5 rounded-lg p-0.5 shadow-[inset_0_0_0_1px_var(--edge)]">
+      {keys.map(({ v, Icon, label, n, tone }) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={view === v}
+          aria-label={n ? `${label}, ${badge(n)}` : label}
+          onClick={() => set(v)}
+          className={cn("g-press flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md px-1 text-xs transition-colors duration-(--dur-1) pointer-coarse:h-9", view === v ? "g-picked text-ink" : "text-ink-3 hover:text-ink")}
+        >
+          <Icon size={14} className="shrink-0" />
+          <span className="truncate">{label}</span>
+          {n > 0 && (
+            <span className={cn("grid h-4 min-w-4 shrink-0 place-items-center rounded-full px-1 text-[length:calc(10px*var(--s))] leading-none font-semibold tabular-nums", tone)} style={{ color: "rgb(255 255 255 / 0.92)" }}>
+              {badge(n)}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A part of 收件箱: its dot, its name, a note at its right. */
+function InboxPart({ tone, label, note }: { tone: string; label: string; note?: string }) {
+  return (
+    <div className="flex items-center gap-1.5 px-2 pt-3 pb-1 text-xs text-ink-3">
+      <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", tone)} />
+      {label}
+      {note && <span className="ml-auto truncate text-ink-4">{note}</span>}
+    </div>
   );
 }
 
@@ -1042,7 +1169,7 @@ function TagMark({ icon: Icon, remote, color, className }: { icon: typeof Box; r
 /** My favorites' row (favorites.ts): open or folded; a session dropped on it goes first among
  *  them; its menu (right click, long-press) its colour tag, mine alone (kumo, 2026-11-26), the
  *  bookmark tinted as a folder is. */
-function FavHead({ open, onToggle, first }: { open: boolean; onToggle: () => void; first: string }) {
+function FavHead({ first }: { first: string }) {
   const color = useFavoritesColor();
   // Its name, mine alone (kumo, 2026-11-26): 改名 in its menu, in place; none given: 收藏.
   const name = useFavoritesName() ?? t("nav.favorites");
@@ -1056,8 +1183,6 @@ function FavHead({ open, onToggle, first }: { open: boolean; onToggle: () => voi
         depth={0}
         flip="fav"
         head
-        expanded={open}
-        onClick={() => !renaming && onToggle()}
         icon={
           <span
             aria-hidden

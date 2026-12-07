@@ -82,4 +82,3 @@ func (s *Store) FolderOrder() (map[string]float64, error) {
 	}
 	return out, rows.Err()
 }
-

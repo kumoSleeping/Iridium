@@ -55,7 +55,7 @@ type Guilds struct {
 // Satori's channel.list gives each folder sessions are in as a category channel (folder:<path>)
 // with its mark in _data.
 type FolderMark struct {
-	Path   string  `json:"path"`
+	Path  string  `json:"path"`
 	Color Color   `json:"color,omitempty"`
 	Order float64 `json:"order,omitempty"`
 }

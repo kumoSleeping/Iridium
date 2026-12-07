@@ -65,7 +65,7 @@ func (s *Server) unreadIn(p person, rows map[string]api.Session) api.ChannelUnre
 		if !ok || !s.seenBy(c, st) {
 			continue
 		}
-		out[r.Channel] = api.ChannelUnread{Read: min(r.Read, r.End), End: r.End, N: r.N}
+		out[r.Channel] = api.ChannelUnread{Read: min(r.Read, r.End), End: r.End, N: r.N, Mine: r.Mine}
 	}
 	return out
 }

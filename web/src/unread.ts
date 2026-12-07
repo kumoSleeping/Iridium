@@ -87,6 +87,9 @@ export function useUnread(id: string): number {
   return useSyncExternalStore(listen, get, get);
 }
 export const unreadOf = (id: string) => count(id);
+/** Whether what is unread of channel id answers me: the last a person said in it is mine (the
+ *  daemon's "mine"), and something came since (收件箱's 已完成). */
+export const answersMe = (id: string) => !!server[id]?.mine && count(id) > 0;
 
 /** 标为已读: session id read to its end, here and on my other devices (the daemon clamps the
  *  number to its last message). */
