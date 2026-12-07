@@ -246,7 +246,7 @@ func (r *rig) grow(id string) {
 
 func (r *rig) assignment(id string) (store.Assignment, bool) {
 	r.t.Helper()
-	a, err := r.store.Assignments()
+	a, err := r.store.OldAssignments()
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestNothingClassified(t *testing.T) {
 	if ws, _ := r.x.Workspaces(); len(ws) != 0 {
 		t.Fatalf("workspaces made: %+v", ws)
 	}
-	if a, err := r.store.Assignments(); err != nil || len(a) != 0 {
+	if a, err := r.store.OldAssignments(); err != nil || len(a) != 0 {
 		t.Fatalf("sessions put somewhere: %+v %v", a, err)
 	}
 	wsA, _ := r.x.CreateWorkspace("/w/a", "", false)
@@ -401,7 +401,7 @@ func TestNothingClassified(t *testing.T) {
 		t.Errorf("names: %q %q", wsA.Name, wsD.Name)
 	}
 	r.x.Scan()
-	if a, _ := r.store.Assignments(); len(a) != 0 {
+	if a, _ := r.store.OldAssignments(); len(a) != 0 {
 		t.Fatalf("sessions put in a new workspace: %+v", a)
 	}
 	if r.x.HolderOf("/w/a/b") != wsA.ID || r.x.HolderOf("/w/c") != wsC.ID {
@@ -426,19 +426,19 @@ func TestNothingClassified(t *testing.T) {
 	if ws, _ := r.x.Workspaces(); ws[n-1].ID != last {
 		t.Errorf("moved last: %+v", ws)
 	}
-	red, yes, key := api.Color("red"), true, 5.0
-	if err := r.x.MarkFolder("/w/a", api.FolderPatch{Color: &red, Pinned: &yes, Order: &key}); err != nil {
+	red, key := api.Color("red"), 5.0
+	if err := r.x.MarkFolder("/w/a", api.FolderPatch{Color: &red, Order: &key}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.x.MarkFolder("mac:/x", api.FolderPatch{Color: &red}); err == nil {
 		t.Error("a colour on a folder at another machine")
 	}
 	json.Unmarshal(r.hub.Get("guilds"), &carried)
-	if len(carried.Folders) != 1 || carried.Folders[0] != (api.FolderMark{Path: "/w/a", Color: red, Pinned: true, Order: 5}) || carried.Guilds[n-1].ID != last {
+	if len(carried.Folders) != 1 || carried.Folders[0] != (api.FolderMark{Path: "/w/a", Color: red, Order: 5}) || carried.Guilds[n-1].ID != last {
 		t.Errorf("carried marks: %s", r.hub.Get("guilds"))
 	}
 	// The overlay: name, pin.
-	name := "mine"
+	name, yes := "mine", true
 	r.x.Patch(idA, api.SessionPatch{Name: &name, Pinned: &yes})
 	o, _ := r.store.Overlays()
 	if o[idA].Name != "mine" || !o[idA].Pinned {

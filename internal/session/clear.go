@@ -55,7 +55,7 @@ func (m *Manager) Clear(ctx context.Context, id, from string) (string, error) {
 		if o := over[h.id]; !o.AgentNamed && !h.busy() && len(h.asksNow()) == 0 {
 			name = o.Name
 		}
-		byHand = mt.Launcher == "" || over[h.id].Manual || over[h.discoveredAs()].Manual
+		byHand = mt.Launcher == "" || over[h.id].TakenOut || over[h.discoveredAs()].TakenOut
 	}
 	nid, err := m.create(ctx, req, from, name, func(nid string) error {
 		if effort == "" && ultracode == nil {
@@ -127,7 +127,7 @@ func (m *Manager) clearedInside(h *Hosted, proc int, nid string) {
 		if !over[h.id].AgentNamed {
 			name = over[h.id].Name // the one the user gave; its agent's stays behind
 		}
-		byHand = mt.Launcher == "" || over[h.id].Manual || over[h.discoveredAs()].Manual
+		byHand = mt.Launcher == "" || over[h.id].TakenOut || over[h.discoveredAs()].TakenOut
 	}
 	opener := m.o.Store.Opener(h.id)
 	if err := m.SetArchived(ctx, h.id, true); err != nil {
@@ -166,7 +166,7 @@ func (m *Manager) clearedInside(h *Hosted, proc int, nid string) {
 		n.logf("saving its settings: %v", err)
 	}
 	if byHand && n.meta.Launcher != "" {
-		if err := m.o.Store.Assign(nid, 0, true); err != nil {
+		if err := m.o.Store.TakeOut(nid); err != nil {
 			n.logf("taken out from under its launcher: %v", err)
 		}
 	}

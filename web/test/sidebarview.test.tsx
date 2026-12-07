@@ -54,7 +54,7 @@ describe("the groups", () => {
     expect(flat(tr).map((s) => s.id)).toEqual(["ax", "a", "bs", "bd", "b", "bq", "y", "r", "u", "proj"]);
   });
   test("the order dragged to", () => {
-    const places = { groups: ["w4", "w2", "w1"], order: {}, pinned: [] };
+    const places = { groups: ["w4", "w2", "w1"], order: {} };
     expect(buildTree(list, ws, "未归类", 0, new Map(), places).top.map((w) => w.name)).toEqual(["R", "B", "A", "Y", "u", "proj"]);
   });
 });

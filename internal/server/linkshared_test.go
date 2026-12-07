@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,24 +19,26 @@ import (
 // channels neither listed nor read, as if there were none; taken back, none again.
 func TestLinkSharedGroups(t *testing.T) {
 	t.Parallel()
-	b, a := start(t), start(t)
+	b, a := start(t), startPlaced(t)
 	rm := pairLink(t, a, b)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// At A: two channels, each in a folder group of its own, words said in each.
-	ga, err := a.s.st.CreateWorkspace("ga", a.work+"/ga")
-	if err != nil {
-		t.Fatal(err)
+	// At A: two channels, each in a workspace of its own (by its folder), words said in each.
+	var ids []int64
+	for _, d := range []string{"ga", "gb"} {
+		if err := os.MkdirAll(filepath.Join(a.work, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		w, err := a.s.Discover.CreateWorkspace(filepath.Join(a.work, d), d, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, w.ID)
 	}
-	gb, err := a.s.st.CreateWorkspace("gb", a.work+"/gb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	inA := a.create(200, "socket", api.NewSession{Cwd: a.work})
-	inB := a.create(200, "socket", api.NewSession{Cwd: a.work})
-	a.s.st.Assign(inA, ga, true)
-	a.s.st.Assign(inB, gb, true)
+	ga, gb := ids[0], ids[1]
+	inA := a.create(200, "socket", api.NewSession{Cwd: filepath.Join(a.work, "ga")})
+	inB := a.create(200, "socket", api.NewSession{Cwd: filepath.Join(a.work, "gb")})
 	a.wantSat(200, "socket", "message.create", map[string]any{"channel_id": inA, "content": "words in ga"}, nil)
 	a.wantSat(200, "socket", "message.create", map[string]any{"channel_id": inB, "content": "words in gb"}, nil)
 	links := a.s.links.List()
@@ -94,9 +98,12 @@ func TestLinkSharedGroups(t *testing.T) {
 		t.Fatalf("read of none: %v", err)
 	}
 	// An archived one is shared no more.
-	a.s.st.Assign(inB, ga, true)
+	inC := a.create(200, "socket", api.NewSession{Cwd: filepath.Join(a.work, "ga")})
+	if got := shared(); len(got) != 1 || len(got[0].Sessions) != 2 {
+		t.Fatalf("a second in ga: %+v", got)
+	}
 	archived := true
-	a.wantSat(200, "socket", "channel.update", patchBody(inB, api.SessionPatch{Archived: &archived}), nil)
+	a.wantSat(200, "socket", "channel.update", patchBody(inC, api.SessionPatch{Archived: &archived}), nil)
 	if got := shared(); len(got) != 1 || len(got[0].Sessions) != 1 {
 		t.Fatalf("archived listed: %+v", got)
 	}

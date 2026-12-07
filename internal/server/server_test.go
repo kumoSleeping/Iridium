@@ -387,3 +387,18 @@ func testIndex(t *testing.T, o *session.Options) *discover.Index {
 	empty := t.TempDir()
 	return discover.New(discover.Options{ClaudeDir: o.Config.ClaudeHome, CodexHome: empty, PiSessions: empty, DshHome: empty, Store: o.Store, Hub: o.Hub, Procs: discover.ProcFS{Root: empty}, Logf: t.Logf})
 }
+
+// startPlaced is start with a discovery index of the store, as the daemon's: its channels placed
+// in the workspaces by their folders (docs/workspaces.md).
+func startPlaced(t *testing.T) *live {
+	t.Helper()
+	var d *discover.Index
+	srv, cfg, work := setupWith(t, func(o *session.Options) {
+		d = testIndex(t, o)
+		o.Discovery = d
+	})
+	return serveLive(t, srv, cfg, work, func(s *Server, _ config.Config, _ string) {
+		s.Discover = d
+		d.SetOnChange(s.m.Refresh)
+	})
+}

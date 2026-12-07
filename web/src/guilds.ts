@@ -5,9 +5,9 @@
 import type { Color, FolderPatch, Guilds, Workspace } from "./api/types.gen";
 import { useCarried } from "./store";
 
-/** Where the rows of the list were put by hand: the groups' rows by key (w<id>) in their order,
- *  the folders' keys by path (as grouped), the folders pinned. */
-export type Places = { groups: string[]; order: Record<string, number>; pinned: string[] };
+/** Where the rows of the list were put by hand: the workspaces' rows by key (w<id>) in their
+ *  order, the groups' keys by path (as grouped). */
+export type Places = { groups: string[]; order: Record<string, number> };
 /** The folders' colour tags, by path. */
 export type FolderColors = Record<string, Color>;
 
@@ -19,11 +19,8 @@ const colorsMade = new WeakMap<Guilds, FolderColors>();
 export function placesOf(g: Guilds): Places {
   let p = placesMade.get(g);
   if (!p) {
-    p = { groups: g.guilds.map((w) => `w${w.id}`), order: {}, pinned: [] };
-    for (const f of g.folders) {
-      if (f.order) p.order[f.path] = f.order;
-      if (f.pinned) p.pinned.push(f.path);
-    }
+    p = { groups: g.guilds.map((w) => `w${w.id}`), order: {} };
+    for (const f of g.folders) if (f.order) p.order[f.path] = f.order;
     placesMade.set(g, p);
   }
   return p;
@@ -42,9 +39,9 @@ export function colorsOf(g: Guilds): FolderColors {
 /** g with the folder of path marked as p says (order 0, color "" take theirs off). */
 export function withMark(g: Guilds, path: string, p: FolderPatch): Guilds {
   const was = g.folders.find((f) => f.path === path) ?? { path };
-  const f = { ...was, ...(p.order !== undefined ? { order: p.order } : {}), ...(p.pinned !== undefined ? { pinned: p.pinned } : {}), ...(p.color !== undefined ? { color: p.color } : {}) };
+  const f = { ...was, ...(p.order !== undefined ? { order: p.order } : {}), ...(p.color !== undefined ? { color: p.color } : {}) };
   const folders = g.folders.filter((x) => x.path !== path);
-  return { ...g, folders: f.order || f.pinned || f.color ? [...folders, f] : folders };
+  return { ...g, folders: f.order || f.color ? [...folders, f] : folders };
 }
 
 /** g with its groups in the order of keys (w<id>); those not in it after them. */

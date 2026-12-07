@@ -29,7 +29,7 @@ describe("workspaces", () => {
   test("every workspace listed, in order, 其他 last", () => {
     expect(tree.workspaces.map((w) => w.key)).toEqual(["w1", "w2", "w3", OTHER]);
     expect(tree.workspaces[1]!.rows).toEqual([]);
-    const dragged = buildTree(list, ws, "-", 0, undefined, { groups: ["w3", "w1"], order: {}, pinned: [] }, groups);
+    const dragged = buildTree(list, ws, "-", 0, undefined, { groups: ["w3", "w1"], order: {} }, groups);
     expect(dragged.workspaces.map((w) => w.key)).toEqual(["w3", "w1", "w2", OTHER]);
   });
 

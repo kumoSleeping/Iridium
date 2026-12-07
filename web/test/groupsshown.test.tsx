@@ -15,7 +15,7 @@ describe("groups offered", () => {
   ];
   const list = [S("a", "/w/ir", 1), S("b", "/w/kdj", 3)];
   test("every workspace listed, in the order dragged to", () => {
-    const shown = shownGroups(list, ws, { groups: ["w3", "w1"], order: {}, pinned: [] });
+    const shown = shownGroups(list, ws, { groups: ["w3", "w1"], order: {} });
     expect(shown).toEqual([{ id: 3, name: "KDJ" }, { id: 1, name: "Iridium" }, { id: 2, name: "work" }]);
   });
   test("one given and not listed: kept, marked gone", () => {

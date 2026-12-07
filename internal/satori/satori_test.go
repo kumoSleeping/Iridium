@@ -30,7 +30,7 @@ var errGone = errors.New("gone")
 // transcript of one block a line (offsets 10 apart), pages of 3.
 type fake struct {
 	mu       sync.Mutex
-	peers    map[string]bool // apps that are other Iridiums (Peers)
+	peers    map[string]bool   // apps that are other Iridiums (Peers)
 	tokens   map[string]string // TOKEN: app
 	logins   map[string][]LoginInfo
 	sessions map[string]*api.SessionState
@@ -183,9 +183,6 @@ func (f *fake) MarkFolder(_ Caller, path string, p api.FolderPatch) error {
 	m.Path = path
 	if p.Color != nil {
 		m.Color = *p.Color
-	}
-	if p.Pinned != nil {
-		m.Pinned = *p.Pinned
 	}
 	if p.Order != nil {
 		m.Order = *p.Order
@@ -1114,16 +1111,17 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 		code, _ := r.call("app1", "app1", "u1", "channel.update", body, nil)
 		return code
 	}
-	if code := up(map[string]any{"channel_id": "folder:/w/a", "_data": map[string]any{"color": "red", "pinned": true}}); code != 200 || r.f.marks["/w/a"].Color != "red" || !r.f.marks["/w/a"].Pinned {
+	if code := up(map[string]any{"channel_id": "folder:/w/a", "_data": map[string]any{"color": "red", "order": 3}}); code != 200 || r.f.marks["/w/a"].Color != "red" || r.f.marks["/w/a"].Order != 3 {
 		t.Errorf("a folder marked: %d %+v", code, r.f.marks)
 	}
 	var raw json.RawMessage
 	r.call("app1", "app1", "u1", "channel.get", map[string]any{"channel_id": "folder:/w/a"}, &raw)
-	if !strings.Contains(string(raw), `"_data":{"path":"/w/a","color":"red","pinned":true}`) {
+	if !strings.Contains(string(raw), `"_data":{"path":"/w/a","color":"red","order":3}`) {
 		t.Errorf("the folder: %s", raw)
 	}
 	for body, code := range map[string]int{
 		`{"channel_id":"folder:/w/a","data":{"name":"x"}}`:         400,
+		`{"channel_id":"folder:/w/a","_data":{"pinned":true}}`:     400, // no group is pinned
 		`{"channel_id":"folder:/nowhere","_data":{"color":"red"}}`: 422,
 		`{"channel_id":"b","_data":{"pinned":true}}`:               422, // a session is no channel
 		`{"channel_id":"c","_data":{"workspace":7}}`:               422, // not moved

@@ -519,14 +519,10 @@ func (x *Index) MoveGroup(id int64, position int) error {
 	return nil
 }
 
-// Marks are the folders marked by hand: colour, pin, the key it was dragged to.
+// Marks are the folders marked by hand: colour, the key it was dragged to.
 func (x *Index) Marks() ([]api.FolderMark, error) {
 	st := x.o.Store
 	order, err := st.FolderOrder()
-	if err != nil {
-		return nil, err
-	}
-	pinned, err := st.FolderPins()
 	if err != nil {
 		return nil, err
 	}
@@ -543,9 +539,6 @@ func (x *Index) Marks() ([]api.FolderMark, error) {
 	}
 	for p, o := range order {
 		at(p).Order = o
-	}
-	for _, p := range pinned {
-		at(p).Pinned = true
 	}
 	for p, c := range colors {
 		at(p).Color = api.Color(c)
@@ -574,11 +567,6 @@ func (x *Index) MarkFolder(path string, p api.FolderPatch) error {
 	st := x.o.Store
 	if p.Order != nil {
 		if err := st.SetFolderOrder(path, *p.Order); err != nil {
-			return err
-		}
-	}
-	if p.Pinned != nil {
-		if err := st.SetFolderPinned(path, *p.Pinned); err != nil {
 			return err
 		}
 	}

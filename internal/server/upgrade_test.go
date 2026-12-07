@@ -337,6 +337,16 @@ func TestUpgradeLinkLogins(t *testing.T) {
 func TestUpgradeWorkspaces(t *testing.T) {
 	t.Parallel()
 	s, _, work := setup(t)
+	// The groups of before, as a binary before 0.2.119 put sessions in them (store.OldAssignments).
+	db, err := sql.Open("sqlite", filepath.Join(s.cfg.StateDir, "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	// The server made ran every upgrade on its new database already: assignments as it was.
+	if _, err := db.Exec(`CREATE TABLE assignments (session TEXT PRIMARY KEY, workspace INTEGER REFERENCES workspaces(id) ON DELETE CASCADE, manual INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
 	n := 0
 	ws := func(path string, shown, archived int) int64 {
 		t.Helper()
@@ -355,7 +365,7 @@ func TestUpgradeWorkspaces(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := s.st.Assign(ch, id, false); err != nil {
+			if _, err := db.Exec(`INSERT INTO assignments (session, workspace, manual, at) VALUES (?, ?, 0, 1)`, ch, id); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -406,7 +416,23 @@ func TestUpgradeWorkspaces(t *testing.T) {
 	if g, _ := s.st.LoginGuilds(info.ID); len(g) != 1 || g[0] != given {
 		t.Errorf("the guest's: %v", g)
 	}
-	if _, err := os.Stat(filepath.Join(s.cfg.StateDir, "iridium.db.v0.2.118.bak")); err != nil {
+	if _, err := os.Stat(filepath.Join(s.cfg.StateDir, "iridium.db.v0.2.119.bak")); err != nil {
 		t.Errorf("no copy before it: %v", err)
+	}
+	// The groups of before dropped once read, not before.
+	if err := s.st.Keep(upgradePrefix+"0.2.119-workspaces", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.upgradeAssignments(); err == nil {
+		t.Error("dropped before 0.2.119-workspaces was done")
+	}
+	if err := s.st.Keep(upgradePrefix+"0.2.119-workspaces", "now"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.upgradeAssignments(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.st.OldAssignments(); err == nil {
+		t.Error("assignments still there")
 	}
 }

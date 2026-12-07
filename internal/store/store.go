@@ -571,6 +571,16 @@ var schema = []string{
 	// and group a session is in is worked out from its folder, never stored; the workspaces made
 	// by discovery are kept or dropped once as the server starts (UpgradeWorkspaces).
 	groupsSchema,
+	// 77: what the workspaces of 76 left over (otae-c, 2026-12-07): a session taken out from under
+	// its launcher by hand (assignments.manual, the one use left of that table) in a table of its
+	// own; the folders' pins, a workspace's hidden (unused since 2026-11-10) and flat (split, gone
+	// 2026-12-01) dropped. assignments itself is dropped once 0.2.119-workspaces has read it
+	// (upgrade 0.2.119-assignments). IF NOT EXISTS, OR IGNORE: a test instance had 76 as 75.
+	`CREATE TABLE IF NOT EXISTS taken_out (session TEXT PRIMARY KEY, at INTEGER NOT NULL);
+	INSERT OR IGNORE INTO taken_out (session, at) SELECT session, at FROM assignments WHERE manual = 1;
+	DROP TABLE IF EXISTS folder_pins;
+	ALTER TABLE workspaces DROP COLUMN hidden;
+	ALTER TABLE workspaces DROP COLUMN flat;`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
@@ -731,9 +741,9 @@ type Overlay struct {
 	// AgentNamed: Name is the one the session's agent gave (SetAgentName), not the user's.
 	AgentNamed bool
 	Pinned     bool
-	Workspace  int64
-	Manual     bool
-	Color      string
+	// TakenOut: taken out from under its launcher by hand (TakeOut): a row of its own.
+	TakenOut bool
+	Color    string
 	// Order: the key it was dragged to (SetOrder); 0 none.
 	Order float64
 	// Opened: Iridium opened it through a create, of a terminal (SetOpener).
@@ -749,25 +759,24 @@ func (s *Store) Overlay(session string) Overlay {
 		IFNULL((SELECT name FROM names WHERE session = ?1), ''),
 		IFNULL((SELECT auto FROM names WHERE session = ?1), 0),
 		EXISTS (SELECT 1 FROM pins WHERE session = ?1),
-		IFNULL((SELECT workspace FROM assignments WHERE session = ?1), 0),
-		IFNULL((SELECT manual FROM assignments WHERE session = ?1), 0),
+		EXISTS (SELECT 1 FROM taken_out WHERE session = ?1),
 		IFNULL((SELECT color FROM session_colors WHERE session = ?1), ''),
 		IFNULL((SELECT at FROM session_order WHERE session = ?1), 0.0),
 		EXISTS (SELECT 1 FROM openers WHERE session = ?1)`, session).
-		Scan(&o.Name, &o.AgentNamed, &o.Pinned, &o.Workspace, &o.Manual, &o.Color, &o.Order, &o.Opened)
+		Scan(&o.Name, &o.AgentNamed, &o.Pinned, &o.TakenOut, &o.Color, &o.Order, &o.Opened)
 	return o
 }
 
 // Overlays is every session's overlay, by session id.
 func (s *Store) Overlays() (map[string]Overlay, error) {
 	rows, err := s.db.Query(`
-		SELECT session, MAX(name), MAX(auto), MAX(pinned), MAX(workspace), MAX(manual), MAX(color), MAX(ord), MAX(opened) FROM (
-			SELECT session, name, auto, 0 AS pinned, 0 AS workspace, 0 AS manual, '' AS color, 0.0 AS ord, 0 AS opened FROM names
-			UNION ALL SELECT session, '', 0, 1, 0, 0, '', 0, 0 FROM pins
-			UNION ALL SELECT session, '', 0, 0, IFNULL(workspace, 0), manual, '', 0, 0 FROM assignments
-			UNION ALL SELECT session, '', 0, 0, 0, 0, color, 0, 0 FROM session_colors
-			UNION ALL SELECT session, '', 0, 0, 0, 0, '', at, 0 FROM session_order
-			UNION ALL SELECT session, '', 0, 0, 0, 0, '', 0, 1 FROM openers
+		SELECT session, MAX(name), MAX(auto), MAX(pinned), MAX(taken), MAX(color), MAX(ord), MAX(opened) FROM (
+			SELECT session, name, auto, 0 AS pinned, 0 AS taken, '' AS color, 0.0 AS ord, 0 AS opened FROM names
+			UNION ALL SELECT session, '', 0, 1, 0, '', 0, 0 FROM pins
+			UNION ALL SELECT session, '', 0, 0, 1, '', 0, 0 FROM taken_out
+			UNION ALL SELECT session, '', 0, 0, 0, color, 0, 0 FROM session_colors
+			UNION ALL SELECT session, '', 0, 0, 0, '', at, 0 FROM session_order
+			UNION ALL SELECT session, '', 0, 0, 0, '', 0, 1 FROM openers
 		) GROUP BY session`)
 	if err != nil {
 		return nil, err
@@ -777,7 +786,7 @@ func (s *Store) Overlays() (map[string]Overlay, error) {
 	for rows.Next() {
 		var id string
 		var o Overlay
-		if err := rows.Scan(&id, &o.Name, &o.AgentNamed, &o.Pinned, &o.Workspace, &o.Manual, &o.Color, &o.Order, &o.Opened); err != nil {
+		if err := rows.Scan(&id, &o.Name, &o.AgentNamed, &o.Pinned, &o.TakenOut, &o.Color, &o.Order, &o.Opened); err != nil {
 			return nil, err
 		}
 		out[id] = o
@@ -837,8 +846,6 @@ type Workspace struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 	Path string `json:"path"`
-	// Flat: split (SplitWorkspace): it holds only the sessions right in its folder.
-	Flat bool `json:"flat,omitempty"`
 }
 
 // AddWorkspace makes a workspace, its ID one never given before (meta "workspace_last"): one
@@ -860,7 +867,7 @@ func (s *Store) AddWorkspace(name, path string) (int64, error) {
 }
 
 func (s *Store) Workspaces() ([]Workspace, error) {
-	rows, err := s.db.Query(`SELECT id, name, path, flat FROM workspaces ORDER BY sort, id`)
+	rows, err := s.db.Query(`SELECT id, name, path FROM workspaces ORDER BY sort, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -868,7 +875,7 @@ func (s *Store) Workspaces() ([]Workspace, error) {
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &w.Flat); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path); err != nil {
 			return nil, err
 		}
 		out = append(out, w)
@@ -876,25 +883,12 @@ func (s *Store) Workspaces() ([]Workspace, error) {
 	return out, rows.Err()
 }
 
-// Assign puts a session in a workspace (0: none). Not manual: only where it was not dragged.
-func (s *Store) Assign(session string, workspace int64, manual bool) error {
-	var ws any
-	if workspace != 0 {
-		ws = workspace
-	}
-	return s.Tx(func(tx *sql.Tx) error {
-		var was bool
-		err := tx.QueryRow(`SELECT manual FROM assignments WHERE session = ?`, session).Scan(&was)
-		if err == nil && was && !manual {
-			return nil
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO assignments (session, workspace, manual, at) VALUES (?, ?, ?, ?)
-			ON CONFLICT (session) DO UPDATE SET workspace = excluded.workspace, manual = excluded.manual, at = excluded.at`, session, ws, manual, now())
-		return err
-	})
+// TakeOut marks session taken out from under its launcher by hand (the list's 拿出来, a channel
+// made by hand with a launcher, one /clear made of one taken out): a row of its own, as a person
+// opened it (session.ownOf). Where it is listed is its folder's all the same.
+func (s *Store) TakeOut(session string) error {
+	_, err := s.db.Exec(`INSERT INTO taken_out (session, at) VALUES (?, ?) ON CONFLICT (session) DO NOTHING`, session, now())
+	return err
 }
 
 // Settings are a session's own, over the config's. IdleReap nil: the config's. Ultracode nil:

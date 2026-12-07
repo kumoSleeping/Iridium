@@ -12,16 +12,16 @@ var ErrNoWorkspace = errors.New("no such workspace")
 // ErrWorkspacePath: a workspace of that folder is there already.
 var ErrWorkspacePath = errors.New("a workspace of that folder exists")
 
-// Assignment is where a session was put: Workspace 0 is none (未归类). Manual: the user moved it,
-// so discovery never moves it again.
+// Assignment is the group a session was put in before workspaces were set by hand (0: none),
+// and whether it was put there by hand: read once, by the upgrade that kept or dropped those
+// groups (server upgradeWorkspaces), before 0.2.119-assignments drops the table.
 type Assignment struct {
 	Workspace int64
 	Manual    bool
 }
 
-// Assignments is every session that was put somewhere, unassigned ones too: a session with a row
-// here has been seen, and is never classified again.
-func (s *Store) Assignments() (map[string]Assignment, error) {
+// OldAssignments is every row of assignments, by session (for the upgrade alone).
+func (s *Store) OldAssignments() (map[string]Assignment, error) {
 	rows, err := s.db.Query(`SELECT session, IFNULL(workspace, 0), manual FROM assignments`)
 	if err != nil {
 		return nil, err
@@ -39,58 +39,10 @@ func (s *Store) Assignments() (map[string]Assignment, error) {
 	return out, rows.Err()
 }
 
-// AssignIfNew puts a session seen for the first time in a workspace (0: none). A session with a
-// row already is left where it is; ok says whether this wrote one.
-func (s *Store) AssignIfNew(session string, workspace int64) (bool, error) {
-	var ws any
-	if workspace != 0 {
-		ws = workspace
-	}
-	r, err := s.db.Exec(`INSERT INTO assignments (session, workspace, manual, at) VALUES (?, ?, 0, ?) ON CONFLICT (session) DO NOTHING`, session, ws, now())
-	if err != nil {
-		return false, err
-	}
-	n, err := r.RowsAffected()
-	return n == 1, err
-}
-
-// AssignAuto puts session in workspace by discovery: one not assigned yet, or in none and not
-// moved there by you. False if it was not put there.
-func (s *Store) AssignAuto(session string, workspace int64) (bool, error) {
-	r, err := s.db.Exec(`INSERT INTO assignments (session, workspace, manual, at) VALUES (?, ?, 0, ?)
-		ON CONFLICT (session) DO UPDATE SET workspace = excluded.workspace, at = excluded.at
-		WHERE assignments.workspace IS NULL AND assignments.manual = 0`, session, workspace, now())
-	if err != nil {
-		return false, err
-	}
-	n, err := r.RowsAffected()
-	return n == 1, err
-}
-
-// Regroup moves session from workspace from to workspace to (0: none) by discovery, if discovery
-// put it there and you did not move it since. False if it was not moved.
-func (s *Store) Regroup(session string, from, to int64) (bool, error) {
-	var ws any
-	if to != 0 {
-		ws = to
-	}
-	r, err := s.db.Exec(`UPDATE assignments SET workspace = ?, at = ? WHERE session = ? AND workspace = ? AND manual = 0`, ws, now(), session, from)
-	if err != nil {
-		return false, err
-	}
-	n, err := r.RowsAffected()
-	return n == 1, err
-}
-
-// Move is the user moving a session to a workspace (0: none). It sticks: discovery never moves
-// the session again.
-func (s *Store) Move(session string, workspace int64) error {
-	if workspace != 0 {
-		if _, err := s.Workspace(workspace); err != nil {
-			return err
-		}
-	}
-	return s.Assign(session, workspace, true)
+// DropAssignments drops the table of OldAssignments, read by then.
+func (s *Store) DropAssignments() error {
+	_, err := s.db.Exec(`DROP TABLE IF EXISTS assignments`)
+	return err
 }
 
 // Workspace is the workspace of id, or ErrNoWorkspace.
@@ -123,15 +75,9 @@ func (s *Store) RenameWorkspace(id int64, name string) error {
 	return nil
 }
 
-// DeleteWorkspace drops a workspace; its sessions are left with none (未归类), still seen, so
-// they are not classified again.
+// DeleteWorkspace drops a workspace; its sessions are listed by their folders (docs/workspaces.md).
 func (s *Store) DeleteWorkspace(id int64) error {
 	return s.Tx(func(tx *sql.Tx) error {
-		// Its sessions are listed by their folders (docs/workspaces.md); one taken out from under
-		// its launcher by hand stays so (manual).
-		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL WHERE workspace = ?`, id); err != nil {
-			return err
-		}
 		// A basic login given it is given it no more (docs/api.md "身份").
 		if _, err := tx.Exec(`DELETE FROM login_guilds WHERE guild = ?`, id); err != nil {
 			return err
@@ -145,24 +91,4 @@ func (s *Store) DeleteWorkspace(id int64) error {
 		}
 		return nil
 	})
-}
-
-// Adopt puts the given sessions in workspace, those that are in none and were never moved by
-// the user; the others stay. It gives how many moved.
-func (s *Store) Adopt(workspace int64, sessions []string) (int, error) {
-	n := 0
-	err := s.Tx(func(tx *sql.Tx) error {
-		for _, id := range sessions {
-			r, err := tx.Exec(`INSERT INTO assignments (session, workspace, manual, at) VALUES (?, ?, 0, ?)
-				ON CONFLICT (session) DO UPDATE SET workspace = excluded.workspace, at = excluded.at
-				WHERE assignments.workspace IS NULL AND assignments.manual = 0`, id, workspace, now())
-			if err != nil {
-				return err
-			}
-			k, _ := r.RowsAffected()
-			n += int(k)
-		}
-		return nil
-	})
-	return n, err
 }

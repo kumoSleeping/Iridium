@@ -48,24 +48,23 @@ type Guilds struct {
 	Folders []FolderMark  `json:"folders"`
 }
 
-// FolderMark is what was put on a folder by hand, by its path as grouped (Session's cwd, or
-// "<machine>:<cwd>"): its colour tag; pinned first in its group; Order, the key it was dragged to
-// among those in its group (as Session.Order), else it goes by its latest session's activity.
+// FolderMark is what was put on a workspace's or a group's folder by hand, by its path as grouped
+// (Session's cwd, or "<machine>:<cwd>"): its colour tag; Order, the key a group was dragged to
+// among its workspace's groups, else it goes by when it was set (none is pinned: otae-c,
+// 2026-12-07).
 // Satori's channel.list gives each folder sessions are in as a category channel (folder:<path>)
 // with its mark in _data.
 type FolderMark struct {
 	Path   string  `json:"path"`
-	Color  Color   `json:"color,omitempty"`
-	Pinned bool    `json:"pinned,omitempty"`
-	Order  float64 `json:"order,omitempty"`
+	Color Color   `json:"color,omitempty"`
+	Order float64 `json:"order,omitempty"`
 }
 
 // FolderPatch marks a folder (Satori's channel.update of its category, _data); a field left out
 // stays. Color "" takes the tag off (a folder here only: an absolute path); Order 0 the key.
 type FolderPatch struct {
-	Color  *Color   `json:"color,omitempty"`
-	Pinned *bool    `json:"pinned,omitempty"`
-	Order  *float64 `json:"order,omitempty"`
+	Color *Color   `json:"color,omitempty"`
+	Order *float64 `json:"order,omitempty"`
 }
 
 // GuildPatch changes a folder group (PATCH /v1/internal/guilds/{id}); a field left out stays.

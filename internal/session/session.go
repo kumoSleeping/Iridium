@@ -541,7 +541,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	// Put by hand under no launcher (its /clear of one taken out): Own (ownOf). Where it is listed
 	// is its folder's (docs/workspaces.md).
 	if byHand && mt.Launcher != "" {
-		if err := m.o.Store.Assign(mt.ID, 0, true); err != nil {
+		if err := m.o.Store.TakeOut(mt.ID); err != nil {
 			return mt.ID, err
 		}
 	}
@@ -749,7 +749,7 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 	for _, s := range append(found, m.channels()...) {
 		if !seen[s.ID] {
 			o := over[s.ID]
-			s.Name, s.Pinned, s.Workspace, s.Color, s.Order = o.Name, o.Pinned, o.Workspace, api.Color(o.Color), o.Order
+			s.Name, s.Pinned, s.Color, s.Order = o.Name, o.Pinned, api.Color(o.Color), o.Order
 			s.Archived = !vis.Shown(string(s.Agent), s.ID)
 			m.parentOf(&s)
 			s.Own = ownOf(s, o)

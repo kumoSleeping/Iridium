@@ -58,13 +58,13 @@ describe("folders", () => {
 
   test("the carried guilds: places and colours made from them, a mark put, the groups reordered", () => {
     const ws = (id: number) => ({ id, name: `g${id}`, path: `/g${id}` });
-    const g = { guilds: [ws(1), ws(2)], groups: [], folders: [{ path: "/w/x", pinned: true, color: "red" as const }] };
-    expect(placesOf(g)).toEqual({ groups: ["w1", "w2"], order: {}, pinned: ["/w/x"] });
+    const g = { guilds: [ws(1), ws(2)], groups: [], folders: [{ path: "/w/x", order: 3, color: "red" as const }] };
+    expect(placesOf(g)).toEqual({ groups: ["w1", "w2"], order: { "/w/x": 3 } });
     expect(placesOf(g)).toBe(placesOf(g));
     expect(colorsOf(g)).toEqual({ "/w/x": "red" });
-    const put = withMark(g, "/w/z", { order: 5, pinned: true });
-    expect(placesOf(put)).toEqual({ groups: ["w1", "w2"], order: { "/w/z": 5 }, pinned: ["/w/x", "/w/z"] });
-    expect(withMark(withMark(g, "/w/x", { pinned: false }), "/w/x", { color: "" as Color }).folders).toEqual([]);
+    const put = withMark(g, "/w/z", { order: 5 });
+    expect(placesOf(put)).toEqual({ groups: ["w1", "w2"], order: { "/w/x": 3, "/w/z": 5 } });
+    expect(withMark(withMark(g, "/w/x", { order: 0 }), "/w/x", { color: "" as Color }).folders).toEqual([]);
     expect(withGroupOrder(g, ["w2"]).guilds.map((w) => w.id)).toEqual([2, 1]);
   });
 
@@ -75,7 +75,7 @@ describe("folders", () => {
     expect(tree.workspaces.map((w) => w.key)).toEqual(["w2", "w1", "w0"]);
     expect(tree.workspaces[2]!.rows.map((r) => (r.kind === "folder" ? r.f.path : r.s.id))).toEqual(["c", "d"]);
     // Dragged: this machine's above the remote one; a stored key no longer listed keeps its place.
-    const moved = buildTree([ses("a", "/w", { workspace: 1 }), ses("b", "C:\\w", { workspace: 2, computer: "m", own: true }), ses("c", "/x", {})], wss, "-", 0, undefined, { groups: ["w1@m", "w1", "w2"], order: {}, pinned: [] });
+    const moved = buildTree([ses("a", "/w", { workspace: 1 }), ses("b", "C:\\w", { workspace: 2, computer: "m", own: true }), ses("c", "/x", {})], wss, "-", 0, undefined, { groups: ["w1@m", "w1", "w2"], order: {} });
     expect(moved.workspaces.map((w) => w.key)).toEqual(["w1", "w2", "w0"]);
   });
 
@@ -87,7 +87,7 @@ describe("folders", () => {
     const names = (t: ReturnType<typeof buildTree>) => t.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name));
     // b's channel the latest: it stays where it is.
     expect(names(buildTree(list, ws, "-", 0, undefined, undefined, groups))).toEqual(["a", "b", "c", "r"]);
-    expect(names(buildTree(list, ws, "-", 0, undefined, { groups: [], order: { "/w/c": 5 }, pinned: ["/w/b"] }, groups))).toEqual(["c", "a", "b", "r"]);
+    expect(names(buildTree(list, ws, "-", 0, undefined, { groups: [], order: { "/w/c": 5 } }, groups))).toEqual(["c", "a", "b", "r"]);
   });
 });
 

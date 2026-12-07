@@ -142,7 +142,7 @@ var ownTables = []struct{ table, column string }{
 	{"usage", "channel"}, {"injections", "channel"}, {"profile_told", "channel"},
 	{"channel_messages", "said_in"},
 	// What the list keeps of a row: the row is the channel's.
-	{"names", "session"}, {"pins", "session"}, {"assignments", "session"}, {"session_colors", "session"},
+	{"names", "session"}, {"pins", "session"}, {"assignments", "session"}, {"taken_out", "session"}, {"session_colors", "session"},
 	{"session_order", "session"}, {"session_at", "session"},
 	// A plugin's chat bound to it: bound to where it is spoken to.
 	{"chat_pointers", "session"}, {"chat_seen", "session"},

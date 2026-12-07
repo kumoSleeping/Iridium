@@ -1109,7 +1109,7 @@ func TestFolderGrants(t *testing.T) {
 	// Its stream as its sidebar draws it (kumo, 2026-12-03): A's group in "guilds", E's row in
 	// "list" in that group.
 	filter := s.stateFilter(c)
-	all, _ := json.Marshal(api.Guilds{Guilds: []api.Workspace{{ID: w.groupA}, {ID: w.groupB}}, Folders: []api.FolderMark{{Path: l.work, Pinned: true}}})
+	all, _ := json.Marshal(api.Guilds{Guilds: []api.Workspace{{ID: w.groupA}, {ID: w.groupB}}, Folders: []api.FolderMark{{Path: l.work, Order: 1}}})
 	var g api.Guilds
 	if err := json.Unmarshal(filter("guilds", all), &g); err != nil || len(g.Guilds) != 1 || g.Guilds[0].ID != w.groupA || len(g.Folders) != 0 {
 		t.Fatalf("its stream's guilds: %+v (%v)", g, err)

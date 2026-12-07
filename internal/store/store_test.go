@@ -137,23 +137,18 @@ func TestBackupBeforeUpgrade(t *testing.T) {
 
 func TestOverlays(t *testing.T) {
 	s, _ := open(t)
-	ws, err := s.AddWorkspace("kumo", "/home/x/kumo")
-	if err != nil {
-		t.Fatal(err)
-	}
 	must(t, s.SetName("a", "first"))
 	must(t, s.SetPinned("a", true))
 	must(t, s.SetPinned("a", true))
 	must(t, s.SetColor("a", "blue"))
 	must(t, s.SetColor("a", "red"))
-	must(t, s.Assign("b", ws, true))
-	must(t, s.Assign("b", 0, false)) // discovery does not move what was dragged
-	must(t, s.Assign("c", ws, false))
+	must(t, s.TakeOut("b"))
+	must(t, s.TakeOut("b"))
 	o, err := s.Overlays()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o["a"] != (Overlay{Name: "first", Pinned: true, Color: "red"}) || o["b"] != (Overlay{Workspace: ws, Manual: true}) || o["c"].Workspace != ws {
+	if o["a"] != (Overlay{Name: "first", Pinned: true, Color: "red"}) || o["b"] != (Overlay{TakenOut: true}) || len(o) != 2 {
 		t.Fatalf("overlays: %+v", o)
 	}
 	must(t, s.SetName("a", ""))
@@ -485,7 +480,7 @@ func TestOverlayOne(t *testing.T) {
 	}
 	if _, err := s.db.Exec(`INSERT INTO pins (session, at) VALUES ('a', 1); INSERT INTO session_colors (session, color) VALUES ('a', 'red');
 		INSERT INTO session_order (session, at) VALUES ('b', 2.5); INSERT INTO openers (session, terminal, at) VALUES ('b', 't', 1);
-		INSERT INTO names (session, name, auto) VALUES ('b', 'by its agent', 1); INSERT INTO assignments (session, workspace, manual, at) VALUES ('b', NULL, 1, 1)`); err != nil {
+		INSERT INTO names (session, name, auto) VALUES ('b', 'by its agent', 1); INSERT INTO taken_out (session, at) VALUES ('b', 1)`); err != nil {
 		t.Fatal(err)
 	}
 	all, err := s.Overlays()

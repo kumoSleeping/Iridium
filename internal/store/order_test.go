@@ -53,15 +53,4 @@ func TestOrder(t *testing.T) {
 	if f, err := s.FolderOrder(); err != nil || len(f) != 2 || f["/a/x"] != 5 || f["m:/b/y"] != 7 {
 		t.Errorf("folder order %v %v", f, err)
 	}
-	for _, p := range []string{"/a/x", "m:/b/y", "/a/x"} {
-		if err := s.SetFolderPinned(p, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.SetFolderPinned("/a/x", false); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := s.FolderPins(); err != nil || !slices.Equal(p, []string{"m:/b/y"}) {
-		t.Errorf("folder pins %v %v", p, err)
-	}
 }

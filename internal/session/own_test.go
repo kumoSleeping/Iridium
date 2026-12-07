@@ -74,8 +74,8 @@ func TestOwn(t *testing.T) {
 	}
 	s := r.row(placed)
 	over, _ := r.store.Overlays()
-	if !s.Own || s.Workspace != 0 || !over[placed].Manual {
-		t.Errorf("detached: own %v, in %d (manual %v)", s.Own, s.Workspace, over[placed].Manual)
+	if !s.Own || s.Workspace != 0 || !over[placed].TakenOut {
+		t.Errorf("detached: own %v, in %d (taken out %v)", s.Own, s.Workspace, over[placed].TakenOut)
 	}
 	if r.row(child).Own {
 		t.Error("its sibling taken out too")

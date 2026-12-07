@@ -252,7 +252,7 @@ describe("buildTree", () => {
     expect(Object.fromEntries(t.deep)).toEqual({ c: "x", d: "docs", e: "/w/x/one", f: "/w/x/two" });
     expect(flat(t).map((s) => s.id)).toEqual(["b", "c", "a", "d", "h", "e", "f"]);
     // A group dragged above another.
-    const dragged = buildTree(list, ws, "未归类", Date.now(), new Map(), { groups: [], order: { "/w/ir/api": 5 }, pinned: [] }, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
+    const dragged = buildTree(list, ws, "未归类", Date.now(), new Map(), { groups: [], order: { "/w/ir/api": 5 } }, [{ path: "/w/ir/web", name: "web" }, { path: "/w/ir/api", name: "api" }]);
     expect(dragged.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["api", "web", "a", "d", "h"]);
   });
   test("where: the folder a row says, where the tree does not", () => {

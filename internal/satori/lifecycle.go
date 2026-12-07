@@ -226,13 +226,14 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 	}
 	x := req.Ext
 	if path, ok := strings.CutPrefix(req.ChannelID, FolderPrefix); ok {
-		if req.Data.Name != nil || x.Archived != nil || x.Workspace != nil {
-			return nil, bad("a folder takes _data.color, pinned, order")
+		// A group is pinned by none (otae-c, 2026-12-07).
+		if req.Data.Name != nil || x.Archived != nil || x.Workspace != nil || x.Pinned != nil {
+			return nil, bad("a folder takes _data.color, order")
 		}
 		if _, err := s.folder(ctx, c, req.ChannelID); err != nil {
 			return nil, err
 		}
-		return struct{}{}, s.b.MarkFolder(c, path, api.FolderPatch{Color: x.Color, Pinned: x.Pinned, Order: x.Order})
+		return struct{}{}, s.b.MarkFolder(c, path, api.FolderPatch{Color: x.Color, Order: x.Order})
 	}
 	st, err := s.channel(c, req.ChannelID)
 	if err != nil {

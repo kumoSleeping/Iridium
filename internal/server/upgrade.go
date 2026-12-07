@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,7 +51,9 @@ var gatedUpgrades = []upgradeStep{
 	{"0.2.115-dsh-plugin", (*Server).upgradeDshPlugin},
 	{"0.2.115-node-name", (*Server).upgradeNodeName},
 	// After 0.2.115's: the channels it counts are those left unarchived then (the dsh plugin's).
-	{"0.2.118-workspaces", (*Server).upgradeWorkspaces},
+	{"0.2.119-workspaces", (*Server).upgradeWorkspaces},
+	// The groups of before read, their table goes (store migration 77).
+	{"0.2.119-assignments", (*Server).upgradeAssignments},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -444,6 +447,15 @@ func defaultNodeName() string {
 	return n
 }
 
+// upgradeAssignments drops the groups sessions were put in before (store.OldAssignments), once
+// upgradeWorkspaces has read them; till then it waits (tried again at the next start).
+func (s *Server) upgradeAssignments() error {
+	if s.st.Kept(upgradePrefix+"0.2.119-workspaces") == "" {
+		return errors.New("0.2.119-workspaces not done yet")
+	}
+	return s.st.DropAssignments()
+}
+
 // upgradeWorkspaces keeps of the folder groups (made as sessions went in them) those that are
 // workspaces now (docs/workspaces.md "迁移", otae-c, 2026-12-07): this computer's, with 5 channels
 // not archived, one of 100 messages or more, or given a login. One in a kept one's folder (a group
@@ -455,11 +467,11 @@ func (s *Server) upgradeWorkspaces() error {
 	if err != nil || len(ws) == 0 {
 		return err
 	}
-	bak, err := s.st.BackUp(".v0.2.118.bak")
+	bak, err := s.st.BackUp(".v0.2.119.bak")
 	if err != nil {
 		return err
 	}
-	assigned, err := s.st.Assignments()
+	assigned, err := s.st.OldAssignments()
 	if err != nil {
 		return err
 	}

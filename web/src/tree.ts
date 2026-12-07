@@ -9,8 +9,8 @@
 // Below, "session" is a row of the list, a channel as well.
 // Sessions keep the list's order (pinned first, then the latest); a workspace's groups come
 // before the channels right in it, in the order they were dragged to, the newest last; never by
-// their channels' activity (otae-c, 2026-12-07: a structure that stays put; no group pinned). Archived ones (no shown marker) only under 归档, which says where
-// each was.
+// their channels' activity (otae-c, 2026-12-07: a structure that stays put; no group pinned).
+// Archived ones (no shown marker) only under 归档, which says where each was.
 // A subagent is no row of its own: it sits under the session that started it, and only while it
 // works (the user, 2026-11-06), in the order it came (2026-11-08).
 import type { FolderGroup, Session, Workspace } from "./api/types.gen";
@@ -193,7 +193,7 @@ function bySeen<T>(xs: T[], key: (x: T) => string, at: (x: T) => number, seen: M
 
 /** places: where the rows were put by hand (from the carried "guilds"): the workspaces' rows by
  *  key, the groups by path. groups: the groups (分组), by path. */
-export function buildTree(all: Session[], workspaces: Workspace[], unsorted: string, now = Date.now(), seen = SEEN, places: Places = { groups: [], order: {}, pinned: [] }, groups: FolderGroup[] = []): Tree {
+export function buildTree(all: Session[], workspaces: Workspace[], unsorted: string, now = Date.now(), seen = SEEN, places: Places = { groups: [], order: {} }, groups: FolderGroup[] = []): Tree {
   const list = all.filter((s) => !s.subagent);
   const byId = new Map(list.map((s) => [s.id, s]));
   const kids = new Map<string, Session[]>();
@@ -369,8 +369,7 @@ export function foldMore(ss: Session[], kept: (s: Session) => boolean, extra: nu
   return { ...f, less: f.rest === 0 && extra > 0 && foldRest(ss, kept).rest > 0 };
 }
 
-/** A folder's sessions and its folders', as the sidebar shows them: the pinned folders, its own,
- *  the other folders. */
+/** A group's channels as the sidebar shows them (its children: none, no group in a group). */
 export const folderSessions = (f: Folder): Session[] => [...f.sessions, ...f.children.flatMap(folderSessions)];
 /** A folder and those in it, at any depth. */
 export const allFolders = (fs: Folder[]): Folder[] => fs.flatMap((f) => [f, ...allFolders(f.children)]);

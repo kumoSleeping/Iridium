@@ -125,7 +125,6 @@ func dropFolder(tx *sql.Tx, p string) error {
 	for _, q := range []string{
 		`DELETE FROM folder_groups WHERE path = ?`,
 		`DELETE FROM folder_colors WHERE path = ?`,
-		`DELETE FROM folder_pins WHERE path = ?`,
 		`DELETE FROM folder_order WHERE path = ?`,
 	} {
 		if _, err := tx.Exec(q, p); err != nil {
@@ -150,7 +149,6 @@ func (s *Store) WorkspaceToGroup(id int64) error {
 			return err
 		}
 		for _, q := range []string{
-			`UPDATE assignments SET workspace = NULL WHERE workspace = ?`,
 			`DELETE FROM login_guilds WHERE guild = ?`,
 			`DELETE FROM workspaces WHERE id = ?`,
 		} {
@@ -167,7 +165,7 @@ func (s *Store) WorkspaceToGroup(id int64) error {
 func (s *Store) KeepFolderMarks(keep map[string]bool) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var all []string
-		for _, t := range []string{"folder_colors", "folder_pins", "folder_order"} {
+		for _, t := range []string{"folder_colors", "folder_order"} {
 			rows, err := tx.Query(`SELECT path FROM ` + t)
 			if err != nil {
 				return err
@@ -186,7 +184,7 @@ func (s *Store) KeepFolderMarks(keep map[string]bool) error {
 			if keep[p] {
 				continue
 			}
-			for _, t := range []string{"folder_colors", "folder_pins", "folder_order"} {
+			for _, t := range []string{"folder_colors", "folder_order"} {
 				if _, err := tx.Exec(`DELETE FROM `+t+` WHERE path = ?`, p); err != nil {
 					return err
 				}

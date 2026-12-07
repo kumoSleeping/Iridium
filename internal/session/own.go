@@ -25,7 +25,7 @@ func ownOf(s api.Session, o store.Overlay) bool {
 	case s.Channel:
 		return o.Opened
 	case s.Launcher != "":
-		return o.Manual
+		return o.TakenOut
 	}
 	return s.Hosted && o.Opened
 }
@@ -289,7 +289,7 @@ func (m *Manager) Detach(ctx context.Context, id string) error {
 	if s == nil {
 		return ErrNotFound
 	}
-	if err := m.o.Store.Assign(s.ID, 0, true); err != nil {
+	if err := m.o.Store.TakeOut(s.ID); err != nil {
 		return err
 	}
 	m.Refresh([]string{s.ID})
