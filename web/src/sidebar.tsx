@@ -272,7 +272,12 @@ export function Sidebar(p: Props) {
     [cross, mixed],
   );
   // The list's bottom switch (docs/workspaces.md "底部"): 工作区, 收件箱, 收藏, kept on this device.
-  const [view, setView] = useView();
+  const [keptView, setView] = useView();
+  // On a phone no 收藏 of its own: my favorites a block over the workspaces, as before (otae-c,
+  // 2026-12-07).
+  const view = p.phone && keptView === "fav" ? "ws" : keptView;
+  const favOpen = p.expanded(FAV);
+  const favBlock = !!p.phone && favs.length > 0;
   // 收件箱: what waits on me (the needs, and rows waiting with none of them), the rows whose
   // unread answers me (unread.ts answersMe) not at work again, and those at work; newest first.
   const rowsAll = p.tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))));
@@ -290,7 +295,7 @@ export function Sidebar(p: Props) {
   // 收藏's badge: what is unread in them, a quiet one's only where it names me.
   const loud = (id: string) => (!isQuiet(id) || atOf(id) ? unreadOf(id) : 0);
   const favN = favs.reduce((n, s) => n + loud(s.id), 0) + (mixed ?? []).reduce((n, f) => n + (f.item?.unread ?? 0), 0);
-  const shape = [view, view === "fav" ? (mixed?.map((f) => f.key) ?? favs.map((s) => s.id)).join(",") : "", view === "inbox" ? [p.confirms.map((c) => c.id), [...waits, ...done, ...going].map((s) => s.id)].join("/") : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [view, favBlock ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", view === "fav" ? (mixed?.map((f) => f.key) ?? favs.map((s) => s.id)).join(",") : "", view === "inbox" ? [p.confirms.map((c) => c.id), [...waits, ...done, ...going].map((s) => s.id)].join("/") : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -368,7 +373,7 @@ export function Sidebar(p: Props) {
   // and nowhere to be seen (kumo, 2026-11-23). A row already in sight stays where it is.
   const selListed = listed.has(p.selected) && !hungAt.has(p.selected);
   // Opened from my favorites (in sight there): its row there in sight, its group left as it is.
-  const selFav = view === "fav" && favs.some((s) => s.id === p.selected);
+  const selFav = (view === "fav" || (favBlock && favOpen)) && favs.some((s) => s.id === p.selected);
   // Any of its rows in sight (a favorite has two: in my favorites and in its group), none moves:
   // its group's row pressed, the list went up to the favorite's (kumo, 2026-12-02).
   const toRow = (key: string) =>
@@ -419,6 +424,49 @@ export function Sidebar(p: Props) {
         place={place}
       />
     </Fragment>
+  );
+  // My favorites' rows: in 收藏, or on a phone in their block over the workspaces.
+  const favRows = (
+    <>
+      {mixed &&
+              mixed.map((f) =>
+                f.s ? (
+                  <SessionRow
+                    key={`fav:${f.s.id}`}
+                    s={f.s}
+                    depth={0}
+                    flip={`fav:${f.s.id}`}
+                    selected={p.selected === f.s.id}
+                    onSelect={p.onSelect}
+                    chatCode={p.chatCode}
+                    kidsAt={!!p.tree.kids.get(f.s.id)?.length || !!p.tree.runs.get(f.s.id)?.length}
+                    asked={asked.has(f.s.id)}
+                    lane={FAV}
+                    anyLane
+                    place={(id, target, edge) => placeCross(id, favKey(cross!.self, target.id), edge)}
+                  />
+                ) : (
+                  <CrossRow key={`fav:${f.key}`} k={f.key} item={f.item} srv={f.srv} place={placeCross} />
+                ),
+              )}
+            {!mixed &&
+              favs.map((s) => (
+                <SessionRow
+                  key={`fav:${s.id}`}
+                  s={s}
+                  depth={0}
+                  flip={`fav:${s.id}`}
+                  selected={p.selected === s.id}
+                  onSelect={p.onSelect}
+                  chatCode={p.chatCode}
+                  kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
+                  asked={asked.has(s.id)}
+                  lane={FAV}
+                  anyLane
+                  place={placeFav}
+                />
+              ))}
+    </>
   );
   // A row of 收件箱: where it is listed first on its second line (tree.ts listedAt).
   const inboxRow = (s: Session) => row(s, 0, false, `in:${s.id}`, undefined, listedAt(p.tree, s));
@@ -552,7 +600,7 @@ export function Sidebar(p: Props) {
     // A gap after what is open above; folded groups one under another stay close (the user,
     // 2026-11-08).
     const prev = ws[i - 1];
-    const apart = prev ? shown(prev) : loose.length > 0;
+    const apart = prev ? shown(prev) : favBlock ? favOpen : loose.length > 0;
     return (
       <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
         {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
@@ -614,6 +662,12 @@ export function Sidebar(p: Props) {
                 aria={`${confirmTitle(c)} ${confirmName(c) ?? ""}, ${t("status.needs")}`}
               />
             ))}
+          </div>
+        )}
+        {favBlock && (
+          <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
+            <FavHead first={favs[0]!.id} open={favOpen} onToggle={() => p.toggle(FAV)} />
+            {favOpen && favRows}
           </div>
         )}
         {p.tree.top.map(group)}
@@ -699,49 +753,12 @@ export function Sidebar(p: Props) {
         {view === "fav" && (
           <div className="mt-1" role="group">
             <FavHead first={favs[0]?.id ?? ""} />
-            {mixed &&
-              mixed.map((f) =>
-                f.s ? (
-                  <SessionRow
-                    key={`fav:${f.s.id}`}
-                    s={f.s}
-                    depth={0}
-                    flip={`fav:${f.s.id}`}
-                    selected={p.selected === f.s.id}
-                    onSelect={p.onSelect}
-                    chatCode={p.chatCode}
-                    kidsAt={!!p.tree.kids.get(f.s.id)?.length || !!p.tree.runs.get(f.s.id)?.length}
-                    asked={asked.has(f.s.id)}
-                    lane={FAV}
-                    anyLane
-                    place={(id, target, edge) => placeCross(id, favKey(cross!.self, target.id), edge)}
-                  />
-                ) : (
-                  <CrossRow key={`fav:${f.key}`} k={f.key} item={f.item} srv={f.srv} place={placeCross} />
-                ),
-              )}
-            {!mixed &&
-              favs.map((s) => (
-                <SessionRow
-                  key={`fav:${s.id}`}
-                  s={s}
-                  depth={0}
-                  flip={`fav:${s.id}`}
-                  selected={p.selected === s.id}
-                  onSelect={p.onSelect}
-                  chatCode={p.chatCode}
-                  kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
-                  asked={asked.has(s.id)}
-                  lane={FAV}
-                  anyLane
-                  place={placeFav}
-                />
-              ))}
+            {favRows}
             {!(mixed ?? favs).length && <p className="px-2 py-6 text-center text-sm text-ink-4">{t("fav.empty")}</p>}
           </div>
         )}
       </div>
-      <ViewSwitch view={view} set={setView} inbox={inboxN} fav={favN} phone={p.phone} />
+      <ViewSwitch view={view} set={setView} inbox={inboxN} fav={p.phone ? undefined : favN} phone={p.phone} />
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
   );
@@ -858,11 +875,12 @@ function useView(): [View, (v: View) => void] {
 
 /** The switch at the list's foot (docs/workspaces.md "底部"): 工作区 | 收件箱 | 收藏, the inbox's
  *  count amber (what waits on me and what answers me), the favorites' red (what is unread there). */
-function ViewSwitch({ view, set, inbox, fav, phone }: { view: View; set: (v: View) => void; inbox: number; fav: number; phone?: boolean }) {
+/** fav: none, no 收藏 key (a phone's: its favorites in the workspaces' list). */
+function ViewSwitch({ view, set, inbox, fav, phone }: { view: View; set: (v: View) => void; inbox: number; fav?: number; phone?: boolean }) {
   const keys = [
     { v: "ws", Icon: Layers, label: t("nav.workspaces"), n: 0, tone: "" },
     { v: "inbox", Icon: Inbox, label: t("nav.inbox"), n: inbox, tone: "bg-need" },
-    { v: "fav", Icon: Bookmark, label: t("nav.favorites"), n: fav, tone: "bg-err" },
+    ...(fav === undefined ? [] : [{ v: "fav", Icon: Bookmark, label: t("nav.favorites"), n: fav, tone: "bg-err" }] as const),
   ] as const;
   return (
     // On a phone the sheet's foot (no me row under it, app.tsx noFoot): off its edge, a finger's size.
@@ -1187,7 +1205,8 @@ function TagMark({ icon: Icon, remote, color, className }: { icon: typeof Box; r
 /** My favorites' row (favorites.ts): open or folded; a session dropped on it goes first among
  *  them; its menu (right click, long-press) its colour tag, mine alone (kumo, 2026-11-26), the
  *  bookmark tinted as a folder is. */
-function FavHead({ first }: { first: string }) {
+/** open, onToggle: folded and opened, as a block over the workspaces (a phone's); else the head of 收藏. */
+function FavHead({ first, open, onToggle }: { first: string; open?: boolean; onToggle?: () => void }) {
   const color = useFavoritesColor();
   // Its name, mine alone (kumo, 2026-11-26): 改名 in its menu, in place; none given: 收藏.
   const name = useFavoritesName() ?? t("nav.favorites");
@@ -1201,6 +1220,8 @@ function FavHead({ first }: { first: string }) {
         depth={0}
         flip="fav"
         head
+        expanded={open}
+        onClick={onToggle && (() => !renaming && onToggle())}
         icon={
           <span
             aria-hidden
