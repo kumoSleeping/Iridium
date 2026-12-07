@@ -47,7 +47,6 @@ import { ANY, dropMark, dropTarget, endDrag, listDrop, placeFolder, placeGroup a
 import { usePx } from "./chat/size";
 
 const STEP = 18;
-/** The deepest a folder is drawn in: those deeper are drawn as deep, the sidebar being narrow. */
 /** A group's row in from its workspace's, in steps (16px; docs/workspaces.md "画法"). */
 const GROUP_IN = 16 / 18;
 const BUSY = new Set(["running", "compacting", "starting"]);
@@ -183,12 +182,25 @@ export function Sidebar(p: Props) {
   const lastOpen = last ? shown(last) : loose.length > 0;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
-  const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting";
+  // A row's lamp as its row draws it (SessionRow): a channel's is its agents', at work for it, and
+  // its subagents'; the channel's own status alone is idle while they work.
+  const rows = useList();
+  const byId = useMemo(() => new Map((rows ?? []).map((x) => [x.id, x])), [rows]);
+  const lampAt = (s: Session) =>
+    channelLamp(lampOf(s), [
+      ...(s.agents ?? []).flatMap((a) => {
+        const m = byId.get(a.session);
+        return m && worksFor(m, s.id) ? [lampOf(m)] : [];
+      }),
+      ...(p.tree.kids.get(s.id)?.length || p.tree.runs.get(s.id)?.length ? (["running"] as const) : []),
+    ]);
+  const atWork = (s: Session) => asked.has(s.id) || WORKING.has(lampAt(s));
+  const stays = (s: Session) => !!s.pinned || s.id === p.selected || atWork(s);
   // A workspace or a group folded still shows those at work, waiting on you, unread, or open, flat
   // under its row (docs/workspaces.md "画法").
   const [, unreadTick] = useState(0);
   useEffect(() => onUnread(() => unreadTick((n) => n + 1)), []);
-  const peeks = (s: Session) => s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting" || (unreadOf(s.id) > 0 && (!isQuiet(s.id) || !!atOf(s.id)));
+  const peeks = (s: Session) => s.id === p.selected || atWork(s) || (unreadOf(s.id) > 0 && (!isQuiet(s.id) || !!atOf(s.id)));
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
   const fold = (ss: Session[], key: string) => {
     const f = foldMore(ss, stays, p.more(key));

@@ -5,6 +5,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
+import { setCarried } from "../src/store";
 import type { Session } from "../src/api/types.gen";
 import { Sidebar } from "../src/sidebar";
 import { buildTree } from "../src/tree";
@@ -97,8 +98,12 @@ describe("sidebar fold resets expanded sessions", () => {
     host.remove();
   });
 
-  test("folded, a workspace still shows the open channel and one at work, its group's name at the head of its line", async () => {
-    const sessions = [ses("r0", "/w", 10), ses("r1", "/w", 9), { ...ses("busy", "/w/x", 8), status: "running" } as Session, ses("a0", "/w/sub/deep", 7, "/w/sub"), ses("a1", "/w/sub", 6, "/w/sub")];
+  test("folded, a workspace still shows the open channel and those at work (by their agents too), its group's name at the head of its line", async () => {
+    // A channel at work is its agent's: the channel's own status idle (channelLamp).
+    const agent = { id: "ag", cwd: "/w/y", updatedAt: 1, agent: "claude", status: "running", hosted: true, live: true, in: ["ch"] } as Session;
+    const ch = { ...ses("ch", "/w/y", 5), agents: [{ session: "ag", agent: "claude" }] } as Session;
+    const sessions = [ses("r0", "/w", 10), ses("r1", "/w", 9), { ...ses("busy", "/w/x", 8), status: "running" } as Session, ses("a0", "/w/sub/deep", 7, "/w/sub"), ses("a1", "/w/sub", 6, "/w/sub"), ch, agent];
+    setCarried("list", sessions);
     const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0, undefined, undefined, [{ path: "/w/sub", name: "sub" }]);
     const host = document.createElement("div");
     document.body.append(host);
@@ -113,7 +118,7 @@ describe("sidebar fold resets expanded sessions", () => {
       ),
     );
     const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
-    expect(rows).toEqual(["s:a0", "s:busy"]);
+    expect(rows).toEqual(["s:a0", "s:busy", "s:ch"]);
     expect(host.querySelector('[data-flip="s:a0"]')?.textContent).toContain("sub/deep/");
     await act(async () => root.unmount());
     host.remove();
