@@ -303,8 +303,6 @@ export function Sidebar(p: Props) {
     });
   }, []);
   const scrolled = useRef(0);
-  // The list scrolled from its top: a hairline under 收藏, held over it.
-  const [stuck, setStuck] = useState(false);
   useLayoutEffect(() => void (!p.searching && list.current && (list.current.scrollTop = scrolled.current)), [p.searching]);
   // A place pressed elsewhere (a card in a chat, places.ts): its group opened and scrolled to, its
   // folder too, nothing selected; one no group listed holds, the "+" opened there.
@@ -528,7 +526,7 @@ export function Sidebar(p: Props) {
     // A gap after what is open above; folded groups one under another stay close (the user,
     // 2026-11-08).
     const prev = ws[i - 1];
-    const apart = prev ? shown(prev) : favs.length > 0 || otherFavs ? favOpen : false;
+    const apart = prev ? shown(prev) : false;
     return (
       <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
         {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
@@ -564,15 +562,16 @@ export function Sidebar(p: Props) {
           it stood (its words and hits as they were), and comes back from where its fading is if
           opened again meanwhile (SearchBox). */}
       {searchShown && <SearchBox open={p.searching}>{p.search}</SearchBox>}
-      <div ref={list} {...listDrop()} hidden={p.searching} data-keep-scroll="sidebar" onScroll={(e) => (scrolled.current = e.currentTarget.scrollTop, setStuck(scrolled.current > 0))} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
+      <div ref={list} {...listDrop()} hidden={p.searching} data-keep-scroll="sidebar" onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
         <DropLine list={list} />
         {/* My favorites, over the groups (favorites.ts): there while it holds any, held at the top as
             the list scrolls under it, at most half of it high, scrolling in itself past that
-            (otae-c #815). A session dragged from anywhere onto its row goes first in it, onto one
+            (otae-c #815); a faint line under it, the groups another part (otae-c #864). A session dragged from anywhere onto its row goes first in it, onto one
             of its rows beside that one. In the desktop app the other Iridiums' after this one's,
             in the rail's order, no head of each: their rows carry its face (otae-c #821). */}
         {(favs.length > 0 || otherFavs) && (
-          <div role="group" className={cn("no-bar sticky top-0 z-[5] -mx-2 max-h-1/2 overflow-y-auto bg-[var(--row-bg,var(--paper))] px-2 pt-1 pb-1 transition-[box-shadow] duration-(--dur-2)", stuck && "shadow-[0_1px_0_var(--edge)]")}>
+          <div className="sticky top-0 z-[5] -mx-2 flex max-h-1/2 flex-col bg-[var(--row-bg,var(--paper))] px-2">
+            <div role="group" className="no-bar min-h-0 overflow-y-auto pt-1 pb-1.5">
             <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} />
             {favOpen && (
               <>
@@ -595,6 +594,9 @@ export function Sidebar(p: Props) {
                 {others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => <CrossRow key={`fav:${x.url}#${r.id}`} row={r} srv={x} lane={`fav:${x.url}`} place={placeCross(x)} />))}
               </>
             )}
+            </div>
+            {/* Two parts, as Arc's (otae-c #864): a faint line between 收藏 and the groups. */}
+            <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
           </div>
         )}
         {p.tree.top.map(group)}
