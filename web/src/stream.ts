@@ -47,8 +47,9 @@ const link = (l: Partial<Link>) => setCarried("link", { ...(getCarried<Link>("li
 
 // The states every page carries. A key the daemon does not carry for this terminal (confirms and
 // colors, but for panels) is said to be ignored as the stream opens; the rest goes on.
-// "faces" ahead of "list": the rows' faces are known as the rows are first drawn.
-const ALWAYS = ["faces", "list", "guilds", "update", "needs", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "public", "terms"];
+// "faces" ahead of "list": the rows' faces are known as the rows are first drawn. "side": this
+// Iridium's 待办 as the server works it out (sidebar.tsx InboxKey).
+const ALWAYS = ["faces", "list", "guilds", "update", "needs", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "public", "terms", "side"];
 /** How many states a stream carries at most, the server's (api.MaxWatch): 40 here once, a
  *  channel of many agents had some of their states never carried. */
 export const MAX_KEYS = MaxWatch;
