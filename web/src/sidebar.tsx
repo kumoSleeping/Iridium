@@ -23,7 +23,7 @@ import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
 import { motion, slideFrom, useMoves } from "./motion";
-import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
+import { allFolders, folderSessions, foldersHolding, FOLD_SHOW, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, placeArg, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
@@ -97,8 +97,6 @@ type Props = {
 
 /** How wide the sidebar may be dragged, and at first: freely, to 640px or 60% of the window (the
  *  user, 2026-11-06). The width is --sidebar-w on the page too: the settings dialog sizes by it. */
-/** How many of 收藏's rows are shown at most, the rest scrolled to in it (otae-c #879). */
-const FAV_SHOWN = 5;
 /** Kept "0": 收藏 not held over the list, scrolling with it (otae-c #882). */
 const FAV_PIN = "ir.favPinned";
 
@@ -257,35 +255,32 @@ export function Sidebar(p: Props) {
   // where a folder's "+" is (otae-c #882), kept on this device.
   const [favPinned, setFavPinned] = useState(() => kept(FAV_PIN) !== "0");
   const pinFavs = useCallback(() => setFavPinned((v) => (keep(FAV_PIN, v ? "0" : null), !v)), []);
+  // Five shown, the rest folded under "还有 N 个" as a folder's are (otae-c #886; FOLD_SHOW, opened
+  // FOLD_STEP a press): this one's first, then the other Iridiums'. The open one and those at
+  // work or waiting on me stay shown, as in a folder.
+  const favRows = [
+    ...favs.map((s) => ({ k: `fav:${s.id}`, stays: stays(s), s })),
+    ...others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => ({ k: `fav:${x.url}#${r.id}`, stays: false, x, r }))),
+  ];
+  const favMore = p.more(FAV);
+  const favCut = (n: number) => {
+    if (favRows.length <= n + 1) return { shown: favRows, rest: 0 };
+    const shown = favRows.filter((x, i) => i < n || x.stays);
+    return shown.length >= favRows.length - 1 ? { shown: favRows, rest: 0 } : { shown, rest: favRows.length - shown.length };
+  };
+  const favFold = { ...favCut(FOLD_SHOW + favMore), less: favMore > 0 && favCut(FOLD_SHOW + favMore).rest === 0 && favCut(FOLD_SHOW).rest > 0 };
   // Its rows' moves its own while over the list; in the list, the list's.
-  const favShape = favs.length || otherFavs ? `${favOpen}:${favOpen ? [favs.map((s) => s.id), ...others(sides).map((x) => (x.side?.favs ?? []).map((r) => r.id))].join("/") : ""}` : "";
+  const favShape = favRows.length ? `${favOpen}:${favOpen ? `${favFold.shown.map((x) => x.k).join(",")}+${favFold.rest}${favFold.less ? "-" : ""}` : ""}` : "";
   useMoves(favList, true)(favPinned ? favShape : "");
-  // 收藏 five rows high at most, the rest scrolled to in it (otae-c #879): measured, rows being as
-  // high as the page's size and their lines make them.
-  const [, favFit] = useState(0);
-  useEffect(() => {
-    const f = () => favFit((n) => n + 1);
-    addEventListener("resize", f);
-    return () => removeEventListener("resize", f);
-  }, []);
-  useLayoutEffect(() => {
-    const box = favList.current;
-    if (!box) return;
-    if (!favPinned) return void (box.style.maxHeight = "");
-    const fifth = box.querySelectorAll<HTMLElement>("[data-flip^='fav:']")[FAV_SHOWN - 1];
-    // Where it is laid out (offsetTop: no glide's transform), both in 收藏's part (favBox).
-    const h = fifth ? Math.ceil(fifth.offsetTop + fifth.offsetHeight - box.offsetTop + parseFloat(getComputedStyle(box).paddingBottom)) : 0;
-    box.style.maxHeight = h ? `${h}px` : "";
-  });
-  // 收藏 folded or opened: the list's box moves at once, the list in it slides from where it was.
-  const paneAt = useRef<{ top: number; open: boolean } | null>(null);
+  // 收藏 folded or opened, or more of it: the list's box moves at once, the list in it slides from where it was.
+  const paneAt = useRef<{ top: number; shape: string } | null>(null);
   useLayoutEffect(() => {
     const box = pane.current;
     if (!box || p.searching) return void (paneAt.current = null);
     const top = box.getBoundingClientRect().top;
     const was = paneAt.current;
-    paneAt.current = { top, open: favOpen };
-    if (was && was.open !== favOpen && favPinned) slideFrom(list.current, was.top - top);
+    paneAt.current = { top, shape: favShape };
+    if (was && was.shape !== favShape && favPinned) slideFrom(list.current, was.top - top);
   });
   const shape = [favPinned ? "" : favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
@@ -605,23 +600,44 @@ export function Sidebar(p: Props) {
         <div ref={favList} role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pb-1.5">
           {favOpen && (
             <>
-              {favs.map((s) => (
-                <SessionRow
-                  key={`fav:${s.id}`}
-                  s={s}
+              {favFold.shown.map((x) =>
+                "s" in x && x.s ? (
+                  <SessionRow
+                    key={x.k}
+                    s={x.s}
+                    depth={0}
+                    flip={x.k}
+                    selected={p.selected === x.s.id}
+                    onSelect={p.onSelect}
+                    chatCode={p.chatCode}
+                    kidsAt={!!p.tree.kids.get(x.s.id)?.length || !!p.tree.runs.get(x.s.id)?.length}
+                    asked={asked.has(x.s.id)}
+                    lane={FAV}
+                    anyLane
+                    place={placeFav}
+                  />
+                ) : "r" in x && x.r ? (
+                  <CrossRow key={x.k} row={x.r} srv={x.x} lane={`fav:${x.x.url}`} place={placeCross(x.x)} />
+                ) : null,
+              )}
+              {(favFold.rest > 0 || favFold.less) && (
+                <Row
+                  key={`more:${FAV}`}
                   depth={0}
-                  flip={`fav:${s.id}`}
-                  selected={p.selected === s.id}
-                  onSelect={p.onSelect}
-                  chatCode={p.chatCode}
-                  kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
-                  asked={asked.has(s.id)}
-                  lane={FAV}
-                  anyLane
-                  place={placeFav}
+                  flip={`more:${FAV}`}
+                  expanded={!favFold.rest}
+                  onClick={() => (favFold.rest ? p.showMore(FAV) : p.foldBack([FAV]))}
+                  icon={<Ellipsis size={15} className="text-ink-3" />}
+                  label={<span className="text-ink-3">{favFold.rest ? t("nav.more", { n: favFold.rest }) : t("nav.less")}</span>}
+                  end={
+                    favFold.rest > 0 && favMore > 0 ? (
+                      <button type="button" onClick={(e) => (e.stopPropagation(), p.foldBack([FAV]))} onKeyDown={(e) => e.stopPropagation()} className="g-press -mr-1 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:text-ink">
+                        {t("nav.less")}
+                      </button>
+                    ) : undefined
+                  }
                 />
-              ))}
-              {others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => <CrossRow key={`fav:${x.url}#${r.id}`} row={r} srv={x} lane={`fav:${x.url}`} place={placeCross(x)} />))}
+              )}
             </>
           )}
         </div>
@@ -643,7 +659,7 @@ export function Sidebar(p: Props) {
           over the list, the list scrolling on its own under it (otae-c #815, #864: two parts, as
           Arc's, a faint line between; #873: kept in the list and held at its top, folding it as
           the list was scrolled moved the rows by the browser's scroll anchoring). At most half the
-          sidebar high, and five rows (FAV_SHOWN), scrolling in itself past that. A session dragged from anywhere onto its row
+          sidebar high, scrolling in itself past that; five rows shown, the rest folded as a folder's are (otae-c #879, #886). A session dragged from anywhere onto its row
           goes first in it, onto one of its rows beside that one. In the desktop app the other
           Iridiums' after this one's, in the rail's order, no head of each: their rows carry its
           face (otae-c #821). */}
