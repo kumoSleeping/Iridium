@@ -83,7 +83,7 @@ test("other Iridiums' favorites after this one's, no heads", async () => {
 
 test("待办: what needs me counted, its parts", async () => {
   const ask = { id: "n1", kind: "invite", title: "邀请" } as unknown as Need;
-  setCarried("side", side({ needs: [row("asks")], done: [row("ended")] }));
+  setCarried("side", side({ needs: [row("asks")], done: [row("ended")], asks: 1 }));
   const { host, done } = await mount([ask]);
   await act(async () =>
     tell({
@@ -96,7 +96,7 @@ test("待办: what needs me counted, its parts", async () => {
       },
     }),
   );
-  // The confirmation of no row, this one's row waiting, the other's, its 2 asks: 5.
+  // This one's ask of no row (as its server counts it), its row waiting, the other's, its 2 asks: 5.
   const key = host.querySelector<HTMLElement>('[aria-label^="Inbox"]')!;
   expect(key.textContent).toBe("5");
   await act(async () => key.click());

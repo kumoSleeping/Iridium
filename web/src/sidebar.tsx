@@ -279,7 +279,7 @@ export function Sidebar(p: Props) {
   // work or waiting on me stay shown, as in a folder.
   const favRows = [
     ...favs.map((s) => ({ k: `fav:${s.id}`, stays: stays(s), s })),
-    ...others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => ({ k: `fav:${x.url}#${r.id}`, stays: false, x, r }))),
+    ...others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => ({ k: `fav:${x.url}#${r.id}`, stays: BUSY.has(r.lamp) || r.lamp === "waiting", x, r }))),
   ];
   const favMore = p.more(FAV);
   const favCut = (n: number) => {
@@ -599,7 +599,7 @@ export function Sidebar(p: Props) {
 
   // 收藏's part: over the list, or (unpinned, otae-c #882) the list's first, scrolling with it.
   const favPart = (favs.length > 0 || otherFavs) && (
-      <div ref={favBlock} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
+      <div ref={favBlock} data-held={(favPinned && favFits) || undefined} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
         <div className="shrink-0 pt-1">
           <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
         </div>
@@ -803,12 +803,15 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
   const xDone = crossOf(sides, "done");
   const xGoing = crossOf(sides, "running");
   const xAsks = others(sides).filter((x) => (x.side?.asks ?? 0) > 0);
-  const n = loose.length + needs.length + xNeeds.length + xAsks.reduce((m, x) => m + (x.side?.asks ?? 0), 0);
+  // Its asks of no row as the server counts them (as the others'), the page's own till it has.
+  const n = (own ? own.asks ?? 0 : loose.length) + needs.length + xNeeds.length + xAsks.reduce((m, x) => m + (x.side?.asks ?? 0), 0);
   const unreadDone = done.filter((s) => unreadOf(s.id) > 0);
   const close = () => setOpen(false);
-  const pick = useCallback((id: string) => (setOpen(false), p.onSelect(id)), [p.onSelect]);
+  const pick = p.onSelect;
   const label = n ? `${t("nav.inbox")}, ${badge(n)}` : t("nav.inbox");
-  const row = (s: Session, asked = false) => <SessionRow key={`in:${s.id}`} s={s} depth={0} flip={`in:${s.id}`} selected={p.selected === s.id} onSelect={pick} chatCode={p.chatCode} asked={asked} />;
+  // Lit as the server has its row (its subagents', its launched ones' work): SideRow.lamp.
+  const lit = new Set((own?.running ?? []).flatMap((r) => (r.lamp === "running" ? [r.id] : [])));
+  const row = (s: Session, asked = false) => <SessionRow key={`in:${s.id}`} s={s} depth={0} flip={`in:${s.id}`} selected={p.selected === s.id} onSelect={pick} chatCode={p.chatCode} asked={asked} kidsAt={lit.has(s.id)} />;
   const cross = (c: CrossRowOf) => <CrossRow key={`in:${c.srv.url}#${c.row.id}`} row={c.row} srv={c.srv} view="inbox" done={close} />;
   const readAll = () => void Promise.all(unreadDone.map((s) => markRead(s.id))).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }));
   return (
@@ -824,6 +827,8 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
         </Popover.Trigger>
       </Tip>
       <PopSurface align="end" className="no-bar flex max-h-[min(calc(560px*var(--s)),var(--available-height))] w-[min(calc(340px*var(--s)),calc(100vw-16px))] flex-col overflow-y-auto px-1.5 pb-1.5">
+        {/* A row pressed, whatever it opens (a chat, a session's record, a confirmation): put away. */}
+        <div role="tree" aria-label={t("nav.inbox")} className="flex flex-col" onClickCapture={(e) => (e.target as Element).closest("[data-flip]") && close()}>
         {loose.length + needs.length + xNeeds.length + xAsks.length > 0 && <InboxPart tone="bg-need" label={t("inbox.needs")} />}
         {loose.map((c) => (
           <Row
@@ -869,6 +874,7 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
         {going.map((s) => row(s))}
         {xGoing.map(cross)}
         {!n && !done.length && !going.length && !xDone.length && !xGoing.length && <p className="m-0 px-2 py-6 text-center text-sm text-ink-4">{t("inbox.empty")}</p>}
+        </div>
       </PopSurface>
     </Popover.Root>
   );
@@ -1072,17 +1078,28 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
   const [at, setAt] = useState({ x: 0, y: 0, w: 0, glide: false, on: false });
   const was = useRef<Over | null>(null);
   useLayoutEffect(() => {
-    const el = over && list.current?.querySelector<HTMLElement>(`[data-place="${CSS.escape(over.line)}"]`);
-    if (el && list.current) {
+    const root = list.current;
+    // Again as the list scrolls under a drag (its edges scroll it): a row held at its top (收藏)
+    // stays where it is on the screen, the line with it.
+    const place = (first: boolean) => {
+    const el = over && root?.querySelector<HTMLElement>(`[data-place="${CSS.escape(over.line)}"]`);
+    if (el && root) {
       const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0;
       // Where it is in the list, through what it is in (收藏, held at the top, scrolling in itself).
       let x = 0;
       let y = 0;
-      for (let n: HTMLElement | null = el; n && n !== list.current; n = n.offsetParent as HTMLElement | null) (x += n.offsetLeft, (y += n.offsetTop));
-      for (let n = el.parentElement; n && n !== list.current; n = n.parentElement) y -= n.scrollTop;
-      setAt({ x: x + pad, y: y + (over.edge === "bottom" ? el.offsetHeight : 0) - 1, w: el.offsetWidth - pad, glide: was.current !== null && at.on, on: true });
+      for (let n: HTMLElement | null = el; n && n !== root; n = n.offsetParent as HTMLElement | null) (x += n.offsetLeft, (y += n.offsetTop));
+      for (let n = el.parentElement; n && n !== root; n = n.parentElement) y -= n.scrollTop;
+      const line = { x: x + pad, y: y + (over.edge === "bottom" ? el.offsetHeight : 0) - 1, w: el.offsetWidth - pad, on: true };
+      setAt((a) => ({ ...line, glide: first ? was.current !== null && a.on : false }));
     } else if (over) setAt((a) => (a.on ? { ...a, on: false } : a));
+    };
+    place(true);
     was.current = over;
+    if (!over || !root) return;
+    const scrolled = () => place(false);
+    root.addEventListener("scroll", scrolled, { passive: true });
+    return () => root.removeEventListener("scroll", scrolled);
   }, [over, list]);
   return (
     <div
@@ -1255,7 +1272,7 @@ function FavHead({ open, onToggle, first, pinned, onPin }: { open: boolean; onTo
         label={renaming ? <FavRename name={name} done={() => setRenaming(false)} /> : name}
         end={
           <Tip label={pinned ? t("nav.favUnpin") : t("nav.favPin")}>
-            <button type="button" aria-label={pinned ? t("nav.favUnpin") : t("nav.favPin")} aria-pressed={pinned} onClick={(e) => (e.stopPropagation(), onPin())} className={plusKey(pinned)}>
+            <button type="button" aria-label={pinned ? t("nav.favUnpin") : t("nav.favPin")} aria-pressed={pinned} onClick={(e) => (e.stopPropagation(), onPin())} className={cn(plusKey(pinned), "focus-visible:visible pointer-coarse:visible")}>
               <Pin size={15} className={cn(pinned && "[fill:currentColor]")} />
             </button>
           </Tip>
@@ -1273,6 +1290,7 @@ function FavHead({ open, onToggle, first, pinned, onPin }: { open: boolean; onTo
             <MenuItems
               items={[
                 { icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) },
+                { icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, label: pinned ? t("nav.favUnpin") : t("nav.favPin"), run: onPin },
                 // Asked again in place (docs/前端设计规范.md "确认在原处").
                 { icon: <BookmarkX size={15} />, label: t("menu.unfavoriteAll"), sure: t("menu.unfavoriteAllSure"), run: clearFavorites },
               ]}
