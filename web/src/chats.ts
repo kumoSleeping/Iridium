@@ -460,6 +460,11 @@ export function ahead(id: string, press = false): void {
   if (press && early?.id === id && early.it.coming) pressed = early.it.coming.then(() => void (pressed = undefined));
 }
 
+/** When id's chat read ahead has come (its first screen), if it is the one being read; else now. */
+export function aheadDone(id: string): Promise<unknown> {
+  return early?.id === id && early.it.coming ? early.it.coming : Promise.resolve();
+}
+
 /** The mouse left the row: what is still coming stops and goes; what came stays. */
 export function behind(): void {
   if (!early?.it.coming || pressed) return;

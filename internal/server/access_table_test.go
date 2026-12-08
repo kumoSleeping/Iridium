@@ -101,6 +101,7 @@ var accessTable = map[string]accessRow{
 	"POST internal/channels/{id}/continue":           {who: "HTBPL", body: `{"seq":1}`},
 	"GET internal/ats":                               {who: "HTBAPL"},
 	"GET internal/unread":                            {who: "HTBAPL"},
+	"GET internal/side":                              {who: "HTBAPL"},
 	"POST internal/reads":                            {who: "HTBPL"},
 	"GET internal/channels/{id}/profile":             {who: "HTBAPL"},
 	"PATCH internal/channels/{id}":                   {who: "HTBA", body: `{"intro":"x"}`},

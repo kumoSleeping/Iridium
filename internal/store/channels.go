@@ -589,10 +589,12 @@ func (s *Store) ChannelReads(channel string) ([]ChannelRead, error) {
 
 // Unread is how much of a channel a reader has not read: how far it has (Read), the channel's last
 // message (End), and how many words after Read were not its own (N: a person's or an agent's,
-// "user" and "said", none taken back).
+// "user" and "said", none taken back). Mine: the last a person said in it is the reader's own,
+// so what came since answers it (收件箱's 已完成).
 type Unread struct {
 	Channel      string
 	Read, End, N int64
+	Mine         bool
 }
 
 // UnreadOf is, for each channel reader has read part of, how much it has not (channel_reads; a
@@ -602,14 +604,18 @@ func (s *Store) UnreadOf(reader string, mine ...string) ([]Unread, error) {
 	not := append([]string{reader}, mine...)
 	marks := strings.TrimSuffix(strings.Repeat("?, ", len(not)), ", ")
 	args := []any{}
-	for _, a := range not {
-		args = append(args, a)
+	for range 2 {
+		for _, a := range not {
+			args = append(args, a)
+		}
 	}
 	args = append(args, reader)
 	rows, err := s.db.Query(`SELECT r.channel, r.seq,
 		(SELECT COALESCE(MAX(m.seq), 0) FROM channel_messages m WHERE m.channel = r.channel),
 		(SELECT COUNT(*) FROM channel_messages m WHERE m.channel = r.channel AND m.seq > r.seq AND m.gone = 0
-			AND m.kind IN ('user', 'said') AND m.author NOT IN (`+marks+`))
+			AND m.kind IN ('user', 'said') AND m.author NOT IN (`+marks+`)),
+		COALESCE((SELECT m.author IN (`+marks+`) FROM channel_messages m WHERE m.channel = r.channel AND m.gone = 0
+			AND m.kind = 'user' ORDER BY m.seq DESC LIMIT 1), 0)
 		FROM channel_reads r WHERE r.reader = ?`, args...)
 	if err != nil {
 		return nil, err
@@ -618,7 +624,7 @@ func (s *Store) UnreadOf(reader string, mine ...string) ([]Unread, error) {
 	var out []Unread
 	for rows.Next() {
 		var u Unread
-		if err := rows.Scan(&u.Channel, &u.Read, &u.End, &u.N); err != nil {
+		if err := rows.Scan(&u.Channel, &u.Read, &u.End, &u.N, &u.Mine); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

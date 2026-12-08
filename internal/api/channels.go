@@ -185,11 +185,13 @@ type ChannelAts map[string]ChannelAt
 // ChannelUnread is how much of a channel the caller has not read (the carried state "unread", GET
 // /v1/internal/unread; the same on each of its devices): Read, how far it has; End, the
 // channel's last message; N, how many words after Read are not its own (a person's or an
-// agent's).
+// agent's); Mine, the last a person said in it is the caller's own: what came since answers it
+// (the 收件箱's 已完成).
 type ChannelUnread struct {
 	Read int64 `json:"read"`
 	End  int64 `json:"end"`
 	N    int64 `json:"n"`
+	Mine bool  `json:"mine,omitempty"`
 }
 
 // ChannelUnreads are the caller's, by channel: those it has read part of (a channel it never

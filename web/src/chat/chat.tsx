@@ -6,7 +6,6 @@ import { Popover } from "@base-ui/react/popover";
 import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, House, IdCard, Plus, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useRef, useState, type ComponentProps } from "react";
 import { AppKey, WinKeys } from "../appkey";
-import { AssembledChip } from "../assembled";
 import { chatOf } from "../chats";
 import type { Session } from "../api/types.gen";
 import { useManages } from "../data";
@@ -157,7 +156,6 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
                   {titleOf(s)}
                 </h1>
               )}
-              <AssembledChip />
             </>
           )}
           {/* A phone's link, after the name (kumo, 2026-11-25): its round trip grows and shrinks

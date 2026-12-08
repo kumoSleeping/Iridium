@@ -313,6 +313,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET /v1/internal/channels/{id}/reads` | `ChannelReads {channel, end, readers[]}`：每个成员读到第几条（`docs/channels.md`“已读”） |
 | `POST /v1/internal/channels/{id}/read` | `Read {seq}`：我读到这条了；只给人。读到的位置之前点到我的标记一并清掉 |
 | `GET /v1/internal/ats` | `ChannelAts`：`{频道ID: ChannelAt {seq, everyone}}`，各频道里第一条点到我、我还没读的消息（`docs/channels.md`“有人 @ 我”）；`everyone`：只是 `@全体成员`。agent 的 `ir` 得到空的 |
+| `GET /v1/internal/side` | `Side`：我的收件箱（`needs` 需要你、`done` 已完成、`running` 运行中，各自新的在上；`asks` 不在任何一行上的待确认数）和收藏（`favs`，我的顺序），每行是侧栏画它要的：标题、状态灯、未读、@我、最后一句、颜色、头像地址（带版本）、所在工作区。桌面应用拿它显示别台的（`docs/app.md`“跨服”）；agent 的 `ir` 得到空的 |
 | `PUT /v1/internal/channels/{id}/people` | `People {people}`：谁能在频道里说话，`["*"]` 或不给是所有人；只给人，要在群里 |
 | `PATCH /v1/internal/channels/{id}/members/{member}` | `MemberPatch {nick?, on?}`；`nick` 是 agent 在这个频道里的名字（`{member}` 写 `self` 是调用的 agent 自己），人要用得了那个会话；这个频道里别的成员或人、应用的名字 409 `nick_taken`，`""` 回到它自己的名字；`on` 是唤醒（整份替换，`docs/channels.md`“唤醒”），频道里任何成员都能改任何 agent 的；回答的 `warn` 是订阅连成的圈 |
 | `DELETE /v1/internal/channels/{id}/members/{member}` | 移出（退订）一个 agent（`agent:<会话>`，别的 400），它的会话照旧；频道自己的 agent 移不出（422 `no_such_member`）；只给人 |
@@ -320,7 +321,8 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 - 携带状态 `channels`：一个只增的数，任何频道的成员变了就加一；页面据此重读成员。
 - 携带状态 `ats`：同 `GET /v1/internal/ats`，每条连接只带自己的那份；标记出现、读掉都整份重发。
-- `GET /v1/internal/unread` → `ChannelUnreads`：`{频道ID: {read, end, n}}`，我读过一部分的频道（`channel_reads` 有我的位置）：读到哪、最后一条、之后不是我说的话（人或 agent 的，撤回的、说在别处的不算：`satori.md`）有几条；从没读过的不在里面，网页自己数。携带状态 `unread` 同它，每条连接只带自己的那份；读了（`…/read`、`/reads`）和频道有新话时（攒 300ms）整份重发（otae，2026-11-30）。
+- 携带状态 `side`：同 `GET /v1/internal/side`，每条连接只带自己的那份；列表、未读、@、待确认、收藏、头像有变，合并 0.3 秒后整份重发。预先给每个登录的人和本机（窗口没登录时以本机身份）各算一份，谁的变了就重发谁的；一个人经本机登录时带着本机的权限，看得到的比他自己多（访客），这时另算一份给他本机的连接；不在其中的来访者，它那份在发出时当场算。
+- `GET /v1/internal/unread` → `ChannelUnreads`：`{频道ID: {read, end, n, mine?}}`，我读过一部分的频道（`channel_reads` 有我的位置）：读到哪、最后一条、之后不是我说的话（人或 agent 的，撤回的、说在别处的不算：`satori.md`）有几条；`mine`：频道里最后一句人话（`user`）是我说的（收件箱的“已完成”）；从没读过的不在里面，网页自己数。携带状态 `unread` 同它，每条连接只带自己的那份；读了（`…/read`、`/reads`）和频道有新话时（攒 300ms）整份重发（otae，2026-11-30）。
 - `POST /v1/internal/reads` → `ReadsDone {channels}`（全部已读）：我看得到的每个频道读到最后一条（一个事务），点到我的标记一起清掉，`reads:<频道>`、`ats`、`unread` 各推一次；回挪动了的频道。agent 的 `ir` 403。
 - 会话列表里：几个 agent 的频道带 `agents`；订阅了别的频道的会话带 `in`；为频道新开的会话带 `spawned {by, channel}`；频道带 `channel: true`（2026-12-06 前是 `bare`）。
 - 发消息的回答多一个 `seq`：这条消息在频道里的编号。几个 agent 的频道里还有 `said: true`（没有可等的输入）；agent 用 `ir` 发的带 `unseen`（它没读过的消息，文字）。落后太多回 409 `behind`。

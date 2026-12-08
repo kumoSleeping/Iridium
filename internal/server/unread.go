@@ -23,7 +23,7 @@ const unreadDelay = 300 * time.Millisecond
 
 // personOf is c as a login whose words and places are kept (readerOf's member).
 func personOf(c caller) person {
-	return person{member: readerOf(c), app: c.App, login: c.Login, id: c.Login, name: c.Name}
+	return person{member: readerOf(c), app: c.App, login: c.Login, id: c.Login, name: c.Name, local: c.Local}
 }
 
 // unreadOf is p's unread, by channel: those it still sees.
@@ -74,7 +74,7 @@ func (s *Server) unreadIn(p person, rows map[string]api.Session) api.ChannelUnre
 		if !ok || !s.seenBy(c, st) {
 			continue
 		}
-		out[r.Channel] = api.ChannelUnread{Read: min(r.Read, r.End), End: r.End, N: r.N}
+		out[r.Channel] = api.ChannelUnread{Read: min(r.Read, r.End), End: r.End, N: r.N, Mine: r.Mine}
 	}
 	return out
 }

@@ -1055,22 +1055,14 @@ html[data-gaming="1"] body {
   overscroll-behavior: none;
 }
 
-/* The desktop app's two pages side by side (crossfav.ts, internal/desktop/assemble.go): this one's
-   list alone, the other's chat alone. */
-html[data-ir-part="side"] main {
-  display: none !important;
-}
-html[data-ir-part="side"] [data-ir-side],
-html[data-ir-part="side"] aside {
-  width: 100% !important;
-}
-html[data-ir-part="chat"] [data-ir-side],
-html[data-ir-part="chat"] aside {
-  display: none !important;
-}
-/* Its line is the app's then (internal/desktop/rail.go gripView). */
-html[data-ir-part="side"] aside [role="separator"][aria-orientation="vertical"] {
-  display: none !important;
+/* The desktop app switching to this page (irapp.ts switching): no transition, no animation, the
+   page as it is at once. */
+html[data-ir-switching] *,
+html[data-ir-switching] *::before,
+html[data-ir-switching] *::after {
+  transition: none !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
 }
 
 /* Picking words (chat/picktext.tsx, 选择文字; kumo, 2026-12-03): in the conversation only its

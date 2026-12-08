@@ -39,6 +39,7 @@ GET internal/channels/{id}/reads - -> ChannelReads  how far each member has read
 POST internal/channels/{id}/read {seq} -> ChannelReads  you have read the channel up to message seq (never back); person only
 POST internal/channels/{id}/continue {seq} -> {ok}  go on where agents passing message seq on were paused (已暂停): the count begins anew and it is passed on; once each; person only
 GET internal/ats - -> ChannelAts  per channel, the first message that names you (@name, @全体成员, a quote of your words) and you have not read: {seq, everyone}; person only
+GET internal/side - -> Side  your 收件箱 (needs, done, running) and 收藏 as rows: what each draws, its face; the state "side" carries it; person only
 GET internal/unread - -> ChannelUnreads  per channel you have read part of: {read, end, n}, n the words after your place not yours; the same on each of your devices; person only
 POST internal/reads - -> ReadsDone  全部已读: every channel you see read to its end, its marks of you gone; the channels that moved; person only
 DELETE internal/channels/{id}/members/{member} {archive?} -> ChannelMembers  take a member out; its session stays as it is, or archive=1: archived in the same step (those hung under it too). An agent of the channel takes an agent out too, itself as well (done with its work there); it archives only a session it started

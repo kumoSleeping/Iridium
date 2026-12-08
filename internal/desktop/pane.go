@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"net/url"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -21,6 +22,12 @@ type pane struct {
 	name string                       // w1, w2…: its Iridium is u.shows[name]
 	win  *mygo.Window                 // the window it is in
 	view atomic.Pointer[mygo.WebView] // its page, once made
+	// loading: its page not drawn yet (made, not "painted"): the main window covers it (cover).
+	loading atomic.Bool
+	// stuck: loading still after loadPatience: the cover offers 重试 (retry). loads counts its
+	// loads, each one's patience its own.
+	stuck atomic.Bool
+	loads atomic.Int64
 }
 
 func (p *pane) page() *mygo.Page { return p.view.Load().Page() }
@@ -58,4 +65,65 @@ func (u *ui) paneOn(address string) *pane {
 		}
 	}
 	return nil
+}
+
+// toServerPages gives m to every page of server; false: none open.
+func (u *ui) toServerPages(server string, m map[string]any) bool {
+	u.mu.Lock()
+	var ps []*mygo.Page
+	for _, p := range u.panes {
+		if u.shows[p.name] == server {
+			ps = append(ps, p.page())
+		}
+	}
+	u.mu.Unlock()
+	for _, p := range ps {
+		reply(p, m)
+	}
+	return len(ps) > 0
+}
+
+// openOutOfSight makes server's page in the main window without showing it.
+func (u *ui) openOutOfSight(server string) {
+	c, _ := loadConfig()
+	if s := c.server(server); s == nil || !(s.LoggedIn || s.Local && loopback(s.URL)) {
+		return
+	}
+	m := u.mainWindow()
+	if m == nil {
+		return
+	}
+	u.mu.Lock()
+	have := m.panes[server] != nil
+	u.mu.Unlock()
+	if have || u.awayWindow(server) != nil {
+		return
+	}
+	p := &pane{}
+	if err := u.newPane(p, m.win, server, server+"/"); err != nil {
+		return
+	}
+	u.mu.Lock()
+	m.panes[server] = p
+	u.mu.Unlock()
+}
+
+// chatLink is the address of a chat on server.
+func chatLink(server, id string) string {
+	return server + "/#/s/" + url.PathEscape(id)
+}
+
+// openAwayAt shows server at link in its window of its own, made if it has none.
+func (u *ui) openAwayAt(server, link string) {
+	if w := u.awayWindow(server); w != nil {
+		if p := u.pageIn(w); p != nil {
+			_ = p.LoadURL(themed(link))
+		}
+		w.Show()
+		w.Focus()
+		return
+	}
+	_, _ = updateConfig(func(c *Config) { c.setAway(server, true, Frame{}) })
+	u.newWindow(server, link)
+	u.leave(server)
 }

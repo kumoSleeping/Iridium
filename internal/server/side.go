@@ -1,0 +1,362 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
+)
+
+// The carried state "side" (api.Side): every login's 收件箱 and 收藏 as rows, by its member, a
+// stream carrying its caller's alone (sideFor). Worked out again shortly after any of what it is
+// made of moves: the list, the unread, the marks, the asks, the favorites, the faces. The desktop
+// app reads another Iridium's through it (docs/app.md "跨服"); this Iridium's page draws its own.
+
+const sideKey = "side"
+
+// sideDelay: how long the work gathers before it is done again.
+const sideDelay = 300 * time.Millisecond
+
+// sideOf are the states the rows are made of.
+var sideOf = []string{"list", "unread", "ats", "needs", "favorites", facesKey}
+
+// watchSide works "side" out as long as ctx lasts, as its states move.
+func (s *Server) watchSide(ctx context.Context) {
+	sub := s.hub.Subscribe(sideOf)
+	defer sub.Close()
+	moved := make(chan struct{}, 1)
+	go func() {
+		_ = sub.Run(ctx, func(string, []byte) error {
+			select {
+			case moved <- struct{}{}:
+			default:
+			}
+			return nil
+		}, func() error { return nil }, func() {})
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-moved:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(sideDelay):
+		}
+		s.hub.Set(sideKey, s.sideAll())
+	}
+}
+
+// sideAll is every login's Side, by member, and the host's (this computer's window as no one):
+// worked out ahead with them, so a change of its own (a favorite) is sent to its stream as theirs
+// are (otae-c, 2026-12-07: the app read this computer's once, as it connected, and never again).
+func (s *Server) sideAll() map[string]api.Side {
+	all := map[string]api.Side{}
+	in := s.sideInput()
+	for _, p := range append(s.persons(), personOf(caller{Identity: gate.HostIdentity})) {
+		all[p.member] = s.sideIn(p, in)
+		// The same login on this machine's way in (its local login: the host's rights kept), where
+		// it sees more (a guest): its own, for its stream (sideFor).
+		if p.app == gate.WebApp && p.login != "" {
+			lp := p
+			lp.local = true
+			if own := s.sideIn(lp, in); !reflect.DeepEqual(own, all[p.member]) {
+				all[p.member+localSide] = own
+			}
+		}
+	}
+	return all
+}
+
+// localSide marks a login's Side on this machine's way in, where it is its own (sideAll).
+const localSide = "@local"
+
+// sideFor is the state "side" as c's stream carries it: its own; an agent has none. One not among
+// the logins worked out ahead (persons: this computer's window, the host, is none of them) has its
+// own worked out as it is sent (otae-c, 2026-12-07: the app read this computer's as empty, and
+// its favorites were in no other Iridium's page).
+func (s *Server) sideFor(c caller, v []byte) []byte {
+	var all map[string]json.RawMessage
+	if c.byAgent() || json.Unmarshal(v, &all) != nil {
+		b, _ := json.Marshal(emptySide())
+		return b
+	}
+	if c.Local {
+		if own := all[readerOf(c)+localSide]; own != nil {
+			return own
+		}
+	}
+	if own := all[readerOf(c)]; own != nil {
+		return own
+	}
+	b, _ := json.Marshal(s.sideIn(personOf(c), s.sideInput()))
+	return b
+}
+
+// sideGet is GET /v1/internal/side: the caller's, as it is now.
+func (s *Server) sideGet(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if c.byAgent() {
+		reply(w, http.StatusOK, emptySide())
+		return
+	}
+	reply(w, http.StatusOK, s.sideIn(personOf(c), s.sideInput()))
+}
+
+func emptySide() api.Side {
+	return api.Side{Needs: []api.SideRow{}, Done: []api.SideRow{}, Running: []api.SideRow{}, Favs: []api.SideRow{}}
+}
+
+// sideInput is what every login's Side is made of alike.
+type sideInput struct {
+	list  []api.Session
+	byID  map[string]api.Session
+	needs []api.Need
+	faces map[string]string
+	ws    map[int64]string // workspaces' names
+}
+
+func (s *Server) sideInput() sideInput {
+	in := sideInput{list: s.m.Listed(), byID: map[string]api.Session{}, faces: s.facesNow(), ws: map[int64]string{}}
+	for _, x := range in.list {
+		in.byID[x.ID] = x
+	}
+	var n api.Needs
+	if json.Unmarshal(s.hub.Get("needs"), &n) == nil {
+		in.needs = n.Pending
+	}
+	if ws, err := s.st.Workspaces(); err == nil {
+		for _, w := range ws {
+			in.ws[w.ID] = w.Name
+		}
+	}
+	return in
+}
+
+var working = map[api.Status]bool{api.StatusRunning: true, api.StatusCompacting: true, api.StatusStarting: true}
+
+// lampOf is a session's lamp alone (web/src/ui.tsx lampOf): elsewhere and asked there, waiting.
+func lampOf(x api.Session) api.Status {
+	if x.Status == api.StatusElsewhere && x.Needs != "" {
+		return api.StatusWaiting
+	}
+	return x.Status
+}
+
+// sideTree is which of the list are rows and what lights each, as the page's tree has it
+// (web/src/tree.ts): a session in a channel lights the channel's; one another started (not a
+// person's own) and a subagent at work hang under the topmost row they came from.
+type sideTree struct {
+	in     sideInput
+	member map[string]string // a session in a channel: the channel
+	rows   map[string]bool
+}
+
+func newSideTree(in sideInput) sideTree {
+	t := sideTree{in: in, member: map[string]string{}, rows: map[string]bool{}}
+	for _, x := range in.list {
+		if x.Channel && !x.Archived {
+			for _, a := range x.Agents {
+				if a.Session != x.ID {
+					t.member[a.Session] = x.ID
+				}
+			}
+		}
+	}
+	for _, x := range in.list {
+		if x.Archived || x.Subagent || x.Node != "" {
+			continue
+		}
+		if _, ok := t.member[x.ID]; ok && !x.Channel {
+			continue
+		}
+		if !x.Channel && len(x.In) > 0 {
+			continue
+		}
+		if x.Launcher != "" && !x.Own {
+			if _, up := in.byID[x.Launcher]; up {
+				continue
+			}
+		}
+		t.rows[x.ID] = true
+	}
+	return t
+}
+
+// top is the row id lights ("" none): its own, its channel's, or the topmost it came from.
+func (t sideTree) top(id string) string {
+	for range 16 {
+		if t.rows[id] {
+			return id
+		}
+		if ch, ok := t.member[id]; ok && t.rows[ch] {
+			return ch
+		}
+		x, ok := t.in.byID[id]
+		if !ok {
+			return ""
+		}
+		up := cmp.Or(x.Parent, x.Launcher)
+		if up == "" || up == id {
+			return ""
+		}
+		id = up
+	}
+	return ""
+}
+
+// lamps are each row's lamp (web/src/chat/channel/lib.ts channelLamp): one of those under it
+// waiting, waiting; its own at work; one of its agents at work for it, or one under it at work,
+// running; else its own.
+func (t sideTree) lamps() map[string]api.Status {
+	under := map[string][]api.Status{}
+	for _, x := range t.in.list {
+		if t.rows[x.ID] || x.Archived || (x.Subagent && x.Done) {
+			continue
+		}
+		at := t.top(x.ID)
+		if at == "" {
+			continue
+		}
+		if ch, ok := t.member[x.ID]; ok && ch == at && x.WorkChannel != "" && x.WorkChannel != ch {
+			continue // at work for another channel
+		}
+		under[at] = append(under[at], lampOf(x))
+	}
+	out := map[string]api.Status{}
+	for id := range t.rows {
+		own := lampOf(t.in.byID[id])
+		l := own
+		switch {
+		case slices.Contains(under[id], api.StatusWaiting):
+			l = api.StatusWaiting
+		case working[own]:
+		case slices.ContainsFunc(under[id], func(s api.Status) bool { return working[s] }):
+			l = api.StatusRunning
+		}
+		out[id] = l
+	}
+	return out
+}
+
+// sideIn is p's Side.
+func (s *Server) sideIn(p person, in sideInput) api.Side {
+	out := emptySide()
+	c := p.caller()
+	t := newSideTree(in)
+	lamps := t.lamps()
+	unread := s.unreadIn(p, mapOf(in.list))
+	ats := s.atsOf(p)
+	seen := func(id string) bool { return t.rows[id] && s.seenBy(c, in.byID[id]) }
+	// The asks it sees: on the row they light, else counted.
+	asked := map[string]bool{}
+	for _, n := range s.needsFor(c, in.needs) {
+		if at := t.top(n.Session); n.Session != "" && at != "" && seen(at) {
+			asked[at] = true
+		} else {
+			out.Asks++
+		}
+	}
+	row := func(id string) api.SideRow { return s.sideRow(p, in, id, lamps[id], unread, ats) }
+	var needs, done, going []api.SideRow
+	for _, x := range in.list {
+		if !seen(x.ID) {
+			continue
+		}
+		l := lamps[x.ID]
+		u := unread[x.ID]
+		switch {
+		case asked[x.ID] || l == api.StatusWaiting:
+			needs = append(needs, row(x.ID))
+		case working[l]:
+			going = append(going, row(x.ID))
+		case u.Mine && u.N > 0:
+			done = append(done, row(x.ID))
+		}
+	}
+	recent := func(a, b api.SideRow) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) }
+	slices.SortStableFunc(needs, recent)
+	slices.SortStableFunc(done, recent)
+	slices.SortStableFunc(going, recent)
+	out.Needs, out.Done, out.Running = append(out.Needs, needs...), append(out.Done, done...), append(out.Running, going...)
+	if favs, err := s.st.Favorites(p.member); err == nil {
+		for _, id := range favs {
+			if seen(id) {
+				out.Favs = append(out.Favs, row(id))
+			}
+		}
+	}
+	return out
+}
+
+func mapOf(l []api.Session) map[string]api.Session {
+	m := make(map[string]api.Session, len(l))
+	for _, x := range l {
+		m[x.ID] = x
+	}
+	return m
+}
+
+// sideRow is row id as p's sidebar draws it.
+func (s *Server) sideRow(p person, in sideInput, id string, lamp api.Status, unread api.ChannelUnreads, ats api.ChannelAts) api.SideRow {
+	x := in.byID[id]
+	r := api.SideRow{ID: id, Title: cmp.Or(x.Name, x.Title), Agent: x.Agent, Lamp: lamp, Unread: unread[id].N, Last: x.Last, UpdatedAt: x.UpdatedAt, Color: x.Color}
+	r.Untitled = r.Title == ""
+	r.Quiet = anothers(x, p, in.byID)
+	if a, ok := ats[id]; ok {
+		r.At = "me"
+		if a.Everyone {
+			r.At = "all"
+		}
+	}
+	r.Face = faceURL(in.faces, id, x)
+	if r.Face == "" && len(x.Agents) > 1 {
+		for _, a := range x.Agents[:2] {
+			if v := in.faces[a.Session]; v != "" {
+				r.Faces = append(r.Faces, "/v1/internal/channels/"+url.PathEscape(a.Session)+"/avatar?v="+v)
+			} else {
+				r.Faces = append(r.Faces, "")
+			}
+		}
+	}
+	r.Where = in.ws[x.Workspace]
+	return r
+}
+
+// faceURL is where row x's face is had, as its row draws it (web/src/sidebar.tsx RowFace): its
+// channel's own, else its one agent's, else its own; "" none.
+func faceURL(faces map[string]string, id string, x api.Session) string {
+	if v := faces["c:"+id]; v != "" {
+		return "/v1/internal/channels/" + url.PathEscape(id) + "/avatar?of=channel&v=" + v
+	}
+	solo := id
+	if x.Channel && len(x.Agents) == 1 {
+		solo = x.Agents[0].Session
+	}
+	if v := faces[solo]; v != "" && len(x.Agents) <= 1 {
+		return "/v1/internal/channels/" + url.PathEscape(solo) + "/avatar?v=" + v
+	}
+	return ""
+}
+
+// anothers: x was opened by another app or login than p, or came from one that was (web/src/
+// unread.ts anothers): quiet unless said otherwise.
+func anothers(x api.Session, p person, by map[string]api.Session) bool {
+	for range 16 {
+		up, ok := by[cmp.Or(x.Launcher, x.Parent)]
+		if !ok || up.ID == x.ID {
+			break
+		}
+		x = up
+	}
+	return x.Opener != "" && x.Opener != p.login && x.Opener != p.id
+}

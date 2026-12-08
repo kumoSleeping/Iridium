@@ -8,7 +8,7 @@ import type { Me } from "./api/types.gen";
 import { api, queryClient } from "./api/client";
 import { NO_ME, useMe, useSettings } from "./data";
 import { setLang, t, useLang, type Lang } from "./i18n";
-import { tellTheme } from "./irapp";
+import { tellAppLang, tellTheme } from "./irapp";
 import { useConfirms } from "./store";
 import { Avatar, cn, IconKey, IrMark, keep, kept, Tip } from "./ui";
 
@@ -72,7 +72,7 @@ export function LangSwitch({ lang }: { lang: Lang }) {
     <Segmented
       label={t("me.lang")}
       value={lang}
-      onChange={(v) => (setLang(v as Lang), tellLang(v as Lang))}
+      onChange={(v) => (setLang(v as Lang), tellLang(v as Lang), tellAppLang(v as Lang))}
       items={[
         { v: "zh", label: "中文", icon: <span className="text-[length:calc(13px*var(--s))]">中</span> },
         { v: "en", label: "English", icon: <span className="text-[length:calc(12px*var(--s))] font-medium">EN</span> },
@@ -96,6 +96,12 @@ export function useTellLang() {
   useEffect(() => {
     if (told === "") tellLang(lang);
   }, [told, lang]);
+  // Chosen in the desktop app (its settings, another Iridium's page): this daemon told too.
+  useEffect(() => {
+    const h = (e: Event) => tellLang((e as CustomEvent<Lang>).detail);
+    window.addEventListener("ir-app-lang", h);
+    return () => window.removeEventListener("ir-app-lang", h);
+  }, []);
 }
 
 export function applyTheme(v: ThemePref, systemDark: boolean) {

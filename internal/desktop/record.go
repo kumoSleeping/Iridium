@@ -15,6 +15,11 @@ import (
 type Record struct {
 	Kind   string `json:"kind"`             // "runtime", "window" or "serve"
 	Server string `json:"server,omitempty"` // the runtime's: this computer's Iridium's state
+	// ServerPID, Exe: the runtime's server's process, and its own binary (the service's): one
+	// started after it ended without a word (the service restarted) takes its server over, and
+	// the app puts its own binary in Exe's place (local.go takeOver).
+	ServerPID int    `json:"serverPid,omitempty"`
+	Exe       string `json:"exe,omitempty"`
 	// JoinsOnly: a runtime's record kept by a service of before (RunJoins): it follows only the
 	// joins of the settings; this computer's Iridium runs there as its own command line says,
 	// never started or stopped by the settings (ir start puts the runtime in its place).

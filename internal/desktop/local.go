@@ -8,10 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/install"
+	"github.com/kumoSleeping/iridium/internal/version"
 )
 
 // The Iridium on this computer (docs/app.md "本机"): the daemon this same binary is, run as the
@@ -60,6 +63,12 @@ type localState struct {
 	state string // "启动中", "运行中", or an error's short words
 	err   error
 	busy  bool
+	// tookOver: takeOver tried in this run of the app.
+	tookOver bool
+	// started: told once this computer's Iridium has started again on the app's binary (the
+	// window's cookies looked at again: gui.go recookie). nil: none.
+	started func(address string)
+	bg      sync.WaitGroup // takeOver under way (tests wait for it)
 }
 
 // errBusy: another ensure is at it; that one's end says how it went.
@@ -99,6 +108,7 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 		l.mu.Unlock()
 	}()
 	if answers(ctx, address) {
+		l.bg.Go(func() { l.takeOver(context.WithoutCancel(ctx), address, logf) })
 		l.set(localRunning, nil)
 		return nil
 	}
@@ -149,6 +159,102 @@ func (l *localState) ensure(ctx context.Context, address string, logf func(strin
 	err = errors.New("本机 Iridium 未响应")
 	l.set("未运行", err)
 	return err
+}
+
+// takeOver: this computer's Iridium, run by the runtime, is to be the app's own version, the app
+// and it being one program (otae-c, 2026-12-07: a test build of the app opened, every page was the
+// service's older one). Another (an app downloaded and opened from elsewhere, or updated there):
+// this binary is put in the service's binary's place, as an update puts it; the runtime sees it
+// replaced and starts again on it, its server taken over and started again on it (runtime.go).
+// Not ir start: on Windows it ends the runtime through the task scheduler, which left its server
+// running on with nothing to look after it, the old version for good (otae-c #498). Once a run
+// of the app, in the background: the server answers all along, the page not held for it.
+func (l *localState) takeOver(ctx context.Context, address string, logf func(string, ...any)) {
+	l.mu.Lock()
+	tried := l.tookOver
+	l.tookOver = true
+	l.mu.Unlock()
+	// A build from source with no version stamped (go run) never puts itself in a service's place.
+	if tried || version.Version == "dev" {
+		return
+	}
+	c, _ := loadConfig()
+	r, ok := RuntimeRecord()
+	if !ok || r.JoinsOnly || !c.serverOn() {
+		return
+	}
+	v := localVersion()
+	if v == "" || v == version.Version {
+		return
+	}
+	self, err := selfExe()
+	if err != nil {
+		return
+	}
+	service := r.Exe
+	if service == "" {
+		// A runtime of before, which says no binary: where ir start puts it.
+		service = defaultServiceExe()
+	}
+	if service == "" {
+		// None there either: ir start, as before.
+		logf("local: this computer's Iridium runs %s, the app %s: ir start from %s", v, version.Version, self)
+		cmd := exec.CommandContext(ctx, self, "start", "--headless", "--as-is", "-config", localPath())
+		quiet(cmd)
+		out, err := cmd.CombinedOutput()
+		logf("local: ir start --headless: %v\n%s", err, out)
+	} else {
+		logf("local: this computer's Iridium runs %s, the app %s: %s put in place of %s", v, version.Version, self, service)
+		if _, err := placeExe(self, filepath.Dir(service)); err != nil {
+			logf("local: %v", err)
+			return
+		}
+	}
+	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Second) {
+		if localVersion() == version.Version && answers(ctx, address) {
+			logf("local: runs %s", version.Version)
+			l.mu.Lock()
+			f := l.started
+			l.mu.Unlock()
+			if f != nil {
+				f(address)
+			}
+			return
+		}
+	}
+	logf("local: still %s", localVersion())
+}
+
+// defaultServiceExe is the service's binary where ir start puts it (cmd/iridium placeFlags), if it
+// is there; "" not. Tests change it.
+var defaultServiceExe = func() string {
+	name := "iridium"
+	home, _ := os.UserHomeDir()
+	prefix := filepath.Join(home, ".local", "opt", "iridium")
+	if runtime.GOOS == "windows" {
+		name = "iridium.exe"
+		if d := os.Getenv("LOCALAPPDATA"); d != "" {
+			prefix = filepath.Join(d, "Iridium")
+		}
+	}
+	p := filepath.Join(prefix, name)
+	if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+		return ""
+	}
+	return p
+}
+
+// placeExe puts exe in the service's place (prefix). Tests change it.
+var placeExe = func(exe, prefix string) (string, error) { return install.Place(exe, prefix, "") }
+
+// localVersion is the version this computer's Iridium says it runs ("" none answers on its
+// socket). Tests change it.
+var localVersion = func() string {
+	st, err := askUpdate(localPath())()
+	if err != nil {
+		return ""
+	}
+	return st.Current
 }
 
 // answers: is an Iridium at address (its /_ir/health)?

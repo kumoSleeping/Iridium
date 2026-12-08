@@ -5,13 +5,15 @@ import { useEffect, useState } from "react";
 import type { Agent } from "../api/types.gen";
 import { agentName, Logo, Switch } from "../ui";
 import { ask, followTheme, onAnswer, whenReady } from "./bridge";
+import { useWords, w } from "./words";
 
 type Item = { kind: "shell" | "folder" | "all" | "agent"; value?: string };
 /** An item's words: command lines, all its folders (executor's ItemAll), an agent, a folder. */
-const said = (it: Item) => (it.kind === "shell" ? "命令行" : it.kind === "all" ? "全部文件夹" : it.kind === "agent" ? agentName(it.value as Agent) : (it.value ?? ""));
+const said = (it: Item) => (it.kind === "shell" ? w("命令行") : it.kind === "all" ? w("全部文件夹") : it.kind === "agent" ? agentName(it.value as Agent) : (it.value ?? ""));
 type Asking = { server: string; by: string; items: Item[] };
 
 export function AskPanel() {
+  useWords();
   const [req, setReq] = useState<Asking | null>(null);
   const [on, setOn] = useState<boolean[]>([]);
   useEffect(() => {
@@ -45,7 +47,7 @@ export function AskPanel() {
     <div data-app-drag className="h-full bg-paper select-none">
       <div className="flex h-full flex-col p-4 text-ink">
         <h1 className="m-0 truncate text-sm font-medium">
-          {req.by ? `${req.by} 请求` : `${req.server} 请求`}
+          {w("{who} 请求", { who: req.by || req.server })}
         </h1>
         {req.by && (
           <p className="m-0 truncate text-xs text-ink-3">{req.server}</p>
@@ -68,9 +70,9 @@ export function AskPanel() {
         {/* This Iridium asks no more here: what it asks for after is allowed (kumo, 2026-11-22). */}
         <div className="flex h-11 items-center gap-2.5 text-sm text-ink-2">
           <span className="min-w-0 flex-1 truncate">
-            以后都允许 {req.server}
+            {w("以后都允许 {who}", { who: req.server })}
           </span>
-          <Switch label="以后都允许" on={always} onChange={setAlways} />
+          <Switch label={w("以后都允许")} on={always} onChange={setAlways} />
         </div>
         <div className="mt-2 flex gap-2">
           <button
@@ -78,14 +80,14 @@ export function AskPanel() {
             onClick={() => answer(req.items.map(() => false))}
             className="g-press h-9 flex-1 rounded-lg text-sm hover:g-picked"
           >
-            拒绝
+            {w("拒绝")}
           </button>
           <button
             type="button"
             onClick={() => answer(on)}
             className="g-press h-9 flex-1 rounded-lg bg-ink text-sm font-medium text-paper"
           >
-            允许
+            {w("允许")}
           </button>
         </div>
       </div>

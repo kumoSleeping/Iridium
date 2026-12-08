@@ -65,6 +65,13 @@ type Config struct {
 	Name string `json:"name,omitempty"`
 
 	Theme string `json:"theme,omitempty"` // "dark" or "light", as the Iridium's page last was
+	// Fun and Lang: 风味装饰 and the language, the app's alone as the theme is, every Iridium's
+	// page in it the same (otae-c, 2026-12-07); Lang "": each page its own (the browser's).
+	Fun  bool   `json:"fun,omitempty"`
+	Lang string `json:"lang,omitempty"`
+	// SidebarW: the pages' sidebar width, the app's alone (otae-c, 2026-12-07: it was each
+	// Iridium's, and changed as one switched); 0: each page its own.
+	SidebarW int `json:"sidebarW,omitempty"`
 	// HideLocal: 此电脑 not in the picker's list (the tray's 此电脑 › 隐藏; kumo, 2026-11-23).
 	HideLocal bool `json:"hideLocal,omitempty"`
 	// LoginItemGone: the login item a former 登录时打开 left was taken away (dropLoginItem).

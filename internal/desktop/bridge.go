@@ -159,47 +159,47 @@ func (u *ui) menuBar() *mygo.Menu {
 		}
 	}
 	// ⌘W closes the page in front, the window only from its first page; ⌘R, F5 reload (chrome.go).
-	closeItem := &item{Label: "关闭", Accelerator: "CmdOrCtrl+W", Click: on(u.closePage)}
+	closeItem := &item{Label: say("关闭"), Accelerator: "CmdOrCtrl+W", Click: on(u.closePage)}
 	view := []*item{
-		{Label: "重新载入", Accelerator: "CmdOrCtrl+R", Click: on(u.reload)},
-		{Label: "重新载入", Accelerator: "F5", Hidden: true, Click: on(u.reload)},
-		{Label: "开发者工具", Accelerator: "F12", Hidden: true, Click: on(devTools)},
+		{Label: say("重新载入"), Accelerator: "CmdOrCtrl+R", Click: on(u.reload)},
+		{Label: say("重新载入"), Accelerator: "F5", Hidden: true, Click: on(u.reload)},
+		{Label: say("开发者工具"), Accelerator: "F12", Hidden: true, Click: on(devTools)},
 		mygo.Separator(),
-		{Label: "放大", Accelerator: "CmdOrCtrl+=", Click: click(func() { u.zoom(+1) })},
-		{Label: "放大", Accelerator: "CmdOrCtrl+Plus", Hidden: true, Click: click(func() { u.zoom(+1) })},
-		{Label: "缩小", Accelerator: "CmdOrCtrl+-", Click: click(func() { u.zoom(-1) })},
-		{Label: "实际大小", Accelerator: "CmdOrCtrl+0", Click: click(func() { u.zoom(0) })},
+		{Label: say("放大"), Accelerator: "CmdOrCtrl+=", Click: click(func() { u.zoom(+1) })},
+		{Label: say("放大"), Accelerator: "CmdOrCtrl+Plus", Hidden: true, Click: click(func() { u.zoom(+1) })},
+		{Label: say("缩小"), Accelerator: "CmdOrCtrl+-", Click: click(func() { u.zoom(-1) })},
+		{Label: say("实际大小"), Accelerator: "CmdOrCtrl+0", Click: click(func() { u.zoom(0) })},
 	}
 	// The rail's (mainwin.go): ⌘1–⌘9 its first nine (not hidden: GTK runs no hidden item's key);
-	// ⌘, 本机与授权. Ctrl+Tab and Ctrl+Shift+Tab are the pages' (railKeysJS): GTK keeps them.
+	// ⌘, 设置 (the app's). Ctrl+Tab and Ctrl+Shift+Tab are the pages' (railKeysJS): GTK keeps them.
 	servers := []*item{}
 	for i := range 9 {
-		servers = append(servers, &item{Label: fmt.Sprintf("第 %d 台", i+1), Accelerator: fmt.Sprintf("CmdOrCtrl+%d", i+1),
+		servers = append(servers, &item{Label: fmt.Sprintf(say("第 %d 台"), i+1), Accelerator: fmt.Sprintf("CmdOrCtrl+%d", i+1),
 			Click: click(func() { go u.railPick(i) })})
 	}
-	view = append(view, mygo.Separator(), &item{Label: "服务器", Submenu: servers})
+	view = append(view, mygo.Separator(), &item{Label: say("服务器"), Submenu: servers})
 	if runtime.GOOS != "darwin" {
 		file := []*item{
-			{Label: "本机与授权", Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.showHome("local") })},
-			{Label: "添加服务器…", Accelerator: "CmdOrCtrl+N", Click: click(func() { go u.showHome("add") })},
+			{Label: say("设置"), Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.showHome("local") })},
+			{Label: say("添加服务器…"), Accelerator: "CmdOrCtrl+N", Click: click(func() { go u.showHome("add") })},
 			closeItem,
 		}
-		return mygo.NewMenu([]*item{{Label: "文件", Submenu: file}, {Label: "显示", Submenu: view}})
+		return mygo.NewMenu([]*item{{Label: say("文件"), Submenu: file}, {Label: say("显示"), Submenu: view}})
 	}
 	view = append(view, mygo.Separator(), &item{Role: mygo.RoleToggleFullScreen})
 	return mygo.NewMenu([]*item{
 		{Label: "Iridium", Submenu: []*item{
 			{Role: mygo.RoleAbout}, mygo.Separator(),
-			{Label: "本机与授权…", Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.showHome("local") })}, mygo.Separator(),
+			{Label: say("设置…"), Accelerator: "CmdOrCtrl+,", Click: click(func() { go u.showHome("local") })}, mygo.Separator(),
 			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, mygo.Separator(),
 			{Role: mygo.RoleQuit},
 		}},
-		{Label: "文件", Submenu: []*item{
-			{Label: "添加服务器…", Accelerator: "CmdOrCtrl+N", Click: click(func() { go u.showHome("add") })},
+		{Label: say("文件"), Submenu: []*item{
+			{Label: say("添加服务器…"), Accelerator: "CmdOrCtrl+N", Click: click(func() { go u.showHome("add") })},
 			closeItem,
 		}},
 		{Role: mygo.RoleEditMenu},
-		{Label: "显示", Submenu: view},
+		{Label: say("显示"), Submenu: view},
 		{Role: mygo.RoleWindowMenu},
 	})
 }
@@ -233,6 +233,39 @@ func (u *ui) zoom(step int) {
 		}
 		p.SetZoomFactor(z)
 		_, _ = updateConfig(func(c *Config) { c.Zoom = z })
+		u.redraw()
+	}()
+}
+
+// zoomOf is the pages' zoom as kept: 1 when none was.
+func zoomOf(c Config) float64 {
+	if c.Zoom <= 0 {
+		return 1
+	}
+	return c.Zoom
+}
+
+// zoomAll makes every page of the app's larger (+1), smaller (-1) or as it was (0), as 设置's
+// 缩放 (the keys ⌘= ⌘- ⌘0 the page in front alone), kept; then done.
+func (u *ui) zoomAll(step int, done func()) {
+	c, _ := loadConfig()
+	z := zoomOf(c)
+	switch {
+	case step > 0:
+		z = min(z+0.1, 3)
+	case step < 0:
+		z = max(z-0.1, 0.3)
+	default:
+		z = 1
+	}
+	_, _ = updateConfig(func(c *Config) { c.Zoom = z })
+	ps := u.everyPage(nil)
+	go func() {
+		for _, p := range ps {
+			p.SetZoomFactor(z)
+		}
+		u.redraw() // the rail's gear kept level with the pages' foot
+		done()
 	}()
 }
 

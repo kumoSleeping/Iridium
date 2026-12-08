@@ -154,7 +154,9 @@ export function useGuestFollow() {
     return () => void opened.delete(again);
   }, [qc]);
   const me = useMe().data;
-  const full = me ? manages(me) : undefined;
+  // Who it is and whether a guest: either changed, everything asked as the other is asked again
+  // (one kept from before and refused as another: otae-c #551).
+  const full = me ? `${manages(me)}:${me.app}/${me.login ?? ""}` : undefined;
   const was = useRef(full);
   useEffect(() => {
     if (full === undefined) return;

@@ -23,7 +23,8 @@ import { agentsQ, manages, NO_ME, type Me, selfQ, useApps, useGuestFollow, useHo
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, loadFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
-import { onAppTheme } from "./irapp";
+import { onAppTheme, painted } from "./irapp";
+import { PageMenu } from "./pagemenu";
 import { applyTheme, initialTheme, keepTheme, keepThemeHere, MeKey, useTellLang, type ThemePref } from "./me";
 import { movesAhead, pageTurn, usePaced } from "./motion";
 import { ahead, prefetch, settled } from "./prefetch";
@@ -49,7 +50,6 @@ import { Bars, cn, IconKey, kept, keep, params, PHONE, useEver, useMedia, useMin
 import { loadTermWindow, termsQ, useShownTerm } from "./tty/open";
 import { watchUnread } from "./unread";
 import { tellRail } from "./railstatus";
-import { usePart } from "./crossfav";
 import { warmUp } from "./warm";
 import { useOver } from "./keepover";
 import { openGame, useGameOpen } from "./game/open";
@@ -245,9 +245,7 @@ function useExpanded(ws: Workspace[] | null | undefined) {
 
 export function App() {
   useLang();
-  // Shown beside another page in the desktop app (crossfav.ts): never a phone's, however narrow.
-  const part = usePart().part;
-  const phone = useMedia(PHONE) && !part;
+  const phone = useMedia(PHONE);
   // The settings' steps out of the address with the sidebar shown (route.ts quietDialog).
   quietDialog(!phone);
   // On a phone, whether the sidebar's sheet is out, and how tall it is: the chat keeps its newest
@@ -260,6 +258,8 @@ export function App() {
   useEffect(() => applyTheme(theme, systemDark), [theme, systemDark]);
   // Chosen on another Iridium's page in the app: this one follows, as the rail beside it does.
   useEffect(() => onAppTheme((v) => (setTheme(v), keepThemeHere(v))), []);
+  // Drawn: the desktop app's cover over the page loading goes (irapp.ts painted).
+  useEffect(painted, []);
   const r = useRoute();
   // Under the settings' dialog, the page open before it.
   const [under, setUnder] = useState<Route>(over(r) ? { name: "home" } : r);
@@ -571,6 +571,7 @@ export function App() {
     <Toast.Provider toastManager={toasts}>
       <Tooltip.Provider delay={450} closeDelay={60}>
         <AppTell />
+        <PageMenu />
         <div className="flex h-full overflow-hidden" data-still={params.get("still") === "1" || undefined}>
           {!phone && sidebar}
           {main}

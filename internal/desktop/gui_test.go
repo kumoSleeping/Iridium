@@ -34,3 +34,16 @@ func TestAskNamesServer(t *testing.T) {
 		t.Errorf("asked: %q", asked)
 	}
 }
+
+// An Iridium's page loads with the app's theme, 风味装饰, language and sidebar width (otae-c, 2026-12-07); no
+// language chosen: none said, the page its own.
+func TestThemedLook(t *testing.T) {
+	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
+	if got := themed("https://ir.example.com/#/s/1"); got != "https://ir.example.com/?theme=auto&fun=0#/s/1" {
+		t.Fatalf("none: %s", got)
+	}
+	saveConfig(Config{Theme: "dark", Fun: true, Lang: "en", SidebarW: 300})
+	if got := themed("https://ir.example.com/?a=1"); got != "https://ir.example.com/?a=1&theme=dark&fun=1&lang=en&sw=300" {
+		t.Fatalf("set: %s", got)
+	}
+}

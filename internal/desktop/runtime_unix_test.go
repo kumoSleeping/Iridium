@@ -178,3 +178,34 @@ func TestToBeTakenOverEndedWhenOff(t *testing.T) {
 		t.Fatal("the server to be taken over still runs with the server turned off")
 	}
 }
+
+// A runtime that ended without a word (the service restarted: Windows' task scheduler ends it,
+// not its children) left its server running: the next takes that one over, not one beside it on
+// the same address. Only one whose runtime ended, that lives, with a server answering.
+func TestLeftServer(t *testing.T) {
+	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Skip(err)
+	}
+	server := exec.Command("sleep", "30")
+	if err := server.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer server.Process.Kill()
+	answers := func() (api.UpdateState, error) { return api.UpdateState{Current: "v1"}, nil }
+	silent := func() (api.UpdateState, error) { return api.UpdateState{}, fmt.Errorf("no socket") }
+	(&Record{Kind: "runtime", PID: gone.Process.Pid, ServerPID: server.Process.Pid}).save(nil)
+	if got := leftServer(answers); got != server.Process.Pid {
+		t.Fatalf("left: %d", got)
+	}
+	if got := leftServer(silent); got != 0 {
+		t.Fatalf("none answering: %d", got)
+	}
+	// Its runtime alive: handed on its own way (serverEnv), or still at it.
+	(&Record{Kind: "runtime", PID: gone.Process.Pid}).remove()
+	(&Record{Kind: "runtime", PID: server.Process.Pid, ServerPID: server.Process.Pid}).save(nil)
+	if got := leftServer(answers); got != 0 {
+		t.Fatalf("runtime alive: %d", got)
+	}
+}

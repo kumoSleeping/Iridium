@@ -12,7 +12,10 @@ import { moveLog } from "./motionlog";
 
 /** Reduced motion: never. The system's 减弱动态效果 is not followed; everything moves as it is
  *  made to (kumo, 2026-12-07). Kept as a function: the moves ask it. */
-export const reduced = () => false;
+export const reduced = () => switching();
+/** The desktop app shows this page in place of another (irapp.ts, data-ir-switching): nothing
+ *  glides till it has settled (docs/app.md 切换; otae-c #88). */
+const switching = () => typeof document !== "undefined" && document.documentElement.dataset.irSwitching !== undefined;
 
 /** The tokens as read, kept: each read of the root's style is a style pass of the whole page,
  *  forced in the middle of whatever is moving (a page turned in the phone's sheet stuttered). */

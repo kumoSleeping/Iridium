@@ -27,8 +27,13 @@ export const useFun = () =>
     funOn,
     () => false,
   );
-/** The root as kept, at the page's start. */
-export const restoreFun = () => show(funOn());
+/** The root as kept, at the page's start; in the desktop app, as the app has it (?fun=, gui.go
+ *  themed), kept here too. */
+export function restoreFun() {
+  const q = new URLSearchParams(location.search).get("fun");
+  if (q === "1" || q === "0") keep(KEY, q === "1" ? "1" : null);
+  show(funOn());
+}
 
 /** The rainbow's class for a name that is jeb_ exactly (a folder: its last part). */
 export const jeb = (name?: string) => (name?.split(/[\\/]/).pop() === "jeb_" ? "g-jeb" : undefined);

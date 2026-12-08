@@ -25,6 +25,15 @@ import (
 // (readerOf: "<app>/<login>", ir_web's "ir_web/<login>"); id: its Satori user id, a message's author.
 type person struct {
 	member, app, login, id, name string
+	// local: this machine's way in as that login (gate.Identity.Local): the host's rights kept,
+	// what it sees more than the login alone, a guest, sees (otae-c #524: a guest's local login
+	// read its 收藏 as empty).
+	local bool
+}
+
+// caller is p as the one asking.
+func (p person) caller() caller {
+	return caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name, Local: p.local}}
 }
 
 // readerOf is the member c's marks are kept under: memberOf (a login however it came: this machine's way in as its local login's).
@@ -70,7 +79,7 @@ func (s *Server) peopleNames(ch string) []string {
 
 // sees: p sees channel ch; in: it is one of its people too.
 func (s *Server) personSees(p person, ch api.Session) (sees, in bool) {
-	c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
+	c := p.caller()
 	if !s.seenBy(c, ch) {
 		return false, false
 	}
@@ -260,7 +269,7 @@ func (s *Server) readTo(ch, reader string, seq int64, end bool) {
 func (s *Server) atsOf(p person) api.ChannelAts {
 	out := s.marksOf(p.member)
 	// Of the channels it sees now: a guest keeps no mark of a channel it was taken out of.
-	c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
+	c := p.caller()
 	if !s.nonGuest(c) {
 		for ch := range out {
 			if !s.seesID(c, ch) {

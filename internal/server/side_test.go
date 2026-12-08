@@ -1,0 +1,147 @@
+package server
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
+)
+
+// A channel whose unread answers me is in my 已完成, one I favoured in my 收藏, and both are
+// in the state "side" a stream gets as well as in GET.
+func TestSide(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/read", api.Read{Seq: 1}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/favorites", api.Favorites{Channels: []string{ch}}, nil)
+	ids := func(rs []api.SideRow) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	var side api.Side
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l.want(200, "web", "GET", "/v1/internal/side", nil, &side)
+		if slices.Contains(ids(side.Done), ch) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !slices.Contains(ids(side.Done), ch) {
+		t.Fatalf("done: %+v", side)
+	}
+	if got := ids(side.Favs); !slices.Equal(got, []string{ch}) {
+		t.Errorf("favs: %v", got)
+	}
+	for _, r := range side.Done {
+		if r.ID == ch && (r.Unread < 1 || r.Title == "" && !r.Untitled || r.Lamp == "") {
+			t.Errorf("row: %+v", r)
+		}
+	}
+	// The state, as the stream would carry it to this login.
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		var all map[string]api.Side
+		if b := l.s.hub.Get(sideKey); b != nil && jsonInto(b, &all) && len(all) > 0 {
+			found := false
+			for _, v := range all {
+				found = found || slices.Contains(ids(v.Favs), ch)
+			}
+			if found {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("state side never had the favorite")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func jsonInto(b []byte, v any) bool { return json.Unmarshal(b, v) == nil }
+
+// The host (this computer's window, ir on the socket as no one) is none of the logins: its stream
+// has its own all the same, and its change (a favorite) is sent on as theirs are, not read once.
+func TestSideHost(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("socket", ch, "ok: first")
+	host := caller{Identity: gate.HostIdentity, socket: true}
+	favs := func() []api.SideRow {
+		var side api.Side
+		jsonInto(l.s.sideFor(host, l.s.hub.Get(sideKey)), &side)
+		return side.Favs
+	}
+	for deadline := time.Now().Add(5 * time.Second); l.s.hub.Get(sideKey) == nil || string(l.s.hub.Get(sideKey)) == "null"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no side")
+		}
+	}
+	if got := favs(); len(got) != 0 {
+		t.Fatalf("favs before: %+v", got)
+	}
+	// Favoured: the state itself moves (a stream is sent only what moved).
+	l.want(200, "bare", "PUT", "/v1/internal/favorites", api.Favorites{Channels: []string{ch}}, nil)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var all map[string]api.Side
+		if jsonInto(l.s.hub.Get(sideKey), &all) && len(all[readerOf(host)].Favs) == 1 && all[readerOf(host)].Favs[0].ID == ch {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("host's side never had the favorite: %s", l.s.hub.Get(sideKey))
+		}
+	}
+	if got := favs(); len(got) != 1 || got[0].ID != ch {
+		t.Fatalf("host's stream: %+v", got)
+	}
+}
+
+// A guest's local login (this machine's way in as that login) keeps the host's rights: what it
+// favoured and sees there is in its 收藏, in GET and as its stream carries it, not left out as the
+// login alone would not see it (otae-c #524: this computer's 收藏 read as empty).
+func TestSideLocalGuest(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("socket", ch, "ok: first")
+	l.want(200, "socket", "PUT", "/v1/internal/favorites", api.Favorites{Channels: []string{ch}}, nil)
+	var me api.Me
+	l.want(200, "socket", "GET", "/v1/internal/me", nil, &me)
+	if _, err := l.s.st.SetLoginGuest(me.Login, true); err != nil {
+		t.Fatal(err)
+	}
+	l.s.guests.mu.Lock()
+	delete(l.s.guests.logins, me.Login)
+	l.s.guests.mu.Unlock()
+	has := func(s api.Side) bool { return len(s.Favs) == 1 && s.Favs[0].ID == ch }
+	var side api.Side
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		side = api.Side{}
+		if l.want(200, "socket", "GET", "/v1/internal/side", nil, &side); has(side) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("GET: %+v", side)
+		}
+	}
+	local := caller{Identity: gate.Identity{App: me.App, Login: me.Login, Name: me.Name, Local: true}}
+	l.s.hub.Set("favorites", l.s.favoritesSeq.Add(1)) // worked out again
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		side = api.Side{}
+		if jsonInto(l.s.sideFor(local, l.s.hub.Get(sideKey)), &side) && has(side) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stream: %+v", side)
+		}
+	}
+}

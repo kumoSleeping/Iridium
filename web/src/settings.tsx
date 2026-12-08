@@ -9,6 +9,7 @@
 import { ChevronRight } from "lucide-react";
 import { CacheTotal } from "./device/total";
 import { ahead as cacheAhead } from "./device/state";
+import { tellFun } from "./irapp";
 import { SizeRows } from "./looks";
 import { NO_ME, manages as managesApps, useMe } from "./data";
 import { t, useLang } from "./i18n";
@@ -40,7 +41,7 @@ export function SettingsPanel({ theme, setTheme, done }: { theme: ThemePref; set
             <ThemeSwitch theme={theme} setTheme={setTheme} />
           </Item>
           <Item label={t("me.fun")}>
-            <Switch on={fun} onChange={setFun} label={t("me.fun")} />
+            <Switch on={fun} onChange={(v) => (setFun(v), tellFun(v))} label={t("me.fun")} />
           </Item>
           <Item label={t("me.lang")}>
             <LangSwitch lang={lang} />

@@ -12,6 +12,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, ChevronRight, Contact, Copy, Ellipsis, Folder, FolderOpen, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
+import { tellSidebarW } from "./irapp";
 import { api } from "./api/client";
 import { openChat } from "./route";
 import { recordAhead, showRecord } from "./chat/recordopen";
@@ -35,13 +36,13 @@ import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Lo
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
 import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
-import { crossAsk, crossOrder, favKey, keyId, keyServer, tellFavs, tellSide, useCross, type FavItem, type FavServer } from "./crossfav";
-import { useApp } from "./irapp";
+import type { SideRow } from "./api/types.gen";
+import { crossAhead, crossAway, crossBehind, crossDrop, crossOpen, crossOrder, crossShow, others, useSides, type SideServer } from "./side";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
-import { atOf, badge, isQuiet, markAllRead, markRead, onUnread, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
+import { atOf, badge, isQuiet, markAllRead, markRead, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
 import { Face, FaceStack } from "./chat/channel/face";
 import { CloudBadge, MachineFace, shownPath, useLate, useMachine, type Machine } from "./machines";
-import { getCarried, setCarried, useCarried, useLink, useList, useListed } from "./store";
+import { getCarried, setCarried, useLink, useList, useListed } from "./store";
 import { channelLamp, isMulti, worksFor } from "./chat/channel/lib";
 import { useVoiceItem, VoiceDock, VoiceMark } from "./voice/dock";
 import { ANY, dropMark, dropTarget, endDrag, listDrop, pinFolder, placeFolder, placeGroup as placeGroupKey, placeSession, startDrag, touchDrag, useDragged, useOver, type Dragged, type Edge, type Over } from "./reorder";
@@ -97,9 +98,10 @@ type Props = {
  *  user, 2026-11-06). The width is --sidebar-w on the page too: the settings dialog sizes by it. */
 const WIDTH = { min: 220, max: 640, start: 292 };
 const WIDTH_KEY = "ir.sidebarWidth";
-// Beside another page in the desktop app (crossfav.ts, part side) the page is the list alone, as
-// wide as it: no share of the page's width to keep for the chat.
-const clampWidth = (w: number) => Math.round(Math.min(WIDTH.max, document.documentElement.dataset.irPart === "side" ? Infinity : innerWidth * 0.6, Math.max(WIDTH.min, w)));
+const clampWidth = (w: number) => Math.round(Math.min(WIDTH.max, innerWidth * 0.6, Math.max(WIDTH.min, w)));
+
+/** The width the desktop app gives every page (?sw=, internal/desktop/gui.go themed); 0: none. */
+const appWidth = () => Number(new URLSearchParams(location.search).get("sw")) || 0;
 
 /** The line to the main pane, fading out toward its top and its foot; dragged, it sets how wide
  *  the sidebar is, within WIDTH; a double click puts it back; ← → by a step on the keyboard. */
@@ -109,7 +111,7 @@ function Divider({ width, setWidth }: { width: number; setWidth: (w: number) => 
   const set = (w: number, done: boolean) => {
     const v = clampWidth(w);
     setWidth(v);
-    if (done) keep(WIDTH_KEY, String(v));
+    if (done) (keep(WIDTH_KEY, String(v)), tellSidebarW(v));
   };
   return (
     <div
@@ -171,7 +173,17 @@ export function Sidebar(p: Props) {
   const apps = useApps().data?.apps;
   saidNow = useSaidLine();
   const list = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(() => clampWidth(Number(kept(WIDTH_KEY)) || WIDTH.start));
+  const [width, setWidth] = useState(() => clampWidth(appWidth() || Number(kept(WIDTH_KEY)) || WIDTH.start));
+  // Dragged on another Iridium's page in the desktop app (irapp.ts): this one the same.
+  useEffect(() => {
+    const h = (e: Event) => {
+      const v = clampWidth((e as CustomEvent<number>).detail);
+      setWidth(v);
+      keep(WIDTH_KEY, String(v));
+    };
+    window.addEventListener("ir-side-width", h);
+    return () => window.removeEventListener("ir-side-width", h);
+  }, []);
   useLayoutEffect(() => void document.documentElement.style.setProperty("--sidebar-w", `${p.phone || p.shut ? 0 : width}px`), [width, p.phone, p.shut]);
   const [plusOpen, setPlusOpen] = useState<string | null>(null);
   // A confirmation an agent's ir asked for lights its session's lamp; one of no session listed
@@ -220,49 +232,17 @@ export function Sidebar(p: Props) {
     const s = everyone?.find((x) => x.id === id);
     return s && !s.archived && !s.subagent ? [s] : [];
   });
-  // In the desktop app, every Iridium's favorites in one order (crossfav.ts): this one's told to
-  // the app, the others' drawn among them, each with its Iridium's face after its name.
-  useTellFavs(favs);
-  const cross = useCross();
-  useEffect(() => void (cross && tellSide(width)), [width, !!cross]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Dragged by the app's own line while beside another page (its own line hidden then).
-  useEffect(() => {
-    const h = (e: Event) => {
-      const v = clampWidth((e as CustomEvent<number>).detail);
-      setWidth(v);
-      keep(WIDTH_KEY, String(v));
-    };
-    window.addEventListener("ir-side-width", h);
-    return () => window.removeEventListener("ir-side-width", h);
-  }, []);
-  type Fav = { key: string; s: Session; item?: never; srv?: never } | { key: string; s?: never; item: FavItem; srv: FavServer };
-  const mixed: Fav[] | null = cross
-    ? (() => {
-        const own = new Map(favs.map((s) => [favKey(cross.self, s.id), s]));
-        const others = new Map(Object.entries(cross.items).flatMap(([server, items]) => (server === cross.self || !cross.servers[server] ? [] : items.map((it) => [favKey(server, it.id), { item: it, srv: cross.servers[server]! }] as const))));
-        const out: Fav[] = [];
-        for (const k of cross.order) {
-          const s = own.get(k);
-          if (s) (out.push({ key: k, s }), own.delete(k));
-          else if (others.has(k)) out.push({ key: k, ...others.get(k)! });
-        }
-        for (const [k, s] of own) out.push({ key: k, s });
-        return out;
-      })()
-    : null;
-  // A row dropped among them (one of them, or one of this Iridium's from anywhere): the order told
-  // to the app, which has each Iridium put its own so; one not favoured yet is, here.
-  const placeCross = useCallback(
-    (dragged: string, target: string, edge: Edge) => {
-      if (!cross || !mixed) return;
-      const dk = dragged.includes("#") ? dragged : favKey(cross.self, dragged);
-      if (!dragged.includes("#") && !isFavorite(dragged)) setFavorite(dragged, true);
-      crossOrder(favoriteAt(mixed.map((f) => f.key), dk, target, edge));
-    },
-    [cross, mixed],
-  );
+  // In the desktop app, the other Iridiums' 收藏 (side.ts), as the app reads them from each.
+  const sides = useSides();
+  const otherFavs = others(sides).some((x) => (x.side?.favs.length ?? 0) > 0);
+  // A row of another Iridium's group dropped among them: that Iridium's order, by the app.
+  const placeCross = (srv: SideServer) => (dragged: string, target: string, edge: Edge) => {
+    const ids = (srv.side?.favs ?? []).map((r) => `${srv.url}#${r.id}`);
+    if (!ids.includes(dragged)) return;
+    void crossOrder(srv.url, favoriteAt(ids, dragged, target, edge).map((k) => k.slice(srv.url.length + 1)));
+  };
   const favOpen = p.expanded(FAV);
-  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [favs.length || otherFavs ? `${favOpen}:${favOpen ? [favs.map((s) => s.id), ...others(sides).map((x) => (x.side?.favs ?? []).map((r) => r.id))].join("/") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -606,52 +586,41 @@ export function Sidebar(p: Props) {
         )}
         {/* My favorites, over the groups (favorites.ts): there while it holds any. A session dragged from
             anywhere onto its row goes first in it, onto one of its rows beside that one. */}
-        {mixed && mixed.length > 0 && (
+        {(favs.length > 0 || otherFavs) && (
           <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
             <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} />
             {favOpen &&
-              mixed.map((f) =>
-                f.s ? (
+              (() => {
+                const mine = favs.map((s) => (
                   <SessionRow
-                    key={`fav:${f.s.id}`}
-                    s={f.s}
+                    key={`fav:${s.id}`}
+                    s={s}
                     depth={0}
-                    flip={`fav:${f.s.id}`}
-                    selected={p.selected === f.s.id}
+                    flip={`fav:${s.id}`}
+                    selected={p.selected === s.id}
                     onSelect={p.onSelect}
                     chatCode={p.chatCode}
-                    kidsAt={!!p.tree.kids.get(f.s.id)?.length || !!p.tree.runs.get(f.s.id)?.length}
-                    asked={asked.has(f.s.id)}
+                    kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
+                    asked={asked.has(s.id)}
                     lane={FAV}
                     anyLane
-                    place={(id, target, edge) => placeCross(id, favKey(cross!.self, target.id), edge)}
+                    place={placeFav}
                   />
-                ) : (
-                  <CrossRow key={`fav:${f.key}`} k={f.key} item={f.item} srv={f.srv} place={placeCross} />
-                ),
-              )}
-          </div>
-        )}
-        {!mixed && favs.length > 0 && (
-          <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
-            <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]!.id} />
-            {favOpen &&
-              favs.map((s) => (
-                <SessionRow
-                  key={`fav:${s.id}`}
-                  s={s}
-                  depth={0}
-                  flip={`fav:${s.id}`}
-                  selected={p.selected === s.id}
-                  onSelect={p.onSelect}
-                  chatCode={p.chatCode}
-                  kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
-                  asked={asked.has(s.id)}
-                  lane={FAV}
-                  anyLane
-                  place={placeFav}
-                />
-              ))}
+                ));
+                // In the desktop app, a group each Iridium with any, in the rail's order: its head
+                // (this one's too), its rows; this one alone with any, no heads (side.ts; otae-c
+                // #112). One not in the app's list (此电脑 hidden from the rail): its group first.
+                if (!sides || !otherFavs) return mine;
+                const all = sides.servers.some((x) => x.url === sides.self) ? sides.servers : [{ url: sides.self, title: location.host, up: true }, ...sides.servers];
+                return all
+                  .filter((x) => (x.url === sides.self ? favs.length > 0 : (x.side?.favs.length ?? 0) > 0 || x.out))
+                  .map((x) => (
+                    <Fragment key={`fav:g:${x.url}`}>
+                      <ServerHead srv={x} />
+                      {x.url === sides.self ? mine : (x.side?.favs ?? []).map((r) => <CrossRow key={`fav:${x.url}#${r.id}`} row={r} srv={x} lane={`fav:${x.url}`} place={placeCross(x)} />)}
+                    </Fragment>
+                  ));
+              })()}
           </div>
         )}
         {p.tree.top.map(group)}
@@ -1226,94 +1195,9 @@ function RowFace({ s, group, one, unread, quiet, wine }: { s: Session; group?: {
   );
 }
 
-// Small data: URLs of this Iridium's favorited sessions' faces (by their versioned URL), so
-// another Iridium's sidebar shows the channel's or agent's real face without cross-origin cookies.
-const favFaceCache = new Map<string, string>();
-const favFaceLoading = new Set<string>();
-function readFavFace(src: string, done: () => void): string {
-  const hit = favFaceCache.get(src);
-  if (hit !== undefined) return hit;
-  if (favFaceLoading.has(src) || typeof fetch !== "function" || typeof createImageBitmap !== "function") return "";
-  favFaceLoading.add(src);
-  void fetch(src)
-    .then((r) => (r.ok ? r.blob() : null))
-    .then(async (blob) => {
-      if (!blob) return "";
-      const bmp = await createImageBitmap(blob);
-      try {
-        const s = Math.min(bmp.width, bmp.height);
-        const cv = document.createElement("canvas");
-        cv.width = 72;
-        cv.height = 72;
-        cv.getContext("2d")?.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 72, 72);
-        const out = cv.toDataURL("image/webp", 0.82);
-        return out.startsWith("data:image/") ? out : cv.toDataURL("image/jpeg", 0.82);
-      } finally {
-        bmp.close();
-      }
-    })
-    .then((data) => {
-      favFaceCache.set(src, data);
-      if (data) done();
-    })
-    .catch(() => favFaceCache.set(src, ""))
-    .finally(() => favFaceLoading.delete(src));
-  return "";
-}
-
-/** The versioned face URL of row s (a channel's own, else its one agent's; a session's agent's), or
- *  "" when the server says it has none. */
-function favFaceUrl(s: Session, faces: Record<string, string> | undefined, count: number): string {
-  const ch = faces?.[`c:${s.id}`];
-  if (ch) return `/v1/internal/channels/${encodeURIComponent(s.id)}/avatar?of=channel&v=${ch}`;
-  const agentId = s.channel && s.agents?.length === 1 ? s.agents[0]!.session : s.id;
-  const own = faces?.[agentId];
-  if (own) return `/v1/internal/channels/${encodeURIComponent(agentId)}/avatar?v=${own}`;
-  if (ch === "" && own === "") return "";
-  if (ch !== "") return `/v1/internal/channels/${encodeURIComponent(s.id)}/avatar?of=channel&v=n${count}`;
-  return "";
-}
-
-/** This Iridium's favorites told to the desktop app (crossfav.ts), as their rows show them: again
- *  as they change, or what is unread does. Nothing in a browser. */
-function useTellFavs(favs: Session[]) {
-  const inApp = !!useApp();
-  const faces = useCarried<Record<string, string>>("faces");
-  const avatars = useCarried<number>("avatars") ?? 0;
-  const [tick, setTick] = useState(0);
-  useEffect(() => onUnread(() => setTick((n) => n + 1)), []);
-  useEffect(() => {
-    if (!inApp) return;
-    const bump = () => setTick((n) => n + 1);
-    tellFavs(
-      favs.map((s) => {
-        const speaker = s.last?.nick || agentName(s.agent);
-        const at = atOf(s.id);
-        const src = favFaceUrl(s, faces, avatars);
-        const face = src ? readFavFace(src, bump) : "";
-        return {
-          id: s.id,
-          title: titleOf(s),
-          untitled: untitled(s) || undefined,
-          agent: s.agent,
-          status: lampOf(s),
-          unread: unreadOf(s.id),
-          quiet: isQuiet(s.id) || undefined,
-          at: at ? (at.everyone ? "all" : "me") : undefined,
-          line: s.last ? (s.last.role === "user" ? (saidNow(s.last, s) ?? "") : `${speaker}: ${s.last.text}`) : s.channel ? "" : agentName(s.agent),
-          updatedAt: s.updatedAt,
-          color: s.color || undefined,
-          face: face || undefined,
-        } satisfies FavItem;
-      }),
-    );
-  });
-  void tick;
-}
-
 /** Another Iridium's face, as a machine's is after a row's name (MachineFace): its own, else its
  *  name's first letter. */
-function ServerFace({ srv, size = 14, className }: { srv: FavServer; size?: number; className?: string }) {
+function ServerFace({ srv, size = 14, className }: { srv: { title: string; face?: string; local?: boolean }; size?: number; className?: string }) {
   return srv.face ? (
     <img src={srv.face} alt="" width={size} height={size} className={cn("shrink-0 rounded-full object-cover", className)} />
   ) : (
@@ -1323,74 +1207,104 @@ function ServerFace({ srv, size = 14, className }: { srv: FavServer; size?: numb
   );
 }
 
-/** A favorite of another Iridium (crossfav.ts), as a session's row is drawn (SessionRow): its
- *  agent's mark, its unread count on it, its name with its Iridium's face after it, who said what
- *  last, its time or its lamp. Pressed, it is shown beside this list (the app's assemble.go);
- *  its menu: 打开, 在新窗口打开, 取消收藏 (taken off that Iridium's favorites). Dragged among the
- *  favorites, it moves there. */
-function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavServer; place: (dragged: string, target: string, edge: Edge) => void }) {
+/** A favorite of another Iridium (side.ts), as a session's row is drawn (SessionRow): its face
+ *  (fetched by the app) or its agent's mark, its unread count on it, its name, who said what last,
+ *  its time or its lamp. Pressed, that Iridium is shown at it; its menu: 打开, 在新窗口打开,
+ *  取消收藏. Dragged in its Iridium's group, it moves there (lane: that group's). */
+function CrossRow({ row, srv, lane, place }: { row: SideRow; srv: SideServer; lane?: string; place?: (dragged: string, target: string, edge: Edge) => void }) {
   useLang();
   const now = useMinute();
   const [menuAt, setMenuAt] = useMenuAt();
   const anchor = usePointAnchor(menuAt);
-  const server = keyServer(k);
-  const id = keyId(k);
-  const busy = BUSY.has(item.status);
-  const fresh = item.unread > 0 && (!item.quiet || !!item.at) && item.status === "idle";
-  const when = item.updatedAt > 0 && <span className={cn("text-xs whitespace-nowrap tabular-nums", fresh ? "font-medium text-ink" : "text-ink-4")}>{ago(item.updatedAt, now, true)}</span>;
+  const k = `${srv.url}#${row.id}`;
+  const busy = BUSY.has(row.lamp);
+  const unread = row.unread ?? 0;
+  const fresh = unread > 0 && (!row.quiet || !!row.at) && row.lamp === "idle";
+  const when = row.updatedAt > 0 && <span className={cn("text-xs whitespace-nowrap tabular-nums", fresh ? "font-medium text-ink" : "text-ink-4")}>{ago(row.updatedAt, now, true)}</span>;
   const dim = useDragged("s", k);
+  const open = () => void crossOpen(srv.url, row.id);
+  // Its chat fetched ahead in its Iridium's page, as this one's rows are (side.ts crossAhead): the
+  // switch there then shows it whole at once (otae-c #558: pressed, it came in steps).
+  const rest = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(rest.current), []);
+  const hover = {
+    onPointerMove: (e: React.PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      clearTimeout(rest.current);
+      rest.current = window.setTimeout(() => crossAhead(srv.url, row.id), 100);
+    },
+    onPointerLeave: () => (clearTimeout(rest.current), crossBehind(srv.url)),
+    onPointerDown: () => (clearTimeout(rest.current), crossAhead(srv.url, row.id, true)),
+  };
   const items: MenuItem[] = [
-    { icon: <ChevronRight size={15} />, label: t("menu.openHere"), run: () => crossAsk("open", server, id) },
-    { icon: <Copy size={15} />, label: t("menu.openWindow"), run: () => crossAsk("away", server, id) },
-    { icon: <BookmarkMinus size={15} />, label: t("menu.unfavorite"), run: () => crossAsk("drop", server, id) },
+    { icon: <ChevronRight size={15} />, label: t("menu.openHere"), run: open },
+    { icon: <Copy size={15} />, label: t("menu.openWindow"), run: () => void crossAway(srv.url, row.id) },
+    { icon: <BookmarkMinus size={15} />, label: t("menu.unfavorite"), run: () => void crossDrop(srv.url, row.id) },
   ];
+  const last = row.last ? (row.last.role === "user" ? row.last.text : `${row.last.nick || agentName(row.agent as Agent)}: ${row.last.text}`) : "";
+  const face = row.face ? (
+    <img src={row.face} alt="" draggable={false} className="size-9 rounded-full object-cover" />
+  ) : row.faces?.length ? (
+    <span className="relative block size-9 shrink-0">
+      {row.faces.slice(0, 2).map((f, i) => (
+        <span key={i} className={cn("absolute grid size-6 place-items-center overflow-hidden rounded-full bg-fill", i ? "right-0 bottom-0" : "top-0 left-0")} style={{ boxShadow: "0 0 0 1.5px var(--row-bg, var(--paper))" }}>
+          {f ? <img src={f} alt="" draggable={false} className="size-6 object-cover" /> : <Logo agent={row.agent as Agent} size={15} />}
+        </span>
+      ))}
+    </span>
+  ) : (
+    <Logo agent={row.agent as Agent} size={20} />
+  );
   return (
     <>
       <Row
         depth={0}
         flip={`fav:${k}`}
         selected={false}
-        onClick={() => crossAsk("open", server, id)}
-        aria={`${item.title}, ${srv.title}${item.unread ? `, ${t("status.unreadCount", { n: badge(item.unread) })}` : ""}`}
+        onClick={open}
+        aria={`${row.title || t("session.new")}, ${srv.title}${unread ? `, ${t("status.unreadCount", { n: badge(unread) })}` : ""}`}
         icon={
-          <span className="relative grid size-9 place-items-center rounded-full g-disc">
-            {item.face ? <img src={item.face} alt="" draggable={false} className="size-9 rounded-full object-cover" /> : <Logo agent={item.agent as Agent} size={20} />}
-            {item.unread > 0 && (
+          <span className={cn("relative grid size-9 place-items-center rounded-full", !row.faces?.length && "g-disc")}>
+            {face}
+            {unread > 0 && (
               <span
-                className={cn("g-pop absolute -top-1 -right-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[length:calc(10px*var(--s))] leading-none font-semibold tabular-nums", item.quiet && !item.at ? "bg-ink-4" : "bg-err")}
+                className={cn("g-pop absolute -top-1 -right-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[length:calc(10px*var(--s))] leading-none font-semibold tabular-nums", row.quiet && !row.at ? "bg-ink-4" : "bg-err")}
                 style={{ color: "rgb(255 255 255 / 0.92)", boxShadow: "0 0 0 1.5px var(--row-bg, var(--paper))" }}
               >
-                {badge(item.unread)}
+                {badge(unread)}
               </span>
             )}
           </span>
         }
-        label={
-          <span className="flex min-w-0 items-baseline">
-            <Marked color={item.color}>{item.untitled ? <span className="text-ink-3">{item.title}</span> : <span className={jeb(item.title)}>{item.title}</span>}</Marked>
-            <Tip label={srv.title} side="bottom">
-              <ServerFace srv={srv} className="ml-1.5 -translate-y-[1.5px] self-center" />
-            </Tip>
-          </span>
+        label={<Marked color={row.color}>{row.untitled ? <span className="text-ink-3">{t("session.new")}</span> : <span className={jeb(row.title)}>{row.title}</span>}</Marked>}
+        end={busy || row.lamp !== "idle" ? <Lamp status={row.lamp} /> : when || undefined}
+        sub={
+          <>
+            {row.at && <span className="text-err">{t(row.at === "all" ? "row.atAll" : "row.atMe")} </span>}
+            {last}
+          </>
         }
-        end={busy || item.status !== "idle" ? <Lamp status={item.status} /> : when || undefined}
-        sub={item.at ? <><span className="text-err">{t(item.at === "all" ? "row.atAll" : "row.atMe")}</span>{item.line ? ` ${item.line}` : ""}</> : item.line}
         face
         dim={dim}
         extra={{
+          ...hover,
           onContextMenu: (e: React.MouseEvent) => {
             if (!own(e)) return;
             e.preventDefault();
             setMenuAt({ x: e.clientX, y: e.clientY });
           },
-          draggable: fine(),
-          onDragStart: (e: React.DragEvent) => {
-            e.dataTransfer.setData("text/plain", item.title);
-            e.dataTransfer.effectAllowed = "move";
-            startDrag({ kind: "s", id: k, lane: FAV }, e.currentTarget as HTMLElement);
-          },
-          onDragEnd: endDrag,
-          ...dropTarget("s", k, FAV, (d: Dragged, edge) => place(d.id, k, edge), undefined, true),
+          ...(lane && place
+            ? {
+                draggable: fine(),
+                onDragStart: (e: React.DragEvent) => {
+                  e.dataTransfer.setData("text/plain", row.title);
+                  e.dataTransfer.effectAllowed = "move";
+                  startDrag({ kind: "s", id: k, lane }, e.currentTarget as HTMLElement);
+                },
+                onDragEnd: endDrag,
+                ...dropTarget("s", k, lane, (d: Dragged, edge) => place(d.id, k, edge)),
+              }
+            : {}),
         }}
       />
       <Menu.Root open={menuAt !== null} onOpenChange={(o) => !o && setMenuAt(null)}>
@@ -1401,6 +1315,23 @@ function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavS
         </MenuPortal>
       </Menu.Root>
     </>
+  );
+}
+
+/** Another Iridium's head over its rows in 收藏 (and its asks of no row in 收件箱): its face and
+ *  name; not logged in to, or its stream down, said at its right, faded. Pressed, it is shown. */
+function ServerHead({ srv, note, count }: { srv: SideServer; note?: string; count?: number }) {
+  const off = srv.out || !srv.up;
+  return (
+    <Row
+      depth={0}
+      head
+      flip={`srv:${srv.url}`}
+      onClick={() => void crossShow(srv.url)}
+      icon={<ServerFace srv={srv} size={16} />}
+      label={<span className={cn("text-sm", off ? "text-ink-4" : "text-ink-2")}>{srv.title}</span>}
+      end={note ? <span className="text-xs text-ink-4">{note}</span> : count ? <Count n={count} /> : srv.out ? <span className="text-xs text-ink-4">{t("side.out")}</span> : !srv.up ? <span className="text-xs text-ink-4">{t("side.down")}</span> : undefined}
+    />
   );
 }
 

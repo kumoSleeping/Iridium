@@ -21,6 +21,9 @@ let lang: Lang = initial();
 const subs = new Set<() => void>();
 document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 
+/** The language now. */
+export const langNow = (): Lang => lang;
+
 export function setLang(l: Lang) {
   lang = l;
   document.documentElement.lang = l === "zh" ? "zh-CN" : "en";

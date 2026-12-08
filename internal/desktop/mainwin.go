@@ -31,16 +31,17 @@ type mainWin struct {
 	panes map[string]*pane // each Iridium's page here, by address
 	shown string           // the Iridium shown; "": the home
 	view  string           // the home's part: who, add, local, grant:<address>
-	left  string           // assembled (assemble.go): the Iridium whose list is beside shown's chat
-	sideW map[string]int   // each Iridium's list's width as its page says it
+	// incoming: the Iridium coming in, its page drawn under the one shown till it has drawn
+	// what it is to show (bringIn); settled: told so.
+	incoming string
+	settled  chan struct{}
+	seq      int // each switch's number: one overtaken by a later one is not finished
 
 	draw mainDraw // what the window draws (main thread only)
-	// grip: the line between two pages side by side, dragged (main thread only): to w.
-	grip struct {
-		on bool
-		w  float32
-	}
-	edit railEdit // a name being given in the rail (main thread only)
+	// covered: the Iridiums whose cover has been drawn (main thread only): one's first starts
+	// unseen, and comes only if its page takes longer than coverDelay.
+	covered map[string]bool
+	edit    railEdit // a name being given in the rail (main thread only)
 	// editing: a field of the rail has the keyboard, which the window coming to the front (as the
 	// rail's menu closes) does not give the page.
 	editing atomic.Bool
@@ -48,12 +49,18 @@ type mainWin struct {
 
 // mainDraw is what the main window draws, set on the main thread (win.Update).
 type mainDraw struct {
-	page  *mygo.WebView // the page shown
-	left  *mygo.WebView // assembled: the page whose list is beside it; nil: none
-	leftW float32       // its width
-	leftS string        // its Iridium
-	zoom  float32       // the pages' zoom: their points to the window's
-	rail  *railState    // nil: no rail (no Iridium in the list)
+	page *mygo.WebView // the page shown
+	zoom float32       // the pages' zoom: their points to the window's
+	rail *railState    // nil: no rail (no Iridium in the list)
+	// cover: the Iridium shown, as the rail has it, over its page while that loads (loading),
+	// faded out once it has drawn; nil: the app's own page.
+	cover   *railItem
+	loading bool
+	stuck   bool    // the page shown still loading after loadPatience: the cover offers retry
+	retry   func()  // loads it again (main thread)
+	sideW   float32 // the pages' sidebar, in the window's points: its skeleton on the cover
+	// under: the page coming in (incoming), drawn beneath the one shown so that it draws.
+	under *mygo.WebView
 }
 
 // homeName is the home's page's name (u.names).
@@ -167,8 +174,57 @@ func (u *ui) mainWindow() *mainWin {
 
 // showServer shows address in the main window, at link ("": as its page is; its first page if
 // it has none yet): in its window of its own if it has one.
-func (u *ui) showServer(address, link string) {
-	u.unassemble()
+func (u *ui) showServer(address, link string) { u.showServerThen(address, link, nil) }
+
+// settleWait: how long a page coming in is waited for to say it has drawn (one of before never
+// says).
+const settleWait = 500 * time.Millisecond
+
+// bringIn draws p (address's page, made and loaded before) under the page shown, has before do
+// what it is to do there (a row to go to), and waits till it says it has drawn that (ir:settled),
+// or settleWait: shown then, it is shown as it is to be, not as it was left and then changed
+// (otae-c, 2026-12-07: a favorite of another Iridium pressed, its page flashed as it went).
+func (u *ui) bringIn(m *mainWin, address string, p *pane, before func(*mygo.Page)) {
+	ch := make(chan struct{}, 1)
+	u.mu.Lock()
+	m.incoming, m.settled = address, ch
+	u.mu.Unlock()
+	u.railRefresh()
+	if before != nil {
+		before(p.page())
+	}
+	reply(p.page(), map[string]any{"settle": true})
+	t0 := time.Now()
+	select {
+	case <-ch:
+		appLog()("switch %s: drawn in %v", address, time.Since(t0).Round(time.Millisecond))
+	case <-time.After(settleWait):
+		appLog()("switch %s: not drawn in %v", address, settleWait)
+	}
+	u.mu.Lock()
+	if m.incoming == address {
+		m.incoming, m.settled = "", nil
+	}
+	u.mu.Unlock()
+}
+
+// settledIn: pg has drawn what it was to (web/src/irapp.ts settle).
+func (u *ui) settledIn(pg *mygo.Page) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if m := u.main; m != nil && m.settled != nil {
+		if p := m.panes[m.incoming]; p != nil && p.view.Load() != nil && p.page() == pg {
+			select {
+			case m.settled <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// showServerThen shows address in the main window (link: loaded there); before: done in its page
+// first, as it comes in under the one shown (bringIn), when that is loaded already.
+func (u *ui) showServerThen(address, link string, before func(*mygo.Page)) {
 	if w := u.awayWindow(address); w != nil {
 		if link != "" {
 			if p := u.pageIn(w); p != nil {
@@ -200,8 +256,38 @@ func (u *ui) showServer(address, link string) {
 		u.mu.Unlock()
 	} else if link != "" {
 		_ = p.page().LoadURL(themed(link))
+	} else {
+		u.mu.Lock()
+		in := m.shown != address && !p.loading.Load()
+		u.mu.Unlock()
+		if in {
+			// Waited for off the caller's thread (some are the main one, which draws it).
+			u.mu.Lock()
+			m.seq++
+			mine := m.seq
+			u.mu.Unlock()
+			go func() {
+				u.bringIn(m, address, p, before)
+				u.mu.Lock()
+				last := m.seq == mine
+				u.mu.Unlock()
+				if last {
+					u.showPane(m, address, p)
+				}
+			}()
+			return
+		}
+		if before != nil {
+			before(p.page())
+		}
 	}
+	u.showPane(m, address, p)
+}
+
+// showPane makes address's page p the one the main window shows.
+func (u *ui) showPane(m *mainWin, address string, p *pane) {
 	u.mu.Lock()
+	m.seq++ // a switch still waiting is overtaken
 	m.shown = address
 	u.mu.Unlock()
 	_, _ = updateConfig(func(c *Config) { c.Current = address })
@@ -216,17 +302,22 @@ func (u *ui) showServer(address, link string) {
 	m.win.Focus()
 	p.view.Load().Focus()
 	u.redraw()
+	// What it was told while hidden it did not take (otae-c #513: another Iridium's favorites came
+	// while this page was hidden; shown, it had none): the sides again, now it is shown; this page
+	// alone, the others as they were (#558).
+	u.sideFresh(p.page())
+	u.sideTell()
 }
 
 // showHome shows the app's own page in the main window, at part view (who, add, local,
 // grant:<address>).
 func (u *ui) showHome(view string) {
-	u.unassemble()
 	m := u.mainWindow()
 	if m == nil {
 		return
 	}
 	u.mu.Lock()
+	m.seq++ // a switch still waiting is overtaken
 	m.shown, m.view = "", view
 	u.mu.Unlock()
 	reply(m.home.page(), map[string]any{"view": view})
@@ -257,8 +348,12 @@ func (u *ui) newPane(p *pane, w *mygo.Window, address, link string) error {
 	u.nwin++
 	name := fmt.Sprintf("w%d", u.nwin)
 	u.mu.Unlock()
+	p.loading.Store(true)
 	v, err := w.NewWebView(mygo.WebViewOptions{
 		URL: themed(link),
+		// The theme's paper till the page paints: WebView2's own white flashed as a page was
+		// shown at night (otae-c, 2026-12-07).
+		BackgroundColor: paperOf(c),
 		// Trusted: this pane's Iridium, no other (Wails took any origin's message and looked).
 		Page: pageOptions(originOf(address), css(pageCSS)+pageJS+railKeysJS, c.Zoom),
 	})
@@ -269,6 +364,10 @@ func (u *ui) newPane(p *pane, w *mygo.Window, address, link string) error {
 	p.view.Store(v)
 	guard(v.Page(), originOf(address))
 	u.named(v.Page(), name)
+	// A page that says nothing of being drawn (an Iridium of before): uncovered a while after its
+	// document is ready. None at all after loadPatience: the cover offers 重试 (Neon-ir #629).
+	v.Page().OnDOMReady(func() { time.AfterFunc(1200*time.Millisecond, func() { u.painted(p) }) })
+	u.bePatient(p)
 	u.mu.Lock()
 	if u.shows == nil {
 		u.shows = map[string]string{}
@@ -323,22 +422,13 @@ func (u *ui) leave(address string) {
 	u.mu.Lock()
 	m := u.main
 	var p *pane
-	shown, assembled := false, false
+	shown := false
 	if m != nil {
 		p = m.panes[address]
 		delete(m.panes, address)
 		shown = m.shown == address
-		assembled = m.left != "" && (m.left == address || shown)
 	}
 	u.mu.Unlock()
-	if assembled {
-		u.unassemble()
-		u.mu.Lock()
-		if m.left == "" && m.shown != address && m.panes[m.shown] == nil {
-			shown = true
-		}
-		u.mu.Unlock()
-	}
 	if m == nil {
 		return
 	}
@@ -489,5 +579,82 @@ func (u *ui) openAway(c Config) {
 		if s := c.server(a.URL); s != nil && (s.LoggedIn || s.Local && loopback(s.URL)) {
 			u.newWindow(a.URL, a.URL+"/")
 		}
+	}
+}
+
+// loadPatience: how long a page loads before its cover offers to load it again.
+const loadPatience = 6 * time.Second
+
+// bePatient: p's page, loading, is stuck if it still is after loadPatience.
+func (u *ui) bePatient(p *pane) {
+	n := p.loads.Add(1)
+	time.AfterFunc(loadPatience, func() {
+		if p.loads.Load() == n && p.loading.Load() && !p.stuck.Swap(true) {
+			u.railRefresh()
+		}
+	})
+}
+
+// retryLoad loads p's page again, from its cover's 重试.
+func (u *ui) retryLoad(p *pane) {
+	if p.view.Load() == nil {
+		return
+	}
+	p.loading.Store(true)
+	p.stuck.Store(false)
+	u.bePatient(p)
+	p.page().Reload()
+	u.railRefresh()
+}
+
+// painted: p's page has drawn (it said so, ir:painted, or its time is up): the cover over it fades.
+func (u *ui) painted(p *pane) {
+	// A moment more: what the page drew is on the screen before the cover over it goes.
+	time.AfterFunc(120*time.Millisecond, func() {
+		if p.loading.Swap(false) {
+			p.stuck.Store(false)
+			u.railRefresh()
+		}
+	})
+}
+
+// paneOf is the pane whose page pg is; nil: none (the app's own page).
+func (u *ui) paneOf(pg *mygo.Page) *pane {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, p := range u.panes {
+		if p.view.Load() != nil && p.page() == pg {
+			return p
+		}
+	}
+	return nil
+}
+
+// paperOf is the pages' paper (web/src/styles.css --paper) in the theme c has.
+func paperOf(c Config) string {
+	if railDark(c) {
+		return "#121212"
+	}
+	return "#fdfdfd"
+}
+
+// paintPaper puts every page's ground in the theme's paper (a theme chosen).
+func (u *ui) paintPaper() {
+	c, _ := loadConfig()
+	u.mu.Lock()
+	var vs []*mygo.WebView
+	if u.main != nil {
+		if v := u.main.home.view.Load(); v != nil {
+			vs = append(vs, v)
+		}
+	}
+	for _, p := range u.panes {
+		if v := p.view.Load(); v != nil {
+			vs = append(vs, v)
+		}
+	}
+	u.mu.Unlock()
+	for _, v := range vs {
+		_ = v.SetBackgroundColor(paperOf(c))
 	}
 }

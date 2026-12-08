@@ -75,9 +75,18 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 			srv.adopt = pid
 			go srv.checkVersion(askUpdate(o.Config), 2*time.Second, time.Minute)
 		}
+	} else if pid := leftServer(askUpdate(o.Config)); pid != 0 {
+		// The runtime before this one ended without a word (the service restarted: schtasks /End
+		// leaves its children running), its server going on with nothing to look after it, on its
+		// address: taken over as one handed on is (otae-c #498: a server of before ran on for
+		// hours, the app's version never came).
+		logf("runtime: server %d of a runtime that ended taken over", pid)
+		srv.adopt = pid
+		go srv.checkVersion(askUpdate(o.Config), 2*time.Second, time.Minute)
 	}
 	defer srv.stop()
 	defer j.Stop()
+	j.Record.Exe = self
 	j.Record.save(nil)
 	var seen time.Time
 	exeTime := modTime(self)
@@ -92,7 +101,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 					logf("runtime: settings: %v", err)
 				} else {
 					srv.want(c.serverOn())
-					j.Record.Server = srv.state()
+					j.Record.Server, j.Record.ServerPID = srv.state(), srv.server()
 					j.Sync(joinsOf(c))
 				}
 			}
@@ -129,7 +138,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 			}
 		}
 		j.mu.Lock()
-		j.Record.Server = srv.state()
+		j.Record.Server, j.Record.ServerPID = srv.state(), srv.server()
 		j.mu.Unlock()
 		j.Save()
 		select {
@@ -370,6 +379,30 @@ func (c *child) checkVersion(ask func() (api.UpdateState, error), every, hold ti
 			return
 		}
 	}
+}
+
+// leftServer is the server a runtime that ended left running here ("" none, 0): its record's
+// process, alive, and a server answering on this config's socket. The record is left for
+// Running to remove.
+func leftServer(ask func() (api.UpdateState, error)) int {
+	d, err := runDir()
+	if err != nil {
+		return 0
+	}
+	ents, _ := os.ReadDir(d)
+	for _, e := range ents {
+		var r Record
+		b, err := os.ReadFile(filepath.Join(d, e.Name()))
+		if err != nil || json.Unmarshal(b, &r) != nil || r.Kind != "runtime" || r.PID == 0 || r.PID == os.Getpid() {
+			continue
+		}
+		if !alive(r.PID) && r.ServerPID != 0 && alive(r.ServerPID) {
+			if _, err := ask(); err == nil {
+				return r.ServerPID
+			}
+		}
+	}
+	return 0
 }
 
 // askUpdate asks the server of the config at cfgPath its update state, on its socket.

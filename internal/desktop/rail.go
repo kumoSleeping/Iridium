@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +17,7 @@ import (
 // left, as Discord's servers, drawn by the app itself (mygo's native UI): its tooltips and menus
 // show over the page beside it, which a page of 60 points could not. This computer's first
 // (unless hidden: Config.HideLocal), a line, the others in the list's order; + (添加服务器) after
-// them; 本机与授权 at its foot. An Iridium's icon is its face (Server.Face), else its name's first
+// them; 设置 (the app's) at its foot. An Iridium's icon is its face (Server.Face), else its name's first
 // letter (Ir for this computer's):
 //   - resting: a circle; pointed at, it rounds into a square, its name beside it;
 //   - shown: a rounded square, a long bar at its left;
@@ -60,6 +61,7 @@ type railState struct {
 	shown string // the Iridium shown; "": the app's own page
 	view  string // the app's own page's part, shown
 	pal   railPalette
+	zoom  float32 // the pages': the gear kept level with their sidebar's foot
 }
 
 // railEdit is a name being given in the rail (改名), main thread only.
@@ -141,19 +143,11 @@ func (u *ui) railRefresh() {
 		c, _ := loadConfig()
 		u.mu.Lock()
 		shown, view := m.shown, m.view
-		var page, left *mygo.WebView
+		var page *mygo.WebView
 		if p := m.panes[shown]; shown != "" && p != nil {
 			page = p.view.Load()
 		} else {
 			page = m.home.view.Load()
-		}
-		leftW := float32(sideWidth)
-		if p := m.panes[m.left]; m.left != "" && p != nil {
-			left = p.view.Load()
-			if w := m.sideW[m.left]; w > 0 {
-				leftW = float32(w)
-			}
-			shown = m.left // the rail stays on the list's
 		}
 		// Said by a page still there: one closed (its window, logged out) says nothing any more.
 		lamps := map[string]railLamps{}
@@ -181,7 +175,7 @@ func (u *ui) railRefresh() {
 				it := railItem{url: a, label: s.label(), local: s.Local, loggedIn: s.LoggedIn || s.Local && loopback(s.URL), face: faceImage(s.Face)}
 				it.letter = letterOf(it.label)
 				if s.Local {
-					it.letter, it.label = "Ir", "此电脑"
+					it.letter, it.label = "Ir", say("此电脑")
 					if s.Title != "" {
 						it.label = s.Title
 					}
@@ -201,12 +195,33 @@ func (u *ui) railRefresh() {
 		if c.Zoom > 0 {
 			zoom = float32(c.Zoom)
 		}
-		leftS := ""
-		if left != nil {
-			leftS = m.left
+		var cover *railItem
+		loading, stuck := false, false
+		var retry func()
+		if rail != nil {
+			rail.zoom = zoom
+			for i := range rail.items {
+				if rail.items[i].url == shown {
+					cover = &rail.items[i]
+				}
+			}
+		}
+		var under *mygo.WebView
+		u.mu.Lock()
+		if p := m.panes[shown]; p != nil && rail != nil {
+			loading, stuck = p.loading.Load(), p.stuck.Load()
+			retry = func() { u.retryLoad(p) }
+		}
+		if p := m.panes[m.incoming]; m.incoming != "" && m.incoming != shown && p != nil {
+			under = p.view.Load()
+		}
+		u.mu.Unlock()
+		sw := float32(c.SidebarW)
+		if sw <= 0 {
+			sw = 292 // web/src/sidebar.tsx WIDTH.start
 		}
 		m.win.Update(func() {
-			m.draw = mainDraw{page: page, left: left, leftW: leftW * zoom, leftS: leftS, zoom: zoom, rail: rail}
+			m.draw = mainDraw{page: page, zoom: zoom, rail: rail, cover: cover, loading: loading, stuck: stuck, retry: retry, under: under, sideW: sw * zoom}
 		})
 	}()
 }
@@ -247,6 +262,135 @@ func railMenu(p railPalette) mui.PopoverMenuOptions {
 	}
 }
 
+// coverDelay: how long a page is given to draw before its cover comes.
+const coverDelay = 150 * time.Millisecond
+
+// coverView is drawn over an Iridium's page while it loads (otae-c, 2026-12-07: a page not drawn
+// yet was the web view's own ground, white, or black), as Neon-ir drew it (#629, otae-c #630): at
+// the left the page's sidebar, sketched where it will be, the Iridium's face and name at its head
+// and faint rows breathing below; in the rest the Iridium's round face, its name, address, a thin
+// light going along a line and 连接中, which turns to 重试 when the page is stuck. No code band
+// (docs/前端设计规范.md: only the game draws one, kumo 2026-12-07). The ground fades by g, what is
+// on it by o. It moves whatever the system asks of motion, as the pages do (web/src/motion.ts).
+func coverView(c *mui.Context, d mainDraw, g, o float32, p railPalette) {
+	it := d.cover
+	ground := p.paper.Alpha(g)
+	mui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(ground).AlignItems(mui.Stretch).Children(func() {
+		coverSide(c, it, o, d.sideW, p)
+		mui.Column(c).Grow(1).MinWidth(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
+			coverMain(c, d, o, p)
+		})
+	})
+}
+
+// coverFace is it's face, size wide, round when round, else a rounded square.
+func coverFace(c *mui.Context, it *railItem, size float32, round bool, o float32, p railPalette) {
+	r := size / 2
+	if !round {
+		r = size * 0.27
+	}
+	face := mui.Column(c).Size(size, size).Shrink(0).Radius(r).Clip().AlignItems(mui.Center).Justify(mui.Center).Opacity(o)
+	if it.face == nil {
+		face.Background(p.fill2).TextColor(p.ink2)
+	}
+	face.Children(func() {
+		switch {
+		case it.face != nil:
+			mui.Image(c, it.face).Size(size, size)
+		case it.local:
+			mui.Icon(c, irLetters).Size(size, size)
+		default:
+			mui.Text(c, it.letter).FontSize(size * 0.38).Bold()
+		}
+	})
+}
+
+// coverSide is the sidebar's sketch: its head (the face, the name, two buttons), two groups of
+// rows (a face, two lines), the composer and the one signed in at its foot; the rows breathe.
+func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
+	col := mui.Column(c).Width(sideW).Shrink(0).Padding(0, 14, 14, 14).BorderEndWidth(1).BorderColor(p.edge.Alpha(o))
+	breath := 0.6 + 0.4*col.Loop("breath", 1800*time.Millisecond, mui.Bounce(mui.EaseInOut))
+	bar := p.ink.Alpha(0.06 * o * breath)
+	col.Children(func() {
+		// The head as the page has it (web/src/sidebar.tsx head): Iridium's mark, the name the app
+		// gives the Iridium, the link's dot; search and files at the right (otae-c #660).
+		mui.Row(c).Height(48).AlignItems(mui.Center).Gap(8).Margin(0, -6, 0, 2).Children(func() {
+			mui.Column(c).Size(18, 18).Shrink(0).Radius(18 * 14 / 64).Background(p.ink.Alpha(o)).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
+				mui.Icon(c, irLetters).Size(18, 18).TextColor(p.paper.Alpha(o))
+			})
+			mui.Text(c, it.label).FontSize(15).Bold().TextColor(p.ink.Alpha(o)).NoWrap().Shrink(1)
+			mui.Box(c).Size(6, 6).Radius(3).Background(p.ink3.Alpha(0.6 * o)).Shrink(0)
+			mui.Box(c).Grow(1)
+			for _, ic := range []*mui.SVG{coverSearch, coverFolder} {
+				mui.Column(c).Size(32, 32).Shrink(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
+					mui.Icon(c, ic).Size(17, 17).TextColor(p.ink3.Alpha(o))
+				})
+			}
+		})
+		line := func(w, h float32) { mui.Box(c).Size(max(w, 8), h).Radius(h / 2).Background(bar) }
+		group := func(key string, rows []float32) {
+			mui.Row(c.Key(key)).Height(30).AlignItems(mui.Center).Gap(8).Margin(14, 0, 2, 2).Children(func() {
+				mui.Box(c).Size(14, 14).Radius(4).Background(bar)
+				line(sideW*0.2, 9)
+			})
+			for i, w := range rows {
+				mui.Row(c.Key(key + fmt.Sprint(i))).Height(50).AlignItems(mui.Center).Gap(12).PaddingX(2).Children(func() {
+					mui.Box(c).Size(34, 34).Radius(17).Background(bar).Shrink(0)
+					mui.Column(c).Gap(7).Children(func() {
+						line((sideW-80)*w, 10)
+						line((sideW-80)*w*0.62, 8)
+					})
+				})
+			}
+		}
+		group("a", []float32{0.9, 0.7, 0.98})
+		group("b", []float32{0.84, 0.66})
+		mui.Box(c).Grow(1)
+		mui.Box(c).Height(42).Radius(11).Background(bar).Border(1, p.edge.Alpha(o))
+		mui.Row(c).Height(48).AlignItems(mui.Center).Gap(10).PaddingX(2).Margin(10, 0, 0, 0).Children(func() {
+			mui.Box(c).Size(28, 28).Radius(14).Background(bar)
+			line(sideW*0.3, 9)
+		})
+	})
+}
+
+// coverMain is the rest of the cover: the face on a plate with a hairline round it, the name,
+// address, and the light going along its line (连接中), or 重试.
+func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette) {
+	it := d.cover
+	mui.Column(c).AlignItems(mui.Center).Gap(4).Margin(0, 0, 36, 0).Children(func() {
+		mui.Column(c).Size(96, 96).Radius(48).Border(1, p.edge.Alpha(o)).AlignItems(mui.Center).Justify(mui.Center).Margin(0, 0, 10, 0).Children(func() {
+			coverFace(c, it, 76, true, o, p)
+		})
+		mui.Text(c, it.label).FontSize(17).Bold().TextColor(p.ink.Alpha(o))
+		if h := hostOf(it.url); h != it.label {
+			mui.Text(c, h).FontSize(12).Font("monospace").TextColor(p.ink3.Alpha(o))
+		}
+		mui.Box(c).Height(12)
+		if d.stuck {
+			b := mui.Row(c).Height(26).PaddingX(14).Radius(13).Border(1, p.edge.Alpha(o)).AlignItems(mui.Center).Cursor(mui.CursorPointer)
+			if b.Hovered() {
+				b.Background(p.fill.Alpha(o))
+			}
+			if b.Clicked() && d.retry != nil {
+				d.retry()
+			}
+			b.Children(func() { mui.Text(c, say("重试")).FontSize(12).TextColor(p.ink2.Alpha(o)) })
+			return
+		}
+		const w, glint = float32(128), float32(44)
+		line := mui.Box(c).Size(w, 2).Radius(1).Background(p.ink.Alpha(0.08 * o)).Clip()
+		at := line.Loop("glint", 1400*time.Millisecond, mui.EaseInOut)
+		line.Children(func() {
+			mui.Box(c).Absolute().Top(0).Left(-glint+(w+glint)*at).Size(glint, 2).LinearGradient(mui.LinearGradient{
+				Angle: 90, Stops: []mui.GradientStop{{Color: p.ink.Alpha(0), At: 0}, {Color: p.ink.Alpha(0.6 * o), At: 0.5}, {Color: p.ink.Alpha(0), At: 1}},
+			})
+		})
+		mui.Box(c).Height(6)
+		mui.Text(c, say("连接中")).FontSize(12).TextColor(p.ink3.Alpha(o))
+	})
+}
+
 // railDark: is the rail drawn at night (the Iridiums' pages' theme, Config.Theme; auto: the
 // system's)?
 func railDark(c Config) bool {
@@ -272,83 +416,85 @@ func (m *mainWin) content(u *ui) mygo.Content {
 			if d.rail != nil {
 				m.railView(c, u, d.rail)
 			}
-			if d.left != nil {
-				// Assembled (assemble.go): the left page's list, as wide as it, beside the chat.
-				mui.WebView(c, d.left).Width(d.leftW)
-				m.gripView(c, u, d)
-			}
 			if d.page != nil {
-				mui.WebView(c, d.page).Grow(1).MinWidth(0)
-			}
-			if m.grip.on {
-				// While the line is dragged the app's UI covers the pages: the pointer, past the
-				// line, would be theirs, and the drag lost.
-				mui.Box(c).Absolute().Left(0).Top(0).Fill().Cursor(mui.CursorResizeEW).Background(mui.RGBA(0, 0, 0, 0.004))
+				area := mui.Box(c).Grow(1).MinWidth(0)
+				// The cover's fade, kept by the page's box: once gone, nothing of it is over the
+				// page, which takes the pointer again (otae-c, 2026-12-07: an empty box left over it
+				// took every press).
+				o, g := float32(0), float32(0)
+				if d.cover != nil && d.rail != nil {
+					key := "cover:" + d.cover.url
+					// The ground at once, while the page loads: a web view just made is white a moment
+					// before its own ground takes (otae-c #641, dark: white, then black, then the
+					// cover). It goes as the page has drawn.
+					gk := "ground:" + d.cover.url
+					if d.loading {
+						area.Jump(gk, 1)
+					}
+					g = area.AnimateTo(gk, map[bool]float32{true: 1, false: 0}[d.loading], mui.Animation{Duration: 180 * time.Millisecond, NonMotion: true})
+					// What is on it comes only if the page has not drawn within coverDelay (otae-c #604).
+					if m.covered == nil {
+						m.covered = map[string]bool{}
+					}
+					if !m.covered[d.cover.url] {
+						m.covered[d.cover.url] = true
+						area.Jump(key, 0)
+					}
+					a := mui.Animation{Duration: 180 * time.Millisecond, NonMotion: true}
+					target := float32(0)
+					if d.loading {
+						target, a.Delay = 1, coverDelay
+					}
+					o = area.AnimateTo(key, target, a)
+				}
+				area.Children(func() {
+					// The page coming in beneath, drawing (bringIn); the one shown over it.
+					if d.under != nil {
+						mui.WebView(c.Key(d.under), d.under).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+					}
+					mui.WebView(c.Key(d.page), d.page).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+					if g >= 0.01 || o >= 0.01 {
+						coverView(c, d, g, o, d.rail.pal)
+					}
+				})
 			}
 		})
 	})
 }
 
 var (
+	// coverSearch, coverFolder: lucide's search and folder-open, the sidebar head's keys.
+	coverSearch = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
+	coverFolder = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>`))
 	// irLetters: web/src/ui.tsx IrMark's "Ir", in the text's color, on the 64 of its square.
 	irLetters = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M20 18h6v28h-6zM32 28h5.6v3.2c1.4-2.4 3.6-3.6 6.4-3.6v5.8c-3.8 0-6.2 1.6-6.2 6V46H32z" fill="currentColor"/></svg>`))
 	iconPlus  = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
-	iconLocal = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/><path d="M10 19v-3.96 3.15"/><path d="M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/></svg>`))
+	// iconSettings: lucide Settings, the app's settings at the rail's foot (Neon-ir #266, otae-c 2026-12-07).
+	iconSettings = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>`))
 )
 
-// gripView draws the line between two pages side by side, which drags the left one's width: a
-// pointer leaving a page while it drags its own line goes to the page beside it (WebKitGTK), so
-// the app's own UI drags it. While it is dragged a line shows where it goes; let go, both pages
-// take their widths once (no page laid out at every step), and the left page keeps it as its
-// list's (sidebarW). Pressed twice, as the page's own line: the width it starts at.
-func (m *mainWin) gripView(c *mui.Context, u *ui, d mainDraw) {
-	edge, ink := railDay.edge, railDay.ink3
-	if d.rail != nil {
-		edge, ink = d.rail.pal.edge, d.rail.pal.ink3
-	}
-	lo, hi := 220*d.zoom, 640*d.zoom
-	// The grip, 7 points wide over the line, its own place in the row given back to the pages
-	// beside it (a child of a box 1 point wide is not pressed outside that point).
-	h := mui.Box(c).Width(7).MarginX(-3).ZIndex(1).Cursor(mui.CursorResizeEW).Background(mui.RGBA(0, 0, 0, 0.004))
-	if dx, _, ok := h.Dragged(); ok {
-		if !m.grip.on {
-			m.grip.on, m.grip.w = true, d.leftW
-		}
-		m.grip.w += dx
-	}
-	if _, _, ok := h.DragEnded(); ok && m.grip.on {
-		w := min(max(m.grip.w, lo), hi)
-		m.grip.on = false
-		server, zoom := d.leftS, d.zoom
-		go u.sideSet(server, int(w/zoom+0.5))
-	}
-	if h.DoubleClicked() {
-		server := d.leftS
-		go u.sideSet(server, sideWidth)
-	}
-	h.Children(func() {
-		mui.Box(c).Absolute().Left(3).Top(0).Width(1).FillHeight().Background(edge)
-		if m.grip.on {
-			at := min(max(m.grip.w, lo), hi) - d.leftW
-			mui.Box(c).Absolute().Left(3 + at - 1).Top(0).Width(2).FillHeight().Background(ink)
-		}
-	})
-}
+// pageFoot is the height of an Iridium's page's sidebar foot (web/src/sidebar.tsx Foot, h-14), at
+// zoom 1: the gear's middle is level with its middle (otae-c, 2026-12-07: it sat higher).
+const pageFoot = 56
 
-// railView draws the rail. Its foot keeps 16 points: on Windows a frameless window's last points
-// may be under its frame's edge.
+// railView draws the rail, its gear level with the page's foot beside it.
 func (m *mainWin) railView(c *mui.Context, u *ui, r *railState) {
 	p := r.pal
-	mui.Column(c).Width(railW).Background(p.bg).AlignItems(mui.Center).Padding(10, 0, 16, 0).Gap(4).DragWindow().Children(func() {
+	z := r.zoom
+	if z <= 0 {
+		z = 1
+	}
+	foot := max(0, pageFoot*z/2-railSlot/2)
+	mui.Column(c).Width(railW).Background(p.bg).AlignItems(mui.Center).Padding(10, 0, foot, 0).Gap(4).DragWindow().Children(func() {
 		for i, it := range r.items {
 			if i == r.line && r.line > 0 {
 				mui.Box(c.Key("line")).Size(28, 2).Radius(1).Background(p.edge).Margin(4, 0, 4, 0)
 			}
 			m.railIcon(c.Key(it.url), u, r, it)
 		}
-		m.railKey(c.Key("add"), u, r, iconPlus, "添加服务器", "add")
+		m.railKey(c.Key("add"), u, r, iconPlus, say("添加服务器"), "add")
 		mui.Spacer(c).Grow(1)
-		m.railKey(c.Key("local"), u, r, iconLocal, "本机与授权", "local")
+		m.railKey(c.Key("local"), u, r, iconSettings, say("设置"), "local")
 	})
 	mui.Box(c).Width(1).Background(p.edge)
 }
@@ -438,7 +584,7 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 	})
 	label := it.label
 	if !it.loggedIn {
-		label += " · 未登录"
+		label += " · " + say("未登录")
 	}
 	railTip(c, slot, label, p)
 	slot.Label(label).Cursor(mui.CursorPointer).Drag(it.url)
@@ -452,32 +598,32 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 	// Drawn in the window as the pages' menus (otae-c, 2026-12-03: the system's on Windows).
 	slot.PopoverMenu(func(menu *mui.Menu) {
 		if it.away {
-			if menu.Item("合回主窗口").Chosen() {
+			if menu.Item(say("合回主窗口")).Chosen() {
 				go u.merge(url)
 			}
-		} else if menu.Item("在新窗口打开").Disabled(!it.loggedIn).Chosen() {
+		} else if menu.Item(say("在新窗口打开")).Disabled(!it.loggedIn).Chosen() {
 			go u.detach(url)
 		}
 		menu.Separator()
-		if menu.Item("授权操作").Disabled(it.local || !it.loggedIn).Chosen() {
+		if menu.Item(say("授权操作")).Disabled(it.local || !it.loggedIn).Chosen() {
 			go u.showHome("grant:" + url)
 		}
-		if menu.Item("改名").Chosen() {
-			m.edit = railEdit{url: url, open: true, text: strings.TrimSuffix(it.label, " · 未登录")}
+		if menu.Item(say("改名")).Chosen() {
+			m.edit = railEdit{url: url, open: true, text: strings.TrimSuffix(it.label, " · "+say("未登录"))}
 			m.editing.Store(true)
-			if it.local && it.label == "此电脑" {
+			if it.local && it.label == say("此电脑") {
 				m.edit.text = ""
 			}
 		}
-		if menu.Item("重新载入").Disabled(!it.loggedIn).Chosen() {
+		if menu.Item(say("重新载入")).Disabled(!it.loggedIn).Chosen() {
 			go u.reloadServer(url)
 		}
 		menu.Separator()
 		if it.local {
-			if menu.Item("在左侧栏隐藏").Chosen() {
+			if menu.Item(say("在左侧栏隐藏")).Chosen() {
 				go u.hideLocal(true)
 			}
-		} else if menu.Item("移除").Danger().Chosen() {
+		} else if menu.Item(say("移除")).Danger().Chosen() {
 			go u.removeServer(url, it.label)
 		}
 	}, railMenu(p))
@@ -506,7 +652,7 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 // Ctrl+Shift+Tab the one before (ir:rail:next, prev). GTK keeps Ctrl+Tab from a menu's keys.
 const railKeysJS = `addEventListener("keydown",function(e){if(e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key==="Tab"){e.preventDefault();e.stopPropagation();var w=window._wails;if(w&&w.invoke)w.invoke("ir:rail:"+(e.shiftKey?"prev":"next"))}},true);`
 
-// railKey draws one of the rail's keys for the app's own page: + (添加服务器), 本机与授权.
+// railKey draws one of the rail's keys for the app's own page: + (添加服务器), 设置.
 func (m *mainWin) railKey(c *mui.Context, u *ui, r *railState, icon *mui.SVG, label, view string) {
 	p := r.pal
 	on := r.shown == "" && (r.view == view || view == "local" && strings.HasPrefix(r.view, "grant:"))
@@ -549,11 +695,32 @@ func railTip(c *mui.Context, at mui.Element, label string, p railPalette) {
 // syncFaces fetches each Iridium's face in the background and refreshes the rail and favorites if
 // any changed (since the app opens straight into an Iridium without opening the built-in page).
 func (u *ui) syncFaces() {
+	facesAt.Lock()
+	facesAt.t = time.Now()
+	facesAt.Unlock()
 	c, _ := loadConfig()
 	if _, changed := refreshFaces(c); changed {
 		u.railRefresh()
-		u.favsTell()
+		u.sideTell()
 		u.redraw()
+	}
+}
+
+// facesAt: when the faces were fetched last (syncFacesSoon).
+var facesAt struct {
+	sync.Mutex
+	t time.Time
+}
+
+// syncFacesSoon is syncFaces unless done in the last 20 s: as an Iridium's stream comes up (one
+// added, logged in to, or back), its face had then, not at the app's next start (otae-c #577: a
+// server added kept its letter in the rail).
+func (u *ui) syncFacesSoon() {
+	facesAt.Lock()
+	recent := time.Since(facesAt.t) < 20*time.Second
+	facesAt.Unlock()
+	if !recent {
+		u.syncFaces()
 	}
 }
 
@@ -582,8 +749,8 @@ func (u *ui) removeServer(address, label string) {
 		parent = u.main.win
 	}
 	u.mu.Unlock()
-	r, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Message: "移除 " + label + "？",
-		Detail: "它从这里的列表中移除，这台电脑与它的连接断开。", Buttons: []string{"移除", "取消"}, DefaultButton: 1, CancelButton: 1,
+	r, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Message: fmt.Sprintf(say("移除 %s？"), label),
+		Detail: say("它从这里的列表中移除，这台电脑与它的连接断开。"), Buttons: []string{say("移除"), say("取消")}, DefaultButton: 1, CancelButton: 1,
 		DestructiveButtons: []int{0}})
 	if err != nil || r.Button != 0 {
 		return
@@ -625,6 +792,53 @@ func (u *ui) tellTheme(from *mygo.Page, theme string) {
 	for _, p := range ps {
 		reply(p, map[string]string{"theme": theme})
 	}
+}
+
+// setLook keeps 风味装饰 (verb fun, arg "1" or "0") or the language (lang: zh, en; "" each page
+// its own) as the app's, and tells every page open but from: its own pages, every Iridium's.
+func (u *ui) setLook(from *mygo.Page, verb, arg string) {
+	var v any
+	switch {
+	case verb == "fun":
+		on := arg == "1" || arg == "on"
+		_, _ = updateConfig(func(c *Config) { c.Fun = on })
+		v = on
+	case verb == "lang" && (arg == "zh" || arg == "en" || arg == ""):
+		_, _ = updateConfig(func(c *Config) { c.Lang = arg })
+		v = arg
+		// The rail, the tray and the menus in it too (words.go).
+		takeLang(arg)
+		go mygo.App.SetMenu(u.menuBar())
+		u.redraw()
+	default:
+		return
+	}
+	ps := u.everyPage(from)
+	go func() {
+		for _, p := range ps {
+			reply(p, map[string]any{verb: v})
+		}
+	}()
+}
+
+// everyPage is every page open, the app's own first, but from.
+func (u *ui) everyPage(from *mygo.Page) []*mygo.Page {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var ps []*mygo.Page
+	if u.main != nil && u.main.home.view.Load() != nil {
+		if pg := u.main.home.page(); pg != from {
+			ps = append(ps, pg)
+		}
+	}
+	for _, p := range u.panes {
+		if p.view.Load() != nil {
+			if pg := p.page(); pg != from {
+				ps = append(ps, pg)
+			}
+		}
+	}
+	return ps
 }
 
 // tellTitle tells address's pages the name it goes by here, given in the rail.

@@ -126,6 +126,8 @@ function login() {
 /** Who the page speaks as in Satori (docs/satori.md): ir_web and one of its logins (this machine's
  *  own page as the owner's). Set once /me answers; until then Iridium's own routes go without them. */
 const who = { platform: "", user: "" };
+const isWhoAmI = (url: string) => url === "/v1/internal/me" || url.startsWith("/v1/internal/me?");
+
 export function speakAs(platform: string, user: string) {
   who.platform = platform;
   who.user = user;
@@ -137,7 +139,11 @@ export const speaker = () => ({ ...who });
 export async function request(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("x-requested-with", "XMLHttpRequest");
-  if (url.startsWith("/v1/") && who.platform) {
+  // Who this page is asked as no one in particular: the login it spoke as last (kept from before,
+  // ME_KEY) may be another now (its local login gone: this machine's own way in, the host), and
+  // asked as that, every request was refused, who it is too, and the page stayed no one, its 设置
+  // empty (otae-c #551).
+  if (url.startsWith("/v1/") && who.platform && !isWhoAmI(url)) {
     headers.set("satori-platform", who.platform);
     headers.set("satori-user-id", who.user);
   }
