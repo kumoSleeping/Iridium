@@ -22,7 +22,7 @@ import { NO_GUILDS, placesOf, withGroupOrder, withMark, type Places } from "./gu
 import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
-import { motion, slideFrom, useMoves } from "./motion";
+import { motion, useMoves } from "./motion";
 import { allFolders, folderSessions, foldersHolding, FOLD_SHOW, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, placeArg, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
@@ -177,10 +177,6 @@ export function Sidebar(p: Props) {
   const apps = useApps().data?.apps;
   saidNow = useSaidLine();
   const list = useRef<HTMLDivElement>(null);
-  // 收藏's part over the list (its rows scrolling in favList), and the list's box.
-  const favBox = useRef<HTMLDivElement>(null);
-  const favList = useRef<HTMLDivElement>(null);
-  const pane = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => clampWidth(appWidth() || Number(kept(WIDTH_KEY)) || WIDTH.start));
   // Dragged on another Iridium's page in the desktop app (irapp.ts): this one the same.
   useEffect(() => {
@@ -269,20 +265,8 @@ export function Sidebar(p: Props) {
     return shown.length >= favRows.length - 1 ? { shown: favRows, rest: 0 } : { shown, rest: favRows.length - shown.length };
   };
   const favFold = { ...favCut(FOLD_SHOW + favMore), less: favMore > 0 && favCut(FOLD_SHOW + favMore).rest === 0 && favCut(FOLD_SHOW).rest > 0 };
-  // Its rows' moves its own while over the list; in the list, the list's.
   const favShape = favRows.length ? `${favOpen}:${favOpen ? `${favFold.shown.map((x) => x.k).join(",")}+${favFold.rest}${favFold.less ? "-" : ""}` : ""}` : "";
-  useMoves(favList, true)(favPinned ? favShape : "");
-  // 收藏 folded or opened, or more of it: the list's box moves at once, the list in it slides from where it was.
-  const paneAt = useRef<{ top: number; shape: string } | null>(null);
-  useLayoutEffect(() => {
-    const box = pane.current;
-    if (!box || p.searching) return void (paneAt.current = null);
-    const top = box.getBoundingClientRect().top;
-    const was = paneAt.current;
-    paneAt.current = { top, shape: favShape };
-    if (was && was.shape !== favShape && favPinned) slideFrom(list.current, was.top - top);
-  });
-  const shape = [favPinned ? "" : favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -592,12 +576,11 @@ export function Sidebar(p: Props) {
 
   // 收藏's part: over the list, or (unpinned, otae-c #882) the list's first, scrolling with it.
   const favPart = (favs.length > 0 || otherFavs) && (
-      <div ref={favBox} hidden={p.searching} className={favPinned ? "relative flex max-h-1/2 shrink-0 flex-col px-2" : "relative flex flex-col"}>
-        {favPinned && <DropLine list={favBox} />}
+      <div className={cn("-mx-2 flex flex-col px-2", favPinned && "sticky top-0 z-[5] max-h-1/2 bg-[var(--row-bg,var(--paper))]")}>
         <div className="shrink-0 pt-1">
           <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
         </div>
-        <div ref={favList} role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pb-1.5">
+        <div role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pb-1.5">
           {favOpen && (
             <>
               {favFold.shown.map((x) =>
@@ -655,21 +638,19 @@ export function Sidebar(p: Props) {
           it stood (its words and hits as they were), and comes back from where its fading is if
           opened again meanwhile (SearchBox). */}
       {searchShown && <SearchBox open={p.searching}>{p.search}</SearchBox>}
-      {/* My favorites, over the groups (favorites.ts): there while it holds any, a part of its own
-          over the list, the list scrolling on its own under it (otae-c #815, #864: two parts, as
-          Arc's, a faint line between; #873: kept in the list and held at its top, folding it as
-          the list was scrolled moved the rows by the browser's scroll anchoring). At most half the
-          sidebar high, scrolling in itself past that; five rows shown, the rest folded as a folder's are (otae-c #879, #886). A session dragged from anywhere onto its row
-          goes first in it, onto one of its rows beside that one. In the desktop app the other
-          Iridiums' after this one's, in the rail's order, no head of each: their rows carry its
-          face (otae-c #821). */}
-      {favPinned && favPart}
-      {/* The list in a box of its own: 收藏 folded or opened, the box's top moves at once and the
-          list in it slides from where it was, clipped by it (nothing of it over the foot). */}
-      <div ref={pane} hidden={p.searching} className="relative min-h-0 flex-1 overflow-hidden">
-      <div ref={list} {...listDrop()} data-keep-scroll="sidebar" onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative h-full no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
+      {/* The one scroller of the list, its movers moves.ts's alone (otae-c #892): no scroll
+          anchoring, which moved the rows as 收藏 over them folded with the list scrolled, and
+          they jumped and slid back (#873). My favorites, the list's first part (favorites.ts):
+          there while it holds any; pinned, held at its top as the rest scrolls under it (at
+          most half of it high, scrolling in itself past that), else scrolling with it (otae-c
+          #815, #882); a faint line under it, the groups another part, as Arc's (#864); five rows
+          shown, the rest folded as a folder's are (#879, #886). A session dragged from anywhere
+          onto its row goes first in it, onto one of its rows beside that one. In the desktop app
+          the other Iridiums' after this one's, in the rail's order, no head of each: their rows
+          carry its face (#821). */}
+      <div ref={list} {...listDrop()} data-keep-scroll="sidebar" onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} hidden={p.searching} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3 [overflow-anchor:none]" role="tree" aria-label={t("nav.sessions")}>
         <DropLine list={list} />
-        {!favPinned && favPart}
+        {favPart}
         {p.tree.top.map(group)}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
@@ -688,7 +669,6 @@ export function Sidebar(p: Props) {
           </div>
         )}
         {!p.tree.top.length && !favs.length && !otherFavs && <Empty />}
-      </div>
       </div>
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
@@ -1252,7 +1232,7 @@ function FavHead({ open, onToggle, first, pinned, onPin }: { open: boolean; onTo
         label={renaming ? <FavRename name={name} done={() => setRenaming(false)} /> : name}
         end={
           <Tip label={pinned ? t("nav.favUnpin") : t("nav.favPin")}>
-            <button type="button" aria-label={pinned ? t("nav.favUnpin") : t("nav.favPin")} aria-pressed={pinned} onClick={(e) => (e.stopPropagation(), onPin())} className={plusKey(false)}>
+            <button type="button" aria-label={pinned ? t("nav.favUnpin") : t("nav.favPin")} aria-pressed={pinned} onClick={(e) => (e.stopPropagation(), onPin())} className={plusKey(pinned)}>
               <Pin size={15} className={cn(pinned && "[fill:currentColor]")} />
             </button>
           </Tip>
