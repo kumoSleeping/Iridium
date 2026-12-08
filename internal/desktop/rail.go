@@ -3,6 +3,8 @@ package desktop
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -268,17 +270,18 @@ const coverDelay = 150 * time.Millisecond
 // coverView is drawn over an Iridium's page while it loads (otae-c, 2026-12-07: a page not drawn
 // yet was the web view's own ground, white, or black), as Neon-ir drew it (#629, otae-c #630): at
 // the left the page's sidebar, sketched where it will be, the Iridium's face and name at its head
-// and faint rows breathing below; in the rest the Iridium's round face, its name, address, a thin
-// light going along a line and 连接中, which turns to 重试 when the page is stuck. No code band
-// (docs/前端设计规范.md: only the game draws one, kumo 2026-12-07). The ground fades by g, what is
-// on it by o. It moves whatever the system asks of motion, as the pages do (web/src/motion.ts).
+// and faint rows breathing below; in the rest the Iridium's round face in the home page's code band
+// (its rows flowing, fading out from the face), its name, address, a thin light going along a line
+// and 连接中, which turns to 重试 when the page is stuck. The code band here is the one exception to
+// "only the game draws one" (otae-c #791, 2026-12-08). The ground fades by g, what is on it by o;
+// it moves whatever the system asks of motion, as the pages do (web/src/motion.ts).
 func coverView(c *mui.Context, d mainDraw, g, o float32, p railPalette) {
 	it := d.cover
 	ground := p.paper.Alpha(g)
 	mui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(ground).AlignItems(mui.Stretch).Children(func() {
 		coverSide(c, it, o, d.sideW, p)
 		mui.Column(c).Grow(1).MinWidth(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
-			coverMain(c, d, o, p)
+			coverMain(c, d, o, p, p.paper.Alpha(o))
 		})
 	})
 }
@@ -354,40 +357,133 @@ func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
 	})
 }
 
-// coverMain is the rest of the cover: the face on a plate with a hairline round it, the name,
-// address, and the light going along its line (连接中), or 重试.
-func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette) {
-	it := d.cover
-	mui.Column(c).AlignItems(mui.Center).Gap(4).Margin(0, 0, 36, 0).Children(func() {
-		mui.Column(c).Size(96, 96).Radius(48).Border(1, p.edge.Alpha(o)).AlignItems(mui.Center).Justify(mui.Center).Margin(0, 0, 10, 0).Children(func() {
-			coverFace(c, it, 76, true, o, p)
-		})
-		mui.Text(c, it.label).FontSize(17).Bold().TextColor(p.ink.Alpha(o))
-		if h := hostOf(it.url); h != it.label {
-			mui.Text(c, h).FontSize(12).Font("monospace").TextColor(p.ink3.Alpha(o))
+const (
+	bandW, bandH = float32(600), float32(440) // the code band's box, the face at its middle
+	bandFace     = float32(76)                // the face in it
+	bandHole     = float32(48)                // the face's plate: the band starts at its edge
+	bandRow      = float32(16.5)              // a row's height
+)
+
+// coverBandGlyphs are the home page's code band's (web/src/splash/engine.ts GLYPHS, WORDS).
+const coverBandGlyphs = "abcdefghijklmnopqrstuvwxyz0123456789{}[]()<>=+-*/&|!?:;.,_#$%@~^"
+
+var coverBandWords = []string{"mygo", "satori", "iridium"}
+
+// coverBand is each row's text (twice its length, it loops) and speed (cells a second, the sign
+// its way), made once.
+var coverBand = sync.OnceValue(func() (rows []struct {
+	text  []string
+	speed float32
+}) {
+	r := rand.New(rand.NewPCG(7, 11))
+	n := int(math.Ceil(float64(bandH / bandRow)))
+	for i := range n {
+		var t []string
+		for len(t) < 72 {
+			if r.IntN(9) == 0 {
+				for _, ch := range coverBandWords[r.IntN(len(coverBandWords))] {
+					t = append(t, string(ch))
+				}
+				continue
+			}
+			t = append(t, string(coverBandGlyphs[r.IntN(len(coverBandGlyphs))]))
 		}
-		mui.Box(c).Height(12)
-		if d.stuck {
-			b := mui.Row(c).Height(26).PaddingX(14).Radius(13).Border(1, p.edge.Alpha(o)).AlignItems(mui.Center).Cursor(mui.CursorPointer)
-			if b.Hovered() {
-				b.Background(p.fill.Alpha(o))
-			}
-			if b.Clicked() && d.retry != nil {
-				d.retry()
-			}
-			b.Children(func() { mui.Text(c, say("重试")).FontSize(12).TextColor(p.ink2.Alpha(o)) })
+		sign := float32(1)
+		if i%2 == 1 {
+			sign = -1
+		}
+		rows = append(rows, struct {
+			text  []string
+			speed float32
+		}{t, sign * (0.9 + r.Float32()*2.1)})
+	}
+	return rows
+})
+
+// coverMain is the rest of the cover: the face in the code band, the name, address, and the
+// light going along its line (连接中), or 重试.
+func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette, ground mui.Color) {
+	it := d.cover
+	box := mui.Box(c).Size(bandW, bandH).Clip()
+	t := box.Loop("flow", 10*time.Minute, mui.Linear) * 600 // seconds
+	cx, cy := bandW/2, bandH/2-36                           // the face's middle; the words go below it
+	ink := p.ink
+	box.Draw(func(pt *mui.Painter, r mui.Rect) {
+		if o < 0.01 {
+			return // the ground alone, so far
+		}
+		ten, _ := pt.MeasureText(0, mui.Span{Text: "0000000000", Font: "monospace", Size: 12, LetterSpacing: 3.6})
+		cell := ten / 10
+		if cell <= 0 {
 			return
 		}
-		const w, glint = float32(128), float32(44)
-		line := mui.Box(c).Size(w, 2).Radius(1).Background(p.ink.Alpha(0.08 * o)).Clip()
-		at := line.Loop("glint", 1400*time.Millisecond, mui.EaseInOut)
-		line.Children(func() {
-			mui.Box(c).Absolute().Top(0).Left(-glint+(w+glint)*at).Size(glint, 2).LinearGradient(mui.LinearGradient{
-				Angle: 90, Stops: []mui.GradientStop{{Color: p.ink.Alpha(0), At: 0}, {Color: p.ink.Alpha(0.6 * o), At: 0.5}, {Color: p.ink.Alpha(0), At: 1}},
-			})
+		cols := int(r.W/cell) + 2
+		spans := make([]mui.Span, cols)
+		for i, row := range coverBand() {
+			y := float32(i)*bandRow + 2
+			off := row.speed * t
+			start := int(math.Floor(float64(off)))
+			frac := off - float32(start)
+			x0 := r.X - frac*cell
+			n := len(row.text)
+			for k := range cols {
+				x := x0 + float32(k)*cell + cell/2 - r.X
+				dx, dy := x-cx, (y+bandRow/2-cy)*1.3
+				dist := float32(math.Hypot(float64(dx), float64(dy)))
+				a := 1 - (dist-bandHole)/(bandW/2-bandHole)
+				a = min(max(a, 0), 1)
+				a = a * a * 0.17
+				// Fainter under the words below the face, so they read: softly, out to an ellipse
+				// round them, no edge to it (otae-c #654: a box's edges looked a filter laid on).
+				ex, ey := dx/150, (y+bandRow/2-(cy+bandHole+50))/62
+				if e := float32(math.Sqrt(float64(ex*ex + ey*ey))); e < 1 {
+					k := min(max((e-0.3)/0.7, 0), 1)
+					a *= 0.25 + 0.75*k*k*(3-2*k)
+				}
+				col, g := ink.Alpha(a*o), row.text[((start+k)%n+n)%n]
+				if col.A == 0 {
+					g = " " // a span whose color is clear is in the theme's text color: white at night (otae-c #647)
+				}
+				spans[k] = mui.Span{Text: g, Font: "monospace", Size: 12, LetterSpacing: 3.6, Color: col}
+			}
+			pt.RichText(x0, r.Y+y, 0, spans...)
+		}
+	})
+	box.Children(func() {
+		// The face, on a plate of the ground with a hairline round it.
+		plate := bandHole * 2
+		mui.Column(c).Absolute().Left(cx-plate/2).Top(cy-plate/2).Size(plate, plate).Radius(plate/2).
+			Background(ground).Border(1, p.edge.Alpha(o)).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
+			coverFace(c, it, bandFace, true, o, p)
 		})
-		mui.Box(c).Height(6)
-		mui.Text(c, say("连接中")).FontSize(12).TextColor(p.ink3.Alpha(o))
+		mui.Column(c).Absolute().Left(0).Right(0).Top(cy + bandHole + 14).AlignItems(mui.Center).Gap(4).Children(func() {
+			mui.Text(c, it.label).FontSize(17).Bold().TextColor(p.ink.Alpha(o))
+			if h := hostOf(it.url); h != it.label {
+				mui.Text(c, h).FontSize(12).Font("monospace").TextColor(p.ink3.Alpha(o))
+			}
+			mui.Box(c).Height(12)
+			if d.stuck {
+				b := mui.Row(c).Height(26).PaddingX(14).Radius(13).Border(1, p.edge.Alpha(o)).AlignItems(mui.Center).Cursor(mui.CursorPointer)
+				if b.Hovered() {
+					b.Background(p.fill.Alpha(o))
+				}
+				if b.Clicked() && d.retry != nil {
+					d.retry()
+				}
+				b.Children(func() { mui.Text(c, say("重试")).FontSize(12).TextColor(p.ink2.Alpha(o)) })
+				return
+			}
+			const w, glint = float32(128), float32(44)
+			line := mui.Box(c).Size(w, 2).Radius(1).Background(p.ink.Alpha(0.08 * o)).Clip()
+			at := line.Loop("glint", 1400*time.Millisecond, mui.EaseInOut)
+			line.Children(func() {
+				mui.Box(c).Absolute().Top(0).Left(-glint+(w+glint)*at).Size(glint, 2).LinearGradient(mui.LinearGradient{
+					Angle: 90, Stops: []mui.GradientStop{{Color: p.ink.Alpha(0), At: 0}, {Color: p.ink.Alpha(0.6 * o), At: 0.5}, {Color: p.ink.Alpha(0), At: 1}},
+				})
+			})
+			mui.Box(c).Height(6)
+			mui.Text(c, say("连接中")).FontSize(12).TextColor(p.ink3.Alpha(o))
+		})
 	})
 }
 
