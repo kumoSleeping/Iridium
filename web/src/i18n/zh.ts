@@ -22,6 +22,8 @@ export const zh = {
   "nav.scratch": "临时",
   "nav.archive": "归档",
   "nav.favorites": "收藏",
+  "nav.favPin": "固定在顶部",
+  "nav.favUnpin": "随列表滚动",
   "side.out": "未登录",
   "side.down": "离线",
   "nav.inbox": "待办",

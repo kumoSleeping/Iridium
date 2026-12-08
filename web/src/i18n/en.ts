@@ -22,6 +22,8 @@ export const en: Dict = {
   "nav.scratch": "Scratch",
   "nav.archive": "Archive",
   "nav.favorites": "Favorites",
+  "nav.favPin": "Keep at the top",
+  "nav.favUnpin": "Scroll with the list",
   "side.out": "Not logged in",
   "side.down": "Offline",
   "nav.inbox": "Inbox",

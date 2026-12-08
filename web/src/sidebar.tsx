@@ -97,6 +97,11 @@ type Props = {
 
 /** How wide the sidebar may be dragged, and at first: freely, to 640px or 60% of the window (the
  *  user, 2026-11-06). The width is --sidebar-w on the page too: the settings dialog sizes by it. */
+/** How many of 收藏's rows are shown at most, the rest scrolled to in it (otae-c #879). */
+const FAV_SHOWN = 5;
+/** Kept "0": 收藏 not held over the list, scrolling with it (otae-c #882). */
+const FAV_PIN = "ir.favPinned";
+
 const WIDTH = { min: 220, max: 640, start: 292 };
 const WIDTH_KEY = "ir.sidebarWidth";
 const clampWidth = (w: number) => Math.round(Math.min(WIDTH.max, innerWidth * 0.6, Math.max(WIDTH.min, w)));
@@ -248,7 +253,30 @@ export function Sidebar(p: Props) {
     void crossOrder(srv.url, favoriteAt(ids, dragged, target, edge).map((k) => k.slice(srv.url.length + 1)));
   };
   const favOpen = p.expanded(FAV);
-  useMoves(favList, true)(`${favOpen}:${favOpen ? [favs.map((s) => s.id), ...others(sides).map((x) => (x.side?.favs ?? []).map((r) => r.id))].join("/") : ""}`);
+  // 收藏 held over the list (pinned, as at first) or scrolling with it: its head's pin, on hover
+  // where a folder's "+" is (otae-c #882), kept on this device.
+  const [favPinned, setFavPinned] = useState(() => kept(FAV_PIN) !== "0");
+  const pinFavs = useCallback(() => setFavPinned((v) => (keep(FAV_PIN, v ? "0" : null), !v)), []);
+  // Its rows' moves its own while over the list; in the list, the list's.
+  const favShape = favs.length || otherFavs ? `${favOpen}:${favOpen ? [favs.map((s) => s.id), ...others(sides).map((x) => (x.side?.favs ?? []).map((r) => r.id))].join("/") : ""}` : "";
+  useMoves(favList, true)(favPinned ? favShape : "");
+  // 收藏 five rows high at most, the rest scrolled to in it (otae-c #879): measured, rows being as
+  // high as the page's size and their lines make them.
+  const [, favFit] = useState(0);
+  useEffect(() => {
+    const f = () => favFit((n) => n + 1);
+    addEventListener("resize", f);
+    return () => removeEventListener("resize", f);
+  }, []);
+  useLayoutEffect(() => {
+    const box = favList.current;
+    if (!box) return;
+    if (!favPinned) return void (box.style.maxHeight = "");
+    const fifth = box.querySelectorAll<HTMLElement>("[data-flip^='fav:']")[FAV_SHOWN - 1];
+    // Where it is laid out (offsetTop: no glide's transform), both in 收藏's part (favBox).
+    const h = fifth ? Math.ceil(fifth.offsetTop + fifth.offsetHeight - box.offsetTop + parseFloat(getComputedStyle(box).paddingBottom)) : 0;
+    box.style.maxHeight = h ? `${h}px` : "";
+  });
   // 收藏 folded or opened: the list's box moves at once, the list in it slides from where it was.
   const paneAt = useRef<{ top: number; open: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -257,9 +285,9 @@ export function Sidebar(p: Props) {
     const top = box.getBoundingClientRect().top;
     const was = paneAt.current;
     paneAt.current = { top, open: favOpen };
-    if (was && was.open !== favOpen) slideFrom(list.current, was.top - top);
+    if (was && was.open !== favOpen && favPinned) slideFrom(list.current, was.top - top);
   });
-  const shape = [...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [favPinned ? "" : favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -567,6 +595,40 @@ export function Sidebar(p: Props) {
     </div>
   );
 
+  // 收藏's part: over the list, or (unpinned, otae-c #882) the list's first, scrolling with it.
+  const favPart = (favs.length > 0 || otherFavs) && (
+      <div ref={favBox} hidden={p.searching} className={favPinned ? "relative flex max-h-1/2 shrink-0 flex-col px-2" : "relative flex flex-col"}>
+        {favPinned && <DropLine list={favBox} />}
+        <div className="shrink-0 pt-1">
+          <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
+        </div>
+        <div ref={favList} role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pb-1.5">
+          {favOpen && (
+            <>
+              {favs.map((s) => (
+                <SessionRow
+                  key={`fav:${s.id}`}
+                  s={s}
+                  depth={0}
+                  flip={`fav:${s.id}`}
+                  selected={p.selected === s.id}
+                  onSelect={p.onSelect}
+                  chatCode={p.chatCode}
+                  kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
+                  asked={asked.has(s.id)}
+                  lane={FAV}
+                  anyLane
+                  place={placeFav}
+                />
+              ))}
+              {others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => <CrossRow key={`fav:${x.url}#${r.id}`} row={r} srv={x} lane={`fav:${x.url}`} place={placeCross(x)} />))}
+            </>
+          )}
+        </div>
+        <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
+      </div>
+  );
+
   const searchShown = useGoing(p.searching) || p.searching;
   const aside = (
     <aside className={cn("relative flex h-full flex-col select-none [-webkit-touch-callout:none]", p.phone ? "w-full" : "shrink-0 bg-rail [--row-bg:var(--rail)]")} style={p.phone ? undefined : { width }}>
@@ -581,45 +643,17 @@ export function Sidebar(p: Props) {
           over the list, the list scrolling on its own under it (otae-c #815, #864: two parts, as
           Arc's, a faint line between; #873: kept in the list and held at its top, folding it as
           the list was scrolled moved the rows by the browser's scroll anchoring). At most half the
-          sidebar high, scrolling in itself past that. A session dragged from anywhere onto its row
+          sidebar high, and five rows (FAV_SHOWN), scrolling in itself past that. A session dragged from anywhere onto its row
           goes first in it, onto one of its rows beside that one. In the desktop app the other
           Iridiums' after this one's, in the rail's order, no head of each: their rows carry its
           face (otae-c #821). */}
-      {(favs.length > 0 || otherFavs) && (
-        <div ref={favBox} hidden={p.searching} className="relative flex max-h-1/2 shrink-0 flex-col px-2">
-          <DropLine list={favBox} />
-          <div ref={favList} role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pt-1 pb-1.5">
-            <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} />
-            {favOpen && (
-              <>
-                {favs.map((s) => (
-                  <SessionRow
-                    key={`fav:${s.id}`}
-                    s={s}
-                    depth={0}
-                    flip={`fav:${s.id}`}
-                    selected={p.selected === s.id}
-                    onSelect={p.onSelect}
-                    chatCode={p.chatCode}
-                    kidsAt={!!p.tree.kids.get(s.id)?.length || !!p.tree.runs.get(s.id)?.length}
-                    asked={asked.has(s.id)}
-                    lane={FAV}
-                    anyLane
-                    place={placeFav}
-                  />
-                ))}
-                {others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => <CrossRow key={`fav:${x.url}#${r.id}`} row={r} srv={x} lane={`fav:${x.url}`} place={placeCross(x)} />))}
-              </>
-            )}
-          </div>
-          <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
-        </div>
-      )}
+      {favPinned && favPart}
       {/* The list in a box of its own: 收藏 folded or opened, the box's top moves at once and the
           list in it slides from where it was, clipped by it (nothing of it over the foot). */}
       <div ref={pane} hidden={p.searching} className="relative min-h-0 flex-1 overflow-hidden">
       <div ref={list} {...listDrop()} data-keep-scroll="sidebar" onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative h-full no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
         <DropLine list={list} />
+        {!favPinned && favPart}
         {p.tree.top.map(group)}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
@@ -1174,7 +1208,7 @@ function WsMark({ open, remote, color }: { open: boolean; remote: boolean; color
 /** My favorites' row (favorites.ts): open or folded; a session dropped on it goes first among
  *  them; its menu (right click, long-press) its colour tag, mine alone (kumo, 2026-11-26), the
  *  bookmark tinted as a folder is. */
-function FavHead({ open, onToggle, first }: { open: boolean; onToggle: () => void; first: string }) {
+function FavHead({ open, onToggle, first, pinned, onPin }: { open: boolean; onToggle: () => void; first: string; pinned: boolean; onPin: () => void }) {
   const color = useFavoritesColor();
   // Its name, mine alone (kumo, 2026-11-26): 改名 in its menu, in place; none given: 收藏.
   const name = useFavoritesName() ?? t("nav.favorites");
@@ -1200,6 +1234,13 @@ function FavHead({ open, onToggle, first }: { open: boolean; onToggle: () => voi
           </span>
         }
         label={renaming ? <FavRename name={name} done={() => setRenaming(false)} /> : name}
+        end={
+          <Tip label={pinned ? t("nav.favUnpin") : t("nav.favPin")}>
+            <button type="button" aria-label={pinned ? t("nav.favUnpin") : t("nav.favPin")} aria-pressed={pinned} onClick={(e) => (e.stopPropagation(), onPin())} className={plusKey(false)}>
+              <Pin size={15} className={cn(pinned && "[fill:currentColor]")} />
+            </button>
+          </Tip>
+        }
         extra={{
           ...lp,
           onContextMenu: (e: React.MouseEvent) => !lp.onContextMenu(e) && own(e) && (e.preventDefault(), setAt({ x: e.clientX, y: e.clientY })),
