@@ -82,6 +82,13 @@ export function usePaced<T>(value: T, order: string): T {
   return held.current.value;
 }
 
+/** A box's content slid from dy px off where it now is, the box having moved at once: the sidebar's
+ *  list as 收藏 over it folds or opens (docs/动画.md). Only transform; with reduced motion, none. */
+export function slideFrom(el: HTMLElement | null, dy: number) {
+  if (!el || Math.abs(dy) < 1 || reduced()) return;
+  el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: motion.move(), easing: motion.ease("out") });
+}
+
 /** Glide: a row whose keys change width (a key gains an icon, a name grows, a key comes or goes):
  *  the others slide to where they now are instead of jumping, a new one fades in. Watches the row
  *  itself, so it holds whichever component re-rendered. Read after layout, before paint (the

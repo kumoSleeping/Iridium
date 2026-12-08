@@ -22,7 +22,7 @@ import { NO_GUILDS, placesOf, withGroupOrder, withMark, type Places } from "./gu
 import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
-import { motion, useMoves } from "./motion";
+import { motion, slideFrom, useMoves } from "./motion";
 import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, placeArg, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
@@ -174,6 +174,10 @@ export function Sidebar(p: Props) {
   const apps = useApps().data?.apps;
   saidNow = useSaidLine();
   const list = useRef<HTMLDivElement>(null);
+  // 收藏's part over the list (its rows scrolling in favList), and the list's box.
+  const favBox = useRef<HTMLDivElement>(null);
+  const favList = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => clampWidth(appWidth() || Number(kept(WIDTH_KEY)) || WIDTH.start));
   // Dragged on another Iridium's page in the desktop app (irapp.ts): this one the same.
   useEffect(() => {
@@ -244,7 +248,18 @@ export function Sidebar(p: Props) {
     void crossOrder(srv.url, favoriteAt(ids, dragged, target, edge).map((k) => k.slice(srv.url.length + 1)));
   };
   const favOpen = p.expanded(FAV);
-  const shape = [favs.length || otherFavs ? `${favOpen}:${favOpen ? [favs.map((s) => s.id), ...others(sides).map((x) => (x.side?.favs ?? []).map((r) => r.id))].join("/") : ""}` : "", ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  useMoves(favList, true)(`${favOpen}:${favOpen ? [favs.map((s) => s.id), ...others(sides).map((x) => (x.side?.favs ?? []).map((r) => r.id))].join("/") : ""}`);
+  // 收藏 folded or opened: the list's box moves at once, the list in it slides from where it was.
+  const paneAt = useRef<{ top: number; open: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const box = pane.current;
+    if (!box || p.searching) return void (paneAt.current = null);
+    const top = box.getBoundingClientRect().top;
+    const was = paneAt.current;
+    paneAt.current = { top, open: favOpen };
+    if (was && was.open !== favOpen) slideFrom(list.current, was.top - top);
+  });
+  const shape = [...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -562,16 +577,18 @@ export function Sidebar(p: Props) {
           it stood (its words and hits as they were), and comes back from where its fading is if
           opened again meanwhile (SearchBox). */}
       {searchShown && <SearchBox open={p.searching}>{p.search}</SearchBox>}
-      <div ref={list} {...listDrop()} hidden={p.searching} data-keep-scroll="sidebar" onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
-        <DropLine list={list} />
-        {/* My favorites, over the groups (favorites.ts): there while it holds any, held at the top as
-            the list scrolls under it, at most half of it high, scrolling in itself past that
-            (otae-c #815); a faint line under it, the groups another part (otae-c #864). A session dragged from anywhere onto its row goes first in it, onto one
-            of its rows beside that one. In the desktop app the other Iridiums' after this one's,
-            in the rail's order, no head of each: their rows carry its face (otae-c #821). */}
-        {(favs.length > 0 || otherFavs) && (
-          <div className="sticky top-0 z-[5] -mx-2 flex max-h-1/2 flex-col bg-[var(--row-bg,var(--paper))] px-2">
-            <div role="group" className="no-bar min-h-0 overflow-y-auto pt-1 pb-1.5">
+      {/* My favorites, over the groups (favorites.ts): there while it holds any, a part of its own
+          over the list, the list scrolling on its own under it (otae-c #815, #864: two parts, as
+          Arc's, a faint line between; #873: kept in the list and held at its top, folding it as
+          the list was scrolled moved the rows by the browser's scroll anchoring). At most half the
+          sidebar high, scrolling in itself past that. A session dragged from anywhere onto its row
+          goes first in it, onto one of its rows beside that one. In the desktop app the other
+          Iridiums' after this one's, in the rail's order, no head of each: their rows carry its
+          face (otae-c #821). */}
+      {(favs.length > 0 || otherFavs) && (
+        <div ref={favBox} hidden={p.searching} className="relative flex max-h-1/2 shrink-0 flex-col px-2">
+          <DropLine list={favBox} />
+          <div ref={favList} role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pt-1 pb-1.5">
             <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} />
             {favOpen && (
               <>
@@ -594,11 +611,15 @@ export function Sidebar(p: Props) {
                 {others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => <CrossRow key={`fav:${x.url}#${r.id}`} row={r} srv={x} lane={`fav:${x.url}`} place={placeCross(x)} />))}
               </>
             )}
-            </div>
-            {/* Two parts, as Arc's (otae-c #864): a faint line between 收藏 and the groups. */}
-            <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
           </div>
-        )}
+          <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
+        </div>
+      )}
+      {/* The list in a box of its own: 收藏 folded or opened, the box's top moves at once and the
+          list in it slides from where it was, clipped by it (nothing of it over the foot). */}
+      <div ref={pane} hidden={p.searching} className="relative min-h-0 flex-1 overflow-hidden">
+      <div ref={list} {...listDrop()} data-keep-scroll="sidebar" onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative h-full no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
+        <DropLine list={list} />
         {p.tree.top.map(group)}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
@@ -617,6 +638,7 @@ export function Sidebar(p: Props) {
           </div>
         )}
         {!p.tree.top.length && !favs.length && !otherFavs && <Empty />}
+      </div>
       </div>
       {!p.noFoot && <Foot me={p.me} />}
     </aside>
@@ -993,7 +1015,8 @@ export function Row({ depth, flip, chevron, expanded, icon, label, end, selected
  *  glide to their new places (useMoves). */
 function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
   const over = useOver();
-  const [at, setAt] = useState({ x: 0, y: 0, w: 0, glide: false });
+  // on: the line's row is in this list (收藏 has one of its own over the list).
+  const [at, setAt] = useState({ x: 0, y: 0, w: 0, glide: false, on: false });
   const was = useRef<Over | null>(null);
   useLayoutEffect(() => {
     const el = over && list.current?.querySelector<HTMLElement>(`[data-place="${CSS.escape(over.line)}"]`);
@@ -1004,15 +1027,15 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
       let y = 0;
       for (let n: HTMLElement | null = el; n && n !== list.current; n = n.offsetParent as HTMLElement | null) (x += n.offsetLeft, (y += n.offsetTop));
       for (let n = el.parentElement; n && n !== list.current; n = n.parentElement) y -= n.scrollTop;
-      setAt({ x: x + pad, y: y + (over.edge === "bottom" ? el.offsetHeight : 0) - 1, w: el.offsetWidth - pad, glide: was.current !== null });
-    }
+      setAt({ x: x + pad, y: y + (over.edge === "bottom" ? el.offsetHeight : 0) - 1, w: el.offsetWidth - pad, glide: was.current !== null && at.on, on: true });
+    } else if (over) setAt((a) => (a.on ? { ...a, on: false } : a));
     was.current = over;
   }, [over, list]);
   return (
     <div
       aria-hidden
       className={cn("pointer-events-none absolute top-0 left-0 z-10 h-0.5 rounded-full bg-ink-2 duration-(--dur-2) ease-(--ease-out) motion-reduce:transition-none", at.glide ? "transition-[transform,width,opacity]" : "transition-opacity")}
-      style={{ transform: `translate(${at.x}px, ${at.y}px)`, width: at.w, opacity: over ? 1 : 0 }}
+      style={{ transform: `translate(${at.x}px, ${at.y}px)`, width: at.w, opacity: over && at.on ? 1 : 0 }}
     />
   );
 }
