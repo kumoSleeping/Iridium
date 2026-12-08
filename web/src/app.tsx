@@ -35,7 +35,7 @@ import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsag
 import { atLeft, GRIP, Sheet } from "./sheet";
 import { LinkDot } from "./link";
 import { PhoneIrKey } from "./irkey";
-import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
+import { allReadItem, HeadKeys, InboxKey, MenuItems, SideKey, Sidebar } from "./sidebar";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -451,6 +451,8 @@ export function App() {
   ) : undefined;
   // A confirmation pressed (in 待办): at its session, else the settings' page it is of.
   const onConfirm = (c: Need) => (c.session && list?.some((s) => s.id === c.session) ? openChat(c.session) : openSettings(needTab(c.kind)));
+  // A phone's 待办 in the chat's bar too (otae-c, 2026-12-08): drawn again only as what it opens changes.
+  const barInbox = useMemo(() => <InboxKey selected={open ?? ""} onSelect={onSelect} onConfirm={onConfirm} chatCode={chatCode} />, [open, list]);
   const sidebar = (
     <Sidebar
       tree={tree}
@@ -490,7 +492,7 @@ export function App() {
       <FileBrowserHandle.Provider value={filesAllowed ? filesHandle : null}>
         <Suspense fallback={<Waiting />}>
           {under.name === "chat" ? (
-            <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
+            <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} inbox={phone ? barInbox : undefined} />
           ) : (
             <Empty onSheet={phone ? onSheet : undefined} listOut={phone && sheetIsOut} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           )}
