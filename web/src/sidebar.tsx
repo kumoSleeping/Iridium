@@ -209,7 +209,18 @@ export function Sidebar(p: Props) {
   const lastOpen = last ? shown(last) : false;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
-  const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting";
+  // A channel at work as its row's lamp has it (Row: its agents' turns for it, its kids' runs), not its own status.
+  const everyone = useList();
+  const byId = new Map((everyone ?? []).map((s) => [s.id, s] as const));
+  const lampAt = (s: Session) =>
+    channelLamp(lampOf(s), [
+      ...(s.agents ?? []).flatMap((a) => {
+        const m = byId.get(a.session);
+        return m && worksFor(m, s.id) ? [lampOf(m)] : [];
+      }),
+      ...(p.tree.kids.get(s.id)?.length || p.tree.runs.get(s.id)?.length ? (["running"] as const) : []),
+    ]);
+  const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || WORKING.has(lampAt(s));
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
   const fold = (ss: Session[], key: string) => {
     const f = foldMore(ss, stays, p.more(key));
@@ -234,7 +245,6 @@ export function Sidebar(p: Props) {
   useEffect(() => void (!archOpen && setArchShown(ARCHIVE_STEP)), [archOpen]);
   // My favorites (favorites.ts): those listed, not archived, in my order; none, no block.
   const favIds = useFavorites();
-  const everyone = useList();
   const favs = favIds.flatMap((id) => {
     const s = everyone?.find((x) => x.id === id);
     return s && !s.archived && !s.subagent ? [s] : [];

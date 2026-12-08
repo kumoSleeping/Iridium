@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import type { Session } from "../src/api/types.gen";
+import { setCarried } from "../src/store";
 import { Sidebar } from "../src/sidebar";
 import { buildTree } from "../src/tree";
 
@@ -95,5 +96,31 @@ describe("sidebar fold resets expanded sessions", () => {
 
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  test("folded past its first few, a group still shows a channel its agent works in (channelLamp), not an idle one", async () => {
+    const agent = { id: "ag", cwd: "/elsewhere", updatedAt: 1, agent: "claude", status: "running", hosted: true, live: true, in: ["ch"] } as Session;
+    const ch = { ...ses("ch", "/w", 2), agents: [{ session: "ag", agent: "claude" }] } as Session;
+    const sessions = [...Array.from({ length: 8 }, (_, i) => ses(`r${i}`, "/w", 100 - i)), ch, agent];
+    setCarried("list", sessions);
+    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Sidebar tree={tree} expanded={(k) => k !== "archive"} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      ),
+    );
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
+    expect(rows).toContain("s:ch");
+    expect(rows).not.toContain("s:r7");
+    await act(async () => root.unmount());
+    host.remove();
+    setCarried("list", undefined);
   });
 });
