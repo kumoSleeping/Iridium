@@ -2012,12 +2012,14 @@ export type ChannelAts = { [key: string]: ChannelAt};
  * ChannelUnread is how much of a channel the caller has not read (the carried state "unread", GET
  * /v1/internal/unread; the same on each of its devices): Read, how far it has; End, the
  * channel's last message; N, how many words after Read are not its own (a person's or an
- * agent's).
+ * agent's); Mine, the last a person said in it is the caller's own: what came since answers it
+ * (the 收件箱's 已完成).
  */
 export interface ChannelUnread {
   read: number /* int64 */;
   end: number /* int64 */;
   n: number /* int64 */;
+  mine?: boolean;
 }
 /**
  * ChannelUnreads are the caller's, by channel: those it has read part of (a channel it never
