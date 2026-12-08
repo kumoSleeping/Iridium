@@ -14,7 +14,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { BarChart3, Ellipsis, Gamepad2, IdCard, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { api, queryClient } from "./api/client";
-import type { Workspace } from "./api/types.gen";
+import type { Need, Workspace } from "./api/types.gen";
 import { firstScreen, watchTurns } from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
@@ -449,6 +449,8 @@ export function App() {
       )}
     </Dialog.Root>
   ) : undefined;
+  // A confirmation pressed (in 待办): at its session, else the settings' page it is of.
+  const onConfirm = (c: Need) => (c.session && list?.some((s) => s.id === c.session) ? openChat(c.session) : openSettings(needTab(c.kind)));
   const sidebar = (
     <Sidebar
       tree={tree}
@@ -469,7 +471,7 @@ export function App() {
       }
       onSearch={() => setJumping((j) => !j)}
       confirms={confirms}
-      onConfirm={(c) => (c.session && list?.some((s) => s.id === c.session) ? openChat(c.session) : openSettings(needTab(c.kind)))}
+      onConfirm={onConfirm}
       chatCode={chatCode}
       panelsCode={loadPanels}
       filesKey={filesKey}
@@ -593,7 +595,7 @@ export function App() {
                     </IconKey>
                   </span>
                   <span className="-mr-1 -mb-1 flex">
-                    <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} />
+                    <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} selected={open ?? ""} onSelect={onSelect} onConfirm={onConfirm} chatCode={chatCode} />
                   </span>
                 </div>
                 <div className="relative min-h-0 flex-1 overflow-hidden">{sidebar}</div>

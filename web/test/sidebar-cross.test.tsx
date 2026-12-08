@@ -1,5 +1,7 @@
-// The desktop app's other Iridiums (side.ts, internal/desktop/side.go): in the favorites' block a
-// group each, in the rail's order, with heads; a row pressed asks the app to show its Iridium at it.
+// The desktop app's other Iridiums (side.ts, internal/desktop/side.go): in the favorites' block
+// after this one's, in the rail's order, no heads (otae-c #821), each row with its Iridium's face;
+// a row pressed asks the app to show its Iridium at it. 待办: its count of what needs me, here
+// and there, and its parts.
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
@@ -7,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import { setCarried } from "../src/store";
-import type { Session, Side, SideRow } from "../src/api/types.gen";
+import type { Need, Session, Side, SideRow } from "../src/api/types.gen";
 import { Sidebar } from "../src/sidebar";
 import { buildTree } from "../src/tree";
 import { setFavorite } from "../src/favorites";
@@ -32,8 +34,8 @@ beforeEach(() => {
 });
 afterEach(() => (localStorage.clear(), vi.restoreAllMocks(), invoke.mockReset()));
 
-test("other Iridiums' favorites, a group each", async () => {
-  const sessions = [ses("mine", 9)];
+const mount = async (confirms: Need[] = []) => {
+  const sessions = [ses("mine", 9), ses("asks", 8), ses("ended", 7)];
   setCarried("list", sessions);
   const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
   const host = document.createElement("div");
@@ -43,11 +45,17 @@ test("other Iridiums' favorites, a group each", async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <Tooltip.Provider>
-          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          <Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={confirms} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
         </Tooltip.Provider>
       </QueryClientProvider>,
     ),
   );
+  return { host, done: async () => (await act(async () => root.unmount()), host.remove()) };
+};
+const flips = (el: ParentNode) => [...el.querySelectorAll<HTMLElement>("[data-flip]")].map((x) => x.dataset.flip);
+
+test("other Iridiums' favorites after this one's, no heads", async () => {
+  const { host, done } = await mount();
   await act(async () =>
     tell({
       side: {
@@ -60,20 +68,41 @@ test("other Iridiums' favorites, a group each", async () => {
       },
     }),
   );
-  const flips = () => [...host.querySelectorAll<HTMLElement>("[data-flip]")].map((el) => el.dataset.flip);
   await act(async () => setFavorite("mine", true));
-  expect(flips().filter((f) => f?.startsWith("srv:") || f?.startsWith("fav"))).toEqual(["fav", "srv:http://a", "fav:mine", "srv:http://b", "fav:http://b#qq", "fav:http://b#readme", "srv:http://c"]);
-  expect(host.querySelector('[data-flip="srv:http://c"]')?.textContent).toContain("Not logged in");
+  expect(flips(host).filter((f) => f?.startsWith("srv:") || f?.startsWith("fav"))).toEqual(["fav", "fav:mine", "fav:http://b#qq", "fav:http://b#readme"]);
   const qq = host.querySelector<HTMLElement>('[data-flip="fav:http://b#qq"]')!;
+  // Its Iridium's face on it, the first of its name drawn (none fetched).
+  expect(qq.textContent).toContain("霓");
   // Pressed: its chat read ahead in its Iridium's page first (otae-c #558), then that one shown.
   await act(async () => qq.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" })));
   expect(invoke).toHaveBeenCalledWith(`ir:side:${JSON.stringify({ op: "ahead", server: "http://b", id: "qq", press: true })}`);
   await act(async () => qq.click());
   expect(invoke).toHaveBeenCalledWith(`ir:side:${JSON.stringify({ op: "open", server: "http://b", id: "qq" })}`);
-  // This one not in the app's list (此电脑 hidden from the rail): its own group still first.
-  await act(async () => tell({ side: { self: "http://a", servers: [{ url: "http://b", title: "霓虹", up: true, side: side({ favs: [row("qq")] }) }] } }));
-  await act(async () => setFavorite("mine", true)); // the favorites fetched again (mocked empty)
-  expect(flips().filter((f) => f?.startsWith("srv:") || f?.startsWith("fav:"))).toEqual(["srv:http://a", "fav:mine", "srv:http://b", "fav:http://b#qq"]);
-  await act(async () => root.unmount());
-  host.remove();
+  await done();
+});
+
+test("待办: what needs me counted, its parts", async () => {
+  const ask = { id: "n1", kind: "invite", title: "邀请" } as unknown as Need;
+  setCarried("side", side({ needs: [row("asks")], done: [row("ended")] }));
+  const { host, done } = await mount([ask]);
+  await act(async () =>
+    tell({
+      side: {
+        self: "http://a",
+        servers: [
+          { url: "http://a", title: "此电脑", local: true, up: true, side: side({}) },
+          { url: "http://b", title: "霓虹", up: true, side: side({ needs: [row("qq")], running: [row("go")], asks: 2 }) },
+        ],
+      },
+    }),
+  );
+  // The confirmation of no row, this one's row waiting, the other's, its 2 asks: 5.
+  const key = host.querySelector<HTMLElement>('[aria-label^="Inbox"]')!;
+  expect(key.textContent).toBe("5");
+  await act(async () => key.click());
+  const pop = document.body.querySelector<HTMLElement>("[data-flip='in:asks']")!.closest<HTMLElement>("[role=dialog]") ?? document.body;
+  expect(flips(pop).filter((f) => f?.startsWith("in:"))).toEqual(["in:c:n1", "in:asks", "in:http://b#qq", "in:ended", "in:http://b#go"]);
+  expect(pop.textContent).toContain("2 requests");
+  setCarried("side", undefined);
+  await done();
 });
