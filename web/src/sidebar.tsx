@@ -99,6 +99,8 @@ type Props = {
  *  user, 2026-11-06). The width is --sidebar-w on the page too: the settings dialog sizes by it. */
 /** Kept "0": 收藏 not held over the list, scrolling with it (otae-c #882). */
 const FAV_PIN = "ir.favPinned";
+/** How much of the list 收藏, pinned, leaves under it at least (some three rows), or it lets go. */
+const FAV_ROOM = 150;
 
 const WIDTH = { min: 220, max: 640, start: 292 };
 const WIDTH_KEY = "ir.sidebarWidth";
@@ -251,6 +253,27 @@ export function Sidebar(p: Props) {
   // where a folder's "+" is (otae-c #882), kept on this device.
   const [favPinned, setFavPinned] = useState(() => kept(FAV_PIN) !== "0");
   const pinFavs = useCallback(() => setFavPinned((v) => (keep(FAV_PIN, v ? "0" : null), !v)), []);
+  // Pinned, it is held only while the list keeps FAV_ROOM under it: opened so far that it would
+  // leave less, it scrolls with the list till folded back, its pin as it was; the list at its top
+  // as it lets go, 收藏 just opened not gone from under the pointer (Neon-ir #902, otae-c #899:
+  // no scrolling in it, the list the one scroller).
+  const favBlock = useRef<HTMLDivElement>(null);
+  const [favFits, setFavFits] = useState(true);
+  const [, refit] = useState(0);
+  useEffect(() => {
+    const f = () => refit((n) => n + 1);
+    addEventListener("resize", f);
+    return () => removeEventListener("resize", f);
+  }, []);
+  useLayoutEffect(() => {
+    const el = favBlock.current;
+    const l = list.current;
+    if (!el || !l || p.searching) return;
+    const fits = el.offsetHeight <= l.clientHeight - FAV_ROOM;
+    if (fits === favFits) return;
+    setFavFits(fits);
+    if (!fits && favPinned) l.scrollTop = 0;
+  });
   // Five shown, the rest folded under "还有 N 个" as a folder's are (otae-c #886; FOLD_SHOW, opened
   // FOLD_STEP a press): this one's first, then the other Iridiums'. The open one and those at
   // work or waiting on me stay shown, as in a folder.
@@ -576,11 +599,11 @@ export function Sidebar(p: Props) {
 
   // 收藏's part: over the list, or (unpinned, otae-c #882) the list's first, scrolling with it.
   const favPart = (favs.length > 0 || otherFavs) && (
-      <div className={cn("-mx-2 flex flex-col px-2", favPinned && "sticky top-0 z-[5] max-h-1/2 bg-[var(--row-bg,var(--paper))]")}>
+      <div ref={favBlock} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
         <div className="shrink-0 pt-1">
           <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
         </div>
-        <div role="group" aria-label={t("nav.favorites")} className="no-bar min-h-0 overflow-y-auto pb-1.5">
+        <div role="group" aria-label={t("nav.favorites")} className="pb-1.5">
           {favOpen && (
             <>
               {favFold.shown.map((x) =>
@@ -641,8 +664,8 @@ export function Sidebar(p: Props) {
       {/* The one scroller of the list, its movers moves.ts's alone (otae-c #892): no scroll
           anchoring, which moved the rows as 收藏 over them folded with the list scrolled, and
           they jumped and slid back (#873). My favorites, the list's first part (favorites.ts):
-          there while it holds any; pinned, held at its top as the rest scrolls under it (at
-          most half of it high, scrolling in itself past that), else scrolling with it (otae-c
+          there while it holds any; pinned, held at its top as the rest scrolls under it (while
+          it leaves FAV_ROOM under it; never scrolling in itself), else scrolling with it (otae-c
           #815, #882); a faint line under it, the groups another part, as Arc's (#864); five rows
           shown, the rest folded as a folder's are (#879, #886). A session dragged from anywhere
           onto its row goes first in it, onto one of its rows beside that one. In the desktop app
