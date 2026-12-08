@@ -33,6 +33,8 @@ var sideFeed struct {
 	sides map[string]sideAt
 	faces map[string]string     // by the face's whole URL: a data: URL ("" none or not had)
 	asked map[string]bool       // faces being fetched
+	// failed: when a face's fetch last failed: asked again after faceRetry, not at every side.
+	failed map[string]time.Time
 	due   bool                  // a telling gathered
 	told  map[*mygo.Page]string // what each page was given last (sideTell)
 }
@@ -46,6 +48,7 @@ type sideAt struct {
 func sideInit() {
 	if sideFeed.runs == nil {
 		sideFeed.runs, sideFeed.sides, sideFeed.faces, sideFeed.asked = map[string]context.CancelFunc{}, map[string]sideAt{}, map[string]string{}, map[string]bool{}
+		sideFeed.failed = map[string]time.Time{}
 	}
 	if sideFeed.told == nil {
 		sideFeed.told = map[*mygo.Page]string{}
@@ -227,7 +230,9 @@ func (u *ui) sideFaces(address string, s api.Side) {
 	for _, rows := range [][]api.SideRow{s.Needs, s.Done, s.Running, s.Favs} {
 		for _, r := range rows {
 			for _, f := range append([]string{r.Face}, r.Faces...) {
-				if f != "" {
+				// A path on address alone: "//host/…" or "@host/…" after it would be another
+				// host's, fetched with this one's cookies.
+				if strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "//") {
 					urls = append(urls, address+f)
 				}
 			}
@@ -237,7 +242,7 @@ func (u *ui) sideFaces(address string, s api.Side) {
 	sideInit()
 	var todo []string
 	for _, x := range urls {
-		if _, had := sideFeed.faces[x]; !had && !sideFeed.asked[x] {
+		if _, had := sideFeed.faces[x]; !had && !sideFeed.asked[x] && time.Since(sideFeed.failed[x]) > faceRetry {
 			sideFeed.asked[x] = true
 			todo = append(todo, x)
 		}
@@ -251,7 +256,12 @@ func (u *ui) sideFaces(address string, s api.Side) {
 		for _, x := range todo {
 			data := fetchFace(x, ck)
 			sideFeed.Lock()
-			sideFeed.faces[x] = data
+			if data != "" {
+				sideFeed.faces[x] = data
+				delete(sideFeed.failed, x)
+			} else {
+				sideFeed.failed[x] = time.Now() // a timeout, a server down: not blank for good
+			}
 			delete(sideFeed.asked, x)
 			sideFeed.Unlock()
 		}
@@ -260,6 +270,9 @@ func (u *ui) sideFaces(address string, s api.Side) {
 }
 
 var faceClient = &http.Client{Timeout: 15 * time.Second}
+
+// faceRetry: how long a face whose fetch failed waits before it is asked again.
+const faceRetry = time.Minute
 
 // fetchFace is the face at raw, small, as a data: URL; "" none.
 func fetchFace(raw, cookie string) string {

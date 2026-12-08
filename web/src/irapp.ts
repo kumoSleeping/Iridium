@@ -143,7 +143,8 @@ window.addEventListener("ir-app", (e) => {
     });
     return;
   }
-  if ("side" in d) return;
+  // side.ts's (the sides, a chat to fetch ahead or let go): not the app's state.
+  if ("side" in d || "ahead" in d || "behind" in d) return;
   // The window maximised or not (chrome.go followMax): its key's look alone.
   if (typeof d.max === "boolean") {
     max = d.max;
@@ -218,6 +219,9 @@ function greet() {
   b.invoke("wails:runtime:ready");
   // What this page can do, for the app: it hands a join code (appkey.tsx useGiveJoinCode).
   b.invoke("ir:hello:joincode");
+  // The look as the app has it now: the address's (?theme=&fun=&lang=&sw=) is as it was when the
+  // page was made, and a reload (刷新) keeps it.
+  b.invoke("ir:look");
   sayPainted();
 }
 window.addEventListener("wails:runtime-config-ready", greet);

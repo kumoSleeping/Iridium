@@ -262,7 +262,9 @@ export function Sidebar(p: Props) {
     void patchSessions(id, { order: at.order, ...(at.pinned !== !!s.pinned ? { pinned: at.pinned } : {}) }).catch((e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }));
   }, []);
   // Among my favorites: one of them moved, or one from anywhere put there.
-  const placeFav = useCallback((id: string, target: Session, edge: Edge) => placeFavorite(id, target.id, edge), []);
+  // Another Iridium's row (its key "<url>#<id>", CrossRow) is not one of this one's: dropped among
+  // these, it stays where it was, not put here by a key no session has.
+  const placeFav = useCallback((id: string, target: Session, edge: Edge) => void (!crossKey(id) && placeFavorite(id, target.id, edge)), []);
   // A folder put (dragged, pinned): shown so at once, then told the server.
   const putFolder = useCallback((path: string, at: (was: Places) => { order?: number; pinned?: boolean }) => {
     const was = getCarried<Guilds>("guilds") ?? NO_GUILDS;
@@ -1084,7 +1086,7 @@ function FavHead({ open, onToggle, first }: { open: boolean; onToggle: () => voi
           ...lp,
           onContextMenu: (e: React.MouseEvent) => !lp.onContextMenu(e) && own(e) && (e.preventDefault(), setAt({ x: e.clientX, y: e.clientY })),
           onClickCapture: lp.onClickCapture,
-          ...dropTarget("ws", FAV, FAV_HEAD, () => {}, { kind: "s", lane: ANY, line: dropMark({ kind: "ws", id: FAV, lane: FAV_HEAD }), edge: "bottom", drop: (d) => placeFavorite(d.id, first, "top") }),
+          ...dropTarget("ws", FAV, FAV_HEAD, () => {}, { kind: "s", lane: ANY, line: dropMark({ kind: "ws", id: FAV, lane: FAV_HEAD }), edge: "bottom", drop: (d) => void (!crossKey(d.id) && placeFavorite(d.id, first, "top")) }),
         }}
       />
       <Menu.Root open={at !== null} onOpenChange={(o) => !o && setAt(null)}>
@@ -1206,6 +1208,9 @@ function ServerFace({ srv, size = 14, className }: { srv: { title: string; face?
     </span>
   );
 }
+
+/** Whether a dragged row's id is another Iridium's (CrossRow's "<url>#<id>"). */
+const crossKey = (id: string) => id.includes("#");
 
 /** A favorite of another Iridium (side.ts), as a session's row is drawn (SessionRow): its face
  *  (fetched by the app) or its agent's mark, its unread count on it, its name, who said what last,
