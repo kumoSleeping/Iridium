@@ -2012,14 +2012,12 @@ export type ChannelAts = { [key: string]: ChannelAt};
  * ChannelUnread is how much of a channel the caller has not read (the carried state "unread", GET
  * /v1/internal/unread; the same on each of its devices): Read, how far it has; End, the
  * channel's last message; N, how many words after Read are not its own (a person's or an
- * agent's); Mine, the last a person said in it is the caller's own: what came since answers it
- * (the 收件箱's 已完成).
+ * agent's).
  */
 export interface ChannelUnread {
   read: number /* int64 */;
   end: number /* int64 */;
   n: number /* int64 */;
-  mine?: boolean;
 }
 /**
  * ChannelUnreads are the caller's, by channel: those it has read part of (a channel it never
@@ -3244,71 +3242,6 @@ export interface ShellEvent {
   exit?: number /* int */;
   signal?: string;
   error?: string;
-}
-
-//////////
-// source: side.go
-
-/**
- * Side is the carried state "side" and GET /v1/internal/side: the caller's 收件箱 and 收藏 as rows
- * (docs/workspaces.md "底部"), worked out here so that the desktop app shows another Iridium's
- * beside this one's without that Iridium's page (docs/app.md "跨服"). The page draws this
- * Iridium's own from it too: one way of telling them.
- */
-export interface Side {
-  /**
-   * Needs: the rows waiting on the caller (an ask of its agent, or of one at work for it), and
-   * Asks: the asks of no row (an app pairing, a secret), counted.
-   */
-  needs: SideRow[];
-  asks?: number /* int */;
-  /**
-   * Done: the rows whose unread answers the caller (the last a person said there is its own),
-   * at rest; Running: those at work. Newest first, each.
-   */
-  done: SideRow[];
-  running: SideRow[];
-  /**
-   * Favs: the caller's favorites, in its order.
-   */
-  favs: SideRow[];
-}
-/**
- * SideRow is a row of Side as a sidebar draws it.
- */
-export interface SideRow {
-  id: string;
-  title: string;
-  untitled?: boolean;
-  agent: Agent;
-  /**
-   * Lamp: the row's lamp (its agents' at work for it, and those it started).
-   */
-  lamp: Status;
-  /**
-   * Unread: the words since the caller's place not its own; Quiet: 免打扰 as a page takes it
-   * by default (opened by another app or login); At: a message unread names the caller ("me")
-   * or everyone ("all").
-   */
-  unread?: number /* int64 */;
-  quiet?: boolean;
-  at?: string;
-  /**
-   * Last: the last thing said, as the list has it.
-   */
-  last?: LastSaid;
-  updatedAt: number /* int64 */;
-  color?: Color;
-  /**
-   * Face: where its face is had, its version in it ("" none: its agent's mark); Faces: with
-   * none, its first two agents' (a channel of several).
-   */
-  face?: string;
-  faces?: string[];
-  /**
-   * Where: the workspace it is listed in, and its group: "ir", "BenchMark/Ds_1017"; "" none.
-   */
-  where?: string;
 }
 
 //////////

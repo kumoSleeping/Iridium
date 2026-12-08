@@ -4,8 +4,9 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, House, IdCard, Plus, Settings } from "lucide-react";
-import { lazy, memo, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, memo, Suspense, useRef, useState, type ComponentProps } from "react";
 import { AppKey, WinKeys } from "../appkey";
+import { AssembledChip } from "../assembled";
 import { chatOf } from "../chats";
 import type { Session } from "../api/types.gen";
 import { useManages } from "../data";
@@ -41,7 +42,7 @@ const TopRight = lazy(() => import("./channel/top").then((m) => ({ default: m.To
 /** sheet: on a phone, the sidebar's sheet is out this tall (sheet.tsx): the bottom stack sinks out
  *  under it. record: true opens the read-only TranscriptView for this session (its address,
  *  ?record=1; its keys in the chat open the record's window, recordwindow.tsx). */
-export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide, inbox }: { id: string; record?: boolean; sheet?: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void; inbox?: ReactNode }) {
+export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide }: { id: string; record?: boolean; sheet?: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void }) {
   const list = useList();
   const farRow = useNodeRow(id);
   const row = list?.find((x) => x.id === id) ?? farRow;
@@ -50,15 +51,15 @@ export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide, inbox }
   // Only a channel is a chat (kumo, 2026-12-06): a session's address (one kept from before,
   // ir:session/<id>), a subagent's, one running elsewhere is its record, read-only.
   if (record || (s && !s.channel)) {
-    return <TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} inbox={inbox} />;
+    return <TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />;
   }
-  return <ChannelPage key="channel" id={id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} inbox={inbox} />} />;
+  return <ChannelPage key="channel" id={id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />} />;
 }
 
 /** Minimal read-only transcript viewer for subagents, external (elsewhere) sessions, and inspecting
  *  an agent's raw session record (?record=1). Never touches channelLog or merging. Its record as
  *  the record's window draws it (record.tsx). */
-function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack, inbox }: { id: string; sheet?: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void; inbox?: ReactNode }) {
+function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack }: { id: string; sheet?: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void }) {
   useLang();
   const [chat] = useState(() => chatOf(id));
   const r = useRecord(id, chat);
@@ -68,7 +69,7 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack, inbox }:
     const gone = lost && list !== undefined && !row;
     return (
       <div className="relative h-full">
-        <Bar s={row} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={onBack} inbox={inbox} recordOnly />
+        <Bar s={row} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={onBack} recordOnly />
         {gone && <p className="g-fade m-0 pt-24 text-center text-sm text-ink-3">{t("chat.gone")}</p>}
       </div>
     );
@@ -81,7 +82,7 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack, inbox }:
   return (
     <div className="relative h-full">
       <RecordBody id={id} r={{ ...r, s }} top={64} bottom={bottomH} onJump={openChat} />
-      <Bar s={s} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={onBack} inbox={inbox} recordOnly />
+      <Bar s={s} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={onBack} recordOnly />
       {hasFooter && (
         <div inert={sheet > 0} className="g-turn-stay g-sink vt-stack absolute inset-x-0 bottom-0 z-10 px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5">
           <div data-pick-host className="chat-scope relative mx-auto max-w-(--chat-w)">
@@ -107,7 +108,7 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack, inbox }:
 
 /** The top bar: optional back button (TranscriptView), the channel/agent face, the name, members
  *  and more. */
-const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly, inbox }: { s?: Session; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void; recordOnly?: boolean; inbox?: ReactNode }) {
+const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: { s?: Session; onSheet?: () => void; onMe?: () => void; onSide?: () => void; onBack?: () => void; recordOnly?: boolean }) {
   const list = useList();
   // A node's channel: its agents are sessions there, no faces of this Iridium's for them.
   const of = s && !isFar(s.id) ? (list?.find((x) => x.id === s.id) ?? s) : undefined;
@@ -156,6 +157,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly, in
                   {titleOf(s)}
                 </h1>
               )}
+              <AssembledChip />
             </>
           )}
           {/* A phone's link, after the name (kumo, 2026-11-25): its round trip grows and shrinks
@@ -174,8 +176,6 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly, in
         )}
         {!s && <span aria-hidden className="size-8 shrink-0 pointer-coarse:size-10" />}
         {onSheet && <VoiceDock side="bottom" />}
-        {/* A phone's 待办 (otae-c, 2026-12-08): its popover from the chat's bar, the sheet left shut. */}
-        {inbox && <span className={cn("grid", late)}>{inbox}</span>}
         {s && (
           <span className="relative grid">
             <Menu.Root>

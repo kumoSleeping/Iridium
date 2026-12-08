@@ -42,9 +42,7 @@ export function paceWait(last: number, now = performance.now(), urgent = now - a
 }
 
 /** Where each row marked data-flip="<key>" inside root is drawn now (with a move under way, where
- *  that has it), from root's own corner: scrolling, and root itself moving, are no movement. A
- *  row in a part held at root's top as it scrolls (sticky, marked data-held: the sidebar's 收藏)
- *  is where it is on the screen: root's scroll changing does not move it.
+ *  that has it), from root's own corner: scrolling, and root itself moving, are no movement.
  *  null: root is not shown (every row reads as at its corner). */
 type Spots = Map<string, { x: number; y: number }>;
 export function spotsOf(root: HTMLElement): Spots | null {
@@ -53,8 +51,7 @@ export function spotsOf(root: HTMLElement): Spots | null {
   const out: Spots = new Map();
   for (const el of root.querySelectorAll<HTMLElement>("[data-flip]")) {
     const r = el.getBoundingClientRect();
-    const held = el.closest("[data-held]");
-    out.set(el.dataset.flip!, { x: r.left - o.left + root.scrollLeft, y: r.top - o.top + (held && root.contains(held) ? 0 : root.scrollTop) });
+    out.set(el.dataset.flip!, { x: r.left - o.left + root.scrollLeft, y: r.top - o.top + root.scrollTop });
   }
   return out;
 }

@@ -3,8 +3,7 @@
 // list, this computer's terms for this one, the app's own), and asks things of it; what would give
 // this Iridium more of the computer the app asks the person in a dialog of its own, never here.
 import { useSyncExternalStore } from "react";
-import { funOn, setFun } from "./fun";
-import { langNow, setLang, t } from "./i18n";
+import { t } from "./i18n";
 import { toast, toasts } from "./toast";
 
 /** An Iridium in the app's list, with this computer as joined to it. */
@@ -102,49 +101,15 @@ window.addEventListener("ir-app", (e) => {
     max?: boolean;
     download?: Download;
     theme?: string;
-    fun?: boolean;
-    lang?: string;
-    look?: Look;
   };
   if (d.download) return showDownload(d.download);
-  // The app's look as it is now (gui.go "look"), asked as this page comes back from hidden: what
-  // was told while it was hidden it did not take (otae-c #156, #450).
-  if (!d.app && d.look) return takeLook(d.look);
   // The day or night chosen on another Iridium's page in the app (gui.go tellTheme): this one too.
   if (!d.app && (d.theme === "light" || d.theme === "dark" || d.theme === "auto")) {
     for (const f of themed) f(d.theme);
     return;
   }
-  // 风味装饰 and the language, the app's (gui.go setLook): chosen in its settings or on another
-  // Iridium's page, this one the same.
-  if (!d.app && typeof d.fun === "boolean") return setFun(d.fun);
-  if (!d.app && (d.lang === "zh" || d.lang === "en")) return takeLang(d.lang);
-  if (!d.app && d.lang === "") return;
-  // The sidebar's width, the app's (gui.go sidebarw): dragged on another Iridium's page.
-  if (!d.app && typeof (d as { sidebarW?: unknown }).sidebarW === "number") {
-    window.dispatchEvent(new CustomEvent("ir-side-width", { detail: (d as { sidebarW: number }).sidebarW }));
-    return;
-  }
-  // The other Iridiums' 收件箱 and 收藏, a row of theirs opened here: side.ts's, not the app's state.
-  if ("goto" in d) return switching();
-  // Coming in under the page shown (internal/desktop/mainwin.go bringIn): drawn as it is to be
-  // shown, it says so, and is shown then.
-  if ((d as { settle?: boolean }).settle) {
-    switching();
-    // What it is to show ready first (a chat read ahead, side.ts), 300 ms at most; then drawn: two
-    // frames, or 60 ms where frames are held back (a web view under another).
-    const wait = Promise.race([settling, new Promise((r) => setTimeout(r, 300))]);
-    settling = Promise.resolve();
-    void wait.then(() => {
-      let said = false;
-      const say = () => void (said || ((said = true), ask("settled")));
-      requestAnimationFrame(() => requestAnimationFrame(say));
-      setTimeout(say, 60);
-    });
-    return;
-  }
-  // side.ts's (the sides, a chat to fetch ahead or let go): not the app's state.
-  if ("side" in d || "ahead" in d || "behind" in d) return;
+  // Favorites and the pages side by side: crossfav.ts's, not the app's state.
+  if ("favs" in d || "favput" in d || "favdrop" in d || "assemble" in d || "sidebarW" in d) return;
   // The window maximised or not (chrome.go followMax): its key's look alone.
   if (typeof d.max === "boolean") {
     max = d.max;
@@ -158,58 +123,6 @@ window.addEventListener("ir-app", (e) => {
   for (const f of told) f();
 });
 
-/** Shown in place of another Iridium's page (the rail pressed: this page was hidden, and is shown
- *  again), or sent to one of its rows from another's (side.ts goto): for a moment nothing moves
- *  or fades, the page as it is at once (otae-c #88: rows slid, panes faded as one switched).
- *  data-ir-switching on the root, styles.css and motion.ts reduced. */
-/** What a page coming in waits for before it says it is drawn (settle): told by what it is sent to
- *  show (side.ts goto). */
-let settling: Promise<unknown> = Promise.resolve();
-export function settleAfter(p: Promise<unknown>) {
-  settling = p.catch(() => {});
-}
-
-let settle = 0;
-export function switching() {
-  document.documentElement.dataset.irSwitching = "";
-  clearTimeout(settle);
-  settle = window.setTimeout(() => delete document.documentElement.dataset.irSwitching, 400);
-}
-if (typeof document !== "undefined")
-  document.addEventListener("visibilitychange", () => {
-    if (!inApp() || document.hidden) return;
-    switching();
-    if (greeted) ask("look");
-  });
-
-type Look = { theme?: string; fun?: boolean; lang?: string; sidebarW?: number };
-
-function takeLang(l: "zh" | "en") {
-  if (l === langNow()) return;
-  setLang(l);
-  window.dispatchEvent(new CustomEvent("ir-app-lang", { detail: l }));
-}
-
-function takeLook(l: Look) {
-  if (l.theme === "light" || l.theme === "dark" || l.theme === "auto") for (const f of themed) f(l.theme);
-  if (typeof l.fun === "boolean" && l.fun !== funOn()) setFun(l.fun);
-  if (l.lang === "zh" || l.lang === "en") takeLang(l.lang);
-  if (typeof l.sidebarW === "number" && l.sidebarW > 0) window.dispatchEvent(new CustomEvent("ir-side-width", { detail: l.sidebarW }));
-}
-
-/** Drawn (app.tsx, its first frames): the app's cover over this page while it loaded fades
- *  (internal/desktop/rail.go coverView). Once; said as the bridge comes, if it comes later. */
-let paintedState: "" | "drawn" | "said" = "";
-export function painted() {
-  if (paintedState === "") paintedState = "drawn";
-  sayPainted();
-}
-function sayPainted() {
-  if (paintedState !== "drawn" || !greeted) return;
-  paintedState = "said";
-  requestAnimationFrame(() => requestAnimationFrame(() => ask("painted")));
-}
-
 /** The bridge comes once the page has loaded (wails:runtime-config-ready), or is there already. */
 let greeted = false;
 function greet() {
@@ -219,10 +132,6 @@ function greet() {
   b.invoke("wails:runtime:ready");
   // What this page can do, for the app: it hands a join code (appkey.tsx useGiveJoinCode).
   b.invoke("ir:hello:joincode");
-  // The look as the app has it now: the address's (?theme=&fun=&lang=&sw=) is as it was when the
-  // page was made, and a reload (刷新) keeps it.
-  b.invoke("ir:look");
-  sayPainted();
 }
 window.addEventListener("wails:runtime-config-ready", greet);
 greet();
@@ -232,19 +141,6 @@ greet();
  *  the page as it opens follows what the app gave it. */
 export function tellTheme(pref: "auto" | "light" | "dark") {
   if (greeted) ask("theme", pref);
-}
-
-/** 风味装饰 and the language chosen here, told to the app as the theme is: its settings, and every
- *  Iridium's page in it, the same (otae-c, 2026-12-07). */
-export function tellFun(on: boolean) {
-  if (greeted) ask("fun", on ? "1" : "0");
-}
-export function tellAppLang(lang: "zh" | "en") {
-  if (greeted) ask("lang", lang);
-}
-/** The sidebar's width as dragged here: every Iridium's page in the app the same. */
-export function tellSidebarW(w: number) {
-  if (greeted) ask("sidebarw", String(Math.round(w)));
 }
 
 const themed = new Set<(pref: "auto" | "light" | "dark") => void>();

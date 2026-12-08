@@ -14,7 +14,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { BarChart3, Ellipsis, Gamepad2, IdCard, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { api, queryClient } from "./api/client";
-import type { Need, Workspace } from "./api/types.gen";
+import type { Workspace } from "./api/types.gen";
 import { firstScreen, watchTurns } from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
@@ -23,8 +23,7 @@ import { agentsQ, manages, NO_ME, type Me, selfQ, useApps, useGuestFollow, useHo
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, loadFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
-import { onAppTheme, painted } from "./irapp";
-import { PageMenu } from "./pagemenu";
+import { onAppTheme } from "./irapp";
 import { applyTheme, initialTheme, keepTheme, keepThemeHere, MeKey, useTellLang, type ThemePref } from "./me";
 import { movesAhead, pageTurn, usePaced } from "./motion";
 import { ahead, prefetch, settled } from "./prefetch";
@@ -35,7 +34,7 @@ import { back as stepBack, go, onTurn, needTab, openChat, openSettings, openUsag
 import { atLeft, GRIP, Sheet } from "./sheet";
 import { LinkDot } from "./link";
 import { PhoneIrKey } from "./irkey";
-import { allReadItem, HeadKeys, InboxKey, MenuItems, SideKey, Sidebar } from "./sidebar";
+import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -50,6 +49,7 @@ import { Bars, cn, IconKey, kept, keep, params, PHONE, useEver, useMedia, useMin
 import { loadTermWindow, termsQ, useShownTerm } from "./tty/open";
 import { watchUnread } from "./unread";
 import { tellRail } from "./railstatus";
+import { usePart } from "./crossfav";
 import { warmUp } from "./warm";
 import { useOver } from "./keepover";
 import { openGame, useGameOpen } from "./game/open";
@@ -245,7 +245,9 @@ function useExpanded(ws: Workspace[] | null | undefined) {
 
 export function App() {
   useLang();
-  const phone = useMedia(PHONE);
+  // Shown beside another page in the desktop app (crossfav.ts): never a phone's, however narrow.
+  const part = usePart().part;
+  const phone = useMedia(PHONE) && !part;
   // The settings' steps out of the address with the sidebar shown (route.ts quietDialog).
   quietDialog(!phone);
   // On a phone, whether the sidebar's sheet is out, and how tall it is: the chat keeps its newest
@@ -258,8 +260,6 @@ export function App() {
   useEffect(() => applyTheme(theme, systemDark), [theme, systemDark]);
   // Chosen on another Iridium's page in the app: this one follows, as the rail beside it does.
   useEffect(() => onAppTheme((v) => (setTheme(v), keepThemeHere(v))), []);
-  // Drawn: the desktop app's cover over the page loading goes (irapp.ts painted).
-  useEffect(painted, []);
   const r = useRoute();
   // Under the settings' dialog, the page open before it.
   const [under, setUnder] = useState<Route>(over(r) ? { name: "home" } : r);
@@ -449,10 +449,6 @@ export function App() {
       )}
     </Dialog.Root>
   ) : undefined;
-  // A confirmation pressed (in 待办): at its session, else the settings' page it is of.
-  const onConfirm = (c: Need) => (c.session && list?.some((s) => s.id === c.session) ? openChat(c.session) : openSettings(needTab(c.kind)));
-  // A phone's 待办 in the chat's bar too (otae-c, 2026-12-08): drawn again only as what it opens changes.
-  const barInbox = useMemo(() => <InboxKey selected={open ?? ""} onSelect={onSelect} onConfirm={onConfirm} chatCode={chatCode} />, [open, list]);
   const sidebar = (
     <Sidebar
       tree={tree}
@@ -473,7 +469,7 @@ export function App() {
       }
       onSearch={() => setJumping((j) => !j)}
       confirms={confirms}
-      onConfirm={onConfirm}
+      onConfirm={(c) => (c.session && list?.some((s) => s.id === c.session) ? openChat(c.session) : openSettings(needTab(c.kind)))}
       chatCode={chatCode}
       panelsCode={loadPanels}
       filesKey={filesKey}
@@ -492,7 +488,7 @@ export function App() {
       <FileBrowserHandle.Provider value={filesAllowed ? filesHandle : null}>
         <Suspense fallback={<Waiting />}>
           {under.name === "chat" ? (
-            <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} inbox={phone ? barInbox : undefined} />
+            <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           ) : (
             <Empty onSheet={phone ? onSheet : undefined} listOut={phone && sheetIsOut} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           )}
@@ -575,7 +571,6 @@ export function App() {
     <Toast.Provider toastManager={toasts}>
       <Tooltip.Provider delay={450} closeDelay={60}>
         <AppTell />
-        <PageMenu />
         <div className="flex h-full overflow-hidden" data-still={params.get("still") === "1" || undefined}>
           {!phone && sidebar}
           {main}
@@ -597,7 +592,7 @@ export function App() {
                     </IconKey>
                   </span>
                   <span className="-mr-1 -mb-1 flex">
-                    <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} selected={open ?? ""} onSelect={onSelect} onConfirm={onConfirm} chatCode={chatCode} />
+                    <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} />
                   </span>
                 </div>
                 <div className="relative min-h-0 flex-1 overflow-hidden">{sidebar}</div>
