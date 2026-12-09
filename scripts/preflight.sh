@@ -41,13 +41,16 @@ git clean -q -ffdx -e /web/node_modules/
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 # A release follows: the version it will be (HEAD's tag, else the next patch; IRIDIUM_RELEASE=0.3.0
-# names another) has its changelog, in form (docs/changelog.md). First: a second, the rest minutes.
+# names another) has its changelog, in form (docs/changelog.md). Said first, a second's work; the
+# rest is checked all the same (a change before its release has none yet), and it fails at the end.
 export IRIDIUM_RELEASE=${IRIDIUM_RELEASE:-next}
+changelog=0
 GO="$GO" scripts/changelog.sh check >"$logs/changelog" 2>&1 || {
+	changelog=1
 	echo "preflight: changelog, as committed at HEAD:"
 	cat "$logs/changelog"
 	echo "preflight: scripts/changelog.sh draft (what to write), write it, scripts/changelog.sh check, commit it"
-	exit 1
+	echo "preflight: the rest is checked now"
 }
 lock=$(git hash-object web/package-lock.json)
 # Before the Go checks: ./... walks web/node_modules, and npm ci rewriting it meanwhile failed them
@@ -87,4 +90,5 @@ check test $test
 check test-oneconn $!
 check web $web
 [ $failed = 0 ] || exit 1
+[ $changelog = 0 ] || { echo "preflight: all but the changelog ok at $(git rev-parse --short HEAD): not to be released yet"; exit 1; }
 echo "preflight: ok at $(git rev-parse --short HEAD)"
