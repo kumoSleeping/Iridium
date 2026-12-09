@@ -31,6 +31,9 @@ type SideRow struct {
 	Unread int64  `json:"unread,omitempty"`
 	Quiet  bool   `json:"quiet,omitempty"`
 	At     string `json:"at,omitempty"`
+	// Asked: in 需要你 for an ask of its or an agent of its waiting on you (its lamp amber), not
+	// only as a message unread names the caller (At "me").
+	Asked bool `json:"asked,omitempty"`
 	// Last: the last thing said, as the list has it.
 	Last      *LastSaid `json:"last,omitempty"`
 	UpdatedAt int64     `json:"updatedAt"`

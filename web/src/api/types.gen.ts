@@ -3301,6 +3301,11 @@ export interface SideRow {
   quiet?: boolean;
   at?: string;
   /**
+   * Asked: in 需要你 for an ask of its or an agent of its waiting on you (its lamp amber), not
+   * only as a message unread names the caller (At "me").
+   */
+  asked?: boolean;
+  /**
    * Last: the last thing said, as the list has it.
    */
   last?: LastSaid;

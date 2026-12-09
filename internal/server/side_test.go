@@ -180,3 +180,27 @@ func TestSideRunningMine(t *testing.T) {
 		t.Errorf("host's done: %v", got)
 	}
 }
+
+// A message unread naming me puts its channel in my 需要你 (otae-c #1042), not lit as asked; one to
+// everyone does not.
+func TestSideAtMe(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	host := caller{Identity: gate.HostIdentity, socket: true}
+	p := personOf(host)
+	now := time.Now().UnixMilli()
+	list := []api.Session{
+		{ID: "named", Agent: api.AgentClaude, Channel: true, Status: api.StatusIdle, UpdatedAt: now},
+		{ID: "all", Agent: api.AgentClaude, Channel: true, Status: api.StatusIdle, UpdatedAt: now},
+	}
+	if err := l.s.st.AddChannelAt("named", p.member, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.st.AddChannelAt("all", p.member, 3, true); err != nil {
+		t.Fatal(err)
+	}
+	side := l.s.sideIn(p, sideInput{list: list, byID: mapOf(list)})
+	if len(side.Needs) != 1 || side.Needs[0].ID != "named" || side.Needs[0].Asked || side.Needs[0].At != "me" {
+		t.Fatalf("needs: %+v", side.Needs)
+	}
+}

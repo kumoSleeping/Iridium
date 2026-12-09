@@ -83,7 +83,8 @@ test("other Iridiums' favorites after this one's, no heads", async () => {
 
 test("待办: what needs me counted, its parts", async () => {
   const ask = { id: "n1", kind: "invite", title: "邀请" } as unknown as Need;
-  setCarried("side", side({ needs: [row("asks")], done: [row("ended")], asks: 1 }));
+  // "mine" in 需要你 for an @ alone (otae-c #1042): counted, its lamp not lit amber.
+  setCarried("side", side({ needs: [row("asks", { asked: true }), row("mine", { at: "me", unread: 1 })], done: [row("ended")], asks: 1 }));
   const { host, done } = await mount([ask]);
   await act(async () =>
     tell({
@@ -96,12 +97,14 @@ test("待办: what needs me counted, its parts", async () => {
       },
     }),
   );
-  // This one's ask of no row (as its server counts it), its row waiting, the other's, its 2 asks: 5.
+  // This one's ask of no row (as its server counts it), its row waiting, its @, the other's, its 2 asks: 6.
   const key = host.querySelector<HTMLElement>('[aria-label^="Inbox"]')!;
-  expect(key.textContent).toBe("5");
+  expect(key.textContent).toBe("6");
   await act(async () => key.click());
   const pop = document.body.querySelector<HTMLElement>("[data-flip='in:asks']")!.closest<HTMLElement>("[role=dialog]") ?? document.body;
-  expect(flips(pop).filter((f) => f?.startsWith("in:"))).toEqual(["in:c:n1", "in:asks", "in:http://b#qq", "in:ended", "in:http://b#go"]);
+  expect(flips(pop).filter((f) => f?.startsWith("in:"))).toEqual(["in:c:n1", "in:asks", "in:mine", "in:http://b#qq", "in:ended", "in:http://b#go"]);
+  const lit = (f: string) => !!pop.querySelector(`[data-flip='${f}'] [data-s='needs']`);
+  expect([lit("in:asks"), lit("in:mine")]).toEqual([true, false]);
   expect(pop.textContent).toContain("2 requests");
   setCarried("side", undefined);
   await done();

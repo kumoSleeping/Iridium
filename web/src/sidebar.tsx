@@ -807,6 +807,8 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
   const byId = new Map((everyone ?? []).map((s) => [s.id, s] as const));
   const here = (rows?: SideRow[] | null) => (rows ?? []).flatMap((r) => byId.get(r.id) ?? []);
   const needs = here(own?.needs);
+  // In 需要你 for an @ alone (otae-c #1042): its lamp its own, not lit amber.
+  const askedNow = new Set((own?.needs ?? []).flatMap((r) => (r.asked ? [r.id] : [])));
   const done = here(own?.done);
   const going = here(own?.running);
   const xNeeds = crossOf(sides, "needs");
@@ -858,7 +860,7 @@ export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | 
             aria={`${confirmTitle(c)} ${confirmName(c) ?? ""}, ${t("status.needs")}`}
           />
         ))}
-        {needs.map((s) => row(s, true))}
+        {needs.map((s) => row(s, askedNow.has(s.id)))}
         {xNeeds.map(cross)}
         {xAsks.map((x) => (
           <ServerHead key={`in:asks:${x.url}`} srv={x} note={t("side.asks", { n: x.side?.asks ?? 0 })} />

@@ -305,8 +305,15 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 		}
 		l := lamps[x.ID]
 		u := unread[x.ID]
+		// A message unread names me (not one to everyone): 需要你 too (otae-c #1042).
+		a, at := ats[x.ID]
+		atMe := at && !a.Everyone && u.Read < a.Seq
 		switch {
 		case asked[x.ID] || l == api.StatusWaiting:
+			r := row(x.ID)
+			r.Asked = true
+			needs = append(needs, r)
+		case atMe:
 			needs = append(needs, row(x.ID))
 		case working[l]:
 			if mine(x.ID) {
