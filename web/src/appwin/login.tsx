@@ -74,7 +74,9 @@ type State = {
   hostName?: string; // this computer's host name: a name at an Iridium that has none of its own
   update?: string; // the app's update ready, for a restart (selfupdate.go); "": none
   updatePct?: number; // it downloading: how far
-  updateError?: string; // its download failed
+  updateError?: string; // its download, or putting it in place, failed
+  updating?: boolean; // its restart pressed: being put in place
+  notice?: string; // what a look for an update came to: 已是最新
   theme?: string; // the app's: dark, light, auto ("" none chosen: auto)
   fun?: boolean; // 风味装饰, the app's
   lang?: string; // the pages' language, the app's; "": each its own
@@ -85,6 +87,7 @@ type State = {
  *  (pressed: looked for again). */
 function UpdateKey({ st }: { st: State }) {
   const key = "g-press flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-ink-2 hover:g-picked hover:text-ink";
+  if (st.updating) return <span className="flex items-center gap-1 px-2 text-xs font-medium text-ink-3 tabular-nums"><LoaderCircle size={13} aria-hidden className="animate-spin" />{typeof st.updatePct === "number" ? w("更新中 {n}%", { n: st.updatePct }) : w("更新中")}</span>;
   if (st.update)
     return (
       <button type="button" className={key} onClick={() => ask("ir:update:restart")}>
@@ -1279,6 +1282,9 @@ function HerePage({ st, note, back }: { st: State; note: Note | null; back?: () 
   const theme = st.theme === "dark" || st.theme === "light" ? st.theme : "auto";
   const lang = st.lang === "zh" || st.lang === "en" ? st.lang : navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
   const address = st.publicAddress?.replace(/^https?:\/\//, "");
+  // 检查更新 pressed: 检查中 till the app answers (its state again: 已是最新, or what it found).
+  const [looking, setLooking] = useState(false);
+  useEffect(() => setLooking(false), [st]);
   const mine = note && local && note.server === local.url ? note : null;
   return (
     <>
@@ -1352,8 +1358,14 @@ function HerePage({ st, note, back }: { st: State; note: Note | null; back?: () 
           <Plus size={15} />
         </IconKey>
       </SetRow>
+      {/* 检查更新 a key that looks so (otae-c #1113: 已是最新 was pressed to look, and nobody knew). */}
       <SetRow label={w("更新")} sub={st.version && <span className="tabular-nums">Iridium App {st.version}</span>}>
-        {st.update ? (
+        {st.updating ? (
+          <span className="flex items-center gap-1.5 text-sm text-ink-3 tabular-nums">
+            <LoaderCircle size={14} aria-hidden className="animate-spin" />
+            {typeof st.updatePct === "number" ? w("更新中 {n}%", { n: st.updatePct }) : w("更新中")}
+          </span>
+        ) : st.update ? (
           <WordKey label={w("重启以更新到 {v}", { v: st.update })} run={() => ask("ir:update:restart")} />
         ) : typeof st.updatePct === "number" ? (
           <span className="text-sm text-ink-3 tabular-nums">{w("下载中 {n}%", { n: st.updatePct })}</span>
@@ -1363,10 +1375,15 @@ function HerePage({ st, note, back }: { st: State; note: Note | null; back?: () 
               {w("更新失败")}
             </button>
           </Tip>
+        ) : looking ? (
+          <span className="flex items-center gap-1.5 text-sm text-ink-3">
+            <LoaderCircle size={14} aria-hidden className="animate-spin" />
+            {w("检查中")}
+          </span>
+        ) : st.notice === "已是最新" ? (
+          <span className="text-sm text-ink-3">{w("已是最新")}</span>
         ) : (
-          <button type="button" className="g-press text-sm text-ink-3 hover:text-ink" onClick={() => ask("ir:update")}>
-            {w("已是最新")}
-          </button>
+          <WordKey label={w("检查更新")} run={() => (setLooking(true), ask("ir:update"))} />
         )}
       </SetRow>
     </>

@@ -1139,6 +1139,7 @@ export const en: Dict = {
   "app.version": "Version {v}",
   "app.check": "Check for updates",
   "app.update": "Update",
+  "app.updateFailed": "Update failed",
   "app.restartTo": "Restart to update to {v}",
   "app.shown": "in the window",
   "app.removeSure": "Remove?",

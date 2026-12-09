@@ -2,7 +2,9 @@ package desktop
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,11 +46,16 @@ type selfUpdate struct {
 	disk    string // the binary on disk is this other version (put there by another): only a restart
 	checked time.Time
 	ready   string // the version Prepare downloaded, waiting for a restart
-	last    updView
+	// applying: its restart pressed, the update being put in place (fetched again first where the
+	// one downloaded is gone); failed: why the last one did not (otae-c #1113: pressed, nothing
+	// was seen happen, and nothing said why).
+	applying bool
+	failed   string
+	last     updView
 }
 
-// updView is what is shown of it: Phase "" (nothing), "downloading" (Pct), "ready" (Version), or
-// "failed" (Error).
+// updView is what is shown of it: Phase "" (nothing), "downloading" (Pct), "ready" (Version),
+// "applying" (its restart pressed: Pct while it downloads), or "failed" (Error).
 type updView struct {
 	Phase   string
 	Pct     int
@@ -153,6 +160,9 @@ func (s *selfUpdate) check(force bool) {
 	if err == nil {
 		s.mu.Lock()
 		s.ready = v
+		if !s.applying {
+			s.failed = ""
+		}
 		s.mu.Unlock()
 		s.tell()
 	}
@@ -168,6 +178,14 @@ func (s *selfUpdate) view() updView {
 func (s *selfUpdate) viewLocked() updView {
 	st := s.st
 	switch {
+	case s.applying:
+		v := updView{Phase: "applying", Version: cmp.Or(st.Latest, s.ready), Pct: -1}
+		if st.Phase == "downloading" && st.Size > 0 {
+			v.Pct = min(int(st.Got*100/st.Size), 99)
+		}
+		return v
+	case s.failed != "":
+		return updView{Phase: "failed", Version: cmp.Or(st.Latest, s.ready), Error: s.failed}
 	case s.disk != "":
 		return updView{Phase: "ready", Version: s.disk}
 	case st.Phase == "restarting":
@@ -212,13 +230,45 @@ func (s *selfUpdate) restart() {
 	if s.up == nil {
 		return
 	}
+	s.mu.Lock()
+	if s.applying {
+		s.mu.Unlock()
+		return
+	}
+	s.applying, s.failed = true, ""
+	s.mu.Unlock()
+	s.tell()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		if _, err := s.up.Apply(ctx, false); err != nil {
+		err := s.apply(ctx)
+		s.mu.Lock()
+		s.applying = false
+		if err != nil {
+			s.failed = err.Error()
+		}
+		s.mu.Unlock()
+		if err != nil {
 			s.logf("update: %v", err)
 		}
+		s.tell()
 	}()
+}
+
+// apply is Apply, after a download going on in the background (ErrBusy) is done: the one it
+// staged is put in place then, not refused.
+func (s *selfUpdate) apply(ctx context.Context) error {
+	for {
+		_, err := s.up.Apply(ctx, false)
+		if !errors.Is(err, update.ErrBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // diskVersion asks the binary on disk its version (iridium version).
@@ -258,6 +308,11 @@ func (v updView) fields(m map[string]any) map[string]any {
 		m["update"] = version.Short(v.Version)
 	case "downloading":
 		m["updatePct"] = v.Pct
+	case "applying":
+		m["updating"] = true
+		if v.Pct >= 0 {
+			m["updatePct"] = v.Pct
+		}
 	case "failed":
 		m["updateError"] = v.Error
 	}

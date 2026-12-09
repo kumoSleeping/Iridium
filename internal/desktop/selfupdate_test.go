@@ -115,3 +115,21 @@ func wait(t *testing.T, ok func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+// Its restart pressed and the update not to be had (otae-c #1113: pressed, nothing seen happen):
+// failed, and why, shown; not restarted.
+func TestSelfUpdateRestartFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", http.StatusBadGateway) }))
+	t.Cleanup(srv.Close)
+	exe := filepath.Join(t.TempDir(), "iridium")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	var relaunched atomic.Int32
+	s := newSelfUpdate(update.Options{Source: "github:o/r", GitHubAPI: srv.URL, Current: "v1.2.0", Exe: exe},
+		true, nil, func() { relaunched.Add(1) }, t.Logf)
+	s.onDisk = func() string { return "" }
+	s.restart()
+	wait(t, func() bool { return s.view().Phase == "failed" })
+	if m := s.view().fields(map[string]any{}); m["updateError"] == "" || m["updating"] != nil || relaunched.Load() != 0 {
+		t.Fatalf("failed: %v, restarted %d", m, relaunched.Load())
+	}
+}

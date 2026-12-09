@@ -5,7 +5,7 @@
 // which loads it (2026-11-08). In the desktop app, with its own update downloaded, in its place
 // 更新, which restarts the app on it (selfupdate.go, 2026-11-26). Down while the daemon starts
 // again after an update, 更新中 in place of 断开.
-import { CircleArrowUp, RotateCw } from "lucide-react";
+import { CircleAlert, CircleArrowUp, LoaderCircle, RotateCw } from "lucide-react";
 import { t } from "./i18n";
 import { ask, useApp } from "./irapp";
 import { useLink } from "./store";
@@ -15,7 +15,26 @@ import { reloadServed, useStale } from "./upgrade";
 export function LinkDot({ className, side = "bottom" }: { className?: string; side?: "top" | "bottom" }) {
   const link = useLink();
   const stale = useStale();
-  const update = useApp()?.update;
+  const app = useApp();
+  const update = app?.update;
+  // Pressed: 更新中 (its download's percent where it is fetched again) till the app starts again;
+  // one that failed says so, pressed looked for again (otae-c #1113: nothing seen to happen).
+  if (app?.updating && !stale && link.live !== false)
+    return (
+      <span className={cn("flex items-center gap-1 px-1.5 text-xs font-medium text-ink-3 tabular-nums", className)}>
+        <LoaderCircle size={11} aria-hidden className="animate-spin" />
+        {typeof app.updatePct === "number" ? `${t("top.updating")} ${app.updatePct}%` : t("top.updating")}
+      </span>
+    );
+  if (app?.updateError && !update && !stale && link.live !== false)
+    return (
+      <Tip label={app.updateError} side={side}>
+        <button type="button" onClick={() => ask("update")} className={cn("g-pop g-press flex items-center gap-1 rounded-md px-1.5 text-xs font-medium text-err", className)}>
+          <CircleAlert size={11} aria-hidden />
+          {t("app.updateFailed")}
+        </button>
+      </Tip>
+    );
   if (update && !stale && link.live !== false)
     return (
       <Tip label={t("app.restartTo", { v: update })} side={side}>

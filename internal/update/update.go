@@ -453,13 +453,16 @@ func (u *Updater) sums(ctx context.Context, a Asset) (map[string]string, error) 
 // ErrUpToDate: nothing newer to install.
 var ErrUpToDate = errors.New("already the latest version")
 
+// ErrBusy: another Apply or Prepare is going on (a download in the background).
+var ErrBusy = errors.New("an update is already being installed")
+
 // Apply installs the latest version (as Check finds it): download it (check the sha256, run it
 // once; one an earlier Apply left staged is taken as it is), put it in place, restart. Unless
 // force, only a newer one.
 func (u *Updater) Apply(ctx context.Context, force bool) (api.UpdateState, error) {
 	pre := u.beta()
 	if !u.applying.TryLock() {
-		return u.State(), errors.New("an update is already being installed")
+		return u.State(), ErrBusy
 	}
 	defer u.applying.Unlock()
 	if _, err := u.check(ctx, pre); err != nil {
@@ -528,7 +531,7 @@ func (u *Updater) install(ctx context.Context, m Manifest, before func(exe strin
 // unasked).
 func (u *Updater) Prepare(ctx context.Context) (string, error) {
 	if !u.applying.TryLock() {
-		return "", errors.New("an update is already being installed")
+		return "", ErrBusy
 	}
 	defer u.applying.Unlock()
 	pre := u.beta()
