@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/term"
 )
 
@@ -491,8 +493,17 @@ func TestFarTurnToldNotAsked(t *testing.T) {
 	if n := asked.Load(); n != 0 {
 		t.Fatalf("A asked B %d times", n)
 	}
-	// B renamed, the link connected again: its hello says the name it has now.
 	call, _ := a.s.route.WorkChannel(r.far)
+	// A hello that says no name: no place there is read in its turn, by the name it has here
+	// neither (no such node, as of one not linked).
+	hello := a.s.ir.(askedIr).irAt.(linkIr).hello
+	told, _ := hello.Load(call.Ir)
+	hello.Store(call.Ir, sessions.Hello{Takes: told.(sessions.Hello).Takes})
+	if _, err := a.s.placeRef(c, "box@Bee"); !errors.Is(err, errNoNode) {
+		t.Fatalf("box@Bee with no own name told: %v", err)
+	}
+	hello.Store(call.Ir, told)
+	// B renamed, the link connected again: its hello says the name it has now.
 	if err := r.b.s.st.Keep(serverNameKey, "Charlie"); err != nil {
 		t.Fatal(err)
 	}

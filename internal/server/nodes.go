@@ -200,6 +200,9 @@ func (s *Server) placeRef(c caller, ref string) (placeAt, error) {
 		switch {
 		case ok && own != "" && s.callerApp(ir) == info.ID:
 			return callerPlace(comp, own), nil
+		case ok && ir != "" && s.callerApp(ir) == info.ID:
+			// It said no name of its own: a place there has none to be written with in its turn.
+			return placeAt{Kind: placeNode}, fmt.Errorf("%w: %s (GET internal/nodes lists them)", errNoNode, node)
 		case ok:
 			id = info.ID
 		case own != "" && s.isCallerNode(ir, node, own):
