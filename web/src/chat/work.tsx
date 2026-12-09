@@ -579,12 +579,12 @@ function StepList({ reveal, session, steps, live, held, only, open, card, setCar
               {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
               {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
               {(live ?? held) !== undefined && (!only || only.name === "") && (
-                <div className="flex min-h-7 min-w-0 items-start gap-2 py-1 text-sm text-ink-3 pointer-coarse:min-h-9">
-                  <span className="flex h-5 shrink-0 items-center gap-1.5">
-                    <KindIcon kind="thinking" />
-                    <span className={cn(live !== undefined && "g-breathe")}>{t(live !== undefined ? "work.thinking" : "msg.thinking")}</span>
-                  </span>
-                  {(live ?? held) && <span className="min-w-0 truncate text-ink-4">{live ?? held}</span>}
+                // Laid out as a thinking step done is (said.tsx StepLine in a ROW): its words where
+                // theirs are (otae-c #1075).
+                <div className={cn(ROW, "hover:text-ink-3")}>
+                  <KindIcon kind="thinking" />
+                  <span className={cn("shrink-0 text-ink-2", live !== undefined && "g-breathe")}>{t(live !== undefined ? "work.thinking" : "msg.thinking")}</span>
+                  {(live ?? held) && <span className="min-w-0 truncate text-xs">{(live ?? held)!.replace(/[*_`#>]+/g, "").replace(/\s+/g, " ")}</span>}
                 </div>
               )}
             </div>
