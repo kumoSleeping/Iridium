@@ -1758,6 +1758,15 @@ export interface StartPublic {
 export interface PublicAnswer {
   host: string;
 }
+/**
+ * CallComputer is a place at the Iridium a call came from that the call's person may use there
+ * (session.Call's Computers): a computer by its name there, or its host (Name "").
+ */
+export interface CallComputer {
+  name?: string;
+  os?: string;
+  offline?: boolean;
+}
 
 //////////
 // source: changelog.go
