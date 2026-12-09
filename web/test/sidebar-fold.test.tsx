@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import type { Session } from "../src/api/types.gen";
 import { setCarried } from "../src/store";
+import { watchUnread } from "../src/unread";
 import { Sidebar } from "../src/sidebar";
 import { buildTree } from "../src/tree";
 
@@ -147,5 +148,43 @@ describe("sidebar fold resets expanded sessions", () => {
     await act(async () => root.unmount());
     host.remove();
     setCarried("list", undefined);
+  });
+
+  test("one done with its work stays under the folded head till it is read and left (otae-c #1106)", async () => {
+    const w = watchUnread(() => ({ chat: "", visible: true, focused: true }), async () => {});
+    const agent = (status: string) => ({ id: "ag", cwd: "/elsewhere", updatedAt: 1, agent: "claude", status, hosted: true, live: true, in: ["ch"] }) as Session;
+    const ch = { ...ses("ch", "/w", 2), agents: [{ session: "ag", agent: "claude" }] } as Session;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const draw = async (status: string) => {
+      const sessions = [ses("r0", "/w", 10), ch, agent(status)];
+      setCarried("list", sessions);
+      const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <Tooltip.Provider>
+              <Sidebar tree={tree} expanded={(k) => k !== "archive" && k !== "w1"} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+            </Tooltip.Provider>
+          </QueryClientProvider>,
+        ),
+      );
+    };
+    const rows = () => [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
+    await draw("running");
+    expect(rows()).toEqual(["s:ch"]);
+    // Done, its answer unread: still there.
+    await act(async () => setCarried("unread", { ch: { read: 1, end: 3, n: 2 } }));
+    await draw("idle");
+    expect(rows()).toEqual(["s:ch"]);
+    // Read: folded away.
+    await act(async () => setCarried("unread", { ch: { read: 3, end: 3, n: 0 } }));
+    expect(rows()).toEqual([]);
+    await act(async () => root.unmount());
+    host.remove();
+    w.stop();
+    setCarried("list", undefined);
+    setCarried("unread", undefined);
   });
 });

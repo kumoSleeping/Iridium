@@ -41,7 +41,7 @@ import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite,
 import type { SideRow } from "./api/types.gen";
 import { crossAhead, crossAway, crossBehind, crossDrop, crossOf, crossOpen, crossOrder, crossShow, others, useSides, type CrossRowOf, type SideServer } from "./side";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
-import { atOf, badge, isQuiet, markAllRead, markRead, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
+import { atOf, badge, isQuiet, markAllRead, markRead, onUnread, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
 import { Face, FaceStack } from "./chat/channel/face";
 import { MachineFace, OwnerBadge, remoteOf, shownPath, useAway, useMachine, type Machine } from "./machines";
 import { FolderMark, GroupKey } from "./groupcard";
@@ -225,8 +225,19 @@ export function Sidebar(p: Props) {
       ...(p.tree.kids.get(s.id)?.length || p.tree.runs.get(s.id)?.length ? (["running"] as const) : []),
     ]);
   // Shown under its folded head (a group's, a folder's, 收藏's): the open one, one asking, one at
-  // work (otae-c #1095: a group folded hid the channel at work in it).
-  const peeks = (s: Session) => s.id === p.selected || asked.has(s.id) || WORKING.has(lampAt(s));
+  // work (otae-c #1095: a group folded hid the channel at work in it). One done with its work stays
+  // till it is read and left (otae-c #1106: not folded away as it ends): while it has unread, or is
+  // the one open.
+  const lingers = useRef(new Set<string>());
+  const [, unreadMoved] = useState(0);
+  useEffect(() => onUnread(() => unreadMoved((n) => n + 1)), []);
+  const peeks = (s: Session) => {
+    if (asked.has(s.id) || WORKING.has(lampAt(s))) return lingers.current.add(s.id), true;
+    if (s.id === p.selected) return true;
+    if (lingers.current.has(s.id) && unreadOf(s.id) > 0) return true;
+    lingers.current.delete(s.id);
+    return false;
+  };
   const stays = (s: Session) => !!s.pinned || peeks(s);
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
   const fold = (ss: Session[], key: string) => {
