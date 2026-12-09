@@ -224,7 +224,10 @@ export function Sidebar(p: Props) {
       }),
       ...(p.tree.kids.get(s.id)?.length || p.tree.runs.get(s.id)?.length ? (["running"] as const) : []),
     ]);
-  const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || WORKING.has(lampAt(s));
+  // Shown under its folded head (a group's, a folder's, 收藏's): the open one, one asking, one at
+  // work (otae-c #1095: a group folded hid the channel at work in it).
+  const peeks = (s: Session) => s.id === p.selected || asked.has(s.id) || WORKING.has(lampAt(s));
+  const stays = (s: Session) => !!s.pinned || peeks(s);
   // Opened a few at a time (tree.ts foldMore; the user, 2026-11-22: not all at once).
   const fold = (ss: Session[], key: string) => {
     const f = foldMore(ss, stays, p.more(key));
@@ -294,8 +297,8 @@ export function Sidebar(p: Props) {
   // FOLD_STEP a press): this one's first, then the other Iridiums'. The open one and those at
   // work or waiting on me stay shown, as in a folder.
   const favRows = [
-    ...favs.map((s) => ({ k: `fav:${s.id}`, stays: stays(s), s })),
-    ...others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => ({ k: `fav:${x.url}#${r.id}`, stays: BUSY.has(r.lamp) || r.lamp === "waiting", x, r }))),
+    ...favs.map((s) => ({ k: `fav:${s.id}`, stays: stays(s), peeks: peeks(s), s })),
+    ...others(sides).flatMap((x) => (x.side?.favs ?? []).map((r) => ({ k: `fav:${x.url}#${r.id}`, stays: BUSY.has(r.lamp) || r.lamp === "waiting", peeks: BUSY.has(r.lamp) || r.lamp === "waiting", x, r }))),
   ];
   const favMore = p.more(FAV);
   const favCut = (n: number) => {
@@ -304,8 +307,10 @@ export function Sidebar(p: Props) {
     return shown.length >= favRows.length - 1 ? { shown: favRows, rest: 0 } : { shown, rest: favRows.length - shown.length };
   };
   const favFold = { ...favCut(FOLD_SHOW + favMore), less: favMore > 0 && favCut(FOLD_SHOW + favMore).rest === 0 && favCut(FOLD_SHOW).rest > 0 };
-  const favShape = favRows.length ? `${favOpen}:${favOpen ? `${favFold.shown.map((x) => x.k).join(",")}+${favFold.rest}${favFold.less ? "-" : ""}` : ""}` : "";
-  const shape = [favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const favShape = favRows.length ? `${favOpen}:${favOpen ? `${favFold.shown.map((x) => x.k).join(",")}+${favFold.rest}${favFold.less ? "-" : ""}` : favRows.filter((x) => x.peeks).map((x) => x.k).join(",")}` : "";
+  // What a folded head shows under it (peeks) is part of it: a row coming or going there moves the rest.
+  const peeked = (ss: Session[]) => ss.flatMap((s) => (peeks(s) ? [s.id] : [])).join(",");
+  const shape = [favShape, ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key) ? "" : peeked(w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))))}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key) ? "" : peeked(folderSessions(f))}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -552,6 +557,7 @@ export function Sidebar(p: Props) {
             // (the user, 2026-11-06).
             plus={makes(w) && !gone(f.path) && plusOf({ ...w, key: f.key, root: f.path }, f.key, f.name, fOpen)}
           />
+          {!fOpen && folderSessions(f).flatMap((s) => (peeks(s) ? [row(s, at + 1, !!w.machine || !!w.node)] : []))}
           {fOpen && (
             <>
               {f.children.flatMap((c) => (c.pinned ? [folderEl(c, f.key, level + 1)] : []))}
@@ -598,6 +604,7 @@ export function Sidebar(p: Props) {
             )
           }
         />
+        {!open && w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))).flatMap((s) => (peeks(s) ? [row(s, base, !!w.machine || !!w.node)] : []))}
         {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
         {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine || !!w.node, undefined, laneOf(w.key), full && firstRoot ? dropMark({ kind: "s", id: firstRoot.id, lane: w.key }) : undefined, away))}
         {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
@@ -634,6 +641,25 @@ export function Sidebar(p: Props) {
     </div>
   );
 
+  const favRow = (x: (typeof favRows)[number]) =>
+    "s" in x && x.s ? (
+      <SessionRow
+        key={x.k}
+        s={x.s}
+        depth={0}
+        flip={x.k}
+        selected={p.selected === x.s.id}
+        onSelect={p.onSelect}
+        chatCode={p.chatCode}
+        kidsAt={!!p.tree.kids.get(x.s.id)?.length || !!p.tree.runs.get(x.s.id)?.length}
+        asked={asked.has(x.s.id)}
+        lane={FAV}
+        anyLane
+        place={placeFav}
+      />
+    ) : "r" in x && x.r ? (
+      <CrossRow key={x.k} row={x.r} srv={x.x} lane={`fav:${x.x.url}`} place={placeCross(x.x)} />
+    ) : null;
   // 收藏's part: over the list, or (unpinned, otae-c #882) the list's first, scrolling with it.
   const favPart = (favs.length > 0 || otherFavs) && (
       <div ref={favBlock} data-held={(favPinned && favFits) || undefined} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
@@ -641,28 +667,10 @@ export function Sidebar(p: Props) {
           <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
         </div>
         <div role="group" aria-label={t("nav.favorites")} className="pb-1.5">
+          {!favOpen && favRows.filter((x) => x.peeks).map(favRow)}
           {favOpen && (
             <>
-              {favFold.shown.map((x) =>
-                "s" in x && x.s ? (
-                  <SessionRow
-                    key={x.k}
-                    s={x.s}
-                    depth={0}
-                    flip={x.k}
-                    selected={p.selected === x.s.id}
-                    onSelect={p.onSelect}
-                    chatCode={p.chatCode}
-                    kidsAt={!!p.tree.kids.get(x.s.id)?.length || !!p.tree.runs.get(x.s.id)?.length}
-                    asked={asked.has(x.s.id)}
-                    lane={FAV}
-                    anyLane
-                    place={placeFav}
-                  />
-                ) : "r" in x && x.r ? (
-                  <CrossRow key={x.k} row={x.r} srv={x.x} lane={`fav:${x.x.url}`} place={placeCross(x.x)} />
-                ) : null,
-              )}
+              {favFold.shown.map(favRow)}
               {(favFold.rest > 0 || favFold.less) && (
                 <Row
                   key={`more:${FAV}`}

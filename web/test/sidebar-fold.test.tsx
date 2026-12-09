@@ -123,4 +123,29 @@ describe("sidebar fold resets expanded sessions", () => {
     host.remove();
     setCarried("list", undefined);
   });
+
+  test("a group folded still shows the open channel and one at work under its head (otae-c #1095), not the rest", async () => {
+    const agent = { id: "ag", cwd: "/elsewhere", updatedAt: 1, agent: "claude", status: "running", hosted: true, live: true, in: ["ch"] } as Session;
+    const ch = { ...ses("ch", "/w/sub", 2), agents: [{ session: "ag", agent: "claude" }] } as Session;
+    const sessions = [ses("r0", "/w", 10), ses("open", "/w", 9), ses("idle", "/w/sub", 8), ch, agent];
+    setCarried("list", sessions);
+    const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Sidebar tree={tree} expanded={(k) => k !== "archive" && k !== "w1"} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="open" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      ),
+    );
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip).sort();
+    expect(rows).toEqual(["s:ch", "s:open"]);
+    await act(async () => root.unmount());
+    host.remove();
+    setCarried("list", undefined);
+  });
 });
