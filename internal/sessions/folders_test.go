@@ -68,6 +68,7 @@ func (p peer) FolderMkdir(ctx context.Context, path string) error {
 
 // A's shared folders cross: listed, asked after, read, written; their errors of their kind again.
 func TestFolders(t *testing.T) {
+	written.Clear() // what a run before it (-count) wrote
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	local := &fake{}
