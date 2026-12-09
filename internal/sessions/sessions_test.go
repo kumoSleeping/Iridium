@@ -539,3 +539,55 @@ func TestRemoteStateCache(t *testing.T) {
 	}
 	missing("s2") // the previous connection's pushed state is no longer authoritative
 }
+
+// slowHello is a Conn whose Sub is followed by a call of r's, begun before the hello is written.
+type slowHello struct {
+	Conn
+	early func()
+}
+
+func (c *slowHello) Write(ctx context.Context, m Msg) error {
+	if m.Sub != nil && c.early != nil {
+		early := c.early
+		c.early = nil
+		defer func() {
+			early()
+			time.Sleep(50 * time.Millisecond) // the call has the connection now
+		}()
+	}
+	return c.Conn.Write(ctx, m)
+}
+
+// A call made as the connection is taken goes after this Iridium's hello: that Iridium refuses
+// one that speaks before it (ErrPeerOld), and the link was cut as an Iridium started.
+func TestRemoteHelloBeforeCalls(t *testing.T) {
+	r := NewRemote("peer")
+	r.Takes = []string{TakesIr}
+	a, b := pipes()
+	local := &fake{}
+	greeted := make(chan Hello, 1)
+	served := make(chan error, 1)
+	go func() {
+		served <- Serve(t.Context(), a, local, NewFeed(local), hub.New(), peer{greeted: greeted}, "test", t.Logf)
+	}()
+	called := make(chan error, 1)
+	wire := &slowHello{Conn: b, early: func() {
+		go func() { _, err := r.State("s1"); called <- err }()
+	}}
+	go func() { _ = r.Attach(t.Context(), wire) }()
+	select {
+	case <-greeted:
+	case err := <-served:
+		t.Fatalf("refused: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no hello")
+	}
+	select {
+	case err := <-called:
+		if !errors.Is(err, session.ErrNotFound) {
+			t.Fatalf("the call made early: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call made early never answered")
+	}
+}

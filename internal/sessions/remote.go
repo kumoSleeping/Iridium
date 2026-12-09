@@ -63,8 +63,11 @@ type Remote struct {
 	// sessions' (Archive); its states say it (Here).
 	SetArchived func(id string, on bool) error
 
-	mu      sync.Mutex
-	conn    Conn
+	mu   sync.Mutex
+	conn Conn
+	// said is closed once this Iridium's hello is written on conn (or conn failed before): a
+	// call goes after it, since that Iridium refuses one that speaks before its hello.
+	said    chan struct{}
 	hello   Hello
 	next    int64
 	waiting map[int64]chan Msg
@@ -99,22 +102,25 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	if m.Hello == nil || !slices.Contains(m.Hello.Gives, TakesIr) {
 		return refuse(c, fmt.Errorf("sessions: app %s: %w", r.App, ErrPeerOld))
 	}
-	r.mu.Lock()
-	r.dropCalls()
-	clear(r.reads)
-	r.conn, r.hello = c, *m.Hello
-	watched := slices.Clone(r.watched)
-	r.mu.Unlock()
-	defer r.offline(c)
-	if err := c.Write(ctx, Msg{Sub: &watched}); err != nil {
-		return err
-	}
-	// After the Sub, at once: that Iridium waits for it (HelloWait).
 	hello := Hello{Takes: r.Takes}
 	if r.Name != nil {
 		hello.Name = r.Name()
 	}
-	if err := c.Write(ctx, Msg{Hello: &hello}); err != nil {
+	said := make(chan struct{})
+	r.mu.Lock()
+	r.dropCalls()
+	clear(r.reads)
+	r.conn, r.hello, r.said = c, *m.Hello, said
+	watched := slices.Clone(r.watched)
+	r.mu.Unlock()
+	defer r.offline(c)
+	err = c.Write(ctx, Msg{Sub: &watched})
+	if err == nil {
+		// After the Sub, at once: that Iridium waits for it (HelloWait).
+		err = c.Write(ctx, Msg{Hello: &hello})
+	}
+	close(said)
+	if err != nil {
 		return err
 	}
 	if r.OnConnect != nil {
@@ -337,11 +343,18 @@ func (r *Remote) call(ctx context.Context, method string, out []any, args ...any
 	m.ID = r.next
 	ch := make(chan Msg, 1)
 	r.waiting[m.ID] = ch
+	said := r.said
 	r.mu.Unlock()
 	drop := func() {
 		r.mu.Lock()
 		delete(r.waiting, m.ID)
 		r.mu.Unlock()
+	}
+	select {
+	case <-said:
+	case <-ctx.Done():
+		drop()
+		return ctx.Err()
 	}
 	if err := c.Write(ctx, m); err != nil {
 		drop()
