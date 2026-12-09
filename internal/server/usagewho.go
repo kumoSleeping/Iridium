@@ -66,6 +66,7 @@ func (s *Server) farCaller(id string, c session.Call) session.Call {
 	if c.Who == "" {
 		who, _ := s.Owner(id)
 		if who == "" {
+			c.Computers = s.callComputers(id, "")
 			return c
 		}
 		c.Who, c.Name = who, who
@@ -78,7 +79,7 @@ func (s *Server) farCaller(id string, c session.Call) session.Call {
 			c.Face = w.Avatar
 		}
 	}
-	c.Computers = s.callComputers(c.Who)
+	c.Computers = s.callComputers(id, c.Who)
 	return c
 }
 

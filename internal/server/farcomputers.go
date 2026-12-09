@@ -66,22 +66,38 @@ func (s *Server) isCallerNode(ir, name, own string) bool {
 	return gate.NameKey(name) == gate.NameKey(there) || gate.NameKey(name) == gate.NameKey(own)
 }
 
-// callComputers are the places here who (a call's Who) may use, as this Iridium lists them to
-// that person (GET internal/apps): its host, then their computers (theirs: one is used by its
-// users alone, kumo #4726). Told with each call of theirs given to a session another Iridium runs
-// (farCaller), which writes them by this one's own name.
-func (s *Server) callComputers(who string) []api.CallComputer {
+// callComputers are the places here the call of session id, which another Iridium runs, may use:
+// this Iridium's host, whoever's turn it is ("" no one's: a script's, a subscription's), then
+// the computers who (a login of ir_web's) may use, as a turn here is told them (usable). Told
+// with each call given to that session (farCaller), which writes them by this one's own name.
+func (s *Server) callComputers(id, who string) []api.CallComputer {
 	out := []api.CallComputer{{OS: hostOS}}
-	computers := s.computers()
-	for _, e := range s.gate().Access().Endpoints {
-		m := computers[e.ID]
-		if m == nil || e.Kind == gate.KindPanel || e.Owner != who || cmp.Or(e.Type, api.TypeComputer) != api.TypeComputer {
+	info, ok := s.gate().Endpoint(who)
+	if !ok || info.Kind != gate.KindPanel {
+		return out
+	}
+	o := info.Identity()
+	o.Session = id
+	c := caller{Identity: o, agent: true, session: id}
+	if r, far := s.farOf(id); far {
+		c.via = r.App
+	}
+	return append(out, s.usable(c)...)
+}
+
+// usable are the computers c may use, by their names here in order: those its ir may run command
+// lines at (usesComputer). The one list a turn is told, here (relayFacts.Computers) and with a
+// call given to another Iridium (callComputers).
+func (s *Server) usable(c caller) []api.CallComputer {
+	var out []api.CallComputer
+	for cid, m := range s.computers() {
+		info, ok := s.gate().Endpoint(cid)
+		if !ok || !s.isComputer(info) || s.usesComputer(c, cid) != nil {
 			continue
 		}
-		if o, ok := s.gate().Endpoint(e.Owner); ok && o.Kind == gate.KindPanel {
-			out = append(out, api.CallComputer{Name: cmp.Or(e.Name, e.ID), OS: m.OS, Offline: !m.Online})
-		}
+		out = append(out, api.CallComputer{Name: cmp.Or(info.Name, cid), OS: m.OS, Offline: !m.Online})
 	}
+	slices.SortFunc(out, func(a, b api.CallComputer) int { return cmp.Compare(a.Name, b.Name) })
 	return out
 }
 

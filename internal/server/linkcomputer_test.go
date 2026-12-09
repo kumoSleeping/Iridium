@@ -15,6 +15,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -494,6 +495,18 @@ func TestFarTurnToldNotAsked(t *testing.T) {
 		t.Fatalf("A asked B %d times", n)
 	}
 	call, _ := a.s.route.WorkChannel(r.far)
+	// The one list: what kumo's turn of an agent B runs is told at B, with B's host before it.
+	who, _ := r.b.s.gate().Endpoint(r.kumo)
+	own := r.b.agentOf(r.b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: place.At("", r.b.s.ownName()) + ":" + r.b.work}))
+	_, local, _ := relayFacts{r.b.s}.Computers(own, who.Identity())
+	_, far, _ := a.s.farComputersFor(r.far, call.Ir, gate.Identity{})
+	if len(local) == 0 || len(far) == 0 || far[0].Name != "host@Bravo" || !slices.Equal(far[1:], local) {
+		t.Fatalf("told in the turn B called: %+v; in one of B's own: %+v", far, local)
+	}
+	// A call of no one's (a script's, a subscription's): B's host alone.
+	if l := r.b.s.callComputers(r.far, ""); len(l) != 1 || l[0].Name != "" {
+		t.Fatalf("told with a call of no one's: %+v", l)
+	}
 	// A hello that says no name: no place there is read in its turn, by the name it has here
 	// neither (no such node, as of one not linked).
 	hello := a.s.ir.(askedIr).irAt.(linkIr).hello

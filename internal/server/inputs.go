@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,14 +201,9 @@ func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Co
 		c.via, remote = st.Computer, true
 	}
 	var out []assemble.Computer
-	for cid, m := range s.computers() {
-		info, ok := s.gate().Endpoint(cid)
-		if !ok || !s.isComputer(info) || s.usesComputer(c, cid) != nil {
-			continue
-		}
-		out = append(out, assemble.Computer{Name: place.At(cmp.Or(info.Name, cid), s.ownName()), OS: m.OS, Offline: !m.Online})
+	for _, x := range s.usable(c) {
+		out = append(out, assemble.Computer{Name: place.At(x.Name, s.ownName()), OS: x.OS, Offline: x.Offline})
 	}
-	slices.SortFunc(out, func(a, b assemble.Computer) int { return cmp.Compare(a.Name, b.Name) })
 	if remote && s.termsAt(c, "") == nil {
 		out = append([]assemble.Computer{{Name: place.At("", s.ownName()), OS: hostOS}}, out...)
 	}
