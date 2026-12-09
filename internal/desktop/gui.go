@@ -1261,40 +1261,13 @@ func (u *ui) drawMenu(c Config) {
 	click := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { f() }
 	}
-	check := func(label string, on bool, f func()) *item {
-		return &item{Label: label, Type: mygo.MenuItemCheckbox, Checked: on, Click: click(f)}
+	// Short (otae-c, 2026-12-07: it was too long; #1091: the Iridiums listed there said nothing the
+	// rail does not): 打开 Iridium, 设置… (授权操作, 此电脑's service and whether the rail lists it are
+	// there); the update; 退出. The version is in 设置.
+	m := []*item{
+		{Label: say("打开 Iridium"), Click: click(func() { go u.show() })},
+		{Label: say("设置…"), Click: click(func() { go u.showHome("local") })},
 	}
-	cur := c.current()
-	// Short (otae-c, 2026-12-07: it was too long): the Iridiums, each pressed shown in the main
-	// window, the one shown ticked; 添加服务器…, 设置… (授权操作, 此电脑's service and whether the rail
-	// lists it are there); the update; 退出. The version is in 设置.
-	var m []*item
-	if l := c.local(); l != nil {
-		label := say("此电脑")
-		if l.Title != "" {
-			label = l.Title
-		}
-		state := u.localStatus()
-		if c.NoServer {
-			state = "已停止"
-		}
-		if state != "" && state != localRunning {
-			label += "  " + say(state)
-		}
-		m = append(m, check(label, l.URL == cur, func() { u.switchTo(l.URL) }))
-	}
-	for _, s := range c.Servers {
-		if s.Local {
-			continue
-		}
-		name := s.label()
-		if !s.LoggedIn {
-			name += "  " + say("未登录")
-		}
-		m = append(m, check(name, s.URL == cur, func() { u.switchTo(s.URL) }))
-	}
-	m = append(m, &item{Label: say("添加服务器…"), Click: click(func() { go u.showHome("add") })}, mygo.Separator(),
-		&item{Label: say("设置…"), Click: click(func() { go u.showHome("local") })})
 	switch v := u.upd.view(); v.Phase {
 	case "ready":
 		m = append(m, &item{Label: fmt.Sprintf(say("重启以更新到 %s"), version.Short(v.Version)), Click: click(u.upd.restart)})

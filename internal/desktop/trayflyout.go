@@ -37,8 +37,8 @@ func (u *ui) showTrayMenu(t *mygo.Tray, items []*mygo.MenuItem) {
 	trayFly.Unlock()
 	if w == nil {
 		w = mygo.NewFlyout(mygo.FlyoutOptions{
-			Tray: t, Placement: mygo.PlacementTopEnd, Gap: 6, FitContent: true, MinWidth: 220, MaxWidth: 360,
-			Focusable: true, Shadow: true, Hidden: true, CornerRadius: 10,
+			Tray: t, Placement: mygo.PlacementTopEnd, Gap: 6, FitContent: true, MinWidth: 150, MaxWidth: 280,
+			Focusable: true, Shadow: true, Hidden: true, CornerRadius: 8,
 			Content: mui.View(func(c *mui.Context) { trayMenuView(c) }),
 		})
 		// Closed as a menu is (a press elsewhere, Escape): kept, hidden, for the next time; closed
@@ -77,7 +77,8 @@ func trayMenuView(c *mui.Context) {
 	items, p := trayFly.items, trayFly.pal
 	trayFly.Unlock()
 	c.SetTheme(p.theme())
-	mui.Column(c).Background(p.menu).Padding(6, 6, 6, 6).Gap(1).TextColor(p.ink).Children(func() {
+	// As small as the system's menus (otae-c #1089: it was larger than they are).
+	mui.Column(c).Background(p.menu).Padding(4, 4, 4, 4).Gap(0).TextColor(p.ink).Children(func() {
 		for i, it := range items {
 			trayItem(c.Key(i), it, p, 0)
 		}
@@ -90,17 +91,17 @@ func trayItem(c *mui.Context, it *mygo.MenuItem, p railPalette, depth int) {
 		return
 	}
 	if it.Type == mygo.MenuItemSeparator {
-		mui.Box(c).Height(1).Background(p.edge).Margin(4, 4, 4, 4)
+		mui.Box(c).Height(1).Background(p.edge).Margin(3, 6, 3, 6)
 		return
 	}
 	// A heading: an item that does nothing and has nothing under it (服务器, 授权操作, the version).
 	if it.Click == nil && len(it.Submenu) == 0 {
-		mui.Row(c).Height(26).PaddingX(10).AlignItems(mui.Center).Children(func() {
-			mui.Text(c, it.Label).FontSize(12).TextColor(p.ink3)
+		mui.Row(c).Height(24).PaddingX(8).AlignItems(mui.Center).Children(func() {
+			mui.Text(c, it.Label).FontSize(11).TextColor(p.ink3)
 		})
 		return
 	}
-	row := mui.Row(c).Height(30).PaddingX(10).Radius(6).AlignItems(mui.Center).Gap(8)
+	row := mui.Row(c).Height(26).PaddingX(8).Radius(4).AlignItems(mui.Center).Gap(6)
 	off := it.Disabled
 	if row.Hovered() && !off && it.Click != nil {
 		row.Background(p.picked)
@@ -109,11 +110,14 @@ func trayItem(c *mui.Context, it *mygo.MenuItem, p railPalette, depth int) {
 		if depth > 0 {
 			mui.Box(c).Width(float32(depth) * 14)
 		}
-		check := mui.Box(c).Size(16, 16)
-		if it.Type == mygo.MenuItemCheckbox && it.Checked {
-			check.TextColor(p.ink2).Children(func() { mui.Icon(c, iconCheck).Size(16, 16) })
+		// A column for a check only where an item can have one.
+		if it.Type == mygo.MenuItemCheckbox {
+			check := mui.Box(c).Size(14, 14)
+			if it.Checked {
+				check.TextColor(p.ink2).Children(func() { mui.Icon(c, iconCheck).Size(14, 14) })
+			}
 		}
-		label := mui.Text(c, it.Label).FontSize(13)
+		label := mui.Text(c, it.Label).FontSize(12)
 		if off {
 			label.TextColor(p.ink3)
 		}
