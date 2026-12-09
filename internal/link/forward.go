@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
@@ -24,6 +25,7 @@ func (m *Manager) Forward(w http.ResponseWriter, r *http.Request, id, session st
 	if err != nil || to.Host == "" {
 		return false
 	}
+	began := time.Now()
 	p := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(to)
@@ -41,7 +43,7 @@ func (m *Manager) Forward(w http.ResponseWriter, r *http.Request, id, session st
 		},
 		Transport: m.hc.Transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			m.logf("link %s: an agent's ir sent on: %v", id, err)
+			m.logf("link %s: an agent's ir sent on (%s %s, session %s, after %s): %v", id, r.Method, r.URL.Path, session, time.Since(began).Round(time.Millisecond), err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`{"code":"unreachable","message":"the Iridium this turn was called from is not reached"}`))
