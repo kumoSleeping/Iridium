@@ -2,7 +2,6 @@ package server
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -169,7 +168,7 @@ const (
 
 // placeAt is a place's prefix resolved (placeRef). ID: "" this node's host, a computer's app ID
 // here, another Iridium's linked here (placeNode), or, at the Iridium that called the caller's
-// turn, <computer>@<node> as written there (placeCaller, callerAt). Computer: at another Iridium linked
+// turn, <computer>@<node> as written there (placeCaller, callerPlace). Computer: at another Iridium linked
 // here, its computer the folder is at, by its name there ("" its host).
 type placeAt struct {
 	ID       string
@@ -190,17 +189,21 @@ func (s *Server) placeRef(c caller, ref string) (placeAt, error) {
 		return placeAt{Kind: placeComputer}, s.notWhole(ref, comp, node, at)
 	}
 	// The node: this one, one linked here (the one that called c's turn: there, for it to say), or
-	// the one that called c's turn by its own name.
-	id, ir := "", s.calledAt(c)
+	// the one that called c's turn by its own name. There, as that one writes it (callerPlace): by
+	// its own name, where its hello said one.
+	id, ir, own := "", s.calledAt(c), ""
+	if ir != "" {
+		own = s.ir.Name(ir)
+	}
 	if gate.NameKey(node) != gate.NameKey(s.ownName()) {
 		info, ok := s.gate().FindAppWhere(node, isNode)
 		switch {
-		case ok && ir != "" && s.callerApp(ir) == info.ID:
-			return s.callerAt(c, ir, comp)
+		case ok && own != "" && s.callerApp(ir) == info.ID:
+			return callerPlace(comp, own), nil
 		case ok:
 			id = info.ID
-		case ir != "" && s.isCallerNode(context.Background(), c, ir, node):
-			return s.callerAt(c, ir, comp)
+		case own != "" && s.isCallerNode(ir, node, own):
+			return callerPlace(comp, own), nil
 		default:
 			if cid, found := s.findComputer(node); found {
 				return placeAt{Kind: placeComputer}, place.Whole(ref, place.At(s.placeName(cid), s.ownName()))
@@ -230,15 +233,11 @@ func (s *Server) placeRef(c caller, ref string) (placeAt, error) {
 	return placeAt{ID: id, Kind: placeNode, Computer: comp}, nil
 }
 
-// callerAt is computer comp ("host" its host) at the Iridium link ir is to, which called c's
-// turn, as that one writes it: by its own name, the one name it has in the turn (its channel's
+// callerPlace is computer comp ("host" its host) at the Iridium that called the turn, as that one
+// writes it: by its own name (own: its hello's), the one name it has in the turn (its channel's
 // ir=, its folders, the computers listed, what the files and terminals there answer).
-func (s *Server) callerAt(c caller, ir, comp string) (placeAt, error) {
-	own, err := s.callerOwnName(context.Background(), c, ir)
-	if err != nil {
-		return placeAt{Kind: placeCaller}, err
-	}
-	return placeAt{ID: place.At(comp, own), Kind: placeCaller}, nil
+func callerPlace(comp, own string) placeAt {
+	return placeAt{ID: place.At(comp, own), Kind: placeCaller}
 }
 
 // localAt is the place of this Iridium's own at app ID id ("" its host).

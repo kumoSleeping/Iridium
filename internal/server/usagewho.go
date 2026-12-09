@@ -60,7 +60,8 @@ func (s *Server) usageWho(id string) (api.UsageWho, bool) {
 // farCaller is call c of session id, which another Iridium runs (sessions.Remote.Caller), with
 // whose it is: who as this one counts the turn (Owner) where c says none (a call no one's input
 // began: a script's, a subscription's, Iridium's own word to an agent), and that one's name and
-// face, for that Iridium to count its use to them and show them (docs/link.md "用量").
+// face, for that Iridium to count its use to them and show them (docs/link.md "用量"); and what
+// that one may use here (callComputers), for its agent to be told.
 func (s *Server) farCaller(id string, c session.Call) session.Call {
 	if c.Who == "" {
 		who, _ := s.Owner(id)
@@ -77,6 +78,7 @@ func (s *Server) farCaller(id string, c session.Call) session.Call {
 			c.Face = w.Avatar
 		}
 	}
+	c.Computers = s.callComputers(c.Who)
 	return c
 }
 

@@ -56,6 +56,9 @@ type Hello struct {
 	Version string   `json:"version,omitempty"`
 	// Takes (B's): what B takes of A beyond the calls: TakesIr, TakesLinks.
 	Takes []string `json:"takes,omitempty"`
+	// Name (B's): B's own name, which it writes its places with (<computer>@<it>): A reads a
+	// place in a turn B called by it.
+	Name string `json:"name,omitempty"`
 	// Gives (A's): what A sends B beyond the calls, where B takes it: TakesIr (an agent's ir in a
 	// turn B called goes to B).
 	Gives []string `json:"gives,omitempty"`

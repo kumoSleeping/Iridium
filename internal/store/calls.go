@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/api"
 )
 
 // Call is one wake of an agent (docs/route.md): message Seq of channel Channel, of Iridium Ir
@@ -11,7 +13,9 @@ import (
 // that input ("" not yet). Line: how far its record went then, where what it does for the call
 // begins. React: what it was given is a reaction, not words. Spoke: it said something there
 // since. Held: the turn that took it ended with background tasks of the agent still running,
-// Tasks those it waits for. Open till the turn that took it is over.
+// Tasks those it waits for. Open till the turn that took it is over. Computers: what a call of
+// another Iridium said its person may use there (session.Call), read as its input is given: in
+// memory alone.
 type Call struct {
 	ID      int64
 	Session string
@@ -27,6 +31,8 @@ type Call struct {
 	Tasks   []string
 	Open    bool
 	At      int64
+
+	Computers []api.CallComputer
 }
 
 const callCols = `id, session, turn, input, ir, channel, seq, line, react, spoke, held, tasks, open, at`

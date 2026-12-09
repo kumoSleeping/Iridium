@@ -621,9 +621,9 @@ func (s *Server) termStop(w http.ResponseWriter, r *http.Request, t *term.Termin
 func (s *Server) termError(w http.ResponseWriter, r *http.Request, computer string, err error) {
 	switch {
 	case errors.Is(err, errNoComputer):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", err.Error()+". "+s.termPlaces(callerOf(r)))
+		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", err.Error()+". "+s.termPlaces(r.Context(), callerOf(r)))
 	case errors.Is(err, errNotOwner):
-		refuse(w, http.StatusForbidden, "no_permission", err.Error()+". "+s.termPlaces(callerOf(r)))
+		refuse(w, http.StatusForbidden, "no_permission", err.Error()+". "+s.termPlaces(r.Context(), callerOf(r)))
 	case errors.Is(err, errNoTerm):
 		refuse(w, http.StatusUnprocessableEntity, "no_terminal", "no terminal opens at that computer (its Iridium is older): only a command line run to its end, ir sh <computer> -- <command line>")
 	case errors.Is(err, cmdline.ErrWindows):
@@ -680,9 +680,9 @@ func (s *Server) termName(computer string) string {
 
 // termPlaces says where c may run command lines, by the names ir sh takes: host, and each
 // computer that is its to use (one not connected, and one of Windows, said so).
-func (s *Server) termPlaces(c caller) string {
+func (s *Server) termPlaces(ctx context.Context, c caller) string {
 	if ir := s.calledAt(c); ir != "" {
-		return s.farPlaces(c, ir)
+		return s.farPlaces(ctx, c, ir)
 	}
 	names := s.localPlaces(c)
 	if len(names) == 0 {

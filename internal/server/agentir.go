@@ -25,19 +25,31 @@ type irAt interface {
 	Serve(w http.ResponseWriter, r *http.Request, ir, session string) bool
 	// Takes: Iridium ir takes what (sessions.TakesIr, TakesLinks), as its hello said.
 	Takes(ir, what string) bool
+	// Name is Iridium ir's own name, which it writes its places with, as its hello said ("" none
+	// said).
+	Name(ir string) string
+	// Greeted: Iridium ir's hello, as it connects.
+	Greeted(ir string, h sessions.Hello)
 }
 
 // linkIr is irAt over the links: B's answer, sent on with this Iridium's TOKEN for B.
 type linkIr struct {
 	s *Server
-	// takes: by link ID, what B takes of this Iridium ([]string; its hello, linkPeer.Greeted).
-	takes *sync.Map
+	// hello: by link ID, B's hello as it last connected (sessions.Hello: what it takes of this
+	// Iridium, its own name).
+	hello *sync.Map
 }
 
 func (x linkIr) Takes(ir, what string) bool {
-	t, _ := x.takes.Load(ir)
-	l, _ := t.([]string)
-	return slices.Contains(l, what)
+	h, _ := x.hello.Load(ir)
+	hi, _ := h.(sessions.Hello)
+	return slices.Contains(hi.Takes, what)
+}
+
+func (x linkIr) Name(ir string) string {
+	h, _ := x.hello.Load(ir)
+	hi, _ := h.(sessions.Hello)
+	return hi.Name
 }
 
 func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) bool {
@@ -52,12 +64,10 @@ func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) boo
 	return x.s.links.Forward(w, r, ir, there)
 }
 
-// Greeted: B's hello, what it takes of this Iridium (sessions.Peer).
-func (p linkPeer) Greeted(h sessions.Hello) {
-	if x, ok := p.s.ir.(linkIr); ok {
-		x.takes.Store(p.l.ID, slices.Clone(h.Takes))
-	}
-}
+func (x linkIr) Greeted(ir string, h sessions.Hello) { x.hello.Store(ir, h) }
+
+// Greeted: B's hello, what it takes of this Iridium and its own name (sessions.Peer).
+func (p linkPeer) Greeted(h sessions.Hello) { p.s.ir.Greeted(p.l.ID, h) }
 
 // toCaller serves r where its agent's turn was called (irAt), when that is another Iridium:
 // a Satori call of an agent's ir (or one about itself: callerSelf; or one about the terminals

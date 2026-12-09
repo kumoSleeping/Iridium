@@ -217,7 +217,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	}
 	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
 	s.used.Store(time.Now().UnixMilli())
-	s.ir = linkIr{s: s, takes: &sync.Map{}}
+	s.ir = linkIr{s: s, hello: &sync.Map{}}
 	s.wireSessions()
 	s.files = newFiles(cfg, s.ss, m.Visualizations, logf)
 	h.Set("terms", 0)

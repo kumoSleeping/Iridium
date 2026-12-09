@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -188,6 +189,7 @@ func TestRemote(t *testing.T) {
 	r := NewRouter(&none{})
 	rm := r.Remote("appA")
 	rm.Takes = []string{TakesIr}
+	rm.Name = func() string { return "Bravo" }
 	var mu sync.Mutex
 	var notices []session.Notice
 	states := map[string]json.RawMessage{}
@@ -201,8 +203,8 @@ func TestRemote(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	// What B takes, told A as it connects, before anything else.
-	if h := <-greeted; len(h.Takes) != 1 || h.Takes[0] != TakesIr {
+	// What B takes and its own name, told A as it connects, before anything else.
+	if h := <-greeted; len(h.Takes) != 1 || h.Takes[0] != TakesIr || h.Name != "Bravo" {
 		t.Fatalf("greeted: %+v", h)
 	}
 	// Asked by ID: not that Iridium's before Put.
@@ -241,11 +243,11 @@ func TestRemote(t *testing.T) {
 	}
 	// Variadic and an Injection cross whole.
 	// The call crosses: its channel and message as B says, its source and Iridium as A names B.
-	call := session.Call{Ir: "forged", Channel: "c1", Seq: 7, From: "x", Who: "u1", Name: "Ann"}
+	call := session.Call{Ir: "forged", Channel: "c1", Seq: 7, From: "x", Who: "u1", Name: "Ann", Computers: []api.CallComputer{{OS: "linux"}, {Name: "box", OS: "windows", Offline: true}}}
 	if in, q, err := r.SendAs(ctx, id, "i1", "hi", call, false, agent.Image{MediaType: "image/png", Data: []byte{1}}); err != nil || in != "i1" || !q || local.images != 1 {
 		t.Fatalf("send: %q %v %v %d", in, q, err, local.images)
 	}
-	if want := (session.Call{Ir: "l1", Channel: "c1", Seq: 7, From: session.FromLogin("app", "u1", "link"), Who: "u1", Name: "Ann"}); local.call != want {
+	if want := (session.Call{Ir: "l1", Channel: "c1", Seq: 7, From: session.FromLogin("app", "u1", "link"), Who: "u1", Name: "Ann", Computers: call.Computers}); !reflect.DeepEqual(local.call, want) {
 		t.Fatalf("call: %+v", local.call)
 	}
 	if ok, err := r.SendIfRunning(ctx, id, "i2", assemble.Input("line")); err != nil || !ok || local.line != "line" {

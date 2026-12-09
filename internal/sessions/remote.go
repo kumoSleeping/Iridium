@@ -47,6 +47,8 @@ type Remote struct {
 	// Takes is what this Iridium takes of that one beyond the calls (Hello.Takes), told it as it
 	// connects.
 	Takes []string
+	// Name is this Iridium's own name, told that one with Takes (Hello.Name).
+	Name func() string
 	// Here makes a state of that Iridium's this one's: what this one keeps of the session itself
 	// (its name, group, channels here), over that one's. nil: its Iridium alone.
 	Here func(st *api.SessionState)
@@ -108,7 +110,11 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 		return err
 	}
 	// After the Sub, at once: that Iridium waits for it (HelloWait).
-	if err := c.Write(ctx, Msg{Hello: &Hello{Takes: r.Takes}}); err != nil {
+	hello := Hello{Takes: r.Takes}
+	if r.Name != nil {
+		hello.Name = r.Name()
+	}
+	if err := c.Write(ctx, Msg{Hello: &hello}); err != nil {
 		return err
 	}
 	if r.OnConnect != nil {

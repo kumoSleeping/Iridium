@@ -747,3 +747,11 @@ type StartPublic struct {
 type PublicAnswer struct {
 	Host string `json:"host"`
 }
+
+// CallComputer is a place at the Iridium a call came from that the call's person may use there
+// (session.Call's Computers): a computer by its name there, or its host (Name "").
+type CallComputer struct {
+	Name    string `json:"name,omitempty"`
+	OS      string `json:"os,omitempty"`
+	Offline bool   `json:"offline,omitempty"`
+}

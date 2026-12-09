@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/term"
@@ -454,4 +456,53 @@ func TestFarTurnBothSides(t *testing.T) {
 		t.Fatalf("cards at A: %+v", ns)
 	}
 	r.done(r.kumo)
+}
+
+// askedIr is irAt, each request it sends to the other Iridium counted.
+type askedIr struct {
+	irAt
+	n *atomic.Int64
+}
+
+func (x askedIr) Serve(w http.ResponseWriter, r *http.Request, ir, session string) bool {
+	x.n.Add(1)
+	return x.irAt.Serve(w, r, ir, session)
+}
+
+// What A needs of B to begin a turn B called and to read a place there came with B's hello (its
+// own name) and with the call (its person's computers): A asks B nothing for either, and has
+// B's own name again, as it is then, each time B's hello comes.
+func TestFarTurnToldNotAsked(t *testing.T) {
+	t.Parallel()
+	var asked atomic.Int64
+	a := startWith(t, func(s *Server, _ config.Config, _ string) { s.ir = askedIr{irAt: s.ir, n: &asked} })
+	r := newFarRigAt(t, a)
+	asked.Store(0)
+	r.call(r.kumo)
+	if given := a.givenWith(r.far, "HOLD"); !strings.Contains(given, "kumo's computers: host@Bravo") || !strings.Contains(given, "box@Bravo") {
+		t.Fatalf("given: %s", given)
+	}
+	c := caller{agent: true, session: r.far}
+	for _, ref := range []string{"box@Bravo", "box@Bee"} {
+		if at, err := a.s.placeRef(c, ref); err != nil || at.Kind != placeCaller || at.ID != "box@Bravo" {
+			t.Fatalf("%s: %+v %v", ref, at, err)
+		}
+	}
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("A asked B %d times", n)
+	}
+	// B renamed, the link connected again: its hello says the name it has now.
+	call, _ := a.s.route.WorkChannel(r.far)
+	if err := r.b.s.st.Keep(serverNameKey, "Charlie"); err != nil {
+		t.Fatal(err)
+	}
+	a.s.links.Restart()
+	for deadline := time.Now().Add(10 * time.Second); a.s.ir.Name(call.Ir) != "Charlie"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("B's own name after it connected again: %q", a.s.ir.Name(call.Ir))
+		}
+	}
+	if at, err := a.s.placeRef(c, "box@Charlie"); err != nil || at.Kind != placeCaller || at.ID != "box@Charlie" {
+		t.Fatalf("box@Charlie: %+v %v", at, err)
+	}
 }
