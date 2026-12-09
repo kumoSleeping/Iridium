@@ -529,13 +529,18 @@ func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 			r.last[id] = last
 		}
 		if err == nil || errors.Is(err, session.ErrNotFound) {
-			r.reads[id] = &stateRead{until: time.Now().Add(stateTTL), err: err}
+			r.readLocked(id, err)
 		} else {
 			delete(r.reads, id)
 		}
 		r.mu.Unlock()
 		return last, err
 	}
+}
+
+// readLocked keeps what the peer answered of id (err: nil, or session.ErrNotFound) for stateTTL.
+func (r *Remote) readLocked(id string, err error) {
+	r.reads[id] = &stateRead{until: time.Now().Add(stateTTL), err: err}
 }
 
 func (r *Remote) State(id string) (*api.SessionState, error) {
@@ -601,9 +606,28 @@ func (r *Remote) Image(ctx context.Context, id, at string, n int) (name string, 
 	err = r.call(ctx, "Image", []any{&name, &data}, id, at, n)
 	return
 }
+
+// InTurn: one the peer does not know has no turn, and that is known: kept as State's absence is
+// (reads), by whichever asked first, so it is asked once in stateTTL and not each time.
 func (r *Remote) InTurn(id string) (in, known bool) {
-	_ = r.call(bg, "InTurn", []any{&in, &known}, id)
-	return
+	r.mu.Lock()
+	c, read := r.conn, r.reads[id]
+	absent := read != nil && read.done == nil && errors.Is(read.err, session.ErrNotFound) && (read.closed || time.Now().Before(read.until))
+	r.mu.Unlock()
+	if absent {
+		return false, true
+	}
+	err := r.call(bg, "InTurn", []any{&in, &known}, id)
+	if !errors.Is(err, session.ErrNotFound) {
+		return in, known
+	}
+	r.mu.Lock()
+	// A push, a lookup or a new connection since has the say.
+	if r.conn == c && r.reads[id] == read {
+		r.readLocked(id, session.ErrNotFound)
+	}
+	r.mu.Unlock()
+	return false, true
 }
 func (r *Remote) AskKind(id, request string) (k string) {
 	_ = r.call(bg, "AskKind", []any{&k}, id, request)

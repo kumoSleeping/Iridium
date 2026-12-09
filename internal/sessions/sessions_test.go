@@ -429,11 +429,15 @@ func TestRemote(t *testing.T) {
 type stateCounter struct {
 	Conn
 	calls atomic.Int32
+	turns atomic.Int32 // InTurn RPCs
 }
 
 func (c *stateCounter) Write(ctx context.Context, m Msg) error {
 	if m.M == "State" {
 		c.calls.Add(1)
+	}
+	if m.M == "InTurn" {
+		c.turns.Add(1)
 	}
 	return c.Conn.Write(ctx, m)
 }
@@ -483,7 +487,21 @@ func TestRemoteStateCache(t *testing.T) {
 		}
 	}
 	h, first := connect(map[string]bool{"s2": true})
+	// One the peer does not know has no turn, and that is known: asked once, by InTurn itself,
+	// then answered as State's absence is, with no State asked for it.
+	for range 20 {
+		if in, known := r.InTurn("s3"); in || !known {
+			t.Fatalf("InTurn of a missing session: %v, %v", in, known)
+		}
+	}
+	missing("s3")
+	if n, st := first.turns.Load(), first.calls.Load(); n != 1 || st != 0 {
+		t.Fatalf("a missing session asked 20 times: %d InTurn RPCs, %d State RPCs, want 1 and 0", n, st)
+	}
 	missing("s1")
+	if in, known := r.InTurn("s1"); in || !known || first.turns.Load() != 1 {
+		t.Fatalf("InTurn after State's absence: %v, %v; %d InTurn RPCs", in, known, first.turns.Load())
+	}
 	missing("s2")
 	if n := first.calls.Load(); n != 2 {
 		t.Fatalf("two missing sessions: %d State RPCs, want 2", n)
