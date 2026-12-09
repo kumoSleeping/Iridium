@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"runtime"
 	"sync"
 	"time"
 
@@ -57,8 +58,46 @@ func (u *ui) showTrayMenu(t *mygo.Tray, items []*mygo.MenuItem) {
 		trayFly.win = w
 		trayFly.Unlock()
 	}
+	// On Windows at the pointer, as the system's tray menus open (otae-c #1089: placed by the icon's
+	// rect it opened far from it, the icon in the overflow of hidden icons); its size known from the
+	// last time it showed, else placed again once it has one.
+	atPointer := runtime.GOOS == "windows"
+	pt := mygo.Point{}
+	if atPointer {
+		pt = mygo.Screen.CursorScreenPoint()
+		placeAt(w, pt)
+	}
 	w.Show()
 	w.Focus()
+	if atPointer {
+		go func() {
+			time.Sleep(40 * time.Millisecond)
+			placeAt(w, pt)
+		}()
+	}
+}
+
+// placeAt puts w with its bottom-right corner at pt, as a menu opens up and to the left of the
+// pointer on a taskbar at the bottom right; kept in the work area of pt's display, and off pt where
+// that pushes it over (a taskbar at the top or the left: below or right of it).
+func placeAt(w *mygo.Window, pt mygo.Point) {
+	b := w.Bounds()
+	if b.Width <= 1 || b.Height <= 1 {
+		return
+	}
+	wa := mygo.Screen.DisplayNearestPoint(pt).WorkArea
+	x, y := pt.X-b.Width, pt.Y-b.Height
+	if x < wa.X {
+		x = pt.X
+	}
+	if y < wa.Y {
+		y = pt.Y
+	}
+	x = max(wa.X, min(x, wa.X+wa.Width-b.Width))
+	y = max(wa.Y, min(y, wa.Y+wa.Height-b.Height))
+	if x != b.X || y != b.Y {
+		w.SetPosition(x, y)
+	}
 }
 
 // hideTrayMenu puts the tray's menu away (an item chosen).
