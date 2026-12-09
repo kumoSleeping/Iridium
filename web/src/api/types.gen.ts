@@ -3318,6 +3318,11 @@ export interface SideRow {
   face?: string;
   faces?: string[];
   /**
+   * Agents: with Faces, each one's agent, its mark where it has no face. A channel of one agent
+   * has that one's as Agent (a channel's own is none: the people mark).
+   */
+  agents?: Agent[];
+  /**
    * Where: the workspace it is listed in, and its group: "ir", "BenchMark/Ds_1017"; "" none.
    */
   where?: string;

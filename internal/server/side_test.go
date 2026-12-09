@@ -204,3 +204,23 @@ func TestSideAtMe(t *testing.T) {
 		t.Fatalf("needs: %+v", side.Needs)
 	}
 }
+
+// A channel's row carries its agents' marks for where they have no face (otae-c #1046: another
+// Iridium's favorite of an agent with no face of its own showed the people mark).
+func TestSideRowAgents(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	p := personOf(caller{Identity: gate.HostIdentity, socket: true})
+	list := []api.Session{
+		{ID: "one", Channel: true, Agents: []api.ChannelAgent{{Session: "a1"}}},
+		{ID: "two", Channel: true, Agents: []api.ChannelAgent{{Session: "a1"}, {Session: "a2", Agent: api.AgentClaude}}},
+		{ID: "a1", Agent: api.AgentCodex, In: []string{"one", "two"}},
+	}
+	in := sideInput{list: list, byID: mapOf(list)}
+	if r := l.s.sideRow(p, in, "one", api.StatusIdle, nil, nil); r.Agent != api.AgentCodex || r.Face != "" {
+		t.Errorf("one: %+v", r)
+	}
+	if r := l.s.sideRow(p, in, "two", api.StatusIdle, nil, nil); !slices.Equal(r.Agents, []api.Agent{api.AgentCodex, api.AgentClaude}) || len(r.Faces) != 2 {
+		t.Errorf("two: %+v", r)
+	}
+}

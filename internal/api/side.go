@@ -42,6 +42,9 @@ type SideRow struct {
 	// none, its first two agents' (a channel of several).
 	Face  string   `json:"face,omitempty"`
 	Faces []string `json:"faces,omitempty"`
+	// Agents: with Faces, each one's agent, its mark where it has no face. A channel of one agent
+	// has that one's as Agent (a channel's own is none: the people mark).
+	Agents []Agent `json:"agents,omitempty"`
 	// Where: the workspace it is listed in, and its group: "ir", "BenchMark/Ds_1017"; "" none.
 	Where string `json:"where,omitempty"`
 }

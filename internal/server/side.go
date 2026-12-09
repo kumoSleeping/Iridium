@@ -359,8 +359,14 @@ func (s *Server) sideRow(p person, in sideInput, id string, lamp api.Status, unr
 		}
 	}
 	r.Face = faceURL(in.faces, id, x)
+	// Its agents' marks as its row here draws them (RowFace): the member's own session's agent.
+	kind := func(a api.ChannelAgent) api.Agent { return cmp.Or(in.byID[a.Session].Agent, a.Agent) }
+	if x.Channel && len(x.Agents) == 1 {
+		r.Agent = cmp.Or(kind(x.Agents[0]), r.Agent)
+	}
 	if r.Face == "" && len(x.Agents) > 1 {
 		for _, a := range x.Agents[:2] {
+			r.Agents = append(r.Agents, kind(a))
 			if v := in.faces[a.Session]; v != "" {
 				r.Faces = append(r.Faces, "/v1/internal/channels/"+url.PathEscape(a.Session)+"/avatar?v="+v)
 			} else {

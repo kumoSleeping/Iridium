@@ -1463,7 +1463,7 @@ function CrossRow({ row, srv, lane, place, view, done }: { row: SideRow; srv: Si
     <span className="relative block size-9 shrink-0">
       {row.faces.slice(0, 2).map((f, i) => (
         <span key={i} className={cn("absolute grid size-6 place-items-center overflow-hidden rounded-full bg-fill", i ? "right-0 bottom-0" : "top-0 left-0")} style={{ boxShadow: "0 0 0 1.5px var(--row-bg, var(--paper))" }}>
-          {f ? <img src={f} alt="" draggable={false} className="size-6 object-cover" /> : <Logo agent={row.agent as Agent} size={15} />}
+          {f ? <img src={f} alt="" draggable={false} className="size-6 object-cover" /> : <Logo agent={(row.agents?.[i] ?? row.agent) as Agent} size={15} />}
         </span>
       ))}
     </span>
