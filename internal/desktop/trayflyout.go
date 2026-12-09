@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -155,6 +156,23 @@ func trayItem(c *mui.Context, it *mygo.MenuItem, p railPalette, depth int) {
 			if it.Checked {
 				check.TextColor(p.ink2).Children(func() { mui.Icon(c, iconCheck).Size(14, 14) })
 			}
+		}
+		// 待办 (traytodo.go): an amber dot, the word, the count at the right in amber, as the
+		// sidebar's 待办 key has it.
+		if it.ID == "todo" {
+			amber := mui.RGBA(todoAmber.R, todoAmber.G, todoAmber.B, 1)
+			mui.Box(c).Size(7, 7).Radius(3.5).Background(amber).Shrink(0)
+			mui.Text(c, say("待办")).FontSize(12)
+			mui.Box(c).Grow(1).MinWidth(16)
+			n := todoN()
+			s := strconv.Itoa(n)
+			if n > 99 {
+				s = "99+"
+			}
+			mui.Row(c).Height(16).MinWidth(16).PaddingX(4).Radius(8).Background(amber).AlignItems(mui.Center).Justify(mui.Center).Shrink(0).Children(func() {
+				mui.Text(c, s).FontSize(10).Bold().TextColor(mui.RGBA(255, 255, 255, 0.92))
+			})
+			return
 		}
 		label := mui.Text(c, it.Label).FontSize(12)
 		if off {

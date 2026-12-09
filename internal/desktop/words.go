@@ -15,6 +15,7 @@ var enWords = map[string]string{
 	"设置":         "Settings",
 	"设置…":        "Settings…",
 	"打开 Iridium": "Open Iridium",
+	"待办":         "Inbox",
 	"添加服务器":      "Add server",
 	"添加服务器…":     "Add server…",
 	"退出":         "Quit",

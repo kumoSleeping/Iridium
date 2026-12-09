@@ -19,7 +19,13 @@ const subs = new Set<() => void>();
 const sub = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 
 window.addEventListener("ir-app", (e) => {
-  const d = (e as CustomEvent).detail as { side?: Sides; goto?: string; view?: string; ahead?: string; press?: boolean; behind?: boolean };
+  const d = (e as CustomEvent).detail as { side?: Sides; goto?: string; view?: string; ahead?: string; press?: boolean; behind?: boolean; inbox?: boolean };
+  // The tray's 待办 pressed (internal/desktop/traytodo.go): 待办 opened here.
+  if (d.inbox) {
+    inboxAsked = true;
+    inboxSubs.forEach((f) => f());
+    return;
+  }
   // Its row in another's page rested on or pressed (crossAhead): its chat fetched ahead here.
   if (typeof d.ahead === "string" && d.ahead) return ahead(d.ahead, !!d.press);
   if (d.behind) return behind();
@@ -35,6 +41,21 @@ window.addEventListener("ir-app", (e) => {
     openChat(d.goto);
   }
 });
+
+let inboxAsked = false;
+const inboxSubs = new Set<() => void>();
+/** f called as the app asks for 待办 to be open (asked before f was set, at once). Returns what stops it. */
+export function onInboxAsked(f: () => void): () => void {
+  inboxSubs.add(f);
+  if (inboxAsked) f();
+  return () => void inboxSubs.delete(f);
+}
+/** Is 待办 asked for? Taken then: asked once, opened once (by the first 待办 key told). */
+export function takeInbox(): boolean {
+  const was = inboxAsked;
+  inboxAsked = false;
+  return was;
+}
 
 /** Every Iridium's side as the app gives it; null: not in the app (or not told yet). */
 export const useSides = () => useSyncExternalStore(sub, () => sides, () => null);

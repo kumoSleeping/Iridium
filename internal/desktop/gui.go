@@ -163,6 +163,7 @@ func gui(o Options) int {
 		if err != nil {
 			logf("tray: %v", err)
 		}
+		trayIconSet(icon, tmpl)
 		u.mu.Lock()
 		u.tray = t
 		u.mu.Unlock()
@@ -173,6 +174,7 @@ func gui(o Options) int {
 			t.OnRightClick(func() { u.trayClick(t, true) })
 		}
 		u.drawMenu(c)
+		go u.todoTell()
 		// 登录时打开 is gone (kumo, 2026-11-23: what runs at login is the runtime, a service of its
 		// own): a login item left from before is taken away, once, there being no switch for it.
 		go dropLoginItem()
@@ -559,6 +561,7 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		reply(p, u.hello(c, server))
 		u.sideFresh(p) // loaded (again): it has none
 		u.sideTell()
+		todoGreeted(p, server)
 	case "joincode":
 		// The page, logged in there, got its login a join code (POST internal/computers/code):
 		// this computer comes in as that login's own, nobody asked (kumo, 2026-12-04). The code is
@@ -1264,10 +1267,14 @@ func (u *ui) drawMenu(c Config) {
 	// Short (otae-c, 2026-12-07: it was too long; #1091: the Iridiums listed there said nothing the
 	// rail does not): 打开 Iridium, 设置… (授权操作, 此电脑's service and whether the rail lists it are
 	// there); the update; 退出. The version is in 设置.
-	m := []*item{
-		{Label: say("打开 Iridium"), Click: click(func() { go u.show() })},
-		{Label: say("设置…"), Click: click(func() { go u.showHome("local") })},
+	var m []*item
+	if n := todoN(); n > 0 {
+		m = append(m, &item{ID: "todo", Label: fmt.Sprintf("%s %d", say("待办"), n), Click: click(func() { go u.openInbox() })}, mygo.Separator())
 	}
+	m = append(m,
+		&item{Label: say("打开 Iridium"), Click: click(func() { go u.show() })},
+		&item{Label: say("设置…"), Click: click(func() { go u.showHome("local") })},
+	)
 	switch v := u.upd.view(); v.Phase {
 	case "ready":
 		m = append(m, &item{Label: fmt.Sprintf(say("重启以更新到 %s"), version.Short(v.Version)), Click: click(u.upd.restart)})

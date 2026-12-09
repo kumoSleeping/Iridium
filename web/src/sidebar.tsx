@@ -39,7 +39,7 @@ import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
 import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
 import type { SideRow } from "./api/types.gen";
-import { crossAhead, crossAway, crossBehind, crossDrop, crossOf, crossOpen, crossOrder, crossShow, others, useSides, type CrossRowOf, type SideServer } from "./side";
+import { crossAhead, crossAway, crossBehind, crossDrop, crossOf, crossOpen, crossOrder, crossShow, onInboxAsked, others, takeInbox, useSides, type CrossRowOf, type SideServer } from "./side";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
 import { atOf, badge, isQuiet, markAllRead, markRead, setQuiet, unreadOf, useAt, useQuiet, useUnread } from "./unread";
 import { Face, FaceStack } from "./chat/channel/face";
@@ -827,6 +827,8 @@ function setLoose(l: Need[]) {
 export function InboxKey(p: Pick<Props, "selected" | "onSelect" | "onConfirm" | "chatCode">) {
   useLang();
   const [open, setOpen] = useState(false);
+  // The tray's 待办 pressed (side.ts onInboxAsked).
+  useEffect(() => onInboxAsked(() => takeInbox() && setOpen(true)), []);
   const own = useCarried<Side>("side");
   const sides = useSides();
   const loose = useLoose();

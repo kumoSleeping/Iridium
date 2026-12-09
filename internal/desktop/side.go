@@ -87,6 +87,7 @@ func (u *ui) sideSync() {
 	}
 	sideFeed.Unlock()
 	u.sideTell()
+	u.todoTell()
 }
 
 // sideRestart opens address's stream again at once (its cookies changed: it read as another).
@@ -221,6 +222,7 @@ func (u *ui) sideStream(ctx context.Context, address string) error {
 		sideFeed.Unlock()
 		u.sideFaces(address, st.Value)
 		u.sideTell()
+		u.todoTell()
 	}
 }
 

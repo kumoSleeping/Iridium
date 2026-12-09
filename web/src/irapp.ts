@@ -144,7 +144,7 @@ window.addEventListener("ir-app", (e) => {
     return;
   }
   // side.ts's (the sides, a chat to fetch ahead or let go): not the app's state.
-  if ("side" in d || "ahead" in d || "behind" in d) return;
+  if ("side" in d || "ahead" in d || "behind" in d || "inbox" in d) return;
   // The window maximised or not (chrome.go followMax): its key's look alone.
   if (typeof d.max === "boolean") {
     max = d.max;
