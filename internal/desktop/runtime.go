@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +70,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	if d, err := runDir(); err == nil && os.MkdirAll(d, 0o700) == nil {
 		srv.next = filepath.Join(d, "server.next")
 	}
+	endRuntimes(logf)
 	if v := os.Getenv(serverEnv); v != "" {
 		_ = os.Unsetenv(serverEnv) // not the next children's
 		if pid, err := strconv.Atoi(v); err == nil {
@@ -376,6 +378,39 @@ func (c *child) checkVersion(ask func() (api.UpdateState, error), every, hold ti
 		if time.Since(since) >= hold {
 			c.logf("runtime: server taken over runs %s, not %s: starting it again", st.Current, version.Version)
 			c.kill()
+			return
+		}
+	}
+}
+
+// endRuntimes ends the other runtimes running here and waits till they have gone: one runtime
+// here, for the joins and this computer's Iridium. On Windows a runtime started again on a new
+// binary is a process apart, which the logon task takes as ended: ir start (schtasks /End, /Run)
+// left it running and started a second beside it, its joins refused and its server ending again
+// and again on the first's lock (otae-c #1148). Their servers go on, taken over (leftServer). Not
+// one kept by a service of before (JoinsOnly): that is the server's own process.
+func endRuntimes(logf func(string, ...any)) {
+	d, err := runDir()
+	if err != nil {
+		return
+	}
+	ents, _ := os.ReadDir(d)
+	var ended []int
+	for _, e := range ents {
+		var r Record
+		b, err := os.ReadFile(filepath.Join(d, e.Name()))
+		if err != nil || json.Unmarshal(b, &r) != nil || r.Kind != "runtime" || r.JoinsOnly || r.PID == 0 || r.PID == os.Getpid() {
+			continue
+		}
+		if !runtimeProcess(r.PID, r.Since) {
+			continue
+		}
+		logf("runtime: another runtime here (%d): ended", r.PID)
+		endPID(r.PID)
+		ended = append(ended, r.PID)
+	}
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if !slices.ContainsFunc(ended, alive) {
 			return
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 // terminate asks p to end (SIGTERM): this computer's Iridium closes and its holders keep running.
@@ -22,3 +23,7 @@ func reexec(self string) {
 
 // startServer starts the server; it gives the command started.
 func startServer(cmd *exec.Cmd) (*exec.Cmd, error) { return cmd, cmd.Start() }
+
+// runtimeProcess: never here. A runtime started again on a new binary keeps its process (exec),
+// the one its service (systemd, launchd) runs: no second is started beside it.
+var runtimeProcess = func(pid int, since time.Time) bool { return false }

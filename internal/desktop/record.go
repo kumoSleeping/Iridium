@@ -38,6 +38,25 @@ type Link struct {
 	Since time.Time `json:"since"`
 }
 
+// RuntimeLog is the runtime's log where it has no terminal (Windows: the logon task's, or one
+// started apart): runtime.log beside the settings, emptied past 8 MB; nil if it cannot be opened.
+func RuntimeLog() *os.File {
+	p, err := configPath()
+	if err != nil || os.MkdirAll(filepath.Dir(p), 0o700) != nil {
+		return nil
+	}
+	p = filepath.Join(filepath.Dir(p), "runtime.log")
+	flag := os.O_CREATE | os.O_APPEND | os.O_WRONLY
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 8<<20 {
+		flag |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(p, flag, 0o600)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
 func runDir() (string, error) {
 	p, err := configPath()
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -53,4 +54,23 @@ func reexec(self string) {
 	if cmd.Start() == nil {
 		os.Exit(0)
 	}
+}
+
+// runtimeProcess: is pid the runtime whose record says since, alive (not another process given its
+// number since)? Started by then.
+var runtimeProcess = func(pid int, since time.Time) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var code uint32
+	if windows.GetExitCodeProcess(h, &code) != nil || code != 259 { // STILL_ACTIVE
+		return false
+	}
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return false
+	}
+	return !since.IsZero() && !time.Unix(0, created.Nanoseconds()).After(since.Add(time.Second))
 }
