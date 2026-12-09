@@ -610,9 +610,6 @@ var schema = []string{
 	`ALTER TABLE channel_scripts ADD COLUMN color TEXT NOT NULL DEFAULT '';`,
 }
 
-// Each connection has its own SQLite page cache. Keep the pool warm between bursts.
-const maxConns = 16
-
 // steps run in Go after the migration of their version, in the same transaction.
 var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow, 65: callsOfMeta, 69: ledgersOfBefore, 73: onTrimmed}
 
@@ -722,6 +719,19 @@ func private(path string) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// Conns is the connections' use now: how many are open and in use of the limit, and how many
+// times and how long in all a query has waited for one since the database was opened.
+type Conns struct {
+	Open, InUse, Max int
+	Waits            int64
+	Waited           time.Duration
+}
+
+func (s *Store) Conns() Conns {
+	st := s.db.Stats()
+	return Conns{Open: st.OpenConnections, InUse: st.InUse, Max: st.MaxOpenConnections, Waits: st.WaitCount, Waited: st.WaitDuration}
+}
 
 // Version is the schema version the database is at.
 func (s *Store) Version() (int, error) {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -252,6 +253,16 @@ func TestLinkRemoteChannels(t *testing.T) {
 	}
 	if err := b.s.ch.SetName(agent2, "Ren"); err != nil {
 		t.Fatal(err)
+	}
+	// What Ren runs as is told with its words: said once its process has told its effort, so
+	// what A keeps is what its state says after.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if st, err := b.s.ss.State(agent2); err == nil && cmp.Or(st.Effort, st.EffortNow) != "" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("Ren's effort never told")
+		}
 	}
 	for _, x := range []struct{ agent, ch, text, name string }{
 		{agent1, room, "Mio from B", "Mio-2"}, {agent1, hall, "Mio in the hall", "Mio"}, {agent2, room, "Ren from B", "Ren"},

@@ -73,6 +73,10 @@ jobs:
         env:
           IRIDIUM_DSH_PLUGIN: ${{ github.workspace }}/.dsh-remote-iridium
         run: go test ./...
+      - name: test, one database connection
+        env:
+          IRIDIUM_DSH_PLUGIN: ${{ github.workspace }}/.dsh-remote-iridium
+        run: go test -tags oneconn ./internal/...
       - uses: actions/cache/save@v4
         if: inputs.save-cache && steps.cache.outputs.cache-hit != 'true'
         with:

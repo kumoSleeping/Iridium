@@ -315,6 +315,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	go s.watchSide(lctx)
 	go s.cronLoop(lctx)
 	go s.relay.Missed(lctx)
+	go s.loadLoop(lctx)
 	s.wireNeeds()
 	if err := s.openGate(); err != nil {
 		s.initErr = err
