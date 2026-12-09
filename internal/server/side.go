@@ -216,9 +216,15 @@ func (t sideTree) top(id string) string {
 
 // lamps are each row's lamp (web/src/chat/channel/lib.ts channelLamp): one of those under it
 // waiting, waiting; its own at work; one of its agents at work for it, or one under it at work,
-// running; else its own.
-func (t sideTree) lamps() map[string]api.Status {
+// running; else its own. workers: by row, the sessions at work that light it (its own among them).
+func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]string) {
 	under := map[string][]api.Status{}
+	workers = map[string][]string{}
+	for id := range t.rows {
+		if working[lampOf(t.in.byID[id])] {
+			workers[id] = append(workers[id], id)
+		}
+	}
 	for _, x := range t.in.list {
 		if t.rows[x.ID] || x.Archived || (x.Subagent && x.Done) {
 			continue
@@ -231,6 +237,9 @@ func (t sideTree) lamps() map[string]api.Status {
 			continue // at work for another channel
 		}
 		under[at] = append(under[at], lampOf(x))
+		if working[lampOf(x)] {
+			workers[at] = append(workers[at], x.ID)
+		}
 	}
 	out := map[string]api.Status{}
 	for id := range t.rows {
@@ -245,7 +254,20 @@ func (t sideTree) lamps() map[string]api.Status {
 		}
 		out[id] = l
 	}
-	return out
+	return out, workers
+}
+
+// turnBy is whose turn session id is at work in: its own turn's (originOf); a subagent's is the
+// session's that started it, up to the first with a turn.
+func (s *Server) turnBy(id string, byID map[string]api.Session) (gate.Identity, bool) {
+	for range 16 {
+		x, ok := byID[id]
+		if !ok || !x.Subagent || x.Parent == "" || x.Parent == id {
+			return s.originOf(id)
+		}
+		id = x.Parent
+	}
+	return gate.Identity{}, false
 }
 
 // sideIn is p's Side.
@@ -253,7 +275,16 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 	out := emptySide()
 	c := p.caller()
 	t := newSideTree(in)
-	lamps := t.lamps()
+	lamps, workers := t.lamps()
+	// 运行中 is what I set going (otae-c #1024): a row at work for a turn of mine, not any I see.
+	mine := func(row string) bool {
+		for _, w := range workers[row] {
+			if o, ok := s.turnBy(w, in.byID); ok && memberOf(caller{Identity: o}) == p.member {
+				return true
+			}
+		}
+		return false
+	}
 	unread := s.unreadIn(p, mapOf(in.list))
 	ats := s.atsOf(p)
 	seen := func(id string) bool { return t.rows[id] && s.seenBy(c, in.byID[id]) }
@@ -278,7 +309,9 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 		case asked[x.ID] || l == api.StatusWaiting:
 			needs = append(needs, row(x.ID))
 		case working[l]:
-			going = append(going, row(x.ID))
+			if mine(x.ID) {
+				going = append(going, row(x.ID))
+			}
 		case u.Mine && u.N > 0:
 			done = append(done, row(x.ID))
 		}

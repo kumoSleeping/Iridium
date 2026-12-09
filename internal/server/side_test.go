@@ -145,3 +145,38 @@ func TestSideLocalGuest(t *testing.T) {
 		}
 	}
 }
+
+// 运行中 is what I set going (otae-c #1024): a channel at work for a turn of mine, or a subagent's
+// of one, not one at work for another's, which is not in 已完成 either.
+func TestSideRunningMine(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	host := caller{Identity: gate.HostIdentity, socket: true}
+	other := caller{Identity: gate.Identity{App: gate.WebApp, Login: "kumo", Name: "kumo"}}
+	now := time.Now().UnixMilli()
+	list := []api.Session{
+		{ID: "mine", Agent: api.AgentClaude, Channel: true, Status: api.StatusRunning, UpdatedAt: now},
+		{ID: "theirs", Agent: api.AgentClaude, Channel: true, Status: api.StatusRunning, UpdatedAt: now},
+		{ID: "kid", Agent: api.AgentClaude, Channel: true, Status: api.StatusIdle, UpdatedAt: now},
+		{ID: "kid-sub", Agent: api.AgentClaude, Subagent: true, Parent: "kid", Status: api.StatusRunning, UpdatedAt: now},
+	}
+	in := sideInput{list: list, byID: mapOf(list)}
+	l.s.noteOrigin(host, "mine", "")
+	l.s.noteOrigin(other, "theirs", "")
+	l.s.noteOrigin(host, "kid", "")
+	ids := func(rs []api.SideRow) []string {
+		out := []string{}
+		for _, r := range rs {
+			out = append(out, r.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	side := l.s.sideIn(personOf(host), in)
+	if got := ids(side.Running); !slices.Equal(got, []string{"kid", "mine"}) {
+		t.Errorf("host's running: %v", got)
+	}
+	if got := ids(side.Done); len(got) != 0 {
+		t.Errorf("host's done: %v", got)
+	}
+}
