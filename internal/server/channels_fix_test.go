@@ -813,8 +813,14 @@ func TestReadsOfOneAgent(t *testing.T) {
 	_, and := l.send("web", ch, api.Send{Text: "@claude and"})
 	l.waitSaid("web", ch, fmt.Sprintf("ok: #%d: <at name=\"claude\"/> and", and.Seq))
 	l.waitSaid("web", agent, fmt.Sprintf(`<message id="%d"><author name="`+meName+`"/>more</message>`, more.Seq))
+	// Its place is kept a moment after its words are (on a slow runner, read to 6 of 7 at first).
 	var reads api.ChannelReads
-	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/reads", nil, &reads)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/reads", nil, &reads)
+		if len(reads.Readers) == 1 && reads.Readers[0].Seq == reads.End && reads.End >= 4 || time.Now().After(deadline) {
+			break
+		}
+	}
 	if len(reads.Readers) != 1 || reads.Readers[0].Seq != reads.End || reads.End < 4 {
 		t.Errorf("reads: %+v", reads)
 	}
