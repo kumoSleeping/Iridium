@@ -7,7 +7,7 @@ import { useApps } from "../../data";
 import { useCarried } from "../../store";
 import { opened } from "../../stream";
 import { WithNode } from "../../nodebadge";
-import { who } from "../../who";
+import { appPrefix, loginID, who } from "../../who";
 import { Avatar, cn, Logo } from "../../ui";
 
 // The pictures that have come to this page: a face drawn anew (a
@@ -46,40 +46,28 @@ function keep(img: HTMLImageElement, src: string, size: number) {
 // "faces"): a link that dropped, a request turned away as the stream opened again (otae-c,
 // 2026-12-06: the agents' faces stayed their logos till the page was loaded anew). Asked for
 // again as the stream opens again, and a while after each failure (2 s, 10 s, a minute); one
-// under no version of its own is retried only when the connection returns.
-let connection = 0;
+// under no version of its own (a session Iridium does not host, which may have none) is not.
+let again = 0;
 const againSubs = new Set<() => void>();
-const AGAIN_AFTER = [2_000, 10_000, 60_000];
-const tries = new Map<string, { round: number; timer?: ReturnType<typeof setTimeout> }>();
-function clearRetry(src: string) {
-  clearTimeout(tries.get(src)?.timer);
-  tries.delete(src);
-}
-function resetRetries() {
-  for (const src of tries.keys()) clearRetry(src);
-  connection++;
+function askAgain() {
+  again++;
   againSubs.forEach((f) => f());
 }
-opened.add(resetRetries);
-if (typeof window !== "undefined") window.addEventListener("online", resetRetries);
-/** An unversioned guess may legitimately have no picture. Retry it on reconnect only. */
-export const askedAgain = (src: string) => /[?&]v=(?!n\d+(?:&|$))[^&]+/.test(src);
+opened.add(askAgain);
+const AGAIN_AFTER = [2_000, 10_000, 60_000];
+const tries = new Map<string, number>();
 function failed(src: string) {
-  if (!askedAgain(src)) return;
-  const attempt = tries.get(src) ?? { round: 0 };
-  const after = AGAIN_AFTER[attempt.round];
-  if (attempt.timer !== undefined || after === undefined) return;
-  tries.set(src, attempt);
-  attempt.timer = setTimeout(() => {
-    attempt.timer = undefined;
-    attempt.round++;
-    againSubs.forEach((f) => f());
-  }, after);
+  const n = (tries.get(src) ?? 0) + 1;
+  tries.set(src, n);
+  const after = AGAIN_AFTER[n - 1];
+  if (after !== undefined) setTimeout(askAgain, after);
 }
-const useAgain = (src: string) =>
+/** Whether a failed picture at src is asked for again: one of its own version. */
+export const askedAgain = (src: string) => !/[?&]v=n\d+$/.test(src);
+const useAgain = () =>
   useSyncExternalStore(
     (f) => (againSubs.add(f), () => void againSubs.delete(f)),
-    () => `${connection}:${tries.get(src)?.round ?? 0}`,
+    () => again,
   );
 
 /** Where the face of session or channel id is fetched (channel: as a channel): under its own
@@ -113,32 +101,20 @@ function Kept({ b }: { b: ImageBitmap }) {
  *  drawn says); none given: the agent's logo, as large as logo, or what else stands for it. src:
  *  where its picture is, where it is known otherwise ("" none: an agent of another Iridium's, as
  *  that one gave it). */
-type PictureProps = { agent: Agent; size: number; logo?: number; className?: string; none?: ReactNode; low?: boolean };
-
-export function Face({ id, channel, ...props }: PictureProps & { id: string; channel?: boolean }) {
-  const src = useFaceSrc(id, channel);
-  return <Picture src={src} {...props} />;
-}
-
-export function Picture({ src, agent, size, logo, className, none: instead, low }: PictureProps & { src: string }) {
-  const at = useAgain(src);
+export function Face({ id, agent, size, logo, className, none: instead, low, channel, src: given }: { id: string; agent: Agent; size: number; logo?: number; className?: string; none?: ReactNode; low?: boolean; channel?: boolean; src?: string }) {
+  const own = useFaceSrc(id, channel);
+  const src = given ?? own;
+  const at = useAgain();
   // The picture that did not come, and at which asking: given up on till it is asked again.
-  const [none, setNone] = useState<{ src: string; at: string } | null>(null);
-  const gaveUp = none?.src === src && none.at === at;
+  const [none, setNone] = useState<{ src: string; at: number } | null>(null);
+  const gaveUp = none?.src === src && (none.at === at || !askedAgain(src));
   // Something else standing for it (wider than the face): shown until the picture has come.
   const [got, setGot] = useState<string | null>(() => (came.has(src) ? src : null));
   // The picture shown: the last that came, kept while the next one loads, so that a face asked
   // for again does not blank and come back (kumo, 2026-11-16: every face in the list blinked).
   const [shown, setShown] = useState<string | null>(() => (came.has(src) ? src : null));
   if (!src || gaveUp) return instead ? <span className={cn("grid", className)}>{instead}</span> : <Logo agent={agent} size={logo ?? size} className={className} />;
-  const here = (e: SyntheticEvent<HTMLImageElement>) => {
-    came.add(src);
-    clearRetry(src);
-    keep(e.currentTarget, src, size);
-    setNone(null);
-    setGot(src);
-    setShown(src);
-  };
+  const here = (e: SyntheticEvent<HTMLImageElement>) => (came.add(src), tries.delete(src), keep(e.currentTarget, src, size), setGot(src), setShown(src));
   const kept = (of: string) => drawn.get(`${of}@${pxOf(size)}`);
   // Kept: drawn at once, nothing asked for.
   const mine = kept(src);
@@ -150,7 +126,7 @@ export function Picture({ src, agent, size, logo, className, none: instead, low 
     );
   const before = shown && shown !== src ? kept(shown) : undefined;
   // low: one of many (the sidebar's rows), fetched after what the open page asks for.
-  const next = <img key={src} src={src} alt="" draggable={false} fetchPriority={low ? "low" : undefined} onLoad={here} onError={() => (setNone({ src, at }), failed(src))} className={cn("absolute inset-0 size-full rounded-face object-cover", shown && shown !== src && "opacity-0")} />;
+  const next = <img key={none?.src === src ? `${src}#${at}` : src} src={src} alt="" draggable={false} fetchPriority={low ? "low" : undefined} onLoad={here} onError={() => (setNone({ src, at }), askedAgain(src) && failed(src))} className={cn("absolute inset-0 size-full rounded-face object-cover", shown && shown !== src && "opacity-0")} />;
   const was = shown && shown !== src ? before ? <Kept key={shown} b={before} /> : <img key={shown} src={shown} alt="" draggable={false} className="absolute inset-0 size-full rounded-face object-cover" /> : null;
   if (instead && got !== src && !shown)
     return (
@@ -179,18 +155,18 @@ export function MemberFace({ size, ...m }: MemberOf & { size: number }) {
   );
 }
 
-type MemberOf = { member: string; name?: string; agent?: Agent; model?: string; node?: string; avatar?: string };
+type MemberOf = { member: string; name?: string; agent?: Agent; node?: string; avatar?: string };
 
-/** MemberFace with no badge: an agent's ("agent:<session>": its Face; another Iridium's, its face
- *  as that one gave it, AgentPic), a login's avatar ("<app>/<login>"), an app's for one that names
- *  no login. */
-export function MemberPic({ member, name, agent, model, node, avatar, size }: MemberOf & { size: number }) {
+/** MemberFace with no badge, by its ID (who.ts): an agent's (this Iridium's, its Face; another
+ *  Iridium's, its face as that one gave it, AgentPic), a login's avatar ("<node>/<login>",
+ *  "<node>/<app>/<login>"), an app's for one that names no login (its all, "<prefix>/*"). */
+export function MemberPic({ member, name, agent, avatar, size }: MemberOf & { size: number }) {
   const d = useApps().data;
-  const w = who({ member, node }, d?.apps);
+  const w = who(member);
   if (w.kind === "agent" && w.node)
     return (
       <span className="g-disc grid shrink-0 place-items-center rounded-face" style={{ width: size, height: size }}>
-        <AgentPic member={w.id} avatar={avatar} agent={agent} model={model} size={size} logo={Math.round(size * 0.64)} />
+        <AgentPic member={w.id} avatar={avatar} agent={agent} size={size} logo={Math.round(size * 0.64)} />
       </span>
     );
   if (w.kind === "agent" && agent)
@@ -199,40 +175,36 @@ export function MemberPic({ member, name, agent, model, node, avatar, size }: Me
         <Face id={w.session!} agent={agent} size={size} logo={Math.round(size * 0.64)} />
       </span>
     );
-  const i = member.indexOf("/");
-  const login = d?.logins.find((l) => l.app === member.slice(0, i) && l.id === member.slice(i + 1));
-  const app = d?.apps.find((a) => a.id === member.slice(0, i));
+  const login = d?.logins.find((l) => loginID(l, d.apps) === member);
+  const of = member.slice(0, Math.max(0, member.lastIndexOf("/")));
+  const app = d?.apps.find((a) => appPrefix(a) === member) ?? d?.apps.find((a) => appPrefix(a) === of);
   return <Avatar src={avatar ?? (login ? login.avatar : app?.avatar)} name={name || login?.name || app?.name || member} size={size} host={!!app?.host} />;
 }
 
-/** A remote agent's own picture, then the local default for its exact model, then its logo. */
-export function AgentPic({ member, avatar, agent, model, size, logo, low }: { member: string; avatar?: string; agent?: Agent; model?: string; size: number; logo?: number; low?: boolean }) {
+/** The face of an agent of another Iridium's (who.ts), member its id here: as that Iridium gave
+ *  it (avatar, the user's; else its login's here, a node's app's login), none: its kind's logo
+ *  (agent; not said, an Iridium's mark). Nothing of it is asked of this Iridium's own faces. */
+export function AgentPic({ member, avatar, agent, size, logo }: { member: string; avatar?: string; agent?: Agent; size: number; logo?: number }) {
   const d = useApps().data;
-  const i = member.indexOf("/");
-  const src = avatar || d?.logins.find((l) => l.app === member.slice(0, i) && l.id === member.slice(i + 1))?.avatar || "";
-  const faces = useCarried<Record<string, string>>("faces");
-  const v = agent && model && faces?.[`m:${agent}:${model}`];
-  const props = { agent: agent || ("link" as Agent), size, logo, low };
-  const fallback = v && agent && model ? <Picture {...props} src={`/v1/internal/agents/${encodeURIComponent(agent)}/avatar?model=${encodeURIComponent(model)}&v=${encodeURIComponent(v)}`} /> : undefined;
-  return <Picture {...props} src={src} none={fallback} />;
+  const src = avatar ?? d?.logins.find((l) => loginID(l, d.apps) === member)?.avatar ?? "";
+  return <Face id={member} agent={agent ?? ("link" as Agent)} size={size} logo={logo} src={src} />;
 }
 
-export type FaceMember = { id: string; agent: Agent; member?: string; avatar?: string; model?: string };
-function StackPic({ item, size, logo }: { item: FaceMember; size: number; logo: number }) {
-  return item.member ? <AgentPic {...item} member={item.member} size={size} logo={logo} low /> : <Face id={item.id} agent={item.agent} size={size} logo={logo} low />;
-}
+/** A channel's agent as FaceStack draws it: its session, its harness, and where its face is when
+ *  known otherwise (Face's src: one another Iridium runs, a node's channel's, as its row gives it). */
+export type StackMember = { id: string; agent: Agent; src?: string };
 
 /** A channel of several agents with no face of its own (kumo's channels: the user, 2026-11-16):
  *  its first two agents' own faces (their models'), one at the top left, one at the bottom right
  *  over it, in a box size across; one alone, its face. */
-export function FaceStack({ members, size }: { members: FaceMember[]; size: number }) {
+export function FaceStack({ members, size }: { members: StackMember[]; size: number }) {
   const [a, b] = members;
   if (!a) return null;
-  if (!b) return <StackPic item={a} size={size} logo={Math.round(size * 0.57)} />;
+  if (!b) return <Face id={a.id} agent={a.agent} src={a.src} size={size} logo={Math.round(size * 0.57)} />;
   const each = Math.round(size * 0.66);
   const disc = (m: typeof a, at: string) => (
     <span className={cn("absolute grid place-items-center rounded-face bg-disc", at)} style={{ width: each, height: each, boxShadow: "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))" }}>
-      <StackPic item={m} size={each} logo={Math.round(each * 0.62)} />
+      <Face id={m.id} agent={m.agent} src={m.src} size={each} logo={Math.round(each * 0.62)} />
     </span>
   );
   return (

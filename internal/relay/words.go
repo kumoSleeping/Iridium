@@ -15,9 +15,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // What the relay gives an agent (docs/inputs.md): Iridium's words of its session and a channel's
@@ -91,7 +91,7 @@ func (r *Relay) agentMembers(ch string) []assemble.Member {
 	var out []assemble.Member
 	for _, m := range ms {
 		if m.Agent() {
-			out = append(out, assemble.Member{Name: m.Shown(), ID: store.AgentMember(m.Session)})
+			out = append(out, assemble.Member{Name: m.Shown(), ID: ident.AgentOf(r.st.Node(), m.Session)})
 		}
 	}
 	return out
@@ -251,7 +251,7 @@ func (r *Relay) named(text string, person bool, list []deliver.Agent) []string {
 		case e.Attr("type") == "all" || e.Attr("role") == "agent":
 			all = true
 		case e.Attr("id") != "":
-			if s, ok := store.SessionOfMember(e.Attr("id")); ok {
+			if s, ok := r.sessionOf(e.Attr("id")); ok {
 				add(s)
 			}
 		case e.Attr("name") != "":
@@ -349,7 +349,7 @@ func agentWords(text string, person bool, t *table) string {
 		default:
 			name := cmp.Or(t.byID[e.Attr("id")], e.Attr("name"))
 			if name == "" {
-				if _, agent := store.SessionOfMember(e.Attr("id")); agent {
+				if ident.IsAgent(e.Attr("id")) {
 					name = "agent"
 				} else {
 					name = e.Attr("id")
@@ -363,8 +363,7 @@ func agentWords(text string, person bool, t *table) string {
 
 // isPerson: a message by author is a person's or an app's, not an agent's.
 func isPerson(author string) bool {
-	_, agent := store.SessionOfMember(author)
-	return !agent
+	return !ident.IsAgent(author)
 }
 
 // ---- a channel's words ----
@@ -427,7 +426,7 @@ func (r *Relay) channelWords(ch string, me channel.Member, by map[string]channel
 	t := r.tableOfCh(ch)
 	base := len(t.rows) // the facts' rows; after them, authors the facts have not
 	upTo = me.Seen
-	self := []deliver.Agent{{Session: to, Call: me.Shown()}}
+	self := []deliver.Agent{{Session: to, Member: me.Member, Call: me.Shown()}}
 	run := runBefore(rows, o.Run)
 	var msgs []assemble.Msg
 	for _, m := range rows {

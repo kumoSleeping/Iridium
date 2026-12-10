@@ -15,7 +15,7 @@ import { useWindowBack } from "./file-window";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, ServerLink } from "./api/types.gen";
-import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setComputerUsers, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
 import { useLinkName, useOffers } from "./offers";
@@ -44,7 +44,7 @@ import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
 import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
-import { FolderPicker, GroupPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
+import { FolderPicker, GrantPicker, GroupPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
 import { Row as ListRow } from "./sidebar";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -99,8 +99,9 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const needs = useConfirms();
   const update = useUpdate().data;
   const all = useComputers();
-  // A guest's: its own alone (kumo, 2026-12-02: a guest has computers of its own too).
-  const computers = manages ? all : all.filter((a) => !a.host && !!me?.login && a.owner?.id === me.login);
+  // A guest's: its own (kumo, 2026-12-02: a guest has computers of its own too) and those shared
+  // with it.
+  const computers = manages ? all : all.filter((a) => !a.host && !!me?.login && (a.owner?.id === me.login || !!a.users?.includes(me.login)));
   const ownedBy = (id: string) => computers.filter((a) => !a.host && a.owner?.id === id);
   const unowned = computers.filter((a) => !a.host && !a.owner);
   // One's own login (你); the others' are among the members, one who manages.
@@ -126,7 +127,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   // A link the last request answered here gave (an invite's): 请求 stays, its page showing it, till
   // the page is left (kumo, 2026-12-08); leaving lets the link go.
   const held = useSecret()?.at === NEED_HERE;
-  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), "computers", ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
+  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
   // The page a route's tab stands for (the agents and the roles are not here, kumo 2026-12-08: the
   // list); one not there, the list.
   const pathOf = (x?: SettingsTab): string[] => {
@@ -238,7 +239,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
 
   const page =
     cur === "me" ? (
-      <MeDetail own={own} computers={own && !manages ? ownedBy(own.id) : []} add={!!own && !manages} />
+      <MeDetail own={own} computers={own && !manages ? computers : []} add={!!own && !manages} />
     ) : cur === "looks" ? (
       <LooksPage theme={theme} setTheme={setTheme} />
     ) : cur === "cache" ? (
@@ -1538,7 +1539,7 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   );
 }
 
-/** A login of an app (not ir_web's) among several in its app's detail, a row as the identity
+/** A login of an app (not this node's people) among several in its app's detail, a row as the identity
  *  page's (ItemRow): its face, changed as any face is (useFacePick, PUT …/logins/{login}/avatar);
  *  its removal (by "<app>/<login>": its bare id named an app of that name, or none) at the right. */
 function AppLoginRow({ a, l }: { a: App; l: Login }) {
@@ -1595,6 +1596,7 @@ function ComputerRow({ a, owner }: { a: App; owner?: boolean }) {
           {!a.host && <Seen online={a.online} at={Math.max(a.computer?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}
           <span>{osName(a.computer)}</span>
           {owner && a.owner && <span>{a.owner.name}</span>}
+          {!!a.users?.length && <span>{t("share.count", { n: a.users.length })}</span>}
         </>
       }
       onClick={() => nav.open(`c:${a.id}`)}
@@ -1705,11 +1707,28 @@ export function ComputerDetail({ a }: { a: App }) {
             )}
           </Field>
         )}
+        {!a.host && m && a.owner && <ComputerUsers a={a} logins={logins ?? []} may={may} />}
       </Block>
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
       )}
     </div>
+  );
+}
+
+/** 共享给 (kumo #4728): the logins of ir_web a computer is shared with besides its owner. Its owner
+ *  and who manages pick them as a guest's grants are picked (guest.tsx GrantPicker), among the
+ *  logins they see (one shared with that they do not see stays); anyone else reads the names. */
+function ComputerUsers({ a, logins, may }: { a: App; logins: Login[]; may: boolean }) {
+  const qc = useQueryClient();
+  const users = a.users ?? [];
+  const options = logins.filter((l) => ofWeb(l) && l.id !== a.owner?.id).map((l) => ({ id: l.id, name: l.name, face: <Avatar src={l.avatar} name={l.name} size={18} /> }));
+  if (may) return <GrantPicker label={t("share.with")} none={t("share.none")} options={options} picked={users} set={(ids) => void setComputerUsers(qc, a.id, ids)} />;
+  const names = options.filter((o) => users.includes(o.id)).map((o) => o.name);
+  return (
+    <Field label={t("share.with")}>
+      <span className={cn("min-w-0 truncate", !names.length && "text-ink-3")}>{names.length ? names.join("  ") : t("manage.none")}</span>
+    </Field>
   );
 }
 

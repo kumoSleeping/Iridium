@@ -34,7 +34,7 @@ import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
 import { memberError } from "./key";
 import { callOf, type AgentRow } from "./lib";
-import { canOf, localSession, recordID, type Can } from "../../who";
+import { canOf, isAgent, localSession, recordOf, who, type Can } from "../../who";
 import { nodeStateAhead } from "../../chats";
 import { memberMenu, type MenuKey } from "./menu";
 import { recvWords, useRecvGroups, useRecvName } from "./recv";
@@ -66,12 +66,12 @@ function At({ anchor, open, onOpenChange, children, className }: { anchor: RefOb
  *  its kind's logo where none (face.tsx AgentPic): nothing asked here by its session there. */
 function Pic({ a, size, logo }: { a: AgentRow; size: number; logo: number }) {
   const s = localSession(a);
-  return s !== undefined ? <Face id={s} agent={a.agent} size={size} logo={logo} /> : <AgentPic member={a.member} avatar={a.avatar} agent={a.agent || undefined} model={a.model} size={size} logo={logo} />;
+  return s !== undefined ? <Face id={s} agent={a.agent} size={size} logo={logo} /> : <AgentPic member={a.member} avatar={a.avatar} agent={a.agent || undefined} size={size} logo={logo} />;
 }
 
-/** A node's agent (who.ts): its state as its node gave it (chats.ts nodeStateAhead), by its id
- *  there; none for one of this Iridium's. */
-const nodeRec = (a: AgentRow) => (a.node && a.session && localSession(a) === undefined ? recordID(a.session, a.node) : null);
+/** A node's agent (who.ts): its state as its node gave it (chats.ts nodeStateAhead), by
+ *  "<node>/<session>" (recordOf); none for one of this Iridium's. */
+const nodeRec = (a: AgentRow) => (who(a.member).node && isAgent(a.member) ? recordOf(a) : null);
 
 /** What an agent's lamp says: its row's; a node's agent's, its state as its node gave it (its row
  *  says what its message said), till then its row's. */
@@ -435,7 +435,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     // as a new one, a submenu of the two; else kept at once.
     role: (i) => {
       // The name the server keeps it by: its own (its nick here, as it is called), else its agent's.
-      const same = sameRole(roles, a.agent, a.call && !a.call.startsWith("agent:") ? a.call : a.agent);
+      const same = sameRole(roles, a.agent, a.call && !isAgent(a.call) ? a.call : a.agent);
       if (!same) return item(i, <Contact size={15} />, t("profile.roleSave"), () => void saveAsRole(sid), { key: "role" });
       return (
         <Deeper

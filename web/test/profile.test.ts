@@ -24,6 +24,6 @@ describe("a changed card's line", () => {
   } as unknown as EventWords;
   test("fields cards no longer have (an intro, a background): left out; none else, no line", () => {
     expect(eventParts({ type: "profile", what: ["avatar", "background"] }, w)).toEqual(["频道资料已更新：头像"]);
-    expect(eventParts({ type: "profile", member: "agent:s", nick: "pi2", what: ["intro", "background"], by: "kumo" }, w)).toBeUndefined();
+    expect(eventParts({ type: "profile", member: "home/agent:s", nick: "pi2", what: ["intro", "background"], by: "kumo" }, w)).toBeUndefined();
   });
 });

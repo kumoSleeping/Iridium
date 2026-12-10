@@ -12,7 +12,7 @@ export const NODE_TYPE = "iridium";
  *  first letter, ui.tsx PeerFace), and whether it is connected now. */
 export type NodeInfo = { id: string; name: string; face?: string; online: boolean };
 
-/** What may say where it is: an ID ("<app>/<login>", "<app>/<channel>"), or a row with its node
+/** What may say where it is: an ID (an identity's "<node>/…", a resource's "<node>/<id>"), or a row with its node
  *  (a session, a channel's member, a Satori user, channel or guild) or with its ID. */
 export type Placed = string | { node?: string | null; _data?: { node?: string } | null; member?: string; id?: string | number } | null | undefined;
 
@@ -21,9 +21,9 @@ export type Placed = string | { node?: string | null; _data?: { node?: string } 
 export type Nodes = readonly Pick<App, "id" | "type">[] | string;
 
 /** The node x is on, by its app's ID; undefined: this Iridium. A row's own word first (_data.node,
- *  node), else its ID "<app>/…" whose app is a node (its logins, its channels and groups) by at.
- *  An agent's member ID ("agent:<session>") says nothing by itself: its session's row does
- *  (nodebadge.tsx useNode). Who x is besides: who.ts. */
+ *  node), else its ID "<app>/…" whose app is a node (its channels and groups) by at. An
+ *  identity's ID ("<node>/<login>", "<node>/agent:<session>") says its node by its form alone:
+ *  who.ts (nodebadge.tsx useNode). */
 export function nodeOf(x: Placed, at?: Nodes): string | undefined {
   if (!x) return undefined;
   if (typeof x === "object") return x._data?.node || x.node || nodeOf(x.member ?? (typeof x.id === "string" ? x.id : undefined), at);

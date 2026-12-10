@@ -9,17 +9,15 @@ import { Copy, Folder, FolderOpen, Plus } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { Color, Session } from "./api/types.gen";
 import { systems } from "./apps";
-import { channelLamp, memberLamp } from "./chat/channel/lib";
+import { channelLamp } from "./chat/channel/lib";
 import { CARD_POP, ProfileCard, type CardKey } from "./chat/channel/profilecard";
 import { colorVar } from "./colors";
 import { useNewHere } from "./create";
 import { warmFileBrowser } from "./filebrowser-trigger";
 import { t } from "./i18n";
 import { LINK_COLOR, MachineFace, OwnerBadge, shownPath, useLink, type Machine } from "./machines";
-import { isFar } from "./node";
 import { atNode, createAt, formatPlace } from "./places";
 import { openChat } from "./route";
-import { useList } from "./store";
 import { errText, toast } from "./toast";
 import { cn, lampOf, PopSurface, Tip } from "./ui";
 
@@ -91,9 +89,8 @@ export function GroupKey({ g, children }: { g: CardGroup; children: ReactNode })
 export function GroupCard({ g, made, link, done }: { g: CardGroup; made: ReturnType<typeof useNewHere>; link: ReturnType<typeof useLink>; done: () => void }) {
   const { busy, here, place } = made;
   const away = link === "away";
-  const list = useList();
-  const byId = new Map((list ?? []).map((s) => [s.id, s]));
-  const working = g.sessions.filter((s) => BUSY.has(channelLamp(lampOf(s), (s.agents ?? []).map((a) => memberLamp(a, s.id, isFar(s.id) ? undefined : byId.get(a.session)))))).length;
+  // Each agent's lamp as the row carries it (ChannelAgent.status: lit for this channel alone).
+  const working = g.sessions.filter((s) => BUSY.has(channelLamp(lampOf(s), (s.agents ?? []).flatMap((a) => (a.status ? [a.status] : []))))).length;
   const at = g.m ?? g.host;
   // The path as a place is written (places.ts formatPlace): "<computer>@<node>:<path>".
   const sp = shownPath(g.root, g.m ? [g.m] : []);

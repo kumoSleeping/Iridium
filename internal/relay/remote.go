@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -53,7 +54,7 @@ func (r *Relay) DeliverThere(ctx context.Context, d There) (bool, error) {
 	to := d.To
 	defer r.Chain.lock(to)()
 	self := cmp.Or(d.Self, "agent")
-	t := tableOf([]assemble.Member{{Name: d.Author, ID: d.From}, {Name: self, ID: store.AgentMember(to)}})
+	t := tableOf([]assemble.Member{{Name: d.Author, ID: d.From}, {Name: self, ID: ident.AgentOf(r.st.Node(), to)}})
 	call := assemble.Msg{Seq: d.Seq, Author: d.Author, From: d.From, Body: agentWords(satori.ForwardWords(d.Said), true, t)}
 	var evs []string
 	work := workAt{Channel: d.Channel, New: true}

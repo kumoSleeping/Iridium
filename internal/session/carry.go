@@ -109,15 +109,8 @@ func (m *Manager) markChannels(list []api.Session) {
 	for i := range list {
 		agents, in := (*f)(list[i].ID)
 		for j := range agents {
-			a := &agents[j]
-			if row, ok := rows[a.Session]; ok {
-				var model string
-				if h, err := m.get(a.Session); err == nil {
-					h.mu.Lock()
-					model = cmp.Or(h.model, h.meta.Model)
-					h.mu.Unlock()
-				}
-				a.ShowSession(row, model, list[i].ID)
+			if row, ok := rows[agents[j].Session]; ok {
+				agents[j].ShowSession(row, list[i].ID)
 			}
 		}
 		list[i].Agents, list[i].In = agents, in

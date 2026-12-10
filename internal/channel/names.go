@@ -9,7 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/deliver"
-	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // An agent's names (docs/channels.md "称呼", kumo, 2026-12-06): its own name, the one it chooses
@@ -120,7 +120,7 @@ func (s *Service) Renamed(session, was string) {
 
 // renamed settles each channel of session's agent, its name changed from was. Under nmu.
 func (s *Service) renamed(session, was string) {
-	member := store.AgentMember(session)
+	member := ident.AgentOf(s.st.Node(), session)
 	for _, ch := range s.Of(session) {
 		ms, _ := s.Members(ch)
 		for _, m := range ms {
@@ -146,7 +146,7 @@ func (s *Service) SetMemberNick(channel, session, nick string) error {
 	if err != nil {
 		return err
 	}
-	member := store.AgentMember(session)
+	member := ident.AgentOf(s.st.Node(), session)
 	var me *Member
 	for i := range ms {
 		if ms[i].Member == member {

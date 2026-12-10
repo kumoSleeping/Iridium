@@ -24,11 +24,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Channels across a Link (docs/link.md "重新设计"): each Iridium is an app at the other, its
@@ -45,7 +45,7 @@ import (
 // link:<ID> where it is no app here: linkPeer.whose), if any: what that link shares is all c
 // enters here.
 func (s *Server) linkOf(c caller) (serverlink.Link, bool) {
-	if s.links == nil || c.App == "" || c.Host() || c.App == gate.WebApp || c.agent || c.session != "" || c.socket {
+	if s.links == nil || c.App == "" || c.Host() || c.App == s.self || c.agent || c.session != "" || c.socket {
 		return serverlink.Link{}, false
 	}
 	return s.linkOfWhose(c.App)
@@ -95,7 +95,7 @@ func (s *Server) linkEntry(w http.ResponseWriter, r *http.Request, method string
 		} `json:"_data"`
 	}
 	_ = json.Unmarshal(body, &req)
-	member := botUser(c.App, c.Login)
+	member := s.botUser(c.App, c.Login)
 	if req.Data.For != nil {
 		s.keepLinkFor(member, *req.Data.For)
 	}
@@ -211,7 +211,7 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 	if s.ch != nil {
 		name = s.ch.Free(ch, name)
 	}
-	member := botUser(c.App, c.Login)
+	member := s.botUser(c.App, c.Login)
 	agent := strings.HasPrefix(c.Login, "agent:")
 	var missed []sharedLine
 	if agent {
@@ -239,10 +239,12 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 		return api.SendReply{}, fileErr{err}
 	}
 	// Whose turn its words begin: its person's; its agent's, the person there it works for
-	// (_data.for, keepLinkFor), "<app>/<for>".
-	origin := gate.Identity{App: c.App, Login: c.Login, Name: name}
+	// (_data.for, keepLinkFor: written whole, one of that Iridium's).
+	origin := s.identity(c.App, c.Login, name)
 	if f, ok := s.linkForOf(member); agent && ok {
-		origin = gate.Identity{App: c.App, Login: f.ID, Name: cmp.Or(f.Name, f.ID)}
+		if login, of := strings.CutPrefix(f.ID, c.App+"/"); of && login != "" {
+			origin = s.identity(c.App, login, cmp.Or(f.Name, login))
+		}
 	}
 	r, err := s.relay.Post(ctx, relay.Post{Channel: ch, Text: text, Given: given, Images: images, Files: s.files.Refs(ch, refs), ID: o.ID, Quote: o.Quote,
 		From: from,
@@ -262,7 +264,7 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 func (s *Server) ownLoginProfilePut(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	info, ok := s.gate().Endpoint(c.App)
-	if c.agent || c.App == "" || c.Host() || c.App == gate.WebApp || !ok || info.Kind != gate.KindChannel || s.isComputer(info) {
+	if c.agent || c.App == "" || c.Host() || c.App == s.self || !ok || info.Kind != gate.KindChannel || s.isComputer(info) {
 		forbid(w, errors.New("an app's own TOKEN only"))
 		return
 	}
@@ -307,7 +309,7 @@ func (s *Server) ownLoginProfilePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sum := sha256.Sum256(req.Avatar)
-		if err := s.st.PutAvatar(loginAvatarKey(c.App, login), req.Avatar, hex.EncodeToString(sum[:6])); err != nil {
+		if err := s.st.PutAvatar(s.loginAvatarKey(c.App, login), req.Avatar, hex.EncodeToString(sum[:6])); err != nil {
 			s.fault(w, err)
 			return
 		}
@@ -351,7 +353,7 @@ func (s *Server) readsShared(c caller, app string) bool {
 }
 
 // errSharedGuest: what other Iridiums share is not for this one's guests (docs/node.md "目标").
-var errSharedGuest = &access.Denied{Reason: "only the host and ir_web's logins not guests, and agents of their turns, read what linked Iridiums share"}
+var errSharedGuest = &access.Denied{Reason: "only the host and people not guests, and agents of their turns, read what linked Iridiums share"}
 
 // Forward makes call method of c with body, of a channel or group of Iridium node (its name, an
 // old name or its app ID), there (satori.Forwarder): c one of this Iridium's people not guests,
@@ -359,7 +361,7 @@ var errSharedGuest = &access.Denied{Reason: "only the host and ir_web's logins n
 // woke it: remoteWake), as its own login there (linkLogin); the answer with the node put on its
 // ids (fromNode). A person's words that name agents here wake them (wakeSent).
 func (b satoriBackend) Forward(ctx context.Context, c satori.Caller, node, method string, body []byte) (json.RawMessage, error) {
-	s, cl := b.s, callerAs(c)
+	s, cl := b.s, b.s.callerAs(c)
 	app, err := s.nodeRef(node)
 	if err == nil && app == "" {
 		err = fmt.Errorf("%w: %s is this one", errNoNode, node)
@@ -400,11 +402,7 @@ func (s *Server) forwardTo(ctx context.Context, c caller, app, method string, bo
 			return nil, err
 		}
 	}
-	n := nodeIDs{app: app, self: s.linkc.Self(id), me: as.ID}
-	if as.ID == gate.HostID {
-		n.me = "" // that Iridium's own host is "local" too
-	}
-	body = n.there(body)
+	n := s.nodeIDs(app)
 	raw, err := s.linkc.Call(ctx, id, as, method, body)
 	if errors.Is(err, serverlink.ErrOffline) {
 		return nil, fmt.Errorf("%w: %s", errOffline, s.Tag(app))
@@ -504,30 +502,32 @@ func newestOf(raw json.RawMessage) int64 {
 	return n
 }
 
-// linkLogin is c as one of this Iridium's logins at another (link.Login): an agent (its
+// linkLogin is c as one of this Iridium's logins at another (link.Login), by its ID here less
+// this node's ("<self>/"): that Iridium has it as "<self>/<login>", the same ID. An agent (its
 // session's) by "agent:<session>", its own name and face, its kind of agent beside; a person by
-// its login's ID, name and face; each with the person its turn is for (c's identity).
+// its login, name and face; each with the person its turn is for (c's identity).
 func (s *Server) linkLogin(c caller) serverlink.Login {
-	id := c.ID()
+	full := c.ID()
 	if c.Host() && c.Login != "" {
-		id = c.Login
+		full = s.personID(c.Login)
 	}
-	// A person by their own name, not the app's they came by (a login of the pages has ir_web's
-	// as its caller's name where Satori had none of the login's).
-	name := cmp.Or(s.Tag(id), c.Name, id)
-	as := serverlink.Login{ID: id, Name: name, For: id, ForName: name}
+	id := strings.TrimPrefix(full, s.self+"/")
+	// A person by their own name, not the app's they came by.
+	name := cmp.Or(s.Tag(full), c.Name, id)
+	// Whom it is for by its whole ID, as IDs cross a Link.
+	as := serverlink.Login{ID: id, Name: name, For: full, ForName: name}
 	// An app's login (another Iridium's person, whose words here woke an agent): that login, not
 	// its app, which c.ID() is of every login of it.
 	if !c.Web() && !c.Host() && c.Login != "" {
-		as.For, as.ForName = usageLogin(c.App, c.Login), s.shownName(c.App, c.Login, c.Name)
+		as.For, as.ForName = s.loginID(c.App, c.Login), s.shownName(c.App, c.Login, c.Name)
 	}
-	if id != gate.HostID {
-		if img, v := s.gate().AvatarOf(id); len(img) > 0 {
+	if full != gate.HostID {
+		if img, v := s.gate().AvatarOf(full); len(img) > 0 {
 			as.FaceVersion, as.Face = v, func() []byte { return img }
 		}
 	}
 	if c.session != "" {
-		as.ID = store.AgentMember(c.session)
+		as.ID = ident.AgentPrefix + c.session
 		as.Name = s.linkAgentName(c.session)
 		as.FaceVersion, as.Face = "", nil
 		if st, err := s.ss.State(c.session); err == nil {
@@ -550,9 +550,8 @@ func (s *Server) linkAgentName(session string) string {
 }
 
 // fromNode is raw, what Iridium app answered to method (or an event of its, "event"), its ids
-// made this one's (docs/link.md "重新设计"): its channels and groups "<app>/<id>", its users
-// "<app>/<id>" but this one's own (self/<login>: <login>), its file links "ir:<app>/<id>", its
-// faces read here (nodeFaceURL);
+// made this one's (docs/link.md "重新设计"): its channels and groups "<app>/<id>", its file links
+// "ir:<app>/<id>", its faces read here (nodeFaceURL); its users as they are, written whole;
 // folders, and the group of what is in none, left out.
 func (s *Server) fromNode(n nodeIDs, method string, raw json.RawMessage) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -594,67 +593,18 @@ func (s *Server) fromNode(n nodeIDs, method string, raw json.RawMessage) json.Ra
 	return out
 }
 
-// nodeIDs makes ids of Iridium app this one's (fromNode); self: this one's app there; me: the
-// login there an answer is to, which that Iridium writes as it is (its own login, self_id, as an
-// app sees it: message.create's author, guild.member.list's own), not "<self>/<login>".
-type nodeIDs struct{ app, self, me string }
+// nodeIDs makes ids of Iridium app this one's (fromNode): its channels, groups and file links
+// "<app>/<id>"; a user, written whole on both sides, as it is. self: this Iridium's node.
+type nodeIDs struct{ app, self string }
 
-// there is a call's body with the users it names (its words' <at id/>, user_id) as Iridium app
-// names them (user, the other way): one of its own "<app>/<id>" as <id>, one of this one's as
-// its login there ("<self>/<id>").
-func (n nodeIDs) there(body []byte) []byte {
-	var obj map[string]json.RawMessage
-	if n.self == "" || json.Unmarshal(body, &obj) != nil || obj == nil {
-		return body
-	}
-	id := func(v string) string {
-		if rest, ok := strings.CutPrefix(v, n.app+"/"); ok {
-			return rest
-		}
-		return n.self + "/" + v
-	}
-	changed := false
-	var content string
-	if json.Unmarshal(obj["content"], &content) == nil && strings.Contains(content, "<at ") {
-		content = satori.MapAts(content, func(e satori.Element) string {
-			for i := range e.Attrs {
-				if e.Attrs[i].Key == "id" && e.Attrs[i].Value != "" {
-					e.Attrs[i].Value = id(e.Attrs[i].Value)
-				}
-			}
-			return satori.String([]satori.Element{e})
-		})
-		obj["content"], _ = json.Marshal(content)
-		changed = true
-	}
-	var user string
-	if json.Unmarshal(obj["user_id"], &user) == nil && user != "" {
-		obj["user_id"], _ = json.Marshal(id(user))
-		changed = true
-	}
-	if !changed {
-		return body
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
-}
+// nodeIDs is nodeIDs of Iridium app.
+func (s *Server) nodeIDs(app string) nodeIDs { return nodeIDs{app: app, self: s.self} }
 
-// user is user id there as it is here: this one's own login back as it is here (own), else
-// "<app>/<id>".
-func (n nodeIDs) user(id string) (here string, own bool) {
-	if n.me != "" && id == n.me {
-		return id, true
-	}
-	if n.self != "" {
-		if mine, ok := strings.CutPrefix(id, n.self+"/"); ok {
-			return mine, true
-		}
-	}
-	return n.app + "/" + id, false
-}
+// own: user id is one of this Iridium's.
+func (n nodeIDs) own(id string) bool { return ident.Node(id) == n.self }
+
+// nodeOf is the node id is of, as app tells it: its ID's, else app's.
+func (n nodeIDs) nodeOf(id string) string { return cmpOr(ident.Node(id), n.app) }
 
 // walk puts app on the ids in v: of a channel, a group, a user, channel_id, guild_id, and on the
 // file links and <at> of words (content).
@@ -680,9 +630,6 @@ func (n nodeIDs) walk(v any) any {
 						l[i] = n.userObj(l[i])
 					}
 				}
-			case "event":
-				// What an event tells of (channel.Event: member, added, removed), by ids there.
-				x[k] = n.eventIDs(e)
 			case "channel_id", "guild_id":
 				if id, ok := e.(string); ok && id != "" {
 					x[k] = n.app + "/" + id
@@ -701,23 +648,21 @@ func (n nodeIDs) walk(v any) any {
 	return v
 }
 
-// userObj is user v as it is here (user): one not this one's own says its node (_data.node),
-// this one's own none (that Iridium says the node its login here is of: this one).
+// userObj is user v as it is here: one not this one's own says its node (_data.node), this
+// one's own none (that Iridium says the node its login here is of: this one).
 func (n nodeIDs) userObj(v any) any {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return v
 	}
 	if id, ok := m["id"].(string); ok && id != "" {
-		here, own := n.user(id)
-		m["id"] = here
 		d, _ := m["_data"].(map[string]any)
 		switch {
-		case !own:
+		case !n.own(id):
 			if d == nil {
 				d = map[string]any{}
 			}
-			d["node"] = n.app
+			d["node"] = n.nodeOf(id)
 			m["_data"] = d
 		case d != nil:
 			delete(d, "node")
@@ -729,50 +674,10 @@ func (n nodeIDs) userObj(v any) any {
 	return m
 }
 
-// eventIDs is event v (channel.Event) with the members it names (member, added, removed) as they
-// are here (user); everyone ("*") as it is. Who did it is its message's author, mapped as any
-// user; its by, a name in lines before 0.2.118 alone, is no id.
-func (n nodeIDs) eventIDs(v any) any {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return v
-	}
-	one := func(x any) any {
-		if id, ok := x.(string); ok && id != "" && id != "*" {
-			x, _ = n.user(id)
-		}
-		return x
-	}
-	for k, e := range m {
-		switch k {
-		case "member":
-			m[k] = one(e)
-		case "added", "removed":
-			if l, ok := e.([]any); ok {
-				for i := range l {
-					l[i] = one(l[i])
-				}
-			}
-		}
-	}
-	return m
-}
-
-// words is text with its file links made those of Iridium app ("ir:<app>/<id>") and the users
-// its <at id/> name as they are here.
+// words is text with its file links made those of Iridium app ("ir:<app>/<id>").
 func (n nodeIDs) words(text string) string {
 	for _, ref := range files.Links(text) {
 		text = strings.ReplaceAll(text, "ir:"+ref, "ir:"+n.app+"/"+ref)
-	}
-	if strings.Contains(text, "<at ") {
-		text = satori.MapAts(text, func(e satori.Element) string {
-			for i := range e.Attrs {
-				if e.Attrs[i].Key == "id" && e.Attrs[i].Value != "" {
-					e.Attrs[i].Value, _ = n.user(e.Attrs[i].Value)
-				}
-			}
-			return satori.String([]satori.Element{e})
-		})
 	}
 	if strings.Contains(text, `src="internal:`) {
 		text = fileTags.ReplaceAllStringFunc(text, n.fileTag)
@@ -812,7 +717,8 @@ func (n nodeIDs) channel(v any) any {
 	delete(m, "parent_id")
 	if d, ok := m["_data"].(map[string]any); ok {
 		d["id"], d["node"], d["cwd"] = m["id"], n.app, ""
-		// Member session IDs belong to this row's node. Its avatar path is qualified by faces.
+		// Its agents' faces: as app gives them (one it runs for another: channelOf), else asked of
+		// app by the session there; read here through it (faces).
 		agents, _ := d["agents"].([]any)
 		for _, entry := range agents {
 			a, _ := entry.(map[string]any)
@@ -876,7 +782,7 @@ func (b satoriBackend) RemoteChannels(ctx context.Context, c satori.Caller, all 
 		if online {
 			cctx, cancel := context.WithTimeout(ctx, remoteWait)
 			defer cancel()
-			raw, err := s.forwardTo(cctx, callerAs(c), app, "channel.list", body)
+			raw, err := s.forwardTo(cctx, s.callerAs(c), app, "channel.list", body)
 			var l satori.List[satori.Channel]
 			if err == nil && json.Unmarshal(raw, &l) == nil {
 				if !all {
@@ -906,7 +812,7 @@ func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []sato
 		if online {
 			cctx, cancel := context.WithTimeout(ctx, remoteWait)
 			defer cancel()
-			raw, err := s.forwardTo(cctx, callerAs(c), app, "guild.list", nil)
+			raw, err := s.forwardTo(cctx, s.callerAs(c), app, "guild.list", nil)
 			var l satori.List[satori.Guild]
 			if err == nil && json.Unmarshal(raw, &l) == nil {
 				s.remotes.update(s, app, func(n *remoteNode) { n.Guilds = l.Data })
@@ -929,7 +835,7 @@ func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []sato
 // remoteLists is what of returns of each Iridium linked here, asked at once, in their order: for
 // one who reads what they share (manager) alone.
 func remoteLists[T any](s *Server, ctx context.Context, c satori.Caller, of func(app string, online bool) []T) []T {
-	if s.linkc == nil || !s.manager(callerAs(c)) {
+	if s.linkc == nil || !s.manager(s.callerAs(c)) {
 		return nil
 	}
 	apps := s.nodeApps()
@@ -1014,16 +920,12 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 	if s.sat == nil || ev.Channel == nil || ev.Channel.ID == "" {
 		return
 	}
-	self := ""
-	if id, ok := s.linkc.Of(app); ok {
-		self = s.linkc.Self(id)
-	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
 	var here satori.Event
-	if json.Unmarshal(s.fromNode(nodeIDs{app: app, self: self}, "event", raw), &here) != nil || here.Channel == nil {
+	if json.Unmarshal(s.fromNode(s.nodeIDs(app), "event", raw), &here) != nil || here.Channel == nil {
 		return
 	}
 	ch := here.Channel.ID
@@ -1100,16 +1002,12 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 // shares here, made, renamed, moved, gone: satori.Service.Guilds): its ids made this one's, what is
 // known of its groups brought up to date, kept in the outbox for those who read what it shares.
 func (s *Server) remoteGuildEvent(app string, ev satori.Event) {
-	self := ""
-	if id, ok := s.linkc.Of(app); ok {
-		self = s.linkc.Self(id)
-	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
 	var here satori.Event
-	if json.Unmarshal(s.fromNode(nodeIDs{app: app, self: self}, "event", raw), &here) != nil || here.Guild == nil || here.Guild.Data == nil {
+	if json.Unmarshal(s.fromNode(s.nodeIDs(app), "event", raw), &here) != nil || here.Guild == nil || here.Guild.Data == nil {
 		return
 	}
 	g := *here.Guild
@@ -1180,11 +1078,11 @@ func (s *Server) remoteWake(app string, ch *satori.Channel, seq int64, m *satori
 	if !theirs || login == "" {
 		return
 	}
-	if _, agent := store.SessionOfMember(login); agent {
+	if _, agent := s.sessionOf(login); agent {
 		return
 	}
 	name := cmp.Or(m.User.Name, m.User.Nick, login)
-	o := gate.Identity{App: app, Login: login, Name: name}
+	o := s.identity(app, login, name)
 	src := session.FromLogin(app, login, sourceTag(satori.Caller{AppName: s.Tag(app), LoginName: name}))
 	// Counted to whoever used it, that Iridium's person, by its login here ("<app>/<login>", via
 	// app; kumo, 2026-12-08), as a session that Iridium drives counts to its caller there
@@ -1218,7 +1116,7 @@ func (s *Server) wakeSent(c caller, app, ch, said string, out json.RawMessage) {
 func (s *Server) wakeThere(app string, ch *satori.Channel, seq int64, said, from string, o gate.Identity, src string, payer *gate.Identity) {
 	var woken []string
 	for _, e := range satori.Ats(said) {
-		sid, agent := store.SessionOfMember(e.Attr("id"))
+		sid, agent := s.sessionOf(e.Attr("id"))
 		if !agent || slices.Contains(woken, sid) {
 			continue
 		}
@@ -1255,7 +1153,7 @@ func (s *Server) remoteAts(ch string, seq int64, m *satori.Message) {
 	all := strings.Contains(m.Content, `<at type="all"`)
 	had := false
 	for _, p := range s.persons() {
-		c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
+		c := caller{Identity: s.identity(p.app, p.login, p.name)}
 		if !s.manager(c) || m.User != nil && (m.User.ID == p.login || m.User.ID == p.id) {
 			continue
 		}
@@ -1309,13 +1207,13 @@ func (s *Server) remoteReadPost(w http.ResponseWriter, r *http.Request, app, id 
 		refuse(w, http.StatusBadRequest, "bad_request", "seq: the number of a message of the channel")
 		return
 	}
-	if moved, err := s.st.SetChannelRead(id, memberOf(c), s.satoriUser(c).Name, seq); err != nil {
+	if moved, err := s.st.SetChannelRead(id, s.memberOf(c), s.satoriUser(c).Name, seq); err != nil {
 		s.fault(w, err)
 		return
 	} else if moved {
 		s.unreadSoon()
 	}
-	if had, err := s.st.ClearChannelAts(id, readerOf(c), seq); err == nil && had {
+	if had, err := s.st.ClearChannelAts(id, s.readerOf(c), seq); err == nil && had {
 		s.atsChanged()
 	}
 	reply(w, http.StatusOK, api.ChannelReads{Channel: id, End: end.End, Readers: []api.Reader{}})
@@ -1329,7 +1227,7 @@ func (s *Server) remoteRead(session, app, ch string) int64 {
 	if s.st == nil || session == "" || ch == "" {
 		return 0
 	}
-	seq, err := s.st.ChannelReadOf(app+"/"+ch, store.AgentMember(session))
+	seq, err := s.st.ChannelReadOf(app+"/"+ch, ident.AgentOf(s.self, session))
 	if err != nil {
 		s.logf("server: how far %s read %s/%s: %v", session, app, ch, err)
 	}
@@ -1341,7 +1239,7 @@ func (s *Server) noteRemoteRead(session, app, ch string, seq int64) {
 	if s.st == nil || seq <= 0 || session == "" || ch == "" {
 		return
 	}
-	if _, err := s.st.SetChannelRead(app+"/"+ch, store.AgentMember(session), cmp.Or(s.ch.Name(session), session), seq); err != nil {
+	if _, err := s.st.SetChannelRead(app+"/"+ch, ident.AgentOf(s.self, session), cmp.Or(s.ch.Name(session), session), seq); err != nil {
 		s.logf("server: how far %s read %s/%s: %v", session, app, ch, err)
 	}
 }

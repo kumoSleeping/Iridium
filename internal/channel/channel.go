@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kumoSleeping/iridium/internal/ident"
+
 	"github.com/kumoSleeping/iridium/internal/activity"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cron"
@@ -74,18 +76,14 @@ var ErrOn = errors.New("on")
 // errFrom: an entry of a message subscription's from is none of the senders there are.
 var errFrom = errors.New("from")
 
-// cleanFrom checks set's entries and drops those twice; self (an agent's own member) may not be
-// one. "agent:*" is every agent's turn's last words (api.AnyAgent).
+// cleanFrom checks set's entries and drops those twice: each a whole ID (docs/node.md "身份") or
+// a wildcard; self (an agent's own member) may not be one. "agent:*" is every agent's turn's last
+// words (api.AnyAgent).
 func cleanFrom(set []string, self string) ([]string, error) {
 	out := []string{}
 	for _, e := range set {
 		e = strings.TrimSpace(e)
-		ok := e == Everyone
-		if id, isAgent := strings.CutPrefix(e, "agent:"); isAgent {
-			ok = id != "" && e != self
-		} else if app, login, cut := strings.Cut(e, "/"); cut {
-			ok = app != "" && login != "" && !strings.Contains(login, "/")
-		}
+		ok := (ident.KindOf(e) != ident.None || ident.Wildcard(e)) && e != self
 		if !ok {
 			return nil, errFrom
 		}
@@ -99,13 +97,40 @@ func cleanFrom(set []string, self string) ([]string, error) {
 // TextMax is the most an event's Text may be, in characters.
 const TextMax = 2000
 
-// OnKinds says what an on may have, for a refusal: an agent's (self "agent:…") message, cron
-// and event join; a command's command too (kumo, 2026-12-07).
+// OnKinds says what an on may have, for a refusal: an agent's (self "<node>/agent:…") message,
+// cron and event join; a command's command too (kumo, 2026-12-07).
 func OnKinds(self string) string {
-	if strings.HasPrefix(self, "agent:") {
+	if ident.IsAgent(self) {
 		return `an agent's on: {message: {from, words}}, {cron}, {event: ["join"]}`
 	}
 	return `a command's on: {message: {from, words}}, {command}, {cron}, {event: ["join"]}`
+}
+
+// CleanOn is the package's CleanOn, the senders of each message subscription read first
+// (ParseID): one written short refuses it.
+func (s *Service) CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
+	if err := s.parseFrom(on); err != nil {
+		return nil, err
+	}
+	return CleanOn(on, self)
+}
+
+// parseFrom reads the senders of on's message subscriptions (ParseID).
+func (s *Service) parseFrom(on []api.Trigger) error {
+	if s.ParseID == nil {
+		return nil
+	}
+	for _, t := range on {
+		if t.Message == nil {
+			continue
+		}
+		for _, e := range t.Message.From {
+			if _, err := s.ParseID(e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // CleanOn checks the subscriptions of self (an agent's member, a script's: what it may not
@@ -115,7 +140,7 @@ func OnKinds(self string) string {
 // error, ask; a command on an agent) is refused, naming what is left.
 func CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
 	out := make([]api.Trigger, 0, len(on))
-	agent := strings.HasPrefix(self, "agent:")
+	agent := ident.IsAgent(self)
 	for i, t := range on {
 		at := func(f string, a ...any) error {
 			return fmt.Errorf("%w[%d].%s", ErrOn, i, fmt.Sprintf(f, a...))
@@ -125,7 +150,7 @@ func CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
 			kinds++
 			from, err := cleanFrom(t.Message.From, self)
 			if err != nil {
-				return nil, at(`message.from: a list of "*" (every person), "<app>/*", "<app>/<login>", "agent:<session>", "agent:*" (every agent), not its own`)
+				return nil, at(`message.from: a list of "*" (every person), "<node>/*", "<node>/<login>", "<node>/<app>/*", "<node>/<app>/<login>", "<node>/agent:<session>", "agent:*" (every agent), not its own`)
 			}
 			var words []string
 			for _, w := range t.Message.Words {
@@ -385,6 +410,10 @@ type Service struct {
 	// OnTaken, if set, is told each time an agent is given a name in a channel because another
 	// there goes by its own (names.go settle).
 	OnTaken func(Taken)
+	// ParseID, if set, reads an id taken as input (a person of people, a sender of an on's from):
+	// whole, or a wildcard; one written short an error that is ident.ErrShort, naming the whole
+	// form (docs/node.md "身份").
+	ParseID func(id string) (string, error)
 
 	// nmu: the names in the channels are settled one change at a time (names.go).
 	nmu sync.Mutex
@@ -459,7 +488,7 @@ func (s *Service) members() *index {
 			continue
 		}
 		ix.rows[r.Channel] = append(ix.rows[r.Channel], r)
-		if id, ok := store.SessionOfMember(r.Member); ok {
+		if id, ok := s.st.SessionOfMember(r.Member); ok {
 			ix.of[id] = append(ix.of[id], r.Channel)
 		}
 	}
@@ -478,7 +507,7 @@ func (s *Service) Subscribers() []Member {
 	var out []Member
 	for _, rows := range ix.rows {
 		for _, r := range rows {
-			id, ok := store.SessionOfMember(r.Member)
+			id, ok := s.st.SessionOfMember(r.Member)
 			if !ok || r.Triggers == "" || r.Triggers == "[]" {
 				continue
 			}
@@ -567,7 +596,7 @@ func (s *Service) Members(channel string) ([]Member, error) {
 	out := make([]Member, len(rows))
 	for i, r := range rows {
 		out[i] = Member{ChannelMember: r}
-		if id, ok := store.SessionOfMember(r.Member); ok {
+		if id, ok := s.st.SessionOfMember(r.Member); ok {
 			out[i].Session, out[i].Name = id, s.Name(id)
 		}
 	}
@@ -805,7 +834,7 @@ func (s *Service) Begin(ch, session, text string, writing bool, pre int64) (Mess
 			return m, nil
 		}
 	}
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: KindSaid, Text: text},
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.st.Node(), session), Kind: KindSaid, Text: text},
 		D: Data{Session: session, Writing: writing}})
 	return m, err
 }
@@ -873,7 +902,7 @@ func (s *Service) Wrote(ch string, seq int64, text string) (Message, bool) {
 // BeginWork: session's agent is at work in its turn, called in channel ch, and has said nothing
 // in it: a message of no words there that carries the work.
 func (s *Service) BeginWork(ch, session string, w Work) (Message, error) {
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: KindWork,
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: ident.AgentOf(s.st.Node(), session), Kind: KindWork,
 		Ref: fmt.Sprintf("w:%s:%d", session, time.Now().UnixNano())}, D: Data{Session: session, Work: &w}})
 	return m, err
 }

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,15 @@ const callTimeout = 30 * time.Second
 // Recheck even a quiet session: pushes are subscribed by ID and the peer checks
 // ownership when it subscribes. A session may have become available since then.
 const stateTTL = 15 * time.Second
+
+// That Iridium is pinged every PingEvery, and at once as a State lookup goes out: no pong within
+// PongWait (what websocket allows a control frame), and the connection is taken for gone. It is
+// closed, its calls fail at once (ErrOffline) and its sessions' states are the last ones, offline,
+// till it connects again. A peer slow to answer but still ponging is waited for (callTimeout).
+const (
+	PingEvery = 30 * time.Second
+	PongWait  = 5 * time.Second
+)
 
 type stateRead struct {
 	done   chan struct{} // non-nil while one caller is asking the peer
@@ -49,6 +59,12 @@ type Remote struct {
 	Takes []string
 	// Name is this Iridium's own name, told that one with Takes (Hello.Name).
 	Name func() string
+	// Node is this Iridium's node ID, told that one with Takes (Hello.Node).
+	Node string
+	// OnNode is told that Iridium's node ID (Hello.Node) as it connects, before anything of it
+	// is served: an error ends the connection, its reason told it (ErrRenamed: its app here was
+	// renamed to it; this Iridium's hello is told it first, for it to do the same). nil: taken.
+	OnNode func(node string) error
 	// Here makes a state of that Iridium's this one's: what this one keeps of the session itself
 	// (its name, group, channels here), over that one's. nil: its Iridium alone.
 	Here func(st *api.SessionState)
@@ -56,6 +72,9 @@ type Remote struct {
 	// who where it says none, that one's face (session.Call's Who, Name, Face; docs/link.md
 	// "用量"). nil: as it is.
 	Caller func(id string, c session.Call) session.Call
+	// UsageHere makes a usage that Iridium answered this one's to show (Usage): this one's own
+	// as this one names them, the faces of the rest read through it. nil: as that Iridium said it.
+	UsageHere func(u *api.Usage)
 	// Login is the login of that Iridium's session id was asked of it as (Open's Login), to ask it
 	// to carry it on again (Archive). nil: none.
 	Login func(id string) string
@@ -68,6 +87,7 @@ type Remote struct {
 	// said is closed once this Iridium's hello is written on conn (or conn failed before): a
 	// call goes after it, since that Iridium refuses one that speaks before its hello.
 	said    chan struct{}
+	ping    chan struct{} // a ping of conn at once (keepAlive)
 	hello   Hello
 	next    int64
 	waiting map[int64]chan Msg
@@ -99,18 +119,26 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	if err != nil {
 		return err
 	}
-	if m.Hello == nil || !slices.Contains(m.Hello.Gives, TakesIr) {
-		return refuse(c, fmt.Errorf("sessions: app %s: %w", r.App, ErrPeerOld))
+	if err := greeting(m.Hello, func(h Hello) bool { return slices.Contains(h.Gives, TakesIr) }); err != nil {
+		return refuse(c, fmt.Errorf("sessions: app %s: %w", r.App, err))
 	}
-	hello := Hello{Takes: r.Takes}
+	hello := Hello{Takes: r.Takes, Node: r.Node}
 	if r.Name != nil {
 		hello.Name = r.Name()
 	}
-	said := make(chan struct{})
+	if r.OnNode != nil {
+		if err := r.OnNode(m.Hello.Node); err != nil {
+			if errors.Is(err, ErrRenamed) {
+				_ = c.Write(ctx, Msg{Hello: &hello})
+			}
+			return refuse(c, fmt.Errorf("sessions: app %s: %w", r.App, err))
+		}
+	}
+	said, ping := make(chan struct{}), make(chan struct{}, 1)
 	r.mu.Lock()
 	r.dropCalls()
 	clear(r.reads)
-	r.conn, r.hello, r.said = c, *m.Hello, said
+	r.conn, r.hello, r.said, r.ping = c, *m.Hello, said, ping
 	watched := slices.Clone(r.watched)
 	r.mu.Unlock()
 	defer r.offline(c)
@@ -126,10 +154,13 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	if r.OnConnect != nil {
 		go r.OnConnect()
 	}
+	ctx, gone := context.WithCancelCause(ctx)
+	defer gone(nil)
+	go keepAlive(ctx, gone, c, ping)
 	for {
 		m, err := c.Read(ctx)
 		if err != nil {
-			return err
+			return cmp.Or(context.Cause(ctx), err)
 		}
 		switch {
 		case m.ID != 0:
@@ -151,6 +182,28 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 			if r.OnDraft != nil {
 				r.OnDraft(*m.Draft)
 			}
+		}
+	}
+}
+
+// keepAlive pings c every PingEvery and as asked (ping): one with no pong within PongWait ends
+// the connection (gone).
+func keepAlive(ctx context.Context, gone context.CancelCauseFunc, c Conn, ping <-chan struct{}) {
+	t := time.NewTicker(PingEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-ping:
+		}
+		pctx, cancel := context.WithTimeout(ctx, PongWait)
+		err := c.Ping(pctx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			gone(fmt.Errorf("no pong within %v: %w", PongWait, err))
+			return
 		}
 	}
 }
@@ -184,6 +237,16 @@ func (r *Remote) OwnIDs() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.conn != nil && r.hello.OwnIDs
+}
+
+// end ends the connection of that Iridium, if one is up, saying why (err).
+func (r *Remote) end(err error) {
+	r.mu.Lock()
+	c := r.conn
+	r.mu.Unlock()
+	if c != nil {
+		_ = refuse(c, err)
+	}
 }
 
 // forget: session id is no session of that Iridium's here any more: its last state goes.
@@ -512,8 +575,15 @@ func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 		done := make(chan struct{})
 		read = &stateRead{done: done}
 		r.reads[id] = read
+		ping := r.ping
 		r.mu.Unlock()
 
+		// Gone half-open, the connection is closed within PongWait, and this read answered
+		// offline (keepAlive).
+		select {
+		case ping <- struct{}{}:
+		default:
+		}
 		var st api.SessionState
 		err := r.call(bg, "State", []any{&st}, id)
 		if err == nil {
@@ -660,6 +730,9 @@ func (r *Remote) Quota(ctx context.Context, id string, refresh bool) (q *api.Age
 }
 func (r *Remote) Usage(ctx context.Context, id string, ask UsageAsk) (u api.Usage, err error) {
 	err = r.call(ctx, "Usage", []any{&u}, id, ask)
+	if err == nil && r.UsageHere != nil {
+		r.UsageHere(&u)
+	}
 	return
 }
 

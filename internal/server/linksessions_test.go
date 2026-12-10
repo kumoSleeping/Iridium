@@ -22,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -241,7 +242,7 @@ func TestFarMember(t *testing.T) {
 		}
 	}
 	// Out of the channel: A is told, and it is forgotten here.
-	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+far, nil, nil)
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+ident.AgentOf(b.s.self, far), nil, nil)
 	if b.s.far.Far(far) != "" {
 		t.Fatal("still routed there")
 	}
@@ -294,7 +295,7 @@ func TestFarMemberRole(t *testing.T) {
 	}
 
 	// Its card at B is A's, where it runs (sessions.Sessions.Card): read, changed, kept as a role.
-	member := store.AgentMember(far)
+	member := ident.AgentOf(b.s.self, far)
 	var card api.MemberCard
 	b.want(200, "web", "GET", "/v1/internal/members/"+member, nil, &card)
 	if card.Persona != "quiet" {
@@ -747,7 +748,7 @@ func TestFarAgentCard(t *testing.T) {
 		t.Fatalf("members: %+v", ms.Members)
 	}
 	far := ms.Members[i].Session
-	member := store.AgentMember(far)
+	member := ident.AgentOf(b.s.self, far)
 
 	// Its name: set at A, where it is; here at once.
 	name := "Kaede"

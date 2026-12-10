@@ -117,13 +117,14 @@ var _ sessions.Sessions = localSessions{}
 // call too (route.Call with its Ir): the turn that takes it is that Iridium's, and its agent's
 // ir goes there. Its words are written there, by that Iridium (no channel here is call.Channel).
 //
-// The turn it begins or joins is that Iridium's person's (linkOrigin; origin.go): never this
+// The turn it begins or joins is that Iridium's person's (linkCallOrigin; origin.go): never this
 // one's host's, nor its opener's (kumo, 2026-12-08: an approval goes to whoever woke the turn).
 func (l localSessions) SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (string, bool, error) {
 	if call.Ir == "" {
 		return l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
 	}
-	s, o := l.s, linkOrigin(call)
+	s := l.s
+	o := s.linkCallOrigin(call)
 	if want != "" {
 		s.noteInput(id, want, o)
 	}
@@ -137,13 +138,13 @@ func (l localSessions) SendAs(ctx context.Context, id, want, text string, call s
 	return input, queued, err
 }
 
-// linkOrigin is whose words call, another Iridium's (call.Ir; its From as linkPeer.From made
+// linkCallOrigin is whose words call, another Iridium's (call.Ir; its From as linkPeer.From made
 // it), are here: that Iridium's person, the login of its app here they came by
 // ("<app>/<login>", as their use is counted: Owner).
-func linkOrigin(call session.Call) gate.Identity {
+func (s *Server) linkCallOrigin(call session.Call) gate.Identity {
 	app, _, login := session.FromParts(call.From)
 	name := []rune(strings.TrimSpace(call.Name))
-	return gate.Identity{App: app, Login: login, Name: cmp.Or(string(name[:min(len(name), 64)]), login)}
+	return s.identity(app, login, cmp.Or(string(name[:min(len(name), 64)]), login))
 }
 
 // sendLinked is SendAs of call, another Iridium's.
@@ -162,7 +163,7 @@ func (l localSessions) sendLinked(ctx context.Context, id, want, text string, ca
 	keep := func() {}
 	if call.Channel != "" && strings.HasPrefix(text, "<channel ") {
 		var words string
-		o := linkOrigin(call)
+		o := s.linkCallOrigin(call)
 		if words, keep = s.relay.IridiumAs(id, true, &o); words != "" {
 			text = words + "\n" + text
 		}

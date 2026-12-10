@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/search"
 )
 
@@ -584,7 +585,7 @@ func (s *Store) MoveAgent(old, next string) error {
 		q    string
 		args []any
 	}{
-		{`UPDATE OR REPLACE channel_members SET member = ? WHERE member = ?`, []any{AgentMember(next), AgentMember(old)}},
+		{`UPDATE OR REPLACE channel_members SET member = ? WHERE member = ?`, []any{ident.AgentOf(s.Node(), next), ident.AgentOf(s.Node(), old)}},
 		{`UPDATE OR REPLACE agent_names SET session = ? WHERE session = ?`, []any{next, old}},
 		{`UPDATE OR REPLACE avatars SET key = ? WHERE key = ?`, []any{"c:" + next, "c:" + old}},
 		{`UPDATE OR REPLACE meta SET key = ? WHERE key = ?`, []any{"spawned:" + next, "spawned:" + old}},
@@ -1054,14 +1055,6 @@ func (s *Store) DeleteChannel(id string) error {
 	}
 	_, err := s.db.Exec(`DELETE FROM channels WHERE id = ?`, id)
 	return err
-}
-
-// AgentMember is the member a session is.
-func AgentMember(session string) string { return "agent:" + session }
-
-// SessionOfMember is the session member is, if it is an agent.
-func SessionOfMember(member string) (string, bool) {
-	return strings.CutPrefix(member, "agent:")
 }
 
 // ---- what an agent was given ----

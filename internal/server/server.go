@@ -71,7 +71,7 @@ type Server struct {
 	far        *sessions.Router
 	feed       *sessions.Feed
 	farSaved   farSaved
-	farListed  sync.Map // a far session's last channel member display (linksessions.go)
+	farListed  sync.Map // a far session's id → what the list showed of it last (linksessions.go)
 	farNamed   sync.Map // a far session's id → its name as last said (linksessions.go)
 	farFaced   sync.Map // a far session's id → its face's version as last said (linksessions.go)
 	faceTakes  sync.Map // a caller at another Iridium whose face is being taken from it (usagewho.go)
@@ -93,12 +93,16 @@ type Server struct {
 	termsSeq  atomic.Int64
 	termsMu   sync.Mutex
 	termsOnce sync.Once
+	termSocks termSocks // the terminal sockets open at computers (dropTermSockets)
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.
 	tokenFor func(tok string) (endpointID, session string, ok bool)
 	st       *store.Store
-	logf     func(string, ...any)
+	// self is this Iridium's node ID (docs/node.md "身份"): its people "<self>/<login>", its
+	// agents "<self>/agent:<session>".
+	self string
+	logf func(string, ...any)
 	// ConfigPath is where PUT /v1/internal/public saves public.origin; "" saves it nowhere.
 	ConfigPath string
 	// Updater, if set, serves /v1/internal/update and carries the state "update".
@@ -114,11 +118,12 @@ type Server struct {
 
 	cmu      sync.Mutex   // one config change at a time (SaveConfig); guards cfg's settings
 	used     atomic.Int64 // when a person last did something on the page or the app (unix ms; noteUse)
-	gmu      sync.Mutex   // one change of ir_web at a time
+	gmu      sync.Mutex   // one change of the web layer at a time
+	renameMu sync.Mutex   // one app renamed to its node ID at a time (linkrename.go)
 	g        *gate.Gate   // the core's door and registry (access.go)
 	w        atomic.Pointer[webapp.Web]
-	webToken string     // ir_web's own TOKEN, which it speaks to the core with
-	initErr  error      // ir_web for cfg.Public.Origin would not open; Listen gives it
+	webToken string     // the web layer's own TOKEN, which it speaks to the core with
+	initErr  error      // the web layer for cfg.Public.Origin would not open; Listen gives it
 	asks     *needs     // what waits for a person (needs.go)
 	more     *moreNeeds // asks' first sightings (needs_more.go)
 	pairs    *pairs     // apps asking to pair (pairing.go)
@@ -209,7 +214,7 @@ type Server struct {
 	voiceNow map[string][]voice.Member
 }
 
-// New is the API over m. Apps and logins live in m's store; on the TCP address ir_web (package
+// New is the API over m. Apps and logins live in m's store; on the TCP address the web layer (package
 // webapp: passkeys, cookies, the page) stands in front of the core's TOKEN gate (package gate);
 // the unix socket is the host.
 func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ...any)) *Server {
@@ -217,6 +222,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		logf = log.Printf
 	}
 	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
+	s.self = s.st.Node()
 	s.used.Store(time.Now().UnixMilli())
 	s.ir = linkIr{s: s, hello: &sync.Map{}}
 	s.wireSessions()
@@ -236,6 +242,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
 	s.ch = channel.New(s.st, s.ss, logf)
+	s.ch.ParseID = s.parseID
 	// One another Iridium runs: its name is that one's, as its last state said it (docs/link.md).
 	s.ch.Far = s.far.FarLast
 	// An agent's name in a channel none of its people goes by: "@kumo" calls one, never both
@@ -337,7 +344,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	return s
 }
 
-// Close closes ir_web and the gate and stops Satori's events.
+// Close closes the web layer and the gate and stops Satori's events.
 func (s *Server) Close() {
 	s.closed.Store(true)
 	if a := s.localExec.Swap(nil); a != nil {
@@ -376,9 +383,9 @@ func (s *Server) Handler(local bool) http.Handler {
 	mux.HandleFunc("GET /v1/internal/sessions/{id}", s.masked(s.get))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/first", s.first)
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/image", s.image)
-	mux.HandleFunc("POST /v1/internal/sessions/{id}/interrupt", s.stopping(s.interrupt))
-	mux.HandleFunc("POST /v1/internal/sessions/{id}/tasks/{task}/stop", s.steers(s.stopTask))
-	mux.HandleFunc("POST /v1/internal/sessions/{id}/stop", s.steers(s.stop))
+	mux.HandleFunc("POST /v1/internal/sessions/{id}/interrupt", s.stopping(s.inGuestTurn(s.interrupt)))
+	mux.HandleFunc("POST /v1/internal/sessions/{id}/tasks/{task}/stop", s.steers(s.inGuestTurn(s.stopTask)))
+	mux.HandleFunc("POST /v1/internal/sessions/{id}/stop", s.steers(s.inGuestTurn(s.stop)))
 	mux.HandleFunc("POST /v1/internal/sessions/{id}/recheck", s.use(s.recheck))
 	// The session's agent's own commands (an app sets its menu from them).
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
@@ -524,7 +531,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 	first := api.NewMember{Agent: req.Agent, Model: req.Model, Mode: req.Mode, Effort: req.Effort, Preset: req.Preset, Attach: req.Attach,
 		Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, Nick: cmp.Or(setup.Nick, req.Nick), On: setup.On}
 	if first.On == nil {
-		first.On = makerOn(c)
+		first.On = s.makerOn(c)
 	}
 	for _, a := range append([]api.NewMember{first}, setup.Agents...) {
 		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
@@ -641,7 +648,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	}
 	id, err := s.m.Create(ctx, req, s.fromOf(c, req.Caller))
 	if id != "" && err == nil {
-		// Who sees its record: the people any new channel has (DefaultPeople).
+		// Who sees its record: the people any new channel has (defaultPeople).
 		if err := s.setNewPeople(c, id, nil); err != nil {
 			s.logf("server: %s: its people: %v", id, err)
 		}
@@ -897,7 +904,7 @@ func stopperName(s *Server, session string, c ...caller) string {
 var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|side|cards|scripts|public|terms|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
-// out (unknown, or not this caller's: needs are a person's on ir_web or at the host; pairing,
+// out (unknown, or not this caller's: needs are a person's or the host's; pairing,
 // asked by a page from before 2026-12-02, is no more).
 func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored []api.StateEvent) {
 	for _, k := range keys {
@@ -914,7 +921,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 }
 
 // watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
-// through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.
+// through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for the web layer.
 // What c is let see is read as it begins; c's trust changing (a login made a guest or not, a
 // guest's channels: guestChanged) begins it again on the same
 // connection, every state sent whole as now filtered. A state that did not change is not sent
@@ -1112,5 +1119,5 @@ func (s *Server) execConnect(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "no_permission", "an executor connects with a TOKEN")
 		return
 	}
-	s.Remote.Serve(w, r, c.ID(), c.Name)
+	s.Remote.Serve(w, r, c.App, c.Name)
 }

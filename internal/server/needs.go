@@ -137,14 +137,6 @@ func (cs *needs) poke() {
 	}()
 }
 
-// forSession includes answered needs: ir waits for the outcome of the request it made.
-func (cs *needs) forSession(id, session string) bool {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	n := cs.all[id]
-	return session != "" && n != nil && n.c.Session == session
-}
-
 // peek is pending need id, unclaimed.
 func (cs *needs) peek(id string) (api.Need, bool) {
 	cs.mu.Lock()

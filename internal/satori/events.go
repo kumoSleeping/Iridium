@@ -306,7 +306,7 @@ func (s *Service) sees(c Caller, e entry) bool {
 // message, its reactions, a button pressed), only in a channel it is one of the people of (kumo,
 // 2026-12-02: as on a platform, a bot hears the groups it is in); everything else as it sees.
 func (s *Service) hears(c Caller, e entry) bool {
-	if person(c.App) {
+	if s.person(c.App) {
 		return true
 	}
 	t := e.ev.Type
@@ -455,7 +455,7 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ready := Ready{Logins: []Login{}, ProxyURLs: []string{}}
 	for _, l := range cn.logins(s.b.Logins(c.App)) {
-		ready.Logins = append(ready.Logins, loginOf(c.App, l, cn.sn(l.ID), true))
+		ready.Logins = append(ready.Logins, s.loginOf(c.App, l, cn.sn(l.ID), true))
 	}
 	if err := cn.send(ctx, OpReady, ready); err != nil {
 		return
@@ -557,7 +557,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 					if e.app == cn.app && len(logins) > 0 {
 						l := logins[0]
 						ev := s.render(e, cn.app, l.ID)
-						lg := loginOf(cn.app, l, cn.sn(l.ID), false)
+						lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 						ev.Login = &lg
 						if !send(l, ev) {
 							return
@@ -573,7 +573,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 						if c := (Caller{App: cn.app, Login: l.ID, LoginName: l.Name}); s.sees(c, e) && s.hears(c, e) {
 							ev := s.render(e, cn.app, l.ID)
 							if l.ID != "" {
-								lg := loginOf(cn.app, l, cn.sn(l.ID), false)
+								lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 								ev.Login = &lg
 							}
 							if !send(l, ev) {
@@ -591,7 +591,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 							continue
 						}
 						ev := s.render(e, cn.app, l.ID)
-						lg := loginOf(cn.app, l, cn.sn(l.ID), false)
+						lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 						ev.Login = &lg
 						if !send(l, ev) {
 							return

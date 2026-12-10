@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"net/http"
 	"strings"
 	"time"
 
@@ -18,23 +17,6 @@ import (
 // not host are left out (their state is their transcript, read): the page asks for those under
 // the count, as before.
 const facesKey = "faces"
-
-func modelFaceKey(agent, model string) string { return "m:" + agent + ":" + model }
-
-// modelAvatarGet serves the local default for an exact harness and model, even when the
-// session using that model belongs to another node.
-func (s *Server) modelAvatarGet(w http.ResponseWriter, r *http.Request) {
-	img, v, ok, err := s.st.Avatar(modelFaceKey(r.PathValue("agent"), r.URL.Query().Get("model")))
-	if err != nil {
-		s.error(w, err)
-		return
-	}
-	if !ok {
-		refuse(w, http.StatusNotFound, "not_found", "no avatar")
-		return
-	}
-	serveFace(w, r, img, v)
-}
 
 // facesChanged tells the pages a face changed: the count "avatars", and the faces' versions.
 func (s *Server) facesChanged() {
@@ -89,11 +71,6 @@ func (s *Server) facesNow() map[string]string {
 		return out
 	}
 	src := s.knownFaces()
-	for key, v := range src.Versions {
-		if strings.HasPrefix(key, "m:") {
-			out[key] = v
-		}
-	}
 	for _, x := range l {
 		if !x.Hosted && !x.Channel {
 			continue
@@ -128,10 +105,6 @@ func (s *Server) facesFor(c caller, v []byte) []byte {
 	}
 	seen := map[string]bool{}
 	for k := range m {
-		if strings.HasPrefix(k, "m:") {
-			delete(m, k)
-			continue
-		}
 		id := strings.TrimPrefix(k, "c:")
 		ok, known := seen[id]
 		if !known {

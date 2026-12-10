@@ -66,9 +66,10 @@ type Peer interface {
 	From(id string, c session.Call) string
 	// Ir names it as a session.Call's Ir: the link's ID here.
 	Ir() string
-	// Greeted: its hello, what it takes beyond the calls (Hello.Takes), before any call of its
-	// is answered.
-	Greeted(h Hello)
+	// Greeted: its hello, its node ID and what it takes beyond the calls (Hello.Node, Takes),
+	// before any call of its is answered. An error ends the connection, said as its reason:
+	// ErrRenamed (this Iridium's app of it renamed to its node ID), or why it is refused.
+	Greeted(h Hello) error
 	// AskFor is whose turn raised ask request of session id, as it names its caller (its
 	// session.Call's Who): told it with the ask (api.Ask.For), so that the ask goes to that one
 	// there; "" none of its.
@@ -149,12 +150,13 @@ func (f *Feed) tap(t func(session.Notice)) (stop func()) {
 
 // Serve is A's side of the connection c to peer p till it or ctx ends: its calls answered by
 // local, what happens in the sessions it watches told it (notices from feed; states and drafts
-// from h, as A's own pages get them). Its hello, with TakesIr, comes first (after a Sub at most)
-// and within HelloWait; else it is refused (ErrPeerOld).
-func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, p Peer, version string, logf func(string, ...any)) error {
+// from h, as A's own pages get them). This one's hello says node, its node ID. Its hello, with its
+// node ID and TakesIr, comes first (after a Sub at most) and within HelloWait; else it is refused
+// (ErrPeerOld).
+func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, p Peer, version, node string, logf func(string, ...any)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := c.Write(ctx, Msg{Hello: &Hello{Methods: Methods(), Version: version, Gives: []string{TakesIr}, OwnIDs: true}}); err != nil {
+	if err := c.Write(ctx, Msg{Hello: &Hello{Node: node, Methods: Methods(), Version: version, Gives: []string{TakesIr}, OwnIDs: true}}); err != nil {
 		return err
 	}
 	var mu sync.Mutex
@@ -233,10 +235,12 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		}
 		switch {
 		case m.Hello != nil:
-			if !slices.Contains(m.Hello.Takes, TakesIr) {
-				return refuse(c, ErrPeerOld)
+			if err := greeting(m.Hello, takesIr); err != nil {
+				return refuse(c, err)
 			}
-			p.Greeted(*m.Hello)
+			if err := p.Greeted(*m.Hello); err != nil {
+				return refuse(c, err)
+			}
 		case m.Sub != nil:
 			watch(*m.Sub)
 		case m.M != "":
@@ -254,9 +258,12 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	}
 }
 
-// greeted reads c till its hello (Hello.Takes with TakesIr), a Sub before it watched: p is told
-// it. A call before it, a hello without, or none within HelloWait is an Iridium before 0.2.111:
-// refused.
+// takesIr: hello, B's, says it takes an agent's ir (TakesIr).
+func takesIr(h Hello) bool { return slices.Contains(h.Takes, TakesIr) }
+
+// greeted reads c till its hello (its node ID, Hello.Takes with TakesIr), a Sub before it
+// watched: p is told it. A call before it, a hello without, or none within HelloWait is an
+// older Iridium: refused.
 func greeted(ctx context.Context, c Conn, p Peer, watch func([]string)) error {
 	hctx, cancel := context.WithTimeout(ctx, HelloWait)
 	defer cancel()
@@ -267,10 +274,15 @@ func greeted(ctx context.Context, c Conn, p Peer, watch func([]string)) error {
 			return refuse(c, fmt.Errorf("%w (no hello in %s)", ErrPeerOld, HelloWait))
 		case err != nil:
 			return err
-		case m.Hello != nil && slices.Contains(m.Hello.Takes, TakesIr):
-			p.Greeted(*m.Hello)
+		case m.Hello != nil:
+			if err := greeting(m.Hello, takesIr); err != nil {
+				return refuse(c, err)
+			}
+			if err := p.Greeted(*m.Hello); err != nil {
+				return refuse(c, err)
+			}
 			return nil
-		case m.Hello != nil, m.M != "":
+		case m.M != "":
 			return refuse(c, ErrPeerOld)
 		case m.Sub != nil:
 			watch(*m.Sub)

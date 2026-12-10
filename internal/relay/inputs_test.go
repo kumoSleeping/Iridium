@@ -36,7 +36,7 @@ func (f facts) Session(id string) (SessionFacts, bool) {
 	return s, ok
 }
 
-// Computers: each login of ir_web in comps its computers there, by its login as its name; one
+// Computers: each person of this node in comps its computers there, by its login as its name; one
 // not there none to tell.
 func (f facts) Computers(_ string, o gate.Identity) (string, []assemble.Computer, bool) {
 	cs, ok := f.comps[o.Login]
@@ -50,7 +50,7 @@ func (f facts) Computers(_ string, o gate.Identity) (string, []assemble.Computer
 func (f facts) AgentColors(ch string) (map[string]string, bool) {
 	out := map[string]string{}
 	for _, m := range f.r.agentMembers(ch) {
-		id := strings.TrimPrefix(m.ID, "agent:")
+		id := strings.TrimPrefix(m.ID, "n1/agent:")
 		if c := f.self[id].Color; c != "" {
 			out[id] = c
 		}
@@ -99,7 +99,7 @@ func TestLedgerGivesWhatChanged(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 0, "a", "b")
 	first := g.call("c1", "a", "one")
-	for _, want := range []string{`<channel id="c1" name="room c1">`, "<members>", `<member name="b" id="agent:b"/>`, "<todo>name this channel"} {
+	for _, want := range []string{`<channel id="c1" name="room c1">`, "<members>", `<member name="b" id="n1/agent:b"/>`, "<todo>name this channel"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("first without %q:\n%s", want, first)
 		}
@@ -114,7 +114,7 @@ func TestLedgerGivesWhatChanged(t *testing.T) {
 	if _, err := g.log.Join("c1", "c", nil, "c"); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.call("c1", "a", "three"); !strings.Contains(got, `<member name="c" id="agent:c"/>`) || !strings.Contains(got, `<member name="b" id="agent:b"/>`) {
+	if got := g.call("c1", "a", "three"); !strings.Contains(got, `<member name="c" id="n1/agent:c"/>`) || !strings.Contains(got, `<member name="b" id="n1/agent:b"/>`) {
 		t.Errorf("after one joined:\n%s", got)
 	}
 	// The title is asked again at the tenth call after it was.
@@ -225,11 +225,11 @@ func TestMentions(t *testing.T) {
 	g.withFacts("a", "b")
 	send := func(text string) error {
 		p := person("c1", text)
-		p.Session, p.Member, p.By = "a", "agent:a", "agent:a"
+		p.Session, p.Member, p.By = "a", "n1/agent:a", "n1/agent:a"
 		_, err := g.r.Post(context.Background(), p)
 		return err
 	}
-	for i, text := range []string{`<at name="b"/> by name`, `<at id="agent:b"/> by id`} {
+	for i, text := range []string{`<at name="b"/> by name`, `<at id="n1/agent:b"/> by id`} {
 		if err := send(text); err != nil {
 			t.Fatal(err)
 		}
@@ -239,10 +239,10 @@ func TestMentions(t *testing.T) {
 		}
 	}
 	ms, _ := g.log.List("c1", 0, -1, 10)
-	if len(ms) < 1 || !strings.HasPrefix(ms[0].Text, `<at id="agent:b" name="b"/> by name`) {
+	if len(ms) < 1 || !strings.HasPrefix(ms[0].Text, `<at id="n1/agent:b" name="b"/> by name`) {
 		t.Errorf("kept as: %+v", ms)
 	}
-	for _, text := range []string{`<at name="zz"/> hi`, `<at id="agent:zz"/> hi`} {
+	for _, text := range []string{`<at name="zz"/> hi`, `<at id="n1/agent:zz"/> hi`} {
 		if err := send(text); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "a, b") {
 			t.Errorf("%s: %v", text, err)
 		}
@@ -261,8 +261,8 @@ func TestMentions(t *testing.T) {
 		t.Fatalf("shown: %q %q", shown, g.log.ShownIn("c2", "e"))
 	}
 	p := person("c2", `<at name="`+shown+`"/> which?`)
-	p.Session, p.Member, p.By = "a", "agent:a", "agent:a"
-	if _, err := g.r.Post(context.Background(), p); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "agent:d") || !strings.Contains(err.Error(), "agent:e") {
+	p.Session, p.Member, p.By = "a", "n1/agent:a", "n1/agent:a"
+	if _, err := g.r.Post(context.Background(), p); !errors.Is(err, ErrNoMention) || !strings.Contains(err.Error(), "n1/agent:d") || !strings.Contains(err.Error(), "n1/agent:e") {
 		t.Errorf("one name, two members: %v", err)
 	}
 	// A plain @ in its reply: no one called; its next input says so.
@@ -408,10 +408,10 @@ func TestEventsGiven(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 0, "a", "b")
 	g.call("c1", "a", "one")
-	g.ev.Happened("c1", satori.User{ID: "u1", Name: "Alice"}, "Alice 邀请 @c 加入了频道", "u1", &channel.Event{Type: "join", Member: "agent:c", Nick: "c"})
-	g.ev.Happened("c1", satori.User{ID: "agent:b"}, "@b 改名为 @bee", "", &channel.Event{Type: "rename", Member: "agent:b", Nick: "bee", From: "b"})
-	g.ev.Happened("c1", satori.User{}, "定时 09:00 → @b", "", &channel.Event{Type: "cron", Member: "agent:b", Nick: "b"})
-	g.ev.Happened("c1", satori.User{ID: "u1", Name: "Alice"}, "Alice 将 @c 移出了频道", "u1", &channel.Event{Type: "leave", Member: "agent:c", Nick: "c"})
+	g.ev.Happened("c1", satori.User{ID: "n1/u1", Name: "Alice"}, "Alice 邀请 @c 加入了频道", "u1", &channel.Event{Type: "join", Member: "n1/agent:c", Nick: "c"})
+	g.ev.Happened("c1", satori.User{ID: "n1/agent:b"}, "@b 改名为 @bee", "", &channel.Event{Type: "rename", Member: "n1/agent:b", Nick: "bee", From: "b"})
+	g.ev.Happened("c1", satori.User{}, "定时 09:00 → @b", "", &channel.Event{Type: "cron", Member: "n1/agent:b", Nick: "b"})
+	g.ev.Happened("c1", satori.User{ID: "n1/u1", Name: "Alice"}, "Alice 将 @c 移出了频道", "u1", &channel.Event{Type: "leave", Member: "n1/agent:c", Nick: "c"})
 	got := g.call("c1", "a", "two")
 	for _, want := range []string{
 		`<event id="2" type="join" by="Alice"><at name="c"/> joined</event>`,
@@ -430,7 +430,7 @@ func TestEventsGiven(t *testing.T) {
 	if _, err := g.log.Join("c1", "d", nil, "d"); err != nil {
 		t.Fatal(err)
 	}
-	seq := g.ev.Happened("c1", satori.User{ID: "u1", Name: "Alice"}, "Alice 邀请 @d 加入了频道", "u1", &channel.Event{Type: "join", Member: "agent:d", Nick: "d"})
+	seq := g.ev.Happened("c1", satori.User{ID: "n1/u1", Name: "Alice"}, "Alice 邀请 @d 加入了频道", "u1", &channel.Event{Type: "join", Member: "n1/agent:d", Nick: "d"})
 	if _, err := g.r.Deliver(context.Background(), Delivery{Channel: "c1", To: "d", Seq: seq, Greet: true, By: "Alice", From: FromIridium}); err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +551,7 @@ func TestComputersTold(t *testing.T) {
 		t.Helper()
 		n := len(g.ss.given("a"))
 		p := person("c1", "@a "+words)
-		p.Member, p.By, p.Origin = "ir_web/"+login, "ir_web/"+login, gate.Identity{App: gate.WebApp, Login: login}
+		p.Member, p.By, p.Origin = "n1/"+login, "n1/"+login, web(login)
 		if _, err := g.r.Post(context.Background(), p); err != nil {
 			t.Fatal(err)
 		}
@@ -592,7 +592,7 @@ func TestComputersTold(t *testing.T) {
 	// Joining a turn going on that stays u1's (as ir sh acts in it): u1's computers, as told
 	// already; not u2's, which the turn cannot use.
 	g.h.mu.Lock()
-	g.h.turns = map[string]gate.Identity{"a": {App: gate.WebApp, Login: "u1"}}
+	g.h.turns = map[string]gate.Identity{"a": web("u1")}
 	g.h.mu.Unlock()
 	f.comps["u2"] = []assemble.Computer{{Name: "pc", OS: "linux"}}
 	if got := by("u2", "nine"); strings.Contains(got, "computer") {

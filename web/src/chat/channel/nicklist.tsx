@@ -28,7 +28,7 @@ export function NickList({ open, rows, at, pick, point }: { open: boolean; rows:
             className={cn("flex h-8 w-full shrink-0 cursor-default items-center gap-2.5 rounded-md px-2.5 text-left text-base outline-none select-none pointer-coarse:h-9", i === at && "g-picked-in")}
           >
             {/* The names that call more than one: a mark of their own, no logo (the user, 2026-11-13). */}
-            {r.member === "*" ? <Users size={14} className="shrink-0 text-ink-2" /> : r.member === "agent:*" ? <Bot size={14} className="shrink-0 text-ink-2" /> : <WithNode of={r} size={14}>{localSession(r) === undefined ? <MemberPic member={r.member} name={r.nick} avatar={r.avatar} agent={r.agent || undefined} model={r.model} node={r.node} size={14} /> : <Face id={r.session} agent={r.agent} size={14} />}</WithNode>}
+            {r.member === "*" ? <Users size={14} className="shrink-0 text-ink-2" /> : r.member === "agent:*" ? <Bot size={14} className="shrink-0 text-ink-2" /> : <WithNode of={r} size={14}>{localSession(r) === undefined ? <MemberPic member={r.member} name={r.nick} avatar={r.avatar} agent={r.agent || undefined} node={r.node} size={14} /> : <Face id={r.session} agent={r.agent} size={14} />}</WithNode>}
             <span className="shrink-0">{r.nick}</span>
             <span className="min-w-0 flex-1 truncate text-right text-xs text-ink-3">{r.name}</span>
             <Lamp status={r.status} />

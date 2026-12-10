@@ -54,9 +54,10 @@ type ChannelMembers struct {
 	Logins []ChannelLogin `json:"logins"`
 }
 
-// ChannelApp is an app among a channel's people. Web: ir_web, the pages' logins. Member: all of
-// its logins as a member and as a sender a wake-up names ("<id>/*"); Whole: they are among the
-// people (everyone is, or its all are named), else only its Logins named are.
+// ChannelApp is an app among a channel's people, by its ID (a node's is its node ID: docs/node.md
+// "身份"). Web: this node's own, its people. Member: all of its logins
+// as a member and as a sender a wake-up names ("<id>/*"); Whole: they are among the people
+// (everyone is, or its all are named), else only its Logins named are.
 type ChannelApp struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -68,7 +69,7 @@ type ChannelApp struct {
 }
 
 // ChannelLogin is a login among a channel's people, of App (a ChannelApp's ID). Member: it as a
-// member and as a sender ("<app>/<login>"). Node: the Iridium it is of, where the channel is
+// member and as a sender, its whole ID. Node: the Iridium it is of, where the channel is
 // another's (as ChannelMember's).
 type ChannelLogin struct {
 	App    string `json:"app"`
@@ -135,29 +136,27 @@ type Injection struct {
 }
 
 // ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
-// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
+// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼"), its lamp
+// in this channel (ShowSession; another node's channel's are drawn by it), and for one another
+// Iridium runs (no row of its own in the list) its face as its state says it.
 type ChannelAgent struct {
 	Session string `json:"session"`
 	Agent   Agent  `json:"agent,omitempty"`
 	Nick    string `json:"nick,omitempty"`
-	Model   string `json:"model,omitempty"`
+	Status  Status `json:"status,omitempty"` // empty at rest
 	Avatar  string `json:"avatar,omitempty"`
-	Status  Status `json:"status,omitempty"` // the member's lamp in this channel, empty at rest
 }
 
-// ShowSession puts only the member information its channel displays on the row.
-func (a *ChannelAgent) ShowSession(s Session, model, channel string) {
-	a.Agent, a.Model = s.Agent, model
-	if s.Offline || (s.WorkChannel != "" && s.WorkChannel != channel) {
+// ShowSession puts on a what its channel shows of its session s: its harness, and its lamp
+// (Session.Lamp) while lit for this channel: none at rest, not connected, or at work for another.
+func (a *ChannelAgent) ShowSession(s Session, channel string) {
+	a.Agent = s.Agent
+	if s.Offline || s.WorkChannel != "" && s.WorkChannel != channel {
 		return
 	}
-	switch s.Status {
+	switch l := s.Lamp(); l {
 	case StatusRunning, StatusStarting, StatusCompacting, StatusWaiting:
-		a.Status = s.Status
-	case StatusElsewhere:
-		if s.Needs != "" {
-			a.Status = StatusWaiting
-		}
+		a.Status = l
 	}
 }
 

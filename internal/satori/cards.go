@@ -202,7 +202,7 @@ func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 		s.forget(card)
 		s.noteAnswer(st.ID, cd, c, *ans)
 	}
-	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: id}, User: &User{ID: c.Login, Name: c.LoginName}})
+	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: id}, User: s.callerUser(c)})
 	return nil
 }
 
@@ -241,7 +241,7 @@ func (s *Service) pressAttached(ctx context.Context, c Caller, rest string) erro
 		return err
 	}
 	if app != "" {
-		ev := Event{Type: "interaction/button", Timestamp: time.Now().UnixMilli(), Button: &Button{ID: id}, User: &User{ID: c.Login, Name: c.LoginName},
+		ev := Event{Type: "interaction/button", Timestamp: time.Now().UnixMilli(), Button: &Button{ID: id}, User: s.callerUser(c),
 			Channel: s.channelMasked(st.Session), Guild: s.guildOf(st.Session)}
 		s.out.add(entry{at: time.Now(), session: st.ID, ev: ev, app: app, login: "*"})
 	}
@@ -309,7 +309,7 @@ func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) er
 	}
 	s.forget(ans.Card)
 	s.noteAnswer(st.ID, cd, c, ans)
-	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: &User{ID: c.Login, Name: c.LoginName}})
+	s.pressed(st.ID, Event{Type: "interaction/button", Button: &Button{ID: ans.Card}, User: s.callerUser(c)})
 	return nil
 }
 

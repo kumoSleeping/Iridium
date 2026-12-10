@@ -31,10 +31,15 @@ func (s *Server) wireSessions() {
 	s.far.OnRemote = func(rm *sessions.Remote) {
 		rm.Here = s.farHere
 		rm.Caller = s.farCaller // usagewho.go
+		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks} // withAgent, linkAgent; linkThere
 		rm.Name = s.ownName
+		// Its hello says its node ID, and this one's this one's: its app here renamed to it
+		// where it is not yet (linkrename.go).
+		rm.Node = s.self
+		rm.OnNode = func(node string) error { return s.peerNode(rm.App, node) }
 		rm.OnConnect = func() { s.openPending(rm) }
 		rm.OnState = func(key string, v json.RawMessage) {
 			s.hub.Set(key, v)
@@ -72,20 +77,19 @@ func (s *Server) wireSessions() {
 	}
 }
 
-// farState takes st, the state of a session another Iridium runs as that one said it: kept; its
-// name, changed there, settled in the channels here, the members read again; its face, changed
-// there, drawn again.
+// farState takes st, the state of a session another Iridium runs as that one said it: kept; the
+// list built again as what it shows of it changes; its name, changed there, settled in the
+// channels here, the members read again; its face, changed there, drawn again.
 func (s *Server) farState(st api.SessionState) {
 	s.keepFarState(st)
-	// Record updates can arrive many times during a turn. Rebuild the list only when a
-	// visible member detail changes, including the first state and disconnection.
-	row := api.ChannelAgent{}
-	row.ShowSession(st.Session, cmp.Or(st.Model, st.Pick), st.WorkChannel)
-	display := struct {
+	// What the list shows of it (channelOf): built again as that changes, not at each state it
+	// says in a turn.
+	shown := struct {
 		api.ChannelAgent
-		Channel string
-	}{row, st.WorkChannel}
-	if was, ok := s.farListed.Swap(st.ID, display); !ok || was != display {
+		Channel, Face string
+	}{Channel: st.WorkChannel, Face: st.Face}
+	shown.ShowSession(st.Session, st.WorkChannel)
+	if was, ok := s.farListed.Swap(st.ID, shown); !ok || was != shown {
 		s.m.PublishList()
 	}
 	name := st.AgentName
@@ -131,7 +135,7 @@ func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
 // ServeSessions serves link l's Iridium (B) its calls of the sessions this one runs for it.
 func (x linkLocal) ServeSessions(ctx context.Context, l serverlink.Link, c sessions.Conn) error {
 	s := x.s
-	return sessions.Serve(ctx, c, localSessions{Manager: s.m, s: s}, s.feed, s.hub, linkPeer{s: s, l: l}, version.Version, s.logf)
+	return sessions.Serve(ctx, c, localSessions{Manager: s.m, s: s}, s.feed, s.hub, linkPeer{s: s, l: l}, version.Version, s.self, s.logf)
 }
 
 // linkPeer is B as this Iridium serves it (sessions.Peer).
@@ -161,7 +165,9 @@ func (p linkPeer) Owns(id string) bool {
 // the tag it always has: "[link]".
 func (p linkPeer) From(id string, c session.Call) string {
 	whose := p.whose()
-	who := c.Who
+	// Written whole there ("<B>/<login>", docs/node.md "身份"): the login of B's app here, what
+	// follows its node.
+	who := strings.TrimPrefix(c.Who, whose+"/")
 	if len(who) > 128 || strings.ContainsRune(who, '\x1f') {
 		who = ""
 	}
@@ -181,7 +187,7 @@ func (s *Server) callBy(c session.Call, o *gate.Identity) session.Call {
 		return c
 	}
 	if !o.Web() && !o.Host() && o.Login != "" {
-		c.Who, c.Name = usageLogin(o.App, o.Login), cmp.Or(o.Name, o.Login)
+		c.Who, c.Name = s.loginID(o.App, o.Login), cmp.Or(o.Name, o.Login)
 		return c
 	}
 	c.Who = o.ID()

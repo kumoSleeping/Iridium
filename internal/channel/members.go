@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kumoSleeping/iridium/internal/ident"
+
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -71,7 +73,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string) (
 	if s.In(channel, session) {
 		return Member{}, ErrMember
 	}
-	on, err := CleanOn(on, store.AgentMember(session))
+	on, err := s.CleanOn(on, ident.AgentOf(s.st.Node(), session))
 	if err != nil {
 		return Member{}, err
 	}
@@ -98,7 +100,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string) (
 			nick = ""
 		}
 	}
-	row := store.ChannelMember{Channel: channel, Member: store.AgentMember(session), Triggers: EncodeTriggers(on), Nick: nick}
+	row := store.ChannelMember{Channel: channel, Member: ident.AgentOf(s.st.Node(), session), Triggers: EncodeTriggers(on), Nick: nick}
 	err = s.st.PutChannelMember(row)
 	s.changed()
 	if err != nil {
@@ -146,7 +148,7 @@ func (s *Service) ReID(old, next string) (map[string]int64, error) {
 // Leave takes member out of channel.
 func (s *Service) Leave(channel, member string) error {
 	var before []string
-	if _, agent := store.SessionOfMember(member); !agent && s.OnPeople != nil {
+	if _, agent := s.st.SessionOfMember(member); !agent && s.OnPeople != nil {
 		before = s.People(channel)
 	}
 	ok, err := s.st.RemoveChannelMember(channel, member)
@@ -224,7 +226,7 @@ func (s *Service) UnsubscribeGone() (int, error) {
 		}
 		had := false
 		err = s.unsubscribe(c.ID, func(from string) bool {
-			g := strings.HasPrefix(from, "agent:") && from != api.AnyAgent && !in[from]
+			g := ident.IsAgent(from) && !in[from]
 			had = had || g
 			return g
 		})
@@ -271,7 +273,7 @@ func (s *Service) Change(channel, member string, nick *string, on *[]api.Trigger
 			if !m.Agent() {
 				return Member{}, fmt.Errorf("%w: a person subscribes to nothing", ErrOn)
 			}
-			set, err := CleanOn(*on, m.Member)
+			set, err := s.CleanOn(*on, m.Member)
 			if err != nil {
 				return Member{}, err
 			}
@@ -317,7 +319,7 @@ func (s *Service) Remove(id string) error {
 // Seen moves session's read position in its channel up to seq.
 func (s *Service) Seen(channel, session string, seq int64) {
 	defer s.changed()
-	if err := s.st.SetChannelSeen(channel, store.AgentMember(session), seq); err != nil {
+	if err := s.st.SetChannelSeen(channel, ident.AgentOf(s.st.Node(), session), seq); err != nil {
 		s.logf("channel %s: %s read to %d: %v", channel, session, seq, err)
 	}
 }
@@ -326,7 +328,7 @@ func (s *Service) Seen(channel, session string, seq int64) {
 // that never reached it.
 func (s *Service) Unseen(channel, session string, seq int64) {
 	defer s.changed()
-	if err := s.st.RewindChannelSeen(channel, store.AgentMember(session), seq); err != nil {
+	if err := s.st.RewindChannelSeen(channel, ident.AgentOf(s.st.Node(), session), seq); err != nil {
 		s.logf("channel %s: %s back to %d: %v", channel, session, seq, err)
 	}
 }
@@ -349,21 +351,21 @@ func (s *Service) Between(channel string, after, before int64, limit int) ([]Mes
 
 // ---- the people ----
 
-// PersonMember is the member a login of an app is; AppMember, all of an app's logins.
-func PersonMember(app, login string) string { return app + "/" + login }
-func AppMember(app string) string           { return app + "/*" }
-
-// validPeople: m names people: everyone, an app's logins, or one login.
+// validPeople: m names people (docs/node.md "身份"): everyone, a node's people ("<node>/*"), a
+// bot's logins ("<node>/<app>/*"), one person or one bot's login.
 func validPeople(m string) bool {
 	if m == Everyone {
 		return true
 	}
-	app, login, ok := strings.Cut(m, "/")
-	return ok && app != "" && login != "" && !strings.HasPrefix(m, "agent:") && !strings.ContainsAny(m, " \n")
+	if m == ident.AnyAgent {
+		return false
+	}
+	k := ident.KindOf(m)
+	return k == ident.Person || k == ident.Bot || ident.Wildcard(m)
 }
 
-// People are the people of channel as written: Everyone, apps' logins ("<app>/*"), logins
-// ("<app>/<login>").
+// People are the people of channel as written: Everyone, a node's people ("<node>/*"), a bot's
+// logins ("<node>/<app>/*"), one person ("<node>/<login>") or bot's login.
 func (s *Service) People(channel string) []string {
 	ms, _ := s.Members(channel)
 	var out []string
@@ -375,11 +377,12 @@ func (s *Service) People(channel string) []string {
 	return out
 }
 
-// Has: login of app is one of channel's people, so may speak in it, answer its agents and
-// change its members. Whoever is not still reads it.
-func (s *Service) Has(channel, app, login string) bool {
+// Has: who (a person's or a bot's login's whole ID; an app's every login, "<…>/*", as a wildcard)
+// is one of channel's people, so may speak in it, answer its agents and change its members.
+// Whoever is not still reads it.
+func (s *Service) Has(channel, who string) bool {
 	for _, m := range s.People(channel) {
-		if m == Everyone || m == AppMember(app) || (login != "" && m == PersonMember(app, login)) {
+		if m == Everyone || m == who || ident.Matches(m, who) || m == who+"/*" {
 			return true
 		}
 	}
@@ -392,6 +395,11 @@ func (s *Service) SetPeople(channel string, people []string) error {
 		people = []string{Everyone}
 	}
 	for _, p := range people {
+		if s.ParseID != nil {
+			if _, err := s.ParseID(p); err != nil {
+				return err
+			}
+		}
 		if !validPeople(p) {
 			return fmt.Errorf("%w: %q", ErrPeople, p)
 		}
@@ -429,4 +437,4 @@ func (s *Service) SetPeople(channel string, people []string) error {
 }
 
 // ErrPeople: not a way to name people.
-var ErrPeople = errors.New("people: \"*\", \"<app>/*\" or \"<app>/<login>\"")
+var ErrPeople = errors.New("people: \"*\", \"<node>/*\", \"<node>/<login>\", \"<node>/<app>/*\" or \"<node>/<app>/<login>\"")

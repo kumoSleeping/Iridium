@@ -12,7 +12,7 @@ import { BetaSwitch } from "../src/system";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const me: Me = { id: "o1", name: "otae", app: "ir_web", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
+const me: Me = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", web: true, guest: false, public: true, usedToday: 0 };
 let settings: Settings = { idleReap: "1h", quotaHidden: [], modes: {}, lang: "zh", beta: false };
 const base = settings;
 let puts: unknown[] = [];

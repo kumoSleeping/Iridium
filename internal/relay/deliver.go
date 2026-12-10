@@ -19,6 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -37,7 +38,7 @@ func (r *Relay) Agents(ch string) ([]deliver.Agent, map[string]channel.Member) {
 		if m.Agent() {
 			by[m.Session] = m
 			if r.Counts(m.Session) {
-				out = append(out, deliver.Agent{Session: m.Session, Call: m.Shown(), On: m.On()})
+				out = append(out, deliver.Agent{Session: m.Session, Member: m.Member, Call: m.Shown(), On: m.On()})
 			}
 		}
 	}
@@ -134,7 +135,7 @@ func (r *Relay) titleFor(ch, said string, person bool, list []deliver.Agent, me 
 // channel (unique in it); a command's, its name; a person's, their name; "" none (an event by no
 // one).
 func WhoOf(m channel.Message, by map[string]channel.Member) string {
-	if id, ok := store.SessionOfMember(m.Author); ok {
+	if _, id, ok := ident.Session(m.Author); ok {
 		if a, ok := by[id]; ok {
 			return a.Shown()
 		}
