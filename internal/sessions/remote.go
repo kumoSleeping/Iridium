@@ -56,6 +56,9 @@ type Remote struct {
 	// who where it says none, that one's face (session.Call's Who, Name, Face; docs/link.md
 	// "用量"). nil: as it is.
 	Caller func(id string, c session.Call) session.Call
+	// UsageHere makes a usage that Iridium answered this one's (Usage): the callers this one
+	// named it (Caller's Who) as this one counts and shows them. nil: as that Iridium said it.
+	UsageHere func(u *api.Usage)
 	// Login is the login of that Iridium's session id was asked of it as (Open's Login), to ask it
 	// to carry it on again (Archive). nil: none.
 	Login func(id string) string
@@ -660,6 +663,9 @@ func (r *Remote) Quota(ctx context.Context, id string, refresh bool) (q *api.Age
 }
 func (r *Remote) Usage(ctx context.Context, id string, ask UsageAsk) (u api.Usage, err error) {
 	err = r.call(ctx, "Usage", []any{&u}, id, ask)
+	if err == nil && r.UsageHere != nil {
+		r.UsageHere(&u)
+	}
 	return
 }
 

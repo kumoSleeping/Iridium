@@ -31,6 +31,7 @@ func (s *Server) wireSessions() {
 	s.far.OnRemote = func(rm *sessions.Remote) {
 		rm.Here = s.farHere
 		rm.Caller = s.farCaller // usagewho.go
+		rm.UsageHere = s.farUsage
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
 		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks} // withAgent, linkAgent; linkThere
