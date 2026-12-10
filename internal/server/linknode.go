@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +33,7 @@ import (
 
 // nodeFacePath is a face another Iridium names by a path of its own: a person's (gate.AvatarPrefix),
 // a channel's or an agent's, an app's login's, a role's, its own; nothing else of it is asked.
-var nodeFacePath = regexp.MustCompile(`^(?:/_ir/avatar/[^/]+|/v1/internal/channels/[^/]+/avatar|/v1/internal/apps/[^/]+/logins/[^/]+/avatar|/v1/internal/roles/[^/]+/avatar|/v1/internal/face)$`)
+var nodeFacePath = regexp.MustCompile(`^(?:/_ir/avatar/[^/]+|/v1/internal/channels/[^/]+/avatar|/v1/internal/apps/[^/]+/logins/[^/]+/avatar|/v1/internal/(?:roles|nodes)/[^/]+/avatar|/v1/internal/face)$`)
 
 // nodeFaceURL is face src, a path at Iridium app, as an address here (GET internal/nodes/{app}/
 // avatar?src=…, nodeAvatarGet), src's version (v) its own; any other face (none, a data: URL, a
@@ -75,27 +74,33 @@ func (n nodeIDs) faces(v any) {
 // nodeAvatarGet is GET internal/nodes/{node}/avatar?src=: face src (a path of its, nodeFacePath)
 // of Iridium node (its name, an old name or its app ID), read there and kept here (nodeFace).
 func (s *Server) nodeAvatarGet(w http.ResponseWriter, r *http.Request) {
-	app, err := s.nodeRef(r.PathValue("node"))
-	if !s.readsShared(callerOf(r), app) {
-		forbid(w, errSharedGuest)
-		return
-	}
+	s.nodeAvatar(w, r, r.PathValue("node"), r.URL.Query().Get("src"))
+}
+
+// nodeAvatar serves a face through the named node. A link reading a shared channel may
+// relay the face of an agent in it, under that agent's node and ID alone.
+func (s *Server) nodeAvatar(w http.ResponseWriter, r *http.Request, node, src string) {
+	app, err := s.nodeRef(node)
 	if err == nil && app == "" {
 		err = errNoNode
+	}
+	face, valid := parseNodeFace(src, 0)
+	c := callerOf(r)
+	if !s.readsShared(c, app) {
+		link, linked := s.linkOf(c)
+		if !valid || !linked || app == "" || face.session == "" || s.far.Far(face.session) != app || !s.linkRecord(link, face.session) {
+			forbid(w, errSharedGuest)
+			return
+		}
 	}
 	if placeError(w, err) {
 		return
 	}
-	s.nodeAvatar(w, r, app, r.URL.Query().Get("src"))
-}
-
-// nodeAvatar serves face src of Iridium app to one who reads what it shares.
-func (s *Server) nodeAvatar(w http.ResponseWriter, r *http.Request, app, src string) {
-	if !s.readsShared(callerOf(r), app) {
-		forbid(w, errSharedGuest)
+	if !valid {
+		refuse(w, http.StatusNotFound, "not_found", "no avatar")
 		return
 	}
-	img, v, ok := s.nodeFace(r.Context(), app, src)
+	img, v, ok := s.readNodeFace(r.Context(), app, face)
 	if !ok {
 		refuse(w, http.StatusNotFound, "not_found", "no avatar")
 		return
@@ -107,31 +112,74 @@ func (s *Server) nodeAvatar(w http.ResponseWriter, r *http.Request, app, src str
 // there again when its version (src's v) is another, or none is given; not connected, the one
 // kept. ok false: none (there, or here as it is not connected).
 func (s *Server) nodeFace(ctx context.Context, app, src string) (img []byte, v string, ok bool) {
-	u, err := url.Parse(src)
-	if err != nil || !nodeFacePath.MatchString(u.EscapedPath()) || slices.ContainsFunc(strings.Split(u.Path, "/"), func(p string) bool { return p == "." || p == ".." }) {
+	face, ok := parseNodeFace(src, 0)
+	if !ok {
 		return nil, "", false
 	}
-	q := u.Query()
-	want, of := q.Get("v"), q.Get("of")
+	return s.readNodeFace(ctx, app, face)
+}
+
+type nodeFaceRef struct {
+	path, key, version string
+	session            string // only a direct agent avatar, for the shared-channel check
+}
+
+// A nested src must itself be an avatar path. Each hop consumes one wrapper. The cache
+// identity includes the whole source (but not its versions) so two faces never share an entry.
+func parseNodeFace(src string, depth int) (nodeFaceRef, bool) {
+	const maxHops = 4
+	u, err := url.ParseRequestURI(src)
+	if err != nil || u.IsAbs() || u.Host != "" || !nodeFacePath.MatchString(u.EscapedPath()) {
+		return nodeFaceRef{}, false
+	}
+	for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
+		p, err := url.PathUnescape(segment)
+		if err != nil || p == "." || p == ".." || strings.ContainsAny(p, "/\\%") {
+			return nodeFaceRef{}, false
+		}
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nodeFaceRef{}, false
+	}
+	path := u.EscapedPath()
+	of := q.Get("of")
+	f := nodeFaceRef{path: path, key: path + "?of=" + of, version: q.Get("v")}
 	ask := url.Values{}
-	if of != "" {
+	if strings.HasPrefix(path, "/v1/internal/nodes/") {
+		if depth >= maxHops || len(q["src"]) != 1 {
+			return nodeFaceRef{}, false
+		}
+		inner, ok := parseNodeFace(q.Get("src"), depth+1)
+		if !ok {
+			return nodeFaceRef{}, false
+		}
+		ask.Set("src", inner.path)
+		f.key = path + "?src=" + url.QueryEscape(inner.key)
+	} else if of != "" {
 		ask.Set("of", of)
+	} else if sid, ok := strings.CutPrefix(u.Path, "/v1/internal/channels/"); ok {
+		f.session = strings.TrimSuffix(sid, "/avatar")
 	}
-	if want != "" {
-		ask.Set("v", want)
+	if f.version != "" {
+		ask.Set("v", f.version)
 	}
-	there := u.EscapedPath()
-	if e := ask.Encode(); e != "" {
-		there += "?" + e
+	if query := ask.Encode(); query != "" {
+		f.path += "?" + query
 	}
-	key := "nodeface:" + app + ":" + u.EscapedPath() + "?of=" + of
+	return f, true
+}
+
+func (s *Server) readNodeFace(ctx context.Context, app string, face nodeFaceRef) (img []byte, v string, ok bool) {
+	key := "nodeface:" + app + ":" + face.key
+	want := face.version
 	had, hv, found, _ := s.st.Avatar(key)
 	if found && want != "" && hv == want {
 		return had, hv, true
 	}
 	if id, linked := s.linkc.Of(app); linked && s.linkc.Online(id) {
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		got, err := s.linkc.Image(cctx, id, there)
+		got, err := s.linkc.Image(cctx, id, face.path)
 		cancel()
 		switch {
 		case err == nil && got == nil:

@@ -201,11 +201,43 @@ func (s *Server) farComputersFor(id, ir string, o gate.Identity) (string, []asse
 	return cmp.Or(o.Name, o.Login), out, true
 }
 
+// callerCredential matches only the agent operations on the calling Iridium. Binding a
+// GitHub account, reading a PR card, deleting secrets and answering needs are personal actions.
+func callerCredential(r *http.Request) bool {
+	const base = "/v1/internal/"
+	path, ok := strings.CutPrefix(r.URL.EscapedPath(), base)
+	if !ok {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet:
+		return path == "github" || path == "github/token" || path == "secrets"
+	case http.MethodPut:
+		name, ok := strings.CutPrefix(path, "secrets/")
+		return ok && name != "" && !strings.Contains(name, "/")
+	case http.MethodPost:
+		return path == "secrets/use"
+	}
+	return false
+}
+
 // farRoute serves r, an agent's ir in a turn another Iridium (B) called, where it is about the
 // computers and terminals: their lists, B's (and the terminals it opened here); ir sh at a place
 // there, sent on, as B writes it; a terminal there, sent on. Answered: true. Else r served here.
 func (s *Server) farRoute(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	c := callerOf(r)
+	if c.byAgent() && c.session != "" {
+		poll, need := strings.CutPrefix(r.URL.EscapedPath(), "/v1/internal/needs/")
+		if callerCredential(r) || (r.Method == http.MethodGet && need && poll != "" && !strings.Contains(poll, "/") && !s.asks.forSession(poll, c.session)) {
+			if call, ok := s.route.WorkChannel(c.session); ok && call.Ir != "" {
+				// A refused or unavailable caller must never select this host's credentials.
+				if !s.toCaller(w, r) {
+					placeError(w, errOffline)
+				}
+				return r, true
+			}
+		}
+	}
 	ir := s.calledAt(c)
 	if ir == "" {
 		return r, false

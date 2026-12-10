@@ -77,6 +77,17 @@ func (s *Server) wireSessions() {
 // there, drawn again.
 func (s *Server) farState(st api.SessionState) {
 	s.keepFarState(st)
+	// Record updates can arrive many times during a turn. Rebuild the list only when a
+	// visible member detail changes, including the first state and disconnection.
+	row := api.ChannelAgent{}
+	row.ShowSession(st.Session, cmp.Or(st.Model, st.Pick), st.WorkChannel)
+	display := struct {
+		api.ChannelAgent
+		Channel string
+	}{row, st.WorkChannel}
+	if was, ok := s.farListed.Swap(st.ID, display); !ok || was != display {
+		s.m.PublishList()
+	}
 	name := st.AgentName
 	if was, ok := s.farNamed.Swap(st.ID, name); ok && was != name {
 		s.ch.Renamed(st.ID, was.(string))

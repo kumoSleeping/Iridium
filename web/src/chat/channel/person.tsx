@@ -86,10 +86,10 @@ export function PersonMenu({ name, call, at, close }: { name: string; call?: (na
 /** A member of a channel's people and apps as a row: an agent of a node's (who.ts) an agent, as
  *  this one's are (its session there: AgentFace, AgentCard, nothing of it done here), its kind
  *  where said; anyone else a person's row. */
-function rowOf({ member, agent, nick, name, avatar, node }: { member: string; agent?: AgentRow["agent"]; nick: string; name: string; avatar?: string; node?: string }): AgentRow {
+function rowOf({ member, agent, model, nick, name, avatar, node }: { member: string; agent?: AgentRow["agent"]; model?: string; nick: string; name: string; avatar?: string; node?: string }): AgentRow {
   const w = who({ member, node });
   const row: AgentRow = { session: "", member, agent: agent ?? ("" as AgentRow["agent"]), nick, name, status: "idle", on: [], ...(avatar ? { avatar } : {}), ...(node ? { node } : {}) };
-  return w.kind === "agent" && w.node ? { ...row, session: w.session! } : { ...row, person: true };
+  return w.kind === "agent" && w.node ? { ...row, session: w.session!, model } : { ...row, person: true };
 }
 
 /** A channel's people and apps as an @ names them (peers of its agents): each login among its
@@ -100,7 +100,7 @@ export function usePeople(members?: ChannelMembers): AgentRow[] {
   const apps = useApps().data;
   return useMemo(() => {
     // A node's channel (api.ts farMembers): its members as they are, its node said.
-    if (members && isFar(members.channel)) return members.members.map((m) => rowOf({ member: m.member, agent: m.agent, nick: m.name || m.member, name: "", avatar: m.avatar, node: m.node }));
+    if (members && isFar(members.channel)) return members.members.map((m) => rowOf({ member: m.member, agent: m.agent, model: m.model, nick: m.name || m.member, name: "", avatar: m.avatar, node: m.node }));
     const ps = peopleOf(members);
     const out: AgentRow[] = [];
     for (const a of apps?.apps ?? []) {

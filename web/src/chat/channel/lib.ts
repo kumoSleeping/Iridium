@@ -507,7 +507,7 @@ export function quoteAt(m: Pick<Msg, "author">, mine: boolean, agents: Pick<Agen
  *  as, its name in the channel else its model's; call: what calls it there, callOf); or
  *  (person) a login or an app, its name as nick, its app (or 应用) as name, its avatar. node: the
  *  node it is on (node.ts nodeOf), none for this Iridium's. */
-export type AgentRow = { session: string; member: string; agent: Agent; nick: string; call?: string; name: string; status: Status; on: Trigger[]; avatar?: string; person?: boolean; node?: string };
+export type AgentRow = { session: string; member: string; agent: Agent; nick: string; call?: string; name: string; status: Status; on: Trigger[]; avatar?: string; model?: string; person?: boolean; node?: string };
 
 /** A channel's agent as every place that lists it draws it (the page's agents and header, the
  *  members' list): one row, one light. m: its member row (none yet: the list row's seed, its kind
@@ -519,10 +519,11 @@ export function agentRow(session: string, m: ChannelMember | undefined, live?: L
   const agent = (of?.agent || m?.agent || seed?.agent || "claude") as Agent;
   const node = nodeOf(m) || nodeOf(of);
   const member = m?.member ?? `agent:${session}`;
-  return { session, member, agent, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on), ...(node ? { node } : {}) };
+  const model = of?.model || of?.pick || m?.model;
+  return { session, member, agent, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on), ...(model ? { model } : {}), ...(node ? { node } : {}) };
 }
 /** What agentRow reads of a session's state or list row. */
-type Lit = { agent?: string; status: Status; needs?: string; node?: string | null };
+type Lit = { agent?: string; status: Status; needs?: string; node?: string | null; model?: string; pick?: string };
 
 /** The Satori user id of a person's member string: a login of ir_web's own id, another app's
  *  login the member itself ("<app>/<login>": kumo #270, bots were all "bot"), an app's for all of
@@ -577,6 +578,11 @@ const WORKING = new Set<Status>(["running", "compacting", "starting"]);
 /** Whether a member's work is for channel: its turn took no call (began itself), or took that
  *  channel's. An agent at work for another channel lights only that one (kumo, 2026-12-07). */
 export const worksFor = (m: { workChannel?: string }, channel: string) => !m.workChannel || m.workChannel === channel;
+
+/** A member whose session has no row here carries its channel-specific lamp on the channel. */
+export function memberLamp(a: { status?: Status }, channel: string, listed?: Session): Status {
+  return listed ? (!listed.offline && worksFor(listed, channel) ? lampOf(listed) : "idle") : (a.status ?? "idle");
+}
 
 export function channelLamp(own: Status, members: Status[]): Status {
   if (members.includes("waiting")) return "waiting";

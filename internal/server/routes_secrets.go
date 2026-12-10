@@ -148,7 +148,7 @@ func (s *Server) secretUse(u store.SecretUse) api.SecretUse {
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	// Credentials are the host's and a non-guest's (docs/api.md "凭据"): to list and set; to
 	// delete, the host's alone.
-	if c := callerOf(r); !c.Host() && !s.panel(c) {
+	if c := callerOf(r); !s.manager(c) {
 		forbid(w, errHostSecrets)
 		return
 	}

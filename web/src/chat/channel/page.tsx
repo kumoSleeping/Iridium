@@ -969,7 +969,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   const now = far ? undefined : agents.find((x) => x.session === a.session);
   // Another Iridium's: its row as its message says it, drawn by the same face, card and line as
   // this one's, what may be done with it here what its node gives (who.ts canOf, CAN_NODE).
-  const row: AgentRow | undefined = now ?? (far ? { session: a.session, member: agentID(a), agent: a.agent ?? nodeSt?.agent ?? ("" as AgentRow["agent"]), nick: a.nick, name: a.name, status: nodeSt ? lampOf(nodeSt) : "idle", on: [], ...(a.avatar ? { avatar: a.avatar } : {}), ...(a.node ? { node: a.node } : {}) } : undefined);
+  const row: AgentRow | undefined = now ?? (far ? { session: a.session, member: agentID(a), agent: a.agent ?? nodeSt?.agent ?? ("" as AgentRow["agent"]), model: nodeSt?.model || nodeSt?.pick, nick: a.nick, name: a.name, status: nodeSt ? lampOf(nodeSt) : "idle", on: [], ...(a.avatar ? { avatar: a.avatar } : {}), ...(a.node ? { node: a.node } : {}) } : undefined);
   const can = canOf({ member: agentID(a), node: a.node });
   // One no longer in the channel, or an outsider writing via ir: its harness as the list has it.
   const agent = now?.agent ?? listed?.agent;

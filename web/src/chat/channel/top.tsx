@@ -367,7 +367,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         <Sub icon={<Archive size={15} />} label={t("channel.archived")} now={String(members!.archived!.length)} i={0}>
           {members!.archived!.map((m) => (
             <Menu.Item key={m.member} onClick={() => void bringBack(m)} className={ITEM}>
-              {far ? <MemberPic member={m.member} name={m.shown || m.nick || m.name || ""} avatar={m.avatar} agent={m.agent} node={m.node} size={16} /> : <Face id={m.session!} agent={m.agent ?? "claude"} size={16} />}
+              {far ? <MemberPic member={m.member} name={m.shown || m.nick || m.name || ""} avatar={m.avatar} agent={m.agent} model={m.model} node={m.node} size={16} /> : <Face id={m.session!} agent={m.agent ?? "claude"} size={16} />}
               <span className="min-w-0 flex-1 truncate">{m.shown || m.nick || agentName(m.agent ?? "claude")}</span>
               <span className="shrink-0 text-xs text-ink-3">{t("channel.bringBack")}</span>
             </Menu.Item>
@@ -389,7 +389,7 @@ function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; 
   const st = useSession(rec);
   // A node's agent: its state asked again once the list is drawn (idle), its menu whole as it opens.
   useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
-  const icon = <WithNode of={a} size={16}>{here ? <Face id={a.session} agent={a.agent} size={16} /> : <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} node={a.node} size={16} />}</WithNode>;
+  const icon = <WithNode of={a} size={16}>{here ? <Face id={a.session} agent={a.agent} size={16} /> : <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} model={a.model} node={a.node} size={16} />}</WithNode>;
   const lead = <ContextMark session={st?.id ?? a.session} summary={st?.context} />;
   const label = a.nick || agentName(a.agent);
   // Its colour, a stroke over its name (colors.tsx).
@@ -424,7 +424,7 @@ function FarMembers({ id, members, may, call, record, ask, head }: { id: string;
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m) => {
         const w = who(m);
-        const a: AgentRow = { session: w.session ?? "", member: m.member, agent: m.agent ?? ("" as Agent), nick: m.name || m.member, name: "", status: "idle", on: m.on ?? [], ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.node ? { node: m.node } : {}) };
+        const a: AgentRow = { session: w.session ?? "", member: m.member, agent: m.agent ?? ("" as Agent), nick: m.name || m.member, name: "", status: "idle", on: m.on ?? [], ...(m.avatar ? { avatar: m.avatar } : {}), ...(m.model ? { model: m.model } : {}), ...(m.node ? { node: m.node } : {}) };
         return <AgentSub key={m.member} id={id} a={a} may={may} call={call} record={record} ask={ask} />;
       })}
       {people.length > 0 && head(t("channel.members"))}

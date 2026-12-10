@@ -99,10 +99,11 @@ describe("sidebar fold resets expanded sessions", () => {
     host.remove();
   });
 
-  test("folded past its first few, a group still shows a channel its agent works in (channelLamp), not an idle one", async () => {
+  test.each(["local", "linked"])("a folded group keeps the channel its %s agent works in", async (kind) => {
     const agent = { id: "ag", cwd: "/elsewhere", updatedAt: 1, agent: "claude", status: "running", hosted: true, live: true, in: ["ch"] } as Session;
-    const ch = { ...ses("ch", "/w", 2), agents: [{ session: "ag", agent: "claude" }] } as Session;
-    const sessions = [...Array.from({ length: 8 }, (_, i) => ses(`r${i}`, "/w", 100 - i)), ch, agent];
+    const linked = kind === "linked";
+    const ch = { ...ses("ch", "/w", 2), agents: [{ session: "ag", agent: "claude", status: linked ? "running" : undefined }] } as Session;
+    const sessions = [...Array.from({ length: 8 }, (_, i) => ses(`r${i}`, "/w", 100 - i)), ch, ...(linked ? [] : [agent])];
     setCarried("list", sessions);
     const tree = buildTree(sessions, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
     const host = document.createElement("div");
@@ -120,6 +121,8 @@ describe("sidebar fold resets expanded sessions", () => {
     const rows = [...host.querySelectorAll<HTMLElement>('[data-flip^="s:"]')].map((el) => el.dataset.flip);
     expect(rows).toContain("s:ch");
     expect(rows).not.toContain("s:r7");
+    expect(rows).not.toContain("s:ag");
+    expect(host.querySelector('[data-flip="s:ch"] [data-s="running"]')).not.toBeNull();
     await act(async () => root.unmount());
     host.remove();
     setCarried("list", undefined);

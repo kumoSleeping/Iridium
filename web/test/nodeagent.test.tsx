@@ -33,7 +33,9 @@ import { farNode } from "../src/node";
 import { ChannelCard } from "../src/chat/channel/channelcard";
 import { TopRight } from "../src/chat/channel/top";
 import { sessionTags } from "../src/colors";
-import { sessionActions } from "../src/sidebar";
+import { SessionRow, sessionActions } from "../src/sidebar";
+import { askedAgain } from "../src/chat/channel/face";
+import { opened } from "../src/stream";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -424,3 +426,39 @@ async function renderHook<T>(f: () => T): Promise<{ value: () => T }> {
   await draw(<Probe />);
   return { value: () => last };
 }
+
+test("a shared channel draws its two remote members, falls back to the matching model and recovers on reconnect", async () => {
+  const first = "/v1/internal/nodes/otae/avatar?src=one&v=n0";
+  const second = "/v1/internal/nodes/otae/avatar?src=two&v=2";
+  const model = "/v1/internal/agents/claude/avatar?model=opus&v=local";
+  const s: Session = {
+    id: "otae/room", node: "otae", cwd: "", agent: "claude", status: "idle", channel: true, updatedAt: 1, hosted: false, live: false,
+    agents: [{ session: "k1", agent: "claude", model: "opus", avatar: first }, { session: "k2", agent: "codex", avatar: second }],
+  };
+  setCarried("faces", { "m:claude:opus": "local", k1: "unrelated" });
+  // An unrelated local session with the same ID must not supply a lamp or a picture.
+  setCarried("list", [{ ...s, id: "k1", node: "", channel: false, status: "running" }]);
+  try {
+    const host = await draw(<SessionRow s={s} depth={0} flip="s:otae/room" selected={false} onSelect={() => {}} chatCode={() => {}} />);
+    const picture = (src: string) => [...host.querySelectorAll("img")].find((img) => img.getAttribute("src") === src);
+    expect(picture(second)).toBeDefined();
+    expect(picture(first)).toBeDefined();
+    expect(host.querySelector('[data-s="running"]')).toBeNull();
+    expect(byK1()).toEqual([]);
+    await act(async () => picture(first)!.dispatchEvent(new Event("error")));
+    expect(picture(first)).toBeUndefined();
+    expect(picture(model)).toBeDefined();
+    await act(async () => opened.forEach((notify) => notify()));
+    expect(picture(first)).toBeDefined();
+    await act(async () => picture(first)!.dispatchEvent(new Event("load")));
+    expect(picture(model)).toBeUndefined();
+    expect(askedAgain(first)).toBe(false);
+    expect(askedAgain("/v1/internal/channels/otae%2Froom/avatar?of=channel")).toBe(false);
+    expect(askedAgain(second)).toBe(true);
+  } finally {
+    await act(async () => {
+      setCarried("faces", undefined);
+      setCarried("list", undefined);
+    });
+  }
+});

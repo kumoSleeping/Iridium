@@ -71,7 +71,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// How one went, never a secret: for whoever manages, and any ir on the socket (an agent's in a
 	// session an app opened waits for its ir run's too).
 	mux.HandleFunc("GET /v1/internal/needs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !s.manager(c) && !c.socket {
+		if c := callerOf(r); !s.manager(c) && !c.socket && !(c.byAgent() && s.asks.forSession(r.PathValue("id"), c.session)) {
 			forbid(w, errManageApps)
 			return
 		}

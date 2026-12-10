@@ -71,6 +71,7 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/channels/{id}/continue", s.goOn)
 	mux.HandleFunc("GET /v1/internal/ats", s.atsGet)
 	mux.HandleFunc("GET /v1/internal/side", s.sideGet)
+	mux.HandleFunc("GET /v1/internal/agents/{agent}/avatar", s.manage(s.modelAvatarGet))
 	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.nonGuestOr(s.readsChoices, s.agentChoices))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/injections", s.steers(s.injections))
 	s.profileRoutes(mux)
@@ -84,7 +85,12 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 		ms, _ := s.ch.Named(id)
 		for _, m := range ms {
 			if m.Agent() {
-				agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: m.Shown()})
+				a := api.ChannelAgent{Session: m.Session, Nick: m.Shown()}
+				if st, _ := s.far.FarLast(m.Session); st != nil {
+					a.ShowSession(st.Session, cmp.Or(st.Model, st.Pick), id)
+					a.Avatar = agentFaceURL(m.Session, st.Face)
+				}
+				agents = append(agents, a)
 			}
 		}
 	}
@@ -1387,7 +1393,7 @@ func modelAvatarKey(st *api.SessionState) string {
 	if model == "" || model == "default" {
 		return ""
 	}
-	return "m:" + string(st.Agent) + ":" + model
+	return modelFaceKey(string(st.Agent), model)
 }
 
 // avatarOf is the face of channel ch (st its state): its own (an image, or an emoji or a colour
@@ -1422,7 +1428,15 @@ func (s *Server) AgentAvatar(id string) string {
 	if err != nil || st.Face == "" {
 		return ""
 	}
-	return "/v1/internal/channels/" + id + "/avatar?v=" + st.Face
+	return agentFaceURL(id, st.Face)
+}
+
+func agentFaceURL(id, version string) string {
+	p := "/v1/internal/channels/" + url.PathEscape(id) + "/avatar"
+	if version != "" {
+		p += "?v=" + url.QueryEscape(version)
+	}
+	return p
 }
 
 func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
@@ -1458,10 +1472,16 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 	case is:
 		img, v, ok = s.avatarOf(ch, st)
 	default:
-		// An agent's: where it runs (sessions.Sessions.Face).
+		// An agent's: where it runs (sessions.Sessions.Face), falling back to the local model
+		// default when a linked agent has no face of its own on its home node.
 		var err error
 		img, v, err = s.ss.Face(r.Context(), ch)
 		ok = err == nil
+		if !ok && s.far.Far(ch) != "" && st != nil && st.Face == "" {
+			if k := modelAvatarKey(st); k != "" {
+				img, v, ok, _ = s.st.Avatar(k)
+			}
+		}
 	}
 	if !ok {
 		refuse(w, http.StatusNotFound, "not_found", "no avatar")

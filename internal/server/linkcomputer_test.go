@@ -19,6 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/term"
 )
 
@@ -529,4 +530,110 @@ func TestFarTurnToldNotAsked(t *testing.T) {
 	if at, err := a.s.placeRef(c, "box@Charlie"); err != nil || at.Kind != placeCaller || at.ID != "box@Charlie" {
 		t.Fatalf("box@Charlie: %+v %v", at, err)
 	}
+}
+
+// An agent's credential helpers follow the turn to its caller. Only the personal binding
+// for this turn is selected; secret values remain socket-only on the node that stores them.
+func TestFarAgentCallerCredentials(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	if err := r.b.s.st.PutGitHub(store.GitHub{Member: r.kumo, Login: "caller-hub", ID: 7}, "bound-for-this-test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.b.s.st.PutGitHub(store.GitHub{Member: r.other, Login: "other-hub", ID: 8}, "another-test-binding"); err != nil {
+		t.Fatal(err)
+	}
+	r.b.want(200, "web", "PUT", "/v1/internal/secrets/CALLER_ONLY", api.SetSecret{Value: "test-fixture-value"}, nil)
+	r.call(r.kumo)
+	code, body := r.ir("GET", "/v1/internal/github", nil)
+	var bindings api.GitHubList
+	if code != 200 || json.Unmarshal([]byte(body), &bindings) != nil || bindings.Turn != r.kumo {
+		t.Fatalf("caller's binding list: HTTP %d, turn %q", code, bindings.Turn)
+	}
+	var token api.GitHubToken
+	code, body = r.ir("GET", "/v1/internal/github/token?user=caller-hub", nil)
+	if code != 200 || json.Unmarshal([]byte(body), &token) != nil || token.Member != r.kumo || token.Token != "bound-for-this-test" {
+		t.Fatalf("caller's GitHub helper: HTTP %d", code)
+	}
+	if code, _ := r.ir("GET", "/v1/internal/github/token?user=other-hub", nil); code != 403 {
+		t.Fatalf("linked agent selecting another person's binding: HTTP %d", code)
+	}
+	if code, body := r.ir("GET", "/v1/internal/secrets", nil); code != 200 || !strings.Contains(body, "CALLER_ONLY") || strings.Contains(body, "test-fixture-value") {
+		t.Fatalf("caller's secret names: HTTP %d", code)
+	}
+	if code, _ := r.ir("POST", "/v1/internal/secrets/use", api.UseSecrets{Names: []string{"CALLER_ONLY"}, Command: "fixture"}); code != 403 {
+		t.Fatalf("remote secret value: HTTP %d", code)
+	}
+	r.done(r.kumo)
+	r.call(r.guest)
+	if code, _ := r.ir("GET", "/v1/internal/github/token", nil); code != 204 {
+		t.Fatalf("unbound guest's GitHub helper: HTTP %d", code)
+	}
+	if code, _ := r.ir("GET", "/v1/internal/github/token?user=caller-hub", nil); code != 403 {
+		t.Fatalf("guest selecting another binding: HTTP %d", code)
+	}
+	if code, _ := r.ir("GET", "/v1/internal/secrets", nil); code != 403 {
+		t.Fatalf("guest listing secrets: HTTP %d", code)
+	}
+	var pending api.Pending
+	code, body = r.ir("PUT", "/v1/internal/secrets/REQUESTED", api.SetSecret{})
+	if code != 202 || json.Unmarshal([]byte(body), &pending) != nil || pending.Need.Session != r.far {
+		t.Fatalf("guest's request: HTTP %d", code)
+	}
+	poll := "/v1/internal/needs/" + pending.Need.ID
+	r.b.want(200, "web", "POST", poll, api.NeedAnswer{Allow: true, Value: "person-entered-test-value"}, nil)
+	code, body = r.ir("GET", poll+"?wait=1", nil)
+	if code != 200 || !strings.Contains(body, `"allowed"`) || strings.Contains(body, "person-entered-test-value") {
+		t.Fatalf("guest reading its own outcome: HTTP %d", code)
+	}
+	if _, err := r.a.s.st.Secret("REQUESTED"); !errors.Is(err, store.ErrNoSecret) {
+		t.Fatal("requested secret was not confined to the caller")
+	}
+	r.done(r.guest)
+}
+
+// A channel's list row carries its linked member's lamp, including turn end. The session
+// never becomes a row, and a second channel sharing the agent does not claim its work.
+func TestFarChannelMemberLamp(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	var other api.ChannelMembers
+	ch := r.b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: place.At("", r.b.s.ownName()) + ":" + r.b.work, Text: "second"})
+	r.b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: r.far}, &other)
+	check := func(running bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var rows []api.Session
+			_ = json.Unmarshal(r.b.s.hub.Get("list"), &rows)
+			lamps := map[string]api.Status{}
+			for _, row := range rows {
+				if row.ID == r.far {
+					t.Fatal("linked session became a list row")
+				}
+				for _, a := range row.Agents {
+					if a.Session == r.far && a.Agent == api.AgentClaude {
+						lamps[row.ID] = a.Status
+					}
+				}
+			}
+			if len(lamps) == 2 && (lamps[r.ch] == api.StatusRunning) == running && lamps[ch] == "" && (running || lamps[r.ch] == "") {
+				var side api.Side
+				if code := r.b.doWith(r.b.s.webToken, "GET", "/v1/internal/side", nil, &side, http.Header{"Satori-Platform": {"ir_web"}, "Satori-User-ID": {r.kumo}}); code != 200 {
+					t.Fatalf("GET internal/side: HTTP %d", code)
+				}
+				inRun := slices.ContainsFunc(side.Running, func(s api.SideRow) bool { return s.ID == r.ch })
+				otherRun := slices.ContainsFunc(side.Running, func(s api.SideRow) bool { return s.ID == ch })
+				if inRun == running && !otherRun {
+					return
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("channel lamps %v, wanted running=%t for %s alone", lamps, running, r.ch)
+			}
+		}
+	}
+	r.call(r.kumo)
+	check(true)
+	r.done(r.kumo)
+	check(false)
 }

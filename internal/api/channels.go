@@ -140,6 +140,25 @@ type ChannelAgent struct {
 	Session string `json:"session"`
 	Agent   Agent  `json:"agent,omitempty"`
 	Nick    string `json:"nick,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Avatar  string `json:"avatar,omitempty"`
+	Status  Status `json:"status,omitempty"` // the member's lamp in this channel, empty at rest
+}
+
+// ShowSession puts only the member information its channel displays on the row.
+func (a *ChannelAgent) ShowSession(s Session, model, channel string) {
+	a.Agent, a.Model = s.Agent, model
+	if s.Offline || (s.WorkChannel != "" && s.WorkChannel != channel) {
+		return
+	}
+	switch s.Status {
+	case StatusRunning, StatusStarting, StatusCompacting, StatusWaiting:
+		a.Status = s.Status
+	case StatusElsewhere:
+		if s.Needs != "" {
+			a.Status = StatusWaiting
+		}
+	}
 }
 
 // Spawned is where a session was started for a channel: Channel, the channel; By, the session

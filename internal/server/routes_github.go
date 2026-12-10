@@ -178,6 +178,10 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Another's only for a turn of a non-guest's (docs/api.md "身份").
+		if member != own && c.via != "" && s.far.Far(c.session) == c.via {
+			forbid(w, errors.New("a linked agent uses the GitHub binding of the person who called its turn"))
+			return
+		}
 		if member != own && !s.nonGuest(c) {
 			forbid(w, errors.New("only a turn of a login not a guest uses another's GitHub"))
 			return

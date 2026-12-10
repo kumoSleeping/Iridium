@@ -266,6 +266,9 @@ async function farMembers(id: string): Promise<ChannelMembers> {
   for (const m of members) {
     const x = full?.members.find((y) => y.member === m.member);
     if (x?.on?.length) m.on = x.on;
+    if (x?.model) m.model = x.model;
+    if (!m.agent && x?.agent) m.agent = x.agent;
+    if (!m.avatar && x?.avatar) m.avatar = x.avatar;
   }
   // The one looking: its own login, its ID as it is here.
   return { channel: id, members, joined: full?.joined ?? true, ...(who.user ? { me: who.user } : {}), apps: full?.apps ?? [], logins: full?.logins ?? [] };

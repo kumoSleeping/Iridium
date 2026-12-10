@@ -107,7 +107,7 @@ function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
               {at && <span className="mr-0.5 text-ink-3">@</span>}
               {m.nick}
             </Marked>
-            <span className="self-center">{localSession(m) === undefined ? <MemberPic member={m.member} name={m.nick} avatar={m.avatar} agent={m.agent || undefined} node={m.node} size={14} /> : <Face id={m.session} agent={m.agent} size={14} />}</span>
+            <span className="self-center">{localSession(m) === undefined ? <MemberPic member={m.member} name={m.nick} avatar={m.avatar} agent={m.agent || undefined} model={m.model} node={m.node} size={14} /> : <Face id={m.session} agent={m.agent} size={14} />}</span>
           </button>
         }
       />

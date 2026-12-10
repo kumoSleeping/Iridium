@@ -893,3 +893,62 @@ func TestLinkRemoteAgentState(t *testing.T) {
 		t.Fatalf("A reads its own: %d", code)
 	}
 }
+
+// A reader follows an avatar through the node sharing the channel to the agent's home.
+// The middle node authorizes the particular member and preserves the inner source and version.
+func TestSharedAgentNestedAvatar(t *testing.T) {
+	t.Parallel()
+	source, middle, viewer := start(t), start(t), start(t)
+	_, home := pairBoth(t, source, middle)
+	_, via := pairBoth(t, middle, viewer)
+	g, err := middle.s.st.CreateWorkspace("shared", middle.work+"/shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var room satori.Channel
+	middle.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "shared"}, "_data": map[string]any{"cwd": atHost(middle.work)}}, &room)
+	middle.s.st.Assign(room.ID, g, true)
+	var toViewer string
+	for _, l := range middle.s.links.List() {
+		if l.URL == viewer.base {
+			toViewer = l.ID
+		}
+	}
+	if toViewer == "" {
+		t.Fatal("no link to viewer")
+	}
+	middle.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+toViewer, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+	var members api.ChannelMembers
+	middle.want(200, "web", "POST", "/v1/internal/channels/"+room.ID+"/members", api.NewMember{Node: home, Agent: api.AgentClaude, Nick: "artist"}, &members)
+	i := slices.IndexFunc(members.Members, func(m api.ChannelMember) bool { return m.Node == home })
+	if i < 0 {
+		t.Fatal("missing linked agent")
+	}
+	id := members.Members[i].Session
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	source.want(200, "web", "PUT", "/v1/internal/channels/"+id+"/avatar", map[string]any{"avatar": base64.StdEncoding.EncodeToString(img.Bytes())}, nil)
+	inner := nodeFaceURL(home, source.s.AgentAvatar(id))
+	outer := nodeFaceURL(via, inner)
+	var got string
+	if code := viewer.do("web", "GET", outer, nil, &got); code != 200 || !strings.HasPrefix(got, "\x89PNG") {
+		t.Fatalf("shared member through two links: HTTP %d, %d bytes", code, len(got))
+	}
+	// The same outer node and version must not hit the first member's cached bytes.
+	other := nodeFaceURL(via, strings.Replace(inner, id, "unshared-agent", 1))
+	if code := viewer.do("web", "GET", other, nil, nil); code != 404 {
+		t.Fatalf("unshared avatar at the same version: HTTP %d", code)
+	}
+	if code := viewer.do("web", "GET", nodeFaceURL(via, nodeFaceURL(home, "/v1/internal/me")), nil, nil); code != 404 {
+		t.Fatalf("inner source outside the avatar routes: HTTP %d", code)
+	}
+	tooDeep := inner
+	for range 5 {
+		tooDeep = nodeFaceURL(via, tooDeep)
+	}
+	if code := viewer.do("web", "GET", tooDeep, nil, nil); code != 404 {
+		t.Fatalf("avatar nesting limit: HTTP %d", code)
+	}
+}

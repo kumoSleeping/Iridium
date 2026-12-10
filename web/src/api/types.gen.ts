@@ -1956,6 +1956,9 @@ export interface ChannelAgent {
   session: string;
   agent?: Agent;
   nick?: string;
+  model?: string;
+  avatar?: string;
+  status?: Status; // the member's lamp in this channel, empty at rest
 }
 /**
  * Spawned is where a session was started for a channel: Channel, the channel; By, the session

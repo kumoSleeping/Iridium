@@ -221,8 +221,21 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 	under := map[string][]api.Status{}
 	workers = map[string][]string{}
 	for id := range t.rows {
-		if working[lampOf(t.in.byID[id])] {
+		row := t.in.byID[id]
+		if working[lampOf(row)] {
 			workers[id] = append(workers[id], id)
+		}
+		for _, a := range row.Agents {
+			if a.Status == "" {
+				continue
+			}
+			if _, listed := t.in.byID[a.Session]; listed {
+				continue
+			}
+			under[id] = append(under[id], a.Status)
+			if working[a.Status] {
+				workers[id] = append(workers[id], a.Session)
+			}
 		}
 	}
 	for _, x := range t.in.list {
@@ -369,6 +382,8 @@ func (s *Server) sideRow(p person, in sideInput, id string, lamp api.Status, unr
 			r.Agents = append(r.Agents, kind(a))
 			if v := in.faces[a.Session]; v != "" {
 				r.Faces = append(r.Faces, "/v1/internal/channels/"+url.PathEscape(a.Session)+"/avatar?v="+v)
+			} else if a.Avatar != "" {
+				r.Faces = append(r.Faces, a.Avatar)
 			} else {
 				r.Faces = append(r.Faces, "")
 			}
@@ -390,6 +405,9 @@ func faceURL(faces map[string]string, id string, x api.Session) string {
 	}
 	if v := faces[solo]; v != "" && len(x.Agents) <= 1 {
 		return "/v1/internal/channels/" + url.PathEscape(solo) + "/avatar?v=" + v
+	}
+	if x.Channel && len(x.Agents) == 1 && x.Agents[0].Avatar != "" {
+		return x.Agents[0].Avatar
 	}
 	return ""
 }
