@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -167,7 +168,7 @@ func newSideTree(in sideInput) sideTree {
 		if x.Channel && !x.Archived {
 			for _, a := range x.Agents {
 				if a.Session != x.ID {
-					t.member[a.Session] = x.ID
+					t.member[a.Session] = cmp.Or(in.byID[a.Session].WorkChannel, x.ID)
 				}
 			}
 		}
@@ -221,7 +222,7 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 	under := map[string][]api.Status{}
 	workers = map[string][]string{}
 	for id := range t.rows {
-		if working[lampOf(t.in.byID[id])] {
+		if l := lampOf(t.in.byID[id]); working[l] || l == api.StatusWaiting {
 			workers[id] = append(workers[id], id)
 		}
 	}
@@ -233,11 +234,9 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 		if at == "" {
 			continue
 		}
-		if ch, ok := t.member[x.ID]; ok && ch == at && x.WorkChannel != "" && x.WorkChannel != ch {
-			continue // at work for another channel
-		}
-		under[at] = append(under[at], lampOf(x))
-		if working[lampOf(x)] {
+		l := lampOf(x)
+		under[at] = append(under[at], l)
+		if working[l] || l == api.StatusWaiting {
 			workers[at] = append(workers[at], x.ID)
 		}
 	}
@@ -246,7 +245,7 @@ func (t sideTree) lamps() (lamps map[string]api.Status, workers map[string][]str
 		own := lampOf(t.in.byID[id])
 		l := own
 		switch {
-		case slices.Contains(under[id], api.StatusWaiting):
+		case own == api.StatusWaiting || slices.Contains(under[id], api.StatusWaiting):
 			l = api.StatusWaiting
 		case working[own]:
 		case slices.ContainsFunc(under[id], func(s api.Status) bool { return working[s] }):
@@ -276,10 +275,22 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 	c := p.caller()
 	t := newSideTree(in)
 	lamps, workers := t.lamps()
-	// 运行中 is what I set going (otae-c #1024): a row at work for a turn of mine, not any I see.
-	mine := func(row string) bool {
-		for _, w := range workers[row] {
-			if o, ok := s.turnBy(w, in.byID); ok && memberOf(caller{Identity: o}) == p.member {
+	owned := func(o gate.Identity, ok bool) bool {
+		return ok && memberOf(caller{Identity: o}) == p.member
+	}
+	// A concrete request has its own origin, which can differ from the session's current turn.
+	hasAsk := map[string]bool{}
+	for _, n := range in.needs {
+		if n.Kind == api.NeedAsk {
+			hasAsk[n.Session] = true
+		}
+	}
+	workingForMe := func(row string) bool {
+		for _, id := range workers[row] {
+			if hasAsk[id] && lampOf(in.byID[id]) == api.StatusWaiting {
+				continue
+			}
+			if owned(s.turnBy(id, in.byID)) {
 				return true
 			}
 		}
@@ -288,11 +299,20 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 	unread := s.unreadIn(p, mapOf(in.list))
 	ats := s.atsOf(p)
 	seen := func(id string) bool { return t.rows[id] && s.seenBy(c, in.byID[id]) }
-	// The asks it sees: on the row they light, else counted.
+	origin := func(n api.Need) (gate.Identity, bool) {
+		if n.Kind == api.NeedAsk {
+			request := strings.TrimPrefix(n.ID, "ask:"+n.Session+":")
+			if o, ok := s.askOriginOf(n.Session, request); ok {
+				return o, true
+			}
+		}
+		return s.turnBy(n.Session, in.byID)
+	}
+	// An entry for each row with a visible request; true if any of them is mine.
 	asked := map[string]bool{}
 	for _, n := range s.needsFor(c, in.needs) {
 		if at := t.top(n.Session); n.Session != "" && at != "" && seen(at) {
-			asked[at] = true
+			asked[at] = asked[at] || owned(origin(n))
 		} else {
 			out.Asks++
 		}
@@ -308,15 +328,16 @@ func (s *Server) sideIn(p person, in sideInput) api.Side {
 		// A message unread names me (not one to everyone): 需要你 too (otae-c #1042).
 		a, at := ats[x.ID]
 		atMe := at && !a.Everyone && u.Read < a.Seq
+		myAsk, hasRequest := asked[x.ID]
+		waiting := hasRequest || l == api.StatusWaiting
 		switch {
-		case asked[x.ID] || l == api.StatusWaiting:
+		case waiting || atMe:
 			r := row(x.ID)
-			r.Asked = true
+			r.Asked = waiting
+			r.Mine = atMe || myAsk || workingForMe(x.ID)
 			needs = append(needs, r)
-		case atMe:
-			needs = append(needs, row(x.ID))
 		case working[l]:
-			if mine(x.ID) {
+			if workingForMe(x.ID) {
 				going = append(going, row(x.ID))
 			}
 		case u.Mine && u.N > 0:

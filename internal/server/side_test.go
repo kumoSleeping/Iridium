@@ -200,7 +200,7 @@ func TestSideAtMe(t *testing.T) {
 		t.Fatal(err)
 	}
 	side := l.s.sideIn(p, sideInput{list: list, byID: mapOf(list)})
-	if len(side.Needs) != 1 || side.Needs[0].ID != "named" || side.Needs[0].Asked || side.Needs[0].At != "me" {
+	if len(side.Needs) != 1 || side.Needs[0].ID != "named" || side.Needs[0].Asked || !side.Needs[0].Mine || side.Needs[0].At != "me" {
 		t.Fatalf("needs: %+v", side.Needs)
 	}
 }
@@ -223,4 +223,50 @@ func TestSideRowAgents(t *testing.T) {
 	if r := l.s.sideRow(p, in, "two", api.StatusIdle, nil, nil); !slices.Equal(r.Agents, []api.Agent{api.AgentCodex, api.AgentClaude}) || len(r.Faces) != 2 {
 		t.Errorf("two: %+v", r)
 	}
+}
+
+// A visible request keeps a folded channel only for its origin. A second agent can keep
+// the same channel for someone else without making it appear twice in their inbox.
+func TestSideWaitingOwners(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	host := caller{Identity: gate.HostIdentity, socket: true}
+	other := caller{Identity: gate.Identity{App: gate.WebApp, Login: l.addPanel("other")}}
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	asker := l.agentOf(ch)
+	list := []api.Session{
+		{ID: "room", Channel: true, Agents: []api.ChannelAgent{{Session: asker}, {Session: "worker"}}},
+		{ID: "elsewhere", Channel: true, Agents: []api.ChannelAgent{{Session: "worker"}}},
+		{ID: asker, WorkChannel: "room", Status: api.StatusWaiting},
+		{ID: "worker", WorkChannel: "room", Status: api.StatusIdle},
+	}
+	in := sideInput{list: list, byID: mapOf(list)}
+	l.s.noteOrigin(other, asker, "")
+	l.s.noteOrigin(host, "worker", "")
+	check := func(who caller, want bool) {
+		t.Helper()
+		side := l.s.sideIn(personOf(who), in)
+		if len(side.Needs) != 1 || side.Needs[0].ID != "room" || !side.Needs[0].Asked || side.Needs[0].Mine != want || len(side.Running) != 0 {
+			t.Fatalf("login %q, want mine=%v: %+v", who.Login, want, side)
+		}
+	}
+	check(host, false)
+	check(other, true)
+	list[3].Status = api.StatusRunning
+	in.byID = mapOf(list)
+	check(host, true)
+	check(other, true)
+
+	// A standing request belongs to whoever raised it, even after the turn's origin changes.
+	list[3].Status = api.StatusIdle
+	in.byID = mapOf(list)
+	in.needs = []api.Need{{Kind: api.NeedAsk, ID: "ask:" + asker + ":q", Session: asker}}
+	l.s.keepOrigin(askOriginKey(asker, "q"), &host.Identity)
+	check(host, true)
+	check(other, false)
+	l.s.keepOrigin(askOriginKey(asker, "q"), &other.Identity)
+	l.s.noteOrigin(host, asker, "")
+	check(host, false)
+	check(other, true)
 }

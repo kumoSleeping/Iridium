@@ -3347,6 +3347,11 @@ export interface SideRow {
    */
   asked?: boolean;
   /**
+   * Mine: this Needs row is for a turn the caller started or an unread direct mention.
+   * Other visible requests stay in the inbox without keeping a folded group open.
+   */
+  mine?: boolean;
+  /**
    * Last: the last thing said, as the list has it.
    */
   last?: LastSaid;
