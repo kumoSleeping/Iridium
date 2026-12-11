@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Usage, UsageRow } from "../src/api/types.gen";
-import { byVia, groupOf, IRIDIUM, VIA } from "../src/usagevia";
+import { summarize } from "../src/usage";
+import { byNode, byVia, grouped, groupOf, IRIDIUM, VIA } from "../src/usagevia";
 
 // This Iridium "home": its people "home/<login>", their app its node's ID (UsageWho.app); what a
 // row came by (via), an app's ID (bare).
@@ -30,4 +31,34 @@ describe("usage by what it came by", () => {
     const plain = { ...u, rows: [row("home/kumo")] };
     expect(byVia(plain)).toBe(plain);
   });
+});
+
+test("execution nodes separate the same login's usage and keep local Bot logins on this node", () => {
+  const local = byNode(u);
+  const groups = (v: Usage) => grouped(v, [...new Set(v.rows.map((r) => r.terminal))].map((id) => ({ id, rangeValue: 1 })), "used")
+    .map((g) => [g.id, g.xs.map((x) => x.id)]);
+  const localGroup = [IRIDIUM, ["home/kumo", "system", "home/bot/u1", "bot", ""]];
+  expect(groups(local)).toEqual([localGroup]);
+
+  const v = byNode({ ...u, rows: [
+    { ...row("home/kumo", "pc"), machine: "jp" },
+    { ...row(""), machine: "jp" },
+    ...u.rows,
+    { ...row("home/kumo"), machine: "peer" },
+  ] });
+  expect(groups(v)).toEqual([localGroup, ["jp", [`jp${VIA}home/kumo`, `jp${VIA}`]], ["peer", [`peer${VIA}home/kumo`]]]);
+  expect(v.terminals[`jp${VIA}home/kumo`]).toEqual(u.terminals["home/kumo"]);
+});
+
+test("node order follows the range total across logins when one day's figures are shown", () => {
+  const [first, last] = ["2026-12-03", "2026-12-04"] as const;
+  const v = byNode({ ...u, days: [first, last], rows: [
+    { ...row("home/sam"), machine: "a", day: last, costUsd: 246 },
+    { ...row("home/sam"), machine: "b", day: first, costUsd: 180 },
+    { ...row("home/kei"), machine: "b", day: first, costUsd: 160 },
+    { ...row("home/kumo"), day: first, costUsd: 2 },
+  ] });
+  const { byLogin } = summarize(v.rows, last, (s) => s.cost);
+  expect(grouped(v, byLogin, "used").map((g) => [g.id, g.xs.reduce((n, x) => n + x.sum.cost, 0)]))
+    .toEqual([[IRIDIUM, 0], ["b", 0], ["a", 246]]);
 });

@@ -18,7 +18,7 @@
 // leaves the whole page or comes back, and the last one taken out puts all four back.
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover } from "@base-ui/react/popover";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { ChevronRight, CircleHelp, LoaderCircle, SquareTerminal, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
@@ -34,7 +34,7 @@ import { keptQuery, manages, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
 import { useList } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
-import { byVia, grouped, groupOf, IRIDIUM, VIA } from "./usagevia";
+import { byNode, byVia, grouped, groupOf, IRIDIUM, loginOf, type UsageScope } from "./usagevia";
 import { Pills } from "./pills";
 import { quotaQ, quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
@@ -48,7 +48,6 @@ const RANGES = [1, 7, 30] as const;
 
 /** Everyone's usage here, where another Iridium is linked (#162): 本机使用, this node's own
  *  wherever it ran (scope=used), or 本机 Agent, the turns run here (the server's default). */
-type UsageScope = "agents" | "used";
 const SCOPES: readonly UsageScope[] = ["used", "agents"];
 /** The scope the page draws: the one last chosen on this device (chosen), where the page is
  *  everyone's here and a node is among the apps; else the turns run here. */
@@ -57,7 +56,9 @@ const scopeOf = (at: UsageAt | undefined, apps: Apps | null | undefined, chosen:
 
 /** The last days' usage. The last answer stays while another range loads. */
 export const usageQ = (days: number, at: UsageAt = {}, scope: UsageScope = "agents") => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", scope], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.node ?? ""}${at.session ? `:${at.session}` : ""}${scope === "used" ? ":used" : ""}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, at.node, at.session, scope)) });
-const useUsage = (days: number, at: UsageAt, scope: UsageScope) => useQuery({ ...usageQ(days, at, scope), placeholderData: keepPreviousData });
+// A previous time range can stand in while loading, but its scope must match the list's keys.
+const withinScope = (scope: UsageScope) => (previous: Usage | undefined, query?: { queryKey: readonly unknown[] }) => query?.queryKey.at(-1) === scope ? previous : undefined;
+const useUsage = (days: number, at: UsageAt, scope: UsageScope) => useQuery({ ...usageQ(days, at, scope), placeholderData: withinScope(scope) });
 /** The range the page opens on, days. */
 const FIRST_RANGE = 7;
 /** What the page first draws, asked for ahead of it as a key to it is pointed at or pressed
@@ -111,7 +112,13 @@ const LOW_HIT = 0.8;
 /** cli: what CLI agents run in web terminals used of it, counted from their transcripts (CLI 补发统计,
  *  docs/terminal-design.md 六): a line of its own under the model's, its logo marked. */
 type ModelSum = { key: string; agent: Agent; model: string; sum: Sum; cli?: boolean };
-type LoginSum = { id: string; sum: Sum; models: ModelSum[] };
+type LoginSum = { id: string; sum: Sum; rangeValue: number; models: ModelSum[] };
+
+type PickLogin = { login: string } | { group: string };
+type LoginFilter = { only?: PickLogin; toggled: ReadonlySet<string> };
+const ALL_LOGINS: LoginFilter = { toggled: new Set() };
+const matchesPick = (id: string, pick: PickLogin, u: Usage | undefined, scope: UsageScope) =>
+  "group" in pick ? groupOf(u, id, scope) === pick.group : id === pick.login;
 
 const MAKERS: Record<string, string> = { gpt: "GPT", deepseek: "DeepSeek", glm: "GLM", qwen: "Qwen", kimi: "Kimi", gemini: "Gemini", grok: "Grok", claude: "" };
 
@@ -162,14 +169,13 @@ export function withCLIUnder<T extends { key: string; cli?: boolean }>(models: r
   return out;
 }
 
-/** One login's range by day and model, the models the most first: the chart's parts when it is
- *  the only login in. A model's key is modelKey, as in summarize. */
-function modelsOf(rows: UsageRow[], login: string, value: (s: Sum) => number) {
+/** Selected logins' bars by execution node or model. The day key can also be an hour. */
+function stacksBy(rows: UsageRow[], on: (id: string) => boolean, key: (r: UsageRow) => string, value: Measure["value"]) {
   const perDay = new Map<string, Map<string, Sum>>();
   const range = new Map<string, Sum>();
   for (const r of rows) {
-    if (r.terminal !== login) continue;
-    const k = modelKey(r);
+    if (!on(r.terminal)) continue;
+    const k = key(r);
     const d = perDay.get(r.day) ?? new Map<string, Sum>();
     perDay.set(r.day, d);
     const ds = d.get(k) ?? zero();
@@ -211,7 +217,7 @@ export function summarize(rows: UsageRow[], day: string | null, value: (s: Sum) 
   const order = [...range.keys()].sort((a, b) => value(range.get(b)!) - value(range.get(a)!) || a.localeCompare(b));
   const byLogin: LoginSum[] = order.map((id) => {
     const x = terms.get(id)!;
-    return { id, sum: x.sum, models: withCLIUnder([...x.models.values()].sort((a, b) => value(b.sum) - value(a.sum) || totalOf(b.sum) - totalOf(a.sum))) };
+    return { id, sum: x.sum, rangeValue: value(range.get(id)!), models: withCLIUnder([...x.models.values()].sort((a, b) => value(b.sum) - value(a.sum) || totalOf(b.sum) - totalOf(a.sum))) };
   });
   return { perDay, order, byLogin };
 }
@@ -223,7 +229,7 @@ const fnv = (s: string) => {
   return h >>> 0;
 };
 
-/** A login's models' colours (the logins' are their avatars', hues.ts), from their keys alone so
+/** Model and execution node colours (the logins' are their avatars', hues.ts), from their keys alone so
  *  they are the same on every device and range: the slot a key hashes to, else the next free one,
  *  the keys taken in order. Past eight, hues spread round the circle: never grey. */
 function paint(ids: string[]): Map<string, string> {
@@ -272,18 +278,19 @@ const weekdayName = (wd: number, narrow = false) => {
  *  linked: its face, its name's first letter where it gave none. */
 function who(u: Usage | undefined, id: string): { name: string; mark: (size: number, tint?: string) => ReactNode } {
   const x = u?.terminals[id];
+  const login = loginOf(id);
   if (x)
     return {
       name: x.name,
-      mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={id} name={x.name} /> : (
-          <WithNode of={id.slice(id.indexOf(VIA) + 1)} size={n}>
+      mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={login} name={x.name} /> : (
+          <WithNode of={login} size={n}>
             <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />
           </WithNode>
         )),
     };
-  const Icon = id ? UserX : CircleHelp;
+  const Icon = login ? UserX : CircleHelp;
   return {
-    name: id ? t("usage.removed") : t("usage.unknown"),
+    name: login ? t("usage.removed") : t("usage.unknown"),
     mark: (n) => (
       <span className="grid shrink-0 place-items-center rounded-face g-disc text-ink-3" style={{ width: n, height: n }} aria-hidden>
         <Icon size={Math.round(n * 0.55)} strokeWidth={1.75} />
@@ -364,10 +371,11 @@ export function UsagePage() {
   const [day, setDay] = useState<string | null>(null);
   const [metric, setMetric] = useKept<Metric>("usage.metric", ["cost", "tokens"], "cost");
   const [view, setView] = useKept<"bars" | "heat">("usage.view", ["bars", "heat"], "bars");
-  // Those taken out of the chart; none at first: everyone is in, and so is one first seen later.
-  const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
+  const [filter, setFilter] = useState(ALL_LOGINS);
   // The groups of sources folded (usagevia.ts): none at first.
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  // Execution nodes start closed, including a node first seen after a range change.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   // The harnesses taken out of the whole page; none at first.
   const [hidden, setHidden] = useState<ReadonlySet<Agent>>(() => new Set());
   // The login whose models float out of its avatar: one at a time (the user, 2026-11-12: moved to
@@ -380,18 +388,19 @@ export function UsagePage() {
   const apps = useApps().data;
   const [chosen, setScope] = useKept<UsageScope>("usage.scope", SCOPES, "agents");
   const scope = scopeOf(where, apps, chosen);
+  const nodes = scope === "used";
   // Two scopes to choose from: everyone's here, with another Iridium linked.
   const scoped = scopeOf(where, apps, "used") === "used";
   const q = useUsage(days, where, scope);
-  // What came by an app, a source of its own (usagevia.ts).
-  const u = useMemo(() => byVia(q.data), [q.data]);
+  const keyUsage = nodes ? byNode : byVia;
+  const u = useMemo(() => keyUsage(q.data), [q.data, keyUsage]);
   const m = MEASURES[metric];
   // The range of what is shown: a range chosen shows only once its figures came, the page changing
   // all at once, the bars rising (the user, 2026-11-08: not half the old and half the new).
   const range = u ? (hourly(u.days[0] ?? "") ? 1 : u.days.length) : days;
   const heat = view === "heat" && range > 1;
-  const hq = useQuery({ ...heatQ(range, where, scope), enabled: heat, placeholderData: keepPreviousData });
-  const hu = useMemo(() => byVia(hq.data), [hq.data]);
+  const hq = useQuery({ ...heatQ(range, where, scope), enabled: heat, placeholderData: withinScope(scope) });
+  const hu = useMemo(() => keyUsage(hq.data), [hq.data, keyUsage]);
   // The other ranges, and this one in the other scope, asked for once this one is in: chosen,
   // they are at hand.
   const qc = useQueryClient();
@@ -422,13 +431,15 @@ export function UsagePage() {
   const hourU = useMemo(() => byVia(hourQ), [hourQ]);
   const weekU = useMemo(() => byVia(weekQ), [weekQ]);
   const s = useMemo(() => summarize(rows, day, m.value), [rows, day, m]);
+  const groups = useMemo(() => grouped(u, s.byLogin, scope), [u, s.byLogin, scope]);
   // Colours from every login in the range, so a harness taken out recolours no one: each its
   // avatar's, apart from the others' (hues.ts).
-  // The 额度's sources of the last 7 days too, in the same colours as the list's.
+  // Node detail rows share the login's colour across machines. Quota keeps its local byVia keys.
+  const people = nodes ? q.data : u;
   const ids = useMemo(() => {
-    const terms = { ...weekU?.terminals, ...u?.terminals };
-    return [...new Set([...(u?.rows ?? []), ...(weekU?.rows ?? [])].map((r) => r.terminal))].map((id) => [id, terms[id]?.avatar] as [string, string | undefined]);
-  }, [u, weekU]);
+    const terms = { ...hourU?.terminals, ...weekU?.terminals, ...people?.terminals };
+    return [...new Set([...(people?.rows ?? []), ...(weekU?.rows ?? []), ...(hourU?.rows ?? [])].map((r) => r.terminal))].map((id) => [id, terms[id]?.avatar] as [string, string | undefined]);
+  }, [people, weekU, hourU]);
   // The rows in the measure's order: reordered, each slides from where it was to where it is.
   const listRef = useRef<HTMLElement>(null);
   const spots = useRef(new Map<string, number>());
@@ -459,6 +470,11 @@ export function UsagePage() {
     orderKey.current = rows.map((r) => r.dataset.row).join(",");
   };
   const colors = useHues(ids);
+  const loginColor = (id: string) => colors.get(nodes ? loginOf(id) : id)!;
+  const groupName = (id: string) => {
+    if (id === IRIDIUM) return (nodes && apps?.ownName) || "Iridium";
+    return u?.terminals[id]?.name ?? (nodes ? nodeIn(id, apps?.apps).name : t("usage.removed"));
+  };
   const harnesses = AGENTS.filter((a) => !hidden.has(a));
   const toggleHarness = (a: Agent) =>
     setHidden(harnesses.length === 1 && !hidden.has(a) ? new Set() : (o) => {
@@ -468,14 +484,27 @@ export function UsagePage() {
     });
   // Right click or hold: only this harness in; when it already is, all back.
   const onlyHarness = (a: Agent) => setHidden(harnesses.length === 1 && harnesses[0] === a ? new Set() : new Set(AGENTS.filter((o) => o !== a)));
-  const on = (id: string) => !off.has(id);
+  const on = useMemo(() => (id: string) => {
+    const included = !filter.only || matchesPick(id, filter.only, u, scope);
+    return filter.toggled.has(id) ? !included : included;
+  }, [filter, u, scope]);
   const shown = s.order.filter(on);
   const many = s.order.length > 1;
   const all = shown.length === s.order.length;
   const solo = shown.length === 1 && many ? shown[0] : undefined;
-  // Only one login in: the chart is its models instead, the rest of the page as it was.
-  const pick = shown.length === 1 ? shown[0] : undefined;
-  const models = useMemo(() => (pick !== undefined ? modelsOf(rows, pick, m.value) : undefined), [rows, pick, m]);
+  const activeNodes = nodes ? groups.filter((g) => g.xs.some((x) => on(x.id))) : [];
+  const singleNode = activeNodes.length === 1 ? activeNodes[0] : undefined;
+  const fullNode = singleNode?.xs.length === shown.length ? singleNode : undefined;
+  const pinnedNode = nodes && filter.only && "group" in filter.only && filter.toggled.size === 0 ? filter.only.group : undefined;
+  const pickedGroup = fullNode?.id ?? pinnedNode;
+  const nodeColors = useMemo(() => {
+    const ids = new Set(nodes ? u?.rows.map((r) => r.machine || IRIDIUM) : []);
+    if (pinnedNode !== undefined) ids.add(pinnedNode);
+    return paint([...ids]);
+  }, [nodes, u, pinnedNode]);
+  const byModel = !!singleNode || shown.length === 1;
+  const models = useMemo(() => byModel ? stacksBy(rows, on, modelKey, m.value) : undefined, [byModel, rows, on, m]);
+  const base = useMemo(() => nodes ? stacksBy(rows, on, (r) => r.machine || IRIDIUM, m.value) : s, [nodes, rows, on, m, s]);
   const modelColors = useMemo(() => paint(models?.order ?? []), [models]);
   // One chart for both: the logins' parts and, with them, the models of the one login in (the one
   // last in, its parts at nothing, so they go as they came). Only one login in, its part goes down
@@ -487,42 +516,36 @@ export function UsagePage() {
   const km = keptModels.current;
   const isModel = (id: string) => id.includes("\u0000");
   const bothDays = useMemo(() => {
-    if (!km) return s.perDay;
+    if (!km) return base.perDay;
     const out = new Map<string, Map<string, Sum>>();
-    for (const d of new Set([...s.perDay.keys(), ...km.m.perDay.keys()])) out.set(d, new Map([...(s.perDay.get(d) ?? []), ...(km.m.perDay.get(d) ?? [])]));
+    for (const d of new Set([...base.perDay.keys(), ...km.m.perDay.keys()])) out.set(d, new Map([...(base.perDay.get(d) ?? []), ...(km.m.perDay.get(d) ?? [])]));
     return out;
-  }, [s, km?.m]);
-  const bothOrder = useMemo(() => [...s.order, ...(km?.m.order ?? [])], [s, km?.m]);
-  const bothColors = useMemo(() => new Map([...colors, ...(km?.c ?? [])]), [colors, km?.c]);
+  }, [base.perDay, km?.m]);
+  const bothOrder = useMemo(() => [...(nodes ? groups.map((g) => g.id) : s.order), ...(km?.m.order ?? [])], [nodes, groups, s.order, km?.m]);
+  const bothColors = useMemo(() => new Map([...(nodes ? nodeColors : colors), ...(km?.c ?? [])]), [nodes, nodeColors, colors, km?.c]);
   const parts = {
     perDay: bothDays,
     order: bothOrder,
     colors: bothColors,
-    on: (id: string) => (isModel(id) ? !!models && models.order.includes(id) : !models && on(id)),
+    on: (id: string) => (isModel(id) ? !!models && models.order.includes(id) : !models && (nodes || on(id))),
     name: (id: string) => {
-      if (!isModel(id)) return who(u, id).name;
+      if (!isModel(id)) return nodes ? groupName(id) : who(u, id).name;
       const [agent, model] = id.split("\u0000") as [Agent, string];
       // No logo beside it in the chart: an unknown model says whose agent's it is.
       const name = prettyModel(model);
       return name === t("usage.unknownModel") ? `${agentName(agent)} ${name}` : name;
     },
   };
-  const everyone = () => setOff(new Set());
-  // Another list: everyone in it, nothing floating.
-  // A group's sources alone in the chart; when they already are, everyone back.
-  const onlyGroup = (gid: string) => {
-    const others = s.order.filter((o) => groupOf(u, o) !== gid);
-    const alone = others.every((o) => off.has(o)) && s.order.every((o) => groupOf(u, o) !== gid || on(o));
-    setOff(alone ? new Set() : new Set(others));
+  const everyone = () => setFilter(ALL_LOGINS);
+  const only = (pick: PickLogin) => {
+    const match = (id: string) => matchesPick(id, pick, u, scope);
+    if (s.order.every((id) => on(id) === match(id))) return everyone();
+    // Keep the node or its login selected across ranges and independent heat-map responses.
+    // The sources view admits newly seen logins as before.
+    setFilter(nodes ? { only: pick, toggled: new Set() } : { toggled: new Set(s.order.filter((id) => !match(id))) });
   };
-  // Only this one in; when it already is, everyone back.
-  const only = (id: string) => setOff(solo === id ? new Set() : new Set(s.order.filter((o) => o !== id)));
   // The last one shown taken out: everyone back, never an empty chart.
-  const toggle = (id: string) => setOff(on(id) && shown.length === 1 ? new Set() : (o) => {
-    const n = new Set(o);
-    if (!n.delete(id)) n.add(id);
-    return n;
-  });
+  const toggle = (id: string) => on(id) && shown.length === 1 ? everyone() : setFilter((current) => ({ ...current, toggled: flip(current.toggled, id) }));
   const sum = zero();
   for (const x of s.byLogin) if (on(x.id)) add(sum, x.sum);
   const whole = s.byLogin.reduce((a, x) => a + m.value(x.sum), 0);
@@ -547,7 +570,7 @@ export function UsagePage() {
       onChange={(v) => {
         if (v === scope) return;
         capture();
-        setOff(new Set());
+        everyone();
         setDay(null);
         setScope(v);
       }}
@@ -578,6 +601,8 @@ export function UsagePage() {
   );
   // What the page is narrowed to, as chips: the harnesses pressed out over the page (those left
   // in, each its mark: the user, 2026-11-12), the day, who is in.
+  const pickedName = pickedGroup !== undefined ? groupName(pickedGroup) : solo !== undefined ? who(u, solo).name : t("usage.picked", { n: shown.length });
+  const pickedColor = pickedGroup !== undefined ? nodeColors.get(pickedGroup) : solo !== undefined ? loginColor(solo) : undefined;
   const chips = u && [
     hidden.size > 0 &&
       chip(
@@ -592,22 +617,23 @@ export function UsagePage() {
         "shrink-0",
       ),
     day && chip("day", dayLabel(day), () => setDay(null), undefined, "shrink-0"),
-    !all && chip("who", solo !== undefined ? who(u, solo).name : t("usage.picked", { n: shown.length }), everyone, solo !== undefined && <Dot color={colors.get(solo)!} on />, "shrink-0"),
+    (!all || filter.only) && chip("who", pickedName, everyone, pickedColor && <Dot color={pickedColor} on />, "shrink-0"),
   ];
-  // Its sources named and coloured as the list names and colours them.
+  // Quota always uses local sources. Without a source list, shares orders each window by its tokens.
   const quotaShares = here && (
-    <UsageQuota qs={quota} hour={hourU} week={weekU} hidden={hidden} order={s.order} color={(id) => colors.get(id)} name={(id) => who(u?.terminals[id] ? u : weekU, id).name} />
+    <UsageQuota qs={quota} hour={hourU} week={weekU} hidden={hidden} order={nodes ? [] : s.order} color={(id) => colors.get(id)} name={(id) => who(!nodes && u?.terminals[id] ? u : weekU?.terminals[id] ? weekU : hourU, id).name} />
   );
   const figure = u && <Figure text={metric === "cost" ? dollars(total) : tokens(Math.round(total))} k={metric} />;
   const chart = !u ? (
     <StacksWaiting days={days} h={chartH} />
   ) : heat ? (
-    <Heat u={hu} hidden={hidden} off={off} m={m} color={solo !== undefined ? colors.get(solo)! : "var(--series-1)"} h={chartH} />
+    <Heat u={hu} hidden={hidden} on={on} m={m} color={pickedColor ?? "var(--series-1)"} h={chartH} />
   ) : (
     <StacksSwap k={String(range)} days={u.days} perDay={parts.perDay} order={parts.order} colors={parts.colors} on={parts.on} name={parts.name} sel={day} onSel={setDay} week={range === 7} m={m} h={chartH} wide={wide} />
   );
+  const listName = t(nodes ? "usage.nodes" : "usage.sources");
   const list = (
-    <section ref={listRef} className="flex flex-col" aria-label={t("usage.sources")}>
+    <section ref={listRef} className="flex flex-col" aria-label={listName}>
       {u && s.order.length === 0 && <p className="g-fade m-0 py-6 text-center text-sm text-ink-3">{t("usage.none")}</p>}
       {!u && !q.isError && (
         <div aria-hidden className="g-wait">
@@ -630,7 +656,7 @@ export function UsagePage() {
             key={x.id}
             x={x}
             u={u}
-            color={colors.get(x.id)!}
+            color={loginColor(x.id)}
             whole={whole}
             on={on(x.id)}
             many={many}
@@ -638,18 +664,23 @@ export function UsagePage() {
             peek={peek === x.id}
             onPeek={(o) => setPeek(o ? x.id : (c) => (c === x.id ? null : c))}
             onToggle={() => toggle(x.id)}
-            onOnly={() => only(x.id)}
+            onOnly={() => only({ login: x.id })}
           />
         );
-        return grouped(u, s.byLogin).map((g) => {
-        if (g.id !== IRIDIUM && g.xs.length === 1 && g.xs[0]!.id === g.id) return row(g.xs[0]!);
-        const open = !folded.has(g.id);
-        return (
-          <div key={`g:${g.id}`} className="flex flex-col">
-            <GroupHead id={g.id} u={u} xs={g.xs} metric={metric} on={g.xs.some((x) => on(x.id))} open={open} onOpen={() => setFolded((f) => flip(f, g.id))} onOnly={() => onlyGroup(g.id)} />
-            {open && <div className="g-fade flex flex-col pl-5">{g.xs.map(row)}</div>}
-          </div>
-        );
+        return groups.map((g) => {
+          if (!nodes && g.id !== IRIDIUM && g.xs.length === 1 && g.xs[0]!.id === g.id) return row(g.xs[0]!);
+          const open = nodes ? opened.has(g.id) : !folded.has(g.id);
+          return (
+            <div key={`g:${g.id}`} className="flex flex-col">
+              <GroupHead
+                group={g} u={u} name={groupName(g.id)} metric={metric}
+                whole={whole} color={nodeColors.get(g.id)} on={g.xs.some((x) => on(x.id))} open={open}
+                onOpen={() => (nodes ? setOpened : setFolded)((prev) => flip(prev, g.id))}
+                onOnly={() => only({ group: g.id })}
+              />
+              {open && <div className="g-fade flex flex-col pl-5">{g.xs.map(row)}</div>}
+            </div>
+          );
         });
       })()}
     </section>
@@ -727,7 +758,7 @@ export function UsagePage() {
               </section>
               <div className="grid grid-cols-2 items-start gap-8 border-t border-edge pt-3">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[length:calc(11px*var(--s))] leading-4 text-ink-4">{t("usage.sources")}</span>
+                  <span className="text-[length:calc(11px*var(--s))] leading-4 text-ink-4">{listName}</span>
                   {list}
                 </div>
                 <div className="flex min-w-0 flex-col gap-6">
@@ -1158,17 +1189,17 @@ function BarTip({ label, day, order, colors, on, name, m }: { label: string; day
  *  user, 2026-11-10: when, not which day); five shades of one colour by the measure, the one
  *  login's when only one is in. The line over it says what the square under the pointer (or
  *  tapped) holds, else the busiest hour's, with the shades' key. */
-function Heat({ u, hidden, off, m, color, h: chartH }: { u: Usage | undefined; hidden: ReadonlySet<Agent>; off: ReadonlySet<string>; m: Measure; color: string; h: number }) {
+function Heat({ u, hidden, on, m, color, h: chartH }: { u: Usage | undefined; hidden: ReadonlySet<Agent>; on: (id: string) => boolean; m: Measure; color: string; h: number }) {
   const [at, setAt] = useState<number | null>(null);
   const cells = useMemo(() => {
     const out = Array.from({ length: 7 * 24 }, zero);
     for (const r of u?.rows ?? []) {
-      if (hidden.has(r.agent) || off.has(r.terminal)) continue;
+      if (hidden.has(r.agent) || !on(r.terminal)) continue;
       const [wd, h] = r.day.split("T").map(Number) as [number, number];
       if (wd >= 1 && wd <= 7 && h >= 0 && h < 24) add(out[(wd - 1) * 24 + h]!, r);
     }
     return out;
-  }, [u, hidden, off]);
+  }, [u, hidden, on]);
   const values = cells.map(m.value);
   const max = Math.max(0, ...values);
   const level = (v: number) => (v <= 0 || !max ? 0 : Math.min(4, Math.max(1, Math.ceil((v / max) * 4))));
@@ -1288,7 +1319,8 @@ function Figure({ text, k }: { text: string; k: string }) {
 
 /** A login's part of everyone's, in its colour: a width that glides to a new share. A row moved in
  *  the list would lose a CSS transition; this one is the element's own. */
-function ShareBar({ share, color }: { share: number; color: string }) {
+function ShareBar({ value, whole, color }: { value: number; whole: number; color: string }) {
+  const share = whole && value ? Math.max(1, (value / whole) * 100) : 0;
   const ref = useRef<HTMLSpanElement>(null);
   const last = useRef(share);
   useLayoutEffect(() => {
@@ -1299,7 +1331,11 @@ function ShareBar({ share, color }: { share: number; color: string }) {
     const a = el.animate([{ width: `${from}%` }, { width: `${share}%` }], { duration: motion.dur(3), easing: motion.ease("out") });
     return () => a.cancel();
   }, [share]);
-  return <span ref={ref} className="block h-full rounded-full" style={{ width: `${share}%`, background: color }} />;
+  return (
+    <span className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-fill" aria-hidden>
+      <span ref={ref} className="block h-full rounded-full" style={{ width: `${share}%`, background: color }} />
+    </span>
+  );
 }
 
 /** A login: its avatar, its name, the other measure and the measure, its part of everyone's in its
@@ -1322,9 +1358,7 @@ function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle
         <span className="shrink-0 text-xs text-ink-3 tabular-nums">{second}</span>
         <span className="shrink-0 text-sm font-semibold tabular-nums">{main}</span>
       </span>
-      <span className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-fill" aria-hidden>
-        <ShareBar share={whole && v ? Math.max(1, (v / whole) * 100) : 0} color={color} />
-      </span>
+      <ShareBar value={v} whole={whole} color={color} />
     </span>
   );
   const models = <Models open={peek} onOpen={onPeek} x={x} name={w.name} mark={<span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{w.mark(26, color)}</span>} small={w.mark(20, color)} />;
@@ -1357,11 +1391,10 @@ const flip = (set: ReadonlySet<string>, id: string) => {
  *  another Iridium's linked: PeerFace),
  *  its name, how many under it, their sum; pressed, they fold or open under it; right-clicked or
  *  held, they alone are in the chart. */
-function GroupHead({ id, u, xs, metric, on, open, onOpen, onOnly }: { id: string; u: Usage | undefined; xs: LoginSum[]; metric: Metric; on: boolean; open: boolean; onOpen: () => void; onOnly: () => void }) {
+function GroupHead({ group: { id, xs }, u, name, metric, whole, color, on, open, onOpen, onOnly }: { group: { id: string; xs: LoginSum[] }; u: Usage | undefined; name: string; metric: Metric; whole: number; color?: string; on: boolean; open: boolean; onOpen: () => void; onOnly: () => void }) {
   const sum = zero();
   for (const x of xs) add(sum, x.sum);
   const w = id === IRIDIUM ? null : u?.terminals[id];
-  const name = id === IRIDIUM ? "Iridium" : (w?.name ?? t("usage.removed"));
   const cost = sum.cost > 0 ? dollars(sum.cost) : "";
   const main = metric === "cost" ? cost || "—" : tokens(totalOf(sum));
   const second = metric === "cost" ? tokens(totalOf(sum)) : cost;
@@ -1370,14 +1403,17 @@ function GroupHead({ id, u, xs, metric, on, open, onOpen, onOnly }: { id: string
     <div data-row={`g:${id}`} className="g-fade -mx-1.5 flex min-w-0 items-center">
       <button type="button" aria-expanded={open} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 hover:g-picked", PRESS)}>
         <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : w?.type === "iridium" ? <PeerFace src={w.avatar} size={26} id={id} name={name} /> : <Avatar src={w?.avatar} name={name} size={26} />}</span>
-        <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
-          <span className="flex min-w-0 flex-1 items-center gap-1">
-            <span className="truncate text-sm font-medium">{name}</span>
-            <span className="shrink-0 text-xs text-ink-4 tabular-nums">{xs.length}</span>
-            <ChevronRight size={13} className={cn("shrink-0 self-center text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />
+        <span className={cn("flex min-w-0 flex-1 flex-col transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
+          <span className="flex w-full items-baseline gap-2">
+            <span className="flex min-w-0 flex-1 items-center gap-1">
+              <span className="truncate text-sm font-medium">{name}</span>
+              <span className="shrink-0 text-xs text-ink-4 tabular-nums">{xs.length}</span>
+              <ChevronRight size={13} className={cn("shrink-0 self-center text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />
+            </span>
+            <span className="shrink-0 text-xs text-ink-3 tabular-nums">{second}</span>
+            <span className="shrink-0 text-sm font-semibold tabular-nums">{main}</span>
           </span>
-          <span className="shrink-0 text-xs text-ink-3 tabular-nums">{second}</span>
-          <span className="shrink-0 text-sm font-semibold tabular-nums">{main}</span>
+          {color && <ShareBar value={MEASURES[metric].value(sum)} whole={whole} color={color} />}
         </span>
       </button>
     </div>

@@ -1108,6 +1108,7 @@ export const zh = {
   "usage.chart": "每天的 token",
   "usage.today": "今天",
   "usage.sources": "来源",
+  "usage.nodes": "节点",
   "usage.none": "这段时间没有用量",
   "usage.unknown": "来源不明",
   "usage.removed": "已删除",
