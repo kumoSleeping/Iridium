@@ -124,24 +124,20 @@ func callerSelf(r *http.Request) bool {
 	return ok && ok2 && id != "" && !strings.Contains(id, "/") && r.Method == http.MethodPost
 }
 
-// callerChannel: r is about a channel (internal/channels/<id>/…) that is none here, nor a session
-// here (its face), nor another Iridium's linked here: one of the Iridium that called the turn,
-// whose ids the channel's prompt gave its agent; sent on with its Satori calls (toCaller), that
-// one deciding as for an agent of its own (its members: it leaves, adds one, sets what wakes it).
-func (s *Server) callerChannel(r *http.Request) bool {
-	return s.calledAt(callerOf(r)) != "" && s.pathIDAt(r, "/v1/internal/channels/", s.isHere) == idCaller
-}
-
-// callerSession matches a session or channel state read which only the calling node can
-// answer. withSessionArg has already resolved local prefixes and reported ambiguities.
-func (s *Server) callerSession(r *http.Request) bool {
-	rest, _ := strings.CutPrefix(r.URL.EscapedPath(), "/v1/internal/sessions/")
-	return r.Method == http.MethodGet && !strings.Contains(rest, "/") && s.calledAt(callerOf(r)) != "" &&
-		s.pathIDAt(r, "/v1/internal/sessions/", s.isHere) == idCaller
+// callerTarget locates an entire channel or session route by its first
+// argument. The caller checks the operation and the agent's access there.
+func (s *Server) callerTarget(r *http.Request) bool {
+	const prefix = "/v1/internal/"
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
+	kind, _, target := strings.Cut(rest, "/")
+	if !ok || !target || kind != "channels" && kind != "sessions" {
+		return false
+	}
+	return s.calledAt(callerOf(r)) != "" && s.pathIDAt(r, prefix+kind+"/", s.isHere) == idCaller
 }
 
 // isHere: id is a channel or a session here (one here but not reached now, ErrOffline, is here);
-// else the Iridium that called the turn is asked (callerChannel, callerSession).
+// else the Iridium that called the turn is asked (callerTarget).
 func (s *Server) isHere(id string) bool {
 	if s.ch != nil {
 		if _, here := s.ch.Channel(id); here {

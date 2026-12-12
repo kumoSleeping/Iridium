@@ -702,6 +702,45 @@ func TestFarAgentChannelLookup(t *testing.T) {
 	}
 }
 
+// An agent running at A for B asks about a teammate at B. The suffix,
+// method and body go to the same node as the ID, with B's access checks.
+func TestFarAgentSessionRoutes(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	ids := r.b.memberIDs(r.ch)
+	at := slices.IndexFunc(ids, func(id string) bool { return id != r.far })
+	if at < 0 {
+		t.Fatal("no teammate")
+	}
+	peer := ids[at]
+	other, err := r.b.s.m.Create(t.Context(), api.NewSession{Agent: api.AgentClaude, Cwd: r.b.work}, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "/v1/internal/sessions/"
+	r.call(r.kumo)
+	defer r.done(r.kumo)
+	for _, sub := range []string{"commands", "presets", "injections", "quota", "rules"} {
+		if code, _ := r.ir("GET", base+peer[:8]+"/"+sub, nil); code != 200 {
+			t.Errorf("B's %s: HTTP %d", sub, code)
+		}
+	}
+	// The same bare ID exists only on B. Naming A explicitly must not
+	// silently substitute B's session, even on a subroute.
+	if code, _ := r.ir("GET", base+url.PathEscape(r.a.s.self+"/"+peer)+"/commands", nil); code != 422 {
+		t.Errorf("explicit local session: HTTP %d", code)
+	}
+	if code, _ := r.ir("PUT", base+peer+"/effort", api.SetEffort{Effort: "high"}); code != 200 {
+		t.Errorf("teammate at B: HTTP %d", code)
+	}
+	if st, err := r.b.s.ss.State(peer); err != nil || st.Effort != "high" {
+		t.Errorf("teammate's effort was not set at B: %v", err)
+	}
+	if code, _ := r.ir("PUT", base+other+"/effort", api.SetEffort{Effort: "high"}); code != 403 {
+		t.Errorf("unrelated session at B: HTTP %d", code)
+	}
+}
+
 // An ask of a turn another Iridium's person woke goes to that person there, never to this one's
 // host (kumo, 2026-12-08): A takes the input as B's person's (linkOrigin) and tells B whose the
 // ask is (Ask.For); B lists it for that person alone; at A it needs no one. Named by its agent's

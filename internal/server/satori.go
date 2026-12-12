@@ -47,7 +47,7 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		// turn's end), a channel there (its members: it leaves, adds one), or its computers and
 		// terminals there (ir sh): answered there, where its channels are, its ids that Iridium's
 		// (agentir.go).
-		if (callerSelf(r) || s.callerChannel(r)) && s.toCaller(w, r) {
+		if callerSelf(r) && s.toCaller(w, r) {
 			return
 		}
 		r, done := s.farRoute(w, r)
@@ -55,14 +55,17 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			return
 		}
 		// A session by its id's start or self (resolve.go).
-		r, err := s.withSessionArg(r)
+		resolved, err := s.withSessionArg(r)
 		if err != nil {
 			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		if s.callerSession(r) && s.toCaller(w, r) {
+		// A resolved local prefix, name or explicit self ID stays here,
+		// even when the caller has a session of the same name.
+		if resolved.URL.Path == r.URL.Path && s.callerTarget(r) && s.toCaller(w, r) {
 			return
 		}
+		r = resolved
 		// /v1/internal/<path>: Iridium's own API (Satori's "internal" routes, spec advanced/internal),
 		// served by next. Satori-Platform and Satori-User-ID, if given, must be the caller's.
 		// (button and the records' blocks are the Satori package's own.)
