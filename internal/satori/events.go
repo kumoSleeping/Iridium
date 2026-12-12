@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unique"
 
 	"github.com/coder/websocket"
 
@@ -51,6 +52,7 @@ type entry struct {
 	// not kept across a restart, and the one before it of the same message is dropped.
 	to      int
 	passing bool
+	avatar  unique.Handle[string] // keeps this login avatar shared while the event is retained
 }
 
 const (
@@ -62,7 +64,7 @@ const (
 type outbox struct {
 	mu   sync.Mutex
 	seq  int64
-	list []entry
+	list eventQueue
 	wake chan struct{}
 	// keep: where the events are kept across a restart (Service.Keep), dropped: when the old
 	// ones were last dropped there.
@@ -81,23 +83,19 @@ func (o *outbox) add(e entry) entry {
 	o.seq++
 	e.sn, e.ev.SN = o.seq, o.seq
 	if e.passing && e.ev.Message != nil {
-		for i := len(o.list) - 1; i >= 0 && i >= len(o.list)-64; i-- {
-			if l := o.list[i]; l.passing && l.session == e.session && l.ev.Message != nil && l.ev.Message.ID == e.ev.Message.ID {
-				o.list = slices.Delete(o.list, i, i+1)
+		for i := o.list.n - 1; i >= 0 && i >= o.list.n-64; i-- {
+			if l := o.list.at(i); l.passing && l.session == e.session && l.ev.Message != nil && l.ev.Message.ID == e.ev.Message.ID {
+				o.list.remove(i)
 				break
 			}
 		}
 	}
-	o.list = append(o.list, e)
+	o.list.push(e)
 	if !e.passing {
 		o.store(e, o.logf)
 	}
-	cut := 0
-	for cut < len(o.list) && (len(o.list)-cut > KeepMax || time.Since(o.list[cut].at) > Keep) {
-		cut++
-	}
-	if cut > 0 {
-		o.list = append([]entry(nil), o.list[cut:]...)
+	for o.list.n > 0 && time.Since(o.list.at(0).at) > Keep {
+		o.list.pop()
 	}
 	close(o.wake)
 	o.wake = make(chan struct{})
@@ -108,11 +106,22 @@ func (o *outbox) add(e entry) entry {
 func (o *outbox) after(sn int64) ([]entry, <-chan struct{}) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	i := len(o.list)
-	for i > 0 && o.list[i-1].sn > sn && time.Since(o.list[i-1].at) <= Keep {
+	i := o.list.n
+	for i > 0 {
+		e := o.list.at(i - 1)
+		if e.sn <= sn || time.Since(e.at) > Keep {
+			break
+		}
 		i--
 	}
-	return append([]entry(nil), o.list[i:]...), o.wake
+	var out []entry
+	if i < o.list.n {
+		out = make([]entry, o.list.n-i)
+		for j := range out {
+			out[j] = *o.list.at(i + j)
+		}
+	}
+	return out, o.wake
 }
 
 func (o *outbox) last() int64 {
@@ -125,8 +134,8 @@ func (o *outbox) last() int64 {
 func (o *outbox) message(session, id string) (entry, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for i := len(o.list) - 1; i >= 0; i-- {
-		e := o.list[i]
+	for i := o.list.n - 1; i >= 0; i-- {
+		e := *o.list.at(i)
 		if e.session == session && e.ev.Message != nil && e.ev.Message.ID == id {
 			return e, true
 		}

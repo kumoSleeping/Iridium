@@ -1057,10 +1057,15 @@ func (k *memKeeper) Keep(_, _ string, b []byte) error {
 	return nil
 }
 
-func (k *memKeeper) Kept(time.Time) ([][]byte, error) {
+func (k *memKeeper) Kept(_ time.Time, visit func([]byte) bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return slices.Clone(k.kept), nil
+	for _, b := range slices.Backward(k.kept) {
+		if !visit(b) {
+			break
+		}
+	}
+	return nil
 }
 
 func (k *memKeeper) Drop(time.Time) error { return nil }

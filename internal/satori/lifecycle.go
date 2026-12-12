@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unique"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -21,11 +22,11 @@ import (
 // (message-created, _data.kind "user"); a login approved, renamed or removed (login-added,
 // login-updated, login-removed: to its app). And the events kept across a restart (Keeper).
 
-// Keeper keeps the outbox across a restart: Keep stores an event, Kept gives those since then,
-// oldest first, Drop those before then.
+// Keeper keeps the outbox across a restart: Keep stores an event, Kept visits them newest first
+// until the visitor returns false, Drop removes those before the cutoff.
 type Keeper interface {
 	Keep(session, typ string, data []byte) error
-	Kept(since time.Time) ([][]byte, error)
+	Kept(since time.Time, visit func([]byte) bool) error
 	Drop(before time.Time) error
 }
 
@@ -48,28 +49,31 @@ func (s *Service) Keep(k Keeper) {
 	if err := k.Drop(time.Now().Add(-Keep)); err != nil {
 		s.logf("satori: kept events: %v", err)
 	}
-	l, err := k.Kept(time.Now().Add(-Keep))
+	var es []entry
+	err := k.Kept(time.Now().Add(-Keep), func(b []byte) bool {
+		var x kept
+		if json.Unmarshal(b, &x) != nil || x.SN == 0 {
+			return true
+		}
+		e := entry{sn: x.SN, at: time.UnixMilli(x.At), session: x.Session, of: x.Of, ev: x.Ev, files: x.Files, app: x.App, login: x.Login}
+		e.shareAvatar()
+		es = append(es, e)
+		return len(es) < KeepMax
+	})
 	if err != nil {
 		s.logf("satori: kept events: %v", err)
 	}
+	slices.Reverse(es)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var es []entry
-	for _, b := range l {
-		var x kept
-		if json.Unmarshal(b, &x) != nil || x.SN == 0 {
-			continue
-		}
-		es = append(es, entry{sn: x.SN, at: time.UnixMilli(x.At), session: x.Session, of: x.Of, ev: x.Ev, files: x.Files, app: x.App, login: x.Login})
+	q := eventQueue{slots: es, n: len(es)}
+	if len(es) > 0 {
+		o.seq = max(o.seq, es[len(es)-1].sn)
 	}
-	slices.SortFunc(es, func(a, b entry) int { return int(a.sn - b.sn) })
-	if n := len(es); n > KeepMax {
-		es = es[n-KeepMax:]
+	for i := 0; i < o.list.n; i++ {
+		q.push(*o.list.at(i))
 	}
-	o.list = append(es, o.list...)
-	if n := len(es); n > 0 && es[n-1].sn > o.seq {
-		o.seq = es[n-1].sn
-	}
+	o.list = q
 	o.keep = k
 }
 
@@ -243,6 +247,20 @@ func (s *Service) Said(ch, session, text, origin string, d channel.Data) (channe
 	return m, true
 }
 
+// Login events carry the same data URL twice. Decoding from storage makes
+// separate copies, including across consecutive updates of the same login.
+func (e *entry) shareAvatar() {
+	l := e.ev.Login
+	if l == nil || l.User == nil || l.User.Avatar == "" {
+		return
+	}
+	e.avatar = unique.Make(l.User.Avatar)
+	l.User.Avatar = e.avatar.Value()
+	if u := e.ev.User; u != nil && u.Avatar == l.User.Avatar {
+		u.Avatar = l.User.Avatar
+	}
+}
+
 // ---- logins ----
 
 // LoginEvent tells app's connections that its login l was added, updated or removed (typ
@@ -254,7 +272,9 @@ func (s *Service) LoginEvent(app, typ string, l LoginInfo) {
 		lg.Status = &off
 	}
 	ev := Event{Type: typ, Timestamp: time.Now().UnixMilli(), Login: &lg, User: lg.User}
-	s.out.add(entry{at: time.Now(), ev: ev, app: app, login: l.ID, about: true})
+	e := entry{at: time.Now(), ev: ev, app: app, login: l.ID, about: true}
+	e.shareAvatar()
+	s.out.add(e)
 }
 
 // ---- channel.update, channel.delete ----

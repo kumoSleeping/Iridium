@@ -275,15 +275,8 @@ func (k satoriKeeper) Keep(session, typ string, data []byte) error {
 	return err
 }
 
-func (k satoriKeeper) Kept(since time.Time) ([][]byte, error) {
-	l, err := k.st.OutboxAfter("satori", 0)
-	var out [][]byte
-	for _, o := range l {
-		if o.At >= since.UnixMilli() {
-			out = append(out, []byte(o.Data))
-		}
-	}
-	return out, err
+func (k satoriKeeper) Kept(since time.Time, visit func([]byte) bool) error {
+	return k.st.VisitOutbox("satori", since, visit)
 }
 
 func (k satoriKeeper) Drop(before time.Time) error { return k.st.PruneOutbox(time.Since(before)) }
