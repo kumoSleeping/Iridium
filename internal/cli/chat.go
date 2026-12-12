@@ -479,8 +479,11 @@ func (c *chat) open(id string) {
 	if c.ch != "" {
 		c.past = append(c.past, c.rows(false)...)
 	}
+	if c.ch != id {
+		c.viewers = nil
+		c.members = api.ChannelMembers{}
+	}
 	c.ch, c.msgs, c.sel, c.menu, c.quote = id, nil, -1, nil, nil
-	c.states, c.viewers = map[string]api.SessionState{}, nil
 	c.loading = true
 	c.async(func() error {
 		var st api.SessionState
@@ -560,10 +563,17 @@ func (c *chat) agents() []api.ChannelMember {
 // watch says which states the event stream carries: the agents' sessions, the members' count.
 func (c *chat) watch() {
 	keys := []string{"channels", "viewers:" + c.ch}
+	// WATCH does not repeat states shared by both channels. Keep exactly the
+	// subscribed sessions, including slots for those still awaiting a state.
+	states := make(map[string]api.SessionState)
 	for _, a := range c.agents() {
+		if len(keys) == api.MaxWatch {
+			break
+		}
 		keys = append(keys, "session:"+a.Session)
+		states[a.Session] = c.states[a.Session]
 	}
-	c.keys = keys
+	c.keys, c.states = keys, states
 	if c.ws != nil {
 		ws := c.ws
 		go func() { _ = sendSignal(c.ctx, ws, satori.OpWatch, satori.Watch{Keys: keys}) }()
@@ -648,6 +658,7 @@ func (c *chat) pickServer(s chatServer) {
 			}
 			c.ch, c.name, c.msgs, c.members, c.sel, c.menu, c.quote = "", "", nil, api.ChannelMembers{}, -1, nil, nil
 			c.states = map[string]api.SessionState{}
+			c.keys, c.viewers = nil, nil
 			c.pal.chans, c.pal.groups, c.pal.at = nil, nil, time.Time{}
 			c.listen()
 			c.openPalette("")
@@ -791,9 +802,10 @@ func (c *chat) state(key string, v json.RawMessage) {
 			c.viewers = vs
 		}
 	case strings.HasPrefix(key, "session:"):
+		id := strings.TrimPrefix(key, "session:")
 		var st api.SessionState
-		if json.Unmarshal(v, &st) == nil && st.ID != "" {
-			c.states[st.ID] = st
+		if _, watching := c.states[id]; watching && json.Unmarshal(v, &st) == nil {
+			c.states[id] = st
 		}
 	}
 }

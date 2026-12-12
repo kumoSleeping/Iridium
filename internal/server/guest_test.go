@@ -522,7 +522,9 @@ func TestGuestStream(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = s.watchStates(ctx, c, keys, func(kind string, data []byte) error {
+		changes := make(chan satori.Watch, 1)
+		changes <- satori.Watch{Keys: keys}
+		_ = s.watchStates(ctx, c, changes, func(kind string, data []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if kind == "draft" {
@@ -721,7 +723,9 @@ func TestGuestChangeOpenStream(t *testing.T) {
 	defer cancel()
 	var mu sync.Mutex
 	got := map[string]string{}
-	go s.watchStates(ctx, c, []string{"list", "public"}, func(kind string, data []byte) error {
+	changes := make(chan satori.Watch, 1)
+	changes <- satori.Watch{Keys: []string{"list"}}
+	go s.watchStates(ctx, c, changes, func(kind string, data []byte) error {
 		var st api.StateEvent
 		json.Unmarshal(data, &st)
 		v, _ := json.Marshal(st.Value)
@@ -752,6 +756,8 @@ func TestGuestChangeOpenStream(t *testing.T) {
 	has := func(l []api.Session, id string) bool {
 		return slices.ContainsFunc(l, func(x api.Session) bool { return x.ID == id })
 	}
+	// Retaining the list across a WATCH must not retain it across access changes.
+	changes <- satori.Watch{Keys: []string{"list", "public"}}
 	seen("guest", func(l []api.Session, p string) bool { return len(l) == 1 && has(l, w.a) && p == "ignored:forbidden" })
 	if _, err := s.setGuest(w.guest, false, nil, nil, false); err != nil {
 		t.Fatal(err)

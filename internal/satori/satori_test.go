@@ -295,14 +295,19 @@ func (f *fake) Messages(id string, before, after int64) (api.MessagePage, error)
 
 func (f *fake) Full(id, at string) (string, error) { return "", errGone }
 
-func (f *fake) Watch(ctx context.Context, _ *http.Request, _ Caller, keys []string, emit func(string, []byte) error) error {
-	for _, k := range keys {
-		if err := emit("state", []byte(`{"key":"`+k+`","value":1}`)); err != nil {
-			return err
+func (f *fake) Watch(ctx context.Context, _ *http.Request, _ Caller, changes <-chan Watch, emit func(string, []byte) error) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case w := <-changes:
+			for _, k := range w.Keys {
+				if err := emit("state", []byte(`{"key":"`+k+`","value":1}`)); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	<-ctx.Done()
-	return nil
 }
 
 func (f *fake) Post(_ context.Context, c Caller, id, text string, refs []string, _ SendOpts) (SendResult, error) {

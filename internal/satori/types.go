@@ -16,7 +16,7 @@ const (
 	OpIdentify = 3
 	OpReady    = 4
 	OpMeta     = 5
-	// Iridium's own (decision 26): WATCH (to it: {keys}) names the states a stream carries,
+	// Iridium's own (decision 26): WATCH (to it: Watch) names the states a stream carries,
 	// STATE (from it: {type: "state"|"draft", data}) carries them. Not EVENTs: not kept, no sn.
 	OpWatch = 6
 	OpState = 7
@@ -55,7 +55,7 @@ type Identify struct {
 	Live bool `json:"_live,omitempty"`
 }
 
-// Watch is WATCH's body.
+// Watch replaces the stream's keys. Keys present in both sets stay subscribed.
 type Watch struct {
 	Keys []string `json:"keys"`
 }

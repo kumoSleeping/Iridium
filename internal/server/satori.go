@@ -230,12 +230,12 @@ func (b satoriBackend) Track(r *http.Request, app string, closeFn func()) func()
 
 // Watch sends the states keys name (and the drafts) to a connection of a person or the host, as
 // the page's event stream had them (Iridium's own, op STATE).
-func (b satoriBackend) Watch(ctx context.Context, r *http.Request, c satori.Caller, keys []string, emit func(kind string, data []byte) error) error {
+func (b satoriBackend) Watch(ctx context.Context, r *http.Request, c satori.Caller, changes <-chan satori.Watch, emit func(kind string, data []byte) error) error {
 	cl := callerOf(r)
 	if cl.App != c.App {
 		cl = b.s.callerAs(c)
 	}
-	return b.s.watchStates(ctx, cl, keys, emit)
+	return b.s.watchStates(ctx, cl, changes, emit)
 }
 
 func (b satoriBackend) User(id string) (satori.User, bool) {

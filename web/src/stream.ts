@@ -56,7 +56,7 @@ export const MAX_KEYS = MaxWatch;
 /** More states the open chat asks for, in the order it wants them: a channel's other agents
  *  (also). */
 let extra: string[] = [];
-/** On WATCH or reconnect the server resends whole states. Compare the original frames only
+/** Reconnects and access changes resend whole states. Compare the original frames only
  *  for shared keys: a chat can get newer state outside the stream (chats.ts stateAhead). */
 const lastRaw = new Map<string, string>();
 /** The keys the daemon said it does not carry, and why ("unknown", "forbidden"). */

@@ -492,27 +492,30 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go s.deliver(ctx, cancel, cn, cursor)
-	// WATCH: the states this stream carries now (each WATCH replaces the last).
-	stopWatch := func() {}
-	defer func() { stopWatch() }()
-	watch := func(keys []string) {
-		stopWatch()
-		if len(keys) == 0 || !c.Only {
-			stopWatch = func() {}
+	// One watch per connection. A replacement does not cancel a frame in flight.
+	var changes chan Watch
+	watch := func(w Watch) {
+		if !c.Only {
 			return
 		}
-		wctx, wcancel := context.WithCancel(ctx)
-		stopWatch = wcancel
-		go func() {
-			err := s.b.Watch(wctx, r, c, keys, func(kind string, data []byte) error {
-				return cn.send(wctx, OpState, State{Type: kind, Data: data})
-			})
-			if err != nil && wctx.Err() == nil {
-				cancel()
+		if changes == nil {
+			if len(w.Keys) == 0 {
+				return
 			}
-		}()
+			changes = make(chan Watch, 1)
+			go func() {
+				defer cancel()
+				_ = s.b.Watch(ctx, r, c, changes, func(kind string, data []byte) error {
+					return cn.send(ctx, OpState, State{Type: kind, Data: data})
+				})
+			}()
+		}
+		select {
+		case changes <- w:
+		case <-ctx.Done():
+		}
 	}
-	watch(id.Watch)
+	watch(Watch{Keys: id.Watch})
 	for {
 		rctx, rcancel := context.WithTimeout(ctx, DeadAfter)
 		_, b, err := ws.Read(rctx)
@@ -532,7 +535,7 @@ func (s *Service) serveEvents(w http.ResponseWriter, r *http.Request) {
 		case OpWatch:
 			var wb Watch
 			if json.Unmarshal(sig.Body, &wb) == nil {
-				watch(wb.Keys)
+				watch(wb)
 			}
 		}
 	}

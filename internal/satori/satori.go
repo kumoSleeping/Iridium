@@ -190,9 +190,9 @@ type Backend interface {
 	Workspaces() ([]api.Workspace, error)
 	// SeesGuild: c may see folder group w (its scope has the folder, or leads there).
 	SeesGuild(c Caller, w api.Workspace) bool
-	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what the
+	// Watch follows keys and their replacements on an event stream (Iridium's own, op STATE): what the
 	// pages show beyond chat (the session list, a session's whole state, drafts), till ctx ends.
-	Watch(ctx context.Context, r *http.Request, c Caller, keys []string, emit func(kind string, data []byte) error) error
+	Watch(ctx context.Context, r *http.Request, c Caller, changes <-chan Watch, emit func(kind string, data []byte) error) error
 	// Marks are the folders marked by hand; MarkFolder marks the folder of path (as grouped) as c.
 	Marks() []api.FolderMark
 	MarkFolder(c Caller, path string, p api.FolderPatch) error

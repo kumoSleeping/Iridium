@@ -932,69 +932,98 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 	return carried, ignored
 }
 
-// watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
-// through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for the web layer.
-// What c is let see is read as it begins; c's trust changing (a login made a guest or not, a
-// guest's channels: guestChanged) begins it again on the same
-// connection, every state sent whole as now filtered. A state that did not change is not sent
-// again by the hub, so a list filtered for what it was before stayed on the page (kumo, 2026-12-02).
-func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
-	if len(keys) > api.MaxWatch {
-		keys = keys[:api.MaxWatch]
-	}
+// A connection keeps its subscription across WATCHes. Clearing the keys or
+// changing access starts a fresh subscription with all states filtered anew.
+func (s *Server) watchStates(ctx context.Context, c caller, changes <-chan satori.Watch, emit func(kind string, data []byte) error) error {
 	again, done := s.watching.add(accessKey(c))
 	defer done()
-	for {
-		wctx, cancel := context.WithCancel(ctx)
-		var restarted atomic.Bool
-		exited := make(chan struct{})
-		go func() {
-			defer close(exited)
-			select {
-			case <-again:
-				restarted.Store(true)
-				cancel()
-			case <-wctx.Done():
-			}
-		}()
-		err := s.watchOnce(wctx, c, keys, emit)
-		cancel()
-		<-exited
-		if err != nil || ctx.Err() != nil || !restarted.Load() {
-			return err
+	var sub *hub.Sub
+	var keys []string
+	viewing := map[string]func(){}
+	reset := func() {
+		if sub != nil {
+			sub.Close()
+			sub = nil
+		}
+		for k, leave := range viewing {
+			leave()
+			delete(viewing, k)
 		}
 	}
-}
-
-// watchOnce is watchStates as c's trust is now, till ctx ends.
-func (s *Server) watchOnce(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
-	carried, ignored := s.stateKeys(c, keys)
-	for _, e := range ignored {
-		b, _ := json.Marshal(e)
-		if err := emit("state", b); err != nil {
-			return err
-		}
-	}
-	// Whoever watches who is looking at a channel is looking at it (channels.go "viewers").
-	for _, k := range carried {
-		if ch, ok := strings.CutPrefix(k, "viewers:"); ok && !c.byAgent() && s.seesID(c, ch) {
-			defer s.viewing(c, ch)()
-		}
-	}
-	sub := s.hub.Subscribe(carried)
-	defer sub.Close()
-	sub.Filter = s.streamFilter(c)
-	if !s.nonGuest(c) {
-		// The drafts of what is said in a channel it enters, as said there (guest.go draftsFor).
-		sub.Drafts = s.draftsFor(c)
-	}
-	// A session's state carries its transcript's tail: the credentials' values masked, as every
-	// answer that carries a transcript is (routes_secrets.go).
+	defer reset()
 	masked := func(kind string, data []byte) error {
-		data = s.jsonMask().Mask(data)
-		return emit(kind, data)
+		return emit(kind, s.jsonMask().Mask(data))
 	}
-	return sub.Run(ctx, masked, func() error { return nil }, func() {})
+	for {
+		if len(keys) == 0 {
+			select {
+			case <-ctx.Done():
+				return nil
+			case next := <-changes:
+				keys = next.Keys
+			}
+			continue
+		}
+		if len(keys) > api.MaxWatch {
+			keys = keys[:api.MaxWatch]
+		}
+		carried, ignored := s.stateKeys(c, keys)
+		for _, e := range ignored {
+			b, _ := json.Marshal(e)
+			if err := emit("state", b); err != nil {
+				return err
+			}
+		}
+		// Watching viewers counts as looking. A retained viewer stays present.
+		for k, leave := range viewing {
+			if !slices.Contains(carried, k) {
+				leave()
+				delete(viewing, k)
+			}
+		}
+		for _, k := range carried {
+			if ch, ok := strings.CutPrefix(k, "viewers:"); ok && viewing[k] == nil && !c.byAgent() && s.seesID(c, ch) {
+				viewing[k] = s.viewing(c, ch)
+			}
+		}
+		if sub == nil {
+			sub = s.hub.Subscribe(nil)
+			sub.Filter = s.streamFilter(c)
+			if !s.nonGuest(c) {
+				sub.Drafts = s.draftsFor(c)
+			}
+		}
+		sub.SetKeys(carried)
+
+		// Stop the sender between batches. The subscription stays registered
+		// while its keys change, so a concurrent Set or draft is not missed.
+		wctx, stop := context.WithCancel(ctx)
+		finished := make(chan error, 1)
+		go func() { finished <- sub.Run(wctx, masked, func() error { return nil }, func() {}) }()
+		accessChanged := false
+		select {
+		case err := <-finished:
+			stop()
+			return err
+		case <-again:
+			accessChanged = true
+		case next := <-changes:
+			keys = next.Keys
+		}
+		stop()
+		if err := <-finished; err != nil || ctx.Err() != nil {
+			return err
+		}
+		// Access may have changed while the last batch was going out.
+		select {
+		case <-again:
+			accessChanged = true
+		default:
+		}
+		if accessChanged || len(keys) == 0 {
+			reset()
+		}
+	}
 }
 
 func (s *Server) done(w http.ResponseWriter, err error) {
