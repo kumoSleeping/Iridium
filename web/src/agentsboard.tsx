@@ -1,10 +1,10 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Archive, ArchiveRestore, Hash, Search } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Hash, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { ManagedAgent, Me } from "./api/types.gen";
-import { affectedAgents, agentGroups, dateOf, pickRange, timeOf } from "./agentslist";
+import { affectedAgents, agentGroups, agentSections, dateOf, olderFromGroup, olderFromRow, olderPickedSet, pickRange, timeOf, toggleBatch, WORKING } from "./agentslist";
 import { managedQ } from "./agentsopen";
 import { AgentFace } from "./chat/channel/members";
 import { Marked } from "./colors";
@@ -21,8 +21,10 @@ import { useViewport, virtualRows } from "./virtual";
 
 const rowHeight = 74;
 const headHeight = 36;
+const headHeightTouch = 44;
 const key = "g-press h-10 shrink-0 rounded-lg px-3 text-[15px] font-medium text-ink-2 hover:text-ink pointer-coarse:h-11";
 const check = "size-4 shrink-0 cursor-pointer accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:size-5";
+const microKey = "g-press min-h-7 shrink-0 rounded-md px-2 text-xs font-normal text-ink-3 hover:g-picked hover:text-ink pointer-coarse:min-h-11";
 
 function heading(k: string) {
   switch (k) {
@@ -34,10 +36,10 @@ function heading(k: string) {
   }
 }
 
-function AgentLine({ row, index, total, group, today, selected, picking, phone, pick, visit, focus }: {
-  row: ManagedAgent; index: number; total: number; group: string; today: string; selected: boolean; picking: boolean;
-  phone: boolean; focus: () => void;
-  pick: (range: boolean) => void; visit: (id: string) => void;
+function AgentLine({ row, index, total, group, today, selected, olderPicked, picking, phone, busy, pick, pickOlder, visit, focus }: {
+  row: ManagedAgent; index: number; total: number; group: string; today: string; selected: boolean; olderPicked: boolean; picking: boolean;
+  phone: boolean; busy: boolean; focus: () => void;
+  pick: (range: boolean) => void; pickOlder: () => void; visit: (id: string) => void;
 }) {
   const box = useId();
   const date = new Date(row.updatedAt);
@@ -67,17 +69,31 @@ function AgentLine({ row, index, total, group, today, selected, picking, phone, 
             <Marked color={row.color} className="shrink-0 font-medium">{row.name}</Marked>
             <span className="text-xs whitespace-pre text-ink-3">{detail}</span>
           </span>
-          {!row.archived && <span className="hidden shrink-0 text-xs text-ink-3 @lg:inline">{statusText(row.status)}</span>}
+          {!row.archived && WORKING.has(row.status) && <span className="hidden shrink-0 text-xs text-ink-3 @lg:inline">{statusText(row.status)}</span>}
           {row.updatedAt > 0 && <time dateTime={date.toISOString()} title={day + " " + timeOf(date)} className="shrink-0 text-xs text-ink-3 tabular-nums">{showTime ? timeOf(date) : day}</time>}
         </label>
-        <div className="no-bar -ml-1 flex h-8 items-center gap-2 overflow-x-auto text-[13px] whitespace-nowrap text-ink-2">
-          {row.in?.length ? row.in.map((ch) => (
-            <button key={ch.id} type="button" disabled={pickingByRow} onClick={() => visit(ch.id)} className="g-press flex h-full shrink-0 items-center gap-0.5 rounded-md px-1 hover:g-picked hover:text-ink">
-              <Hash size={13} aria-hidden />{ch.name || t("managed.unnamed")}
-            </button>
-          )) : <label htmlFor={picking ? box : undefined} className={cn("flex-1 pl-1 text-ink-3", picking && "cursor-pointer")}>{t("managed.noChannel")}</label>}
-        </div>
+        {!!row.in?.length && (
+          <div className="no-bar -ml-1 flex h-8 items-center gap-2 overflow-x-auto text-[13px] whitespace-nowrap text-ink-2">
+            {row.in.map((ch) => (
+              <button key={ch.id} type="button" disabled={pickingByRow} onClick={() => visit(ch.id)} className="g-press flex h-full shrink-0 items-center gap-0.5 rounded-md px-1 hover:g-picked hover:text-ink">
+                <Hash size={13} aria-hidden />{ch.name || t("managed.unnamed")}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+      {picking && group !== "working" && (
+        <button
+          type="button"
+          disabled={busy}
+          aria-pressed={olderPicked}
+          aria-label={`${t("managed.pickOlder")} ${row.name}`}
+          onClick={(e) => { e.stopPropagation(); pickOlder(); }}
+          className={cn(microKey, "relative z-2", olderPicked && "g-picked text-ink")}
+        >
+          {t("managed.pickOlder")}
+        </button>
+      )}
     </li>
   );
 }
@@ -85,12 +101,14 @@ function AgentLine({ row, index, total, group, today, selected, picking, phone, 
 export function AgentsBoard({ me, close }: { me: Me; close: () => void }) {
   useLang();
   const phone = useMedia(PHONE);
+  const coarse = useMedia("(pointer: coarse)");
   const now = useMinute();
   const today = dateOf(new Date(now));
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [multi, setMulti] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [folded, setFolded] = useState<Set<string>>(new Set());
   const anchor = useRef<string | undefined>(undefined);
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -114,21 +132,15 @@ export function AgentsBoard({ me, close }: { me: Me; close: () => void }) {
       return live ? { ...a, updatedAt: live.updatedAt, status: live.status, color: live.color } : a;
     });
   }, [data, list]);
+  const head = coarse ? headHeightTouch : headHeight;
   const groups = useMemo(() => agentGroups(rows, archived, search, new Date(now)), [rows, archived, search, now]);
   const order = useMemo(() => groups.flatMap((g) => g.rows.map((a) => a.id)), [groups]);
-  const sections = useMemo(() => {
-    let offset = 0;
-    return groups.map((g) => {
-      const top = offset + headHeight;
-      offset = top + g.rows.length * rowHeight;
-      return { ...g, top };
-    });
-  }, [groups]);
+  const sections = useMemo(() => agentSections(groups, folded, head, rowHeight), [groups, folded, head]);
   const selected = useMemo(() => order.filter((id) => picked.has(id)), [order, picked]);
+  const olderPicked = useMemo(() => olderPickedSet(groups, picked), [groups, picked]);
   const affected = useMemo(() => selected.length ? affectedAgents(rows, new Set(selected), archived) : [], [rows, selected, archived]);
   const channels = new Set(affected.flatMap((a) => a.in?.map((c) => c.id) ?? []));
   const selecting = !phone || multi;
-  const all = order.length > 0 && selected.length === order.length;
   const reset = () => {
     setPicked(new Set());
     anchor.current = undefined;
@@ -141,6 +153,20 @@ export function AgentsBoard({ me, close }: { me: Me; close: () => void }) {
     setPicked(pickRange(order, picked, id, range ? anchor.current : undefined));
     if (!range || !anchor.current) anchor.current = id;
     setSure(false);
+  };
+  const pickBatch = (ids: string[]) => {
+    if (busy || !ids.length) return;
+    setPicked((prev) => toggleBatch(prev, ids));
+    anchor.current = undefined;
+    setSure(false);
+  };
+  const toggleFold = (groupKey: string) => {
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
   };
 
   async function apply() {
@@ -161,7 +187,6 @@ export function AgentsBoard({ me, close }: { me: Me; close: () => void }) {
     }
   }
   const visit = (id: string) => { close(); openChat(id); };
-  const counts = rows.filter((r) => r.archived).length;
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", phone ? "px-4 pt-4" : "px-9 pt-7")}>
       <div className="flex shrink-0 items-center gap-3">
@@ -173,9 +198,8 @@ export function AgentsBoard({ me, close }: { me: Me; close: () => void }) {
           {[false, true].map((isArchive) => (
             <button type="button" key={Number(isArchive)} aria-pressed={archived === isArchive} disabled={busy}
               className={cn(key, archived === isArchive && "g-picked text-ink")}
-              onClick={() => { if (isArchive !== archived) { cancel(); setArchived(isArchive); scrollTop(); } }}>
+              onClick={() => { if (isArchive !== archived) { cancel(); setFolded(new Set()); setArchived(isArchive); scrollTop(); } }}>
               {t(isArchive ? "managed.archived" : "managed.active")}
-              <span className="ml-2 text-xs font-normal text-ink-3 tabular-nums">{isArchive ? counts : rows.length - counts}</span>
             </button>
           ))}
         </div>
@@ -191,41 +215,79 @@ export function AgentsBoard({ me, close }: { me: Me; close: () => void }) {
         {sections.map((g) => {
           const at = view.top - g.top;
           const keep = focused ? g.rows.findIndex((a) => a.id === focused) : -1;
-          const { indices } = virtualRows(g.rows.length, Math.floor(at / rowHeight), Math.ceil((at + view.height) / rowHeight), keep < 0 ? [] : [keep]);
+          const { indices } = g.folded ? { indices: [] as number[] } : virtualRows(g.rows.length, Math.floor(at / rowHeight), Math.ceil((at + view.height) / rowHeight), keep < 0 ? [] : [keep]);
+          const groupIds = g.rows.map((a) => a.id);
+          const groupAll = groupIds.length > 0 && groupIds.every((id) => picked.has(id));
+          const olderAll = g.key !== "working" && g.rows.length > 0 && olderPicked.has(g.rows[0]!.id);
           return (
-            <section key={g.key}>
-              <h3 style={{ height: headHeight }} className="sticky top-0 z-10 flex items-center gap-2 bg-paper text-sm font-medium text-ink-2">
-                {heading(g.key)}<span className="text-xs font-normal text-ink-3 tabular-nums">{g.rows.length}</span>
-              </h3>
-              <ul role="list" className="relative" style={{ height: g.rows.length * rowHeight }}>
-                {indices.map((index) => {
-                  const a = g.rows[index]!;
-                  return <AgentLine key={a.id} row={a} index={index} total={g.rows.length} group={g.key} today={today}
-                    selected={picked.has(a.id)} picking={selecting} phone={phone}
-                    pick={(range) => pick(a.id, range)} visit={visit} focus={() => setFocused(a.id)} />;
-                })}
-              </ul>
+            <section key={g.key} data-agent-group={g.key}>
+              <div style={{ height: head }} className="sticky top-0 z-10 flex items-center gap-1 bg-paper text-sm font-medium text-ink-2">
+                <h3 className="m-0 flex min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-expanded={!g.folded}
+                    onClick={() => toggleFold(g.key)}
+                    className="g-press flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-left hover:text-ink pointer-coarse:min-h-11"
+                  >
+                    <ChevronRight size={14} aria-hidden className={cn("shrink-0 text-ink-3 transition-transform duration-(--dur-1)", !g.folded && "rotate-90")} />
+                    <span>{heading(g.key)}</span>
+                    <span className="shrink-0 text-xs font-normal text-ink-3 tabular-nums">{g.rows.length}</span>
+                  </button>
+                </h3>
+                {selecting && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={groupAll}
+                      aria-label={`${t("managed.pickGroup")} ${heading(g.key)}`}
+                      onClick={() => pickBatch(groupIds)}
+                      className={cn(microKey, groupAll && "g-picked text-ink")}
+                    >
+                      {t("managed.pickGroup")}
+                    </button>
+                    {g.key !== "working" && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={olderAll}
+                        aria-label={`${t("managed.pickOlder")} ${heading(g.key)}`}
+                        onClick={() => pickBatch(olderFromGroup(groups, g.key))}
+                        className={cn(microKey, olderAll && "g-picked text-ink")}
+                      >
+                        {t("managed.pickOlder")}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {!g.folded && (
+                <ul role="list" className="relative" style={{ height: g.height }}>
+                  {indices.map((index) => {
+                    const a = g.rows[index]!;
+                    return <AgentLine key={a.id} row={a} index={index} total={g.rows.length} group={g.key} today={today}
+                      selected={picked.has(a.id)} olderPicked={g.key !== "working" && olderPicked.has(a.id)} picking={selecting} phone={phone} busy={busy}
+                      pick={(range) => pick(a.id, range)} pickOlder={() => pickBatch(olderFromRow(groups, a.id))} visit={visit} focus={() => setFocused(a.id)} />;
+                  })}
+                </ul>
+              )}
             </section>
           );
         })}
       </div>
-      {selecting && <div className="flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 py-2 text-sm">
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 select-none">
-          <input type="checkbox" className={check} checked={all} disabled={!order.length || busy}
-            ref={(el) => { if (el) el.indeterminate = selected.length > 0 && !all; }}
-            onChange={() => { reset(); if (!all) setPicked(new Set(order)); }} />
-          {t("managed.all")}
-        </label>
-        <span aria-live="polite" className="mr-auto text-ink-2 tabular-nums">{t("managed.picked", { n: selected.length })}</span>
-        {!!selected.length && !phone && <button type="button" className={key} onClick={cancel} disabled={busy}>{t("me.cancel")}</button>}
-        {!!selected.length && <button type="button" disabled={busy} onBlur={() => setSure(false)} onClick={apply}
-          className={cn(key, "g-picked flex items-center justify-center gap-2", sure && "text-err! hover:text-err!", phone && "w-full")}>
-          {archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}
-          {busy ? t(archived ? "managed.restoring" : "managed.archiving") :
-            archived ? t("menu.unarchive") : sure ? t("managed.confirm", { n: affected.length }) : t("managed.archive")}
-          {sure && <span className="text-xs font-normal">{t("managed.impact", { n: channels.size })}</span>}
-        </button>}
-      </div>}
+      {selected.length > 0 && (
+        <div data-agent-actions="" className="flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 py-2 text-sm">
+          <span aria-live="polite" className="mr-auto text-ink-2 tabular-nums">{t("managed.picked", { n: selected.length })}</span>
+          <button type="button" className={key} onClick={reset} disabled={busy}>{t("me.cancel")}</button>
+          <button type="button" disabled={busy} onBlur={() => setSure(false)} onClick={apply}
+            className={cn(key, "g-picked flex items-center justify-center gap-2", sure && "text-err! hover:text-err!", phone && "w-full")}>
+            {archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}
+            {busy ? t(archived ? "managed.restoring" : "managed.archiving") :
+              archived ? t("menu.unarchive") : sure ? t("managed.confirm", { n: affected.length }) : t("managed.archive")}
+            {sure && <span className="text-xs font-normal">{t("managed.impact", { n: channels.size })}</span>}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

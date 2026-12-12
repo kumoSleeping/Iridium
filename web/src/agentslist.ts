@@ -62,3 +62,66 @@ export function affectedAgents(rows: ManagedAgent[], picked: Set<string>, archiv
   }
   return rows.filter((r) => seen.has(r.id) && !!r.archived === archived);
 }
+
+export type AgentSection = AgentGroup & { top: number; height: number; folded: boolean };
+
+/** Virtual layout offsets for groups; folded groups keep their sticky header but collapse their
+ *  list body height to 0 while remaining in the overall selection order. */
+export function agentSections(groups: readonly AgentGroup[], folded: ReadonlySet<string>, headHeight: number, rowHeight: number): AgentSection[] {
+  let offset = 0;
+  return groups.map((g) => {
+    const isFolded = folded.has(g.key);
+    const top = offset + headHeight;
+    const height = isFolded ? 0 : g.rows.length * rowHeight;
+    offset = top + height;
+    return { ...g, top, height, folded: isFolded };
+  });
+}
+
+/** Selects all ids in target; if every id in target is already picked, deselects them instead. */
+export function toggleBatch(picked: ReadonlySet<string>, target: readonly string[]): Set<string> {
+  if (!target.length) return new Set(picked);
+  const allPicked = target.every((id) => picked.has(id));
+  const next = new Set(picked);
+  for (const id of target) allPicked ? next.delete(id) : next.add(id);
+  return next;
+}
+
+/** All agent IDs from groupKey through the end of groups (empty for "working"). */
+export function olderFromGroup(groups: readonly AgentGroup[], groupKey: string): string[] {
+  if (groupKey === "working") return [];
+  const idx = groups.findIndex((g) => g.key === groupKey);
+  if (idx < 0) return [];
+  return groups.slice(idx).flatMap((g) => g.rows.map((a) => a.id));
+}
+
+/** All agent IDs from row id through the end of groups (empty for rows in "working"). */
+export function olderFromRow(groups: readonly AgentGroup[], id: string): string[] {
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]!;
+    const at = g.rows.findIndex((a) => a.id === id);
+    if (at < 0) continue;
+    if (g.key === "working") return [];
+    return [
+      ...g.rows.slice(at).map((a) => a.id),
+      ...groups.slice(i + 1).flatMap((later) => later.rows.map((a) => a.id)),
+    ];
+  }
+  return [];
+}
+
+/** Non-working row IDs whose entire suffix through the end of groups is currently picked.
+ *  Scans backward from the tail and stops at the first unpicked row. */
+export function olderPickedSet(groups: readonly AgentGroup[], picked: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i]!;
+    if (g.key === "working") break;
+    for (let j = g.rows.length - 1; j >= 0; j--) {
+      const id = g.rows[j]!.id;
+      if (!picked.has(id)) return out;
+      out.add(id);
+    }
+  }
+  return out;
+}
