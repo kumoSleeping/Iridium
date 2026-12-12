@@ -193,6 +193,9 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 			if err := s.ch.Leave(ch, member); err != nil {
 				return err
 			}
+			if app := s.far.Far(id); app != "" {
+				s.sat.AgentLeft(ch, id, app)
+			}
 			touched[ch] = true
 			if archive {
 				s.keepArchived(ch, was)

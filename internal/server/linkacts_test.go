@@ -262,7 +262,7 @@ func TestLinkRemoteFree(t *testing.T) {
 	// A command not waiting anywhere: none (no longer refused as words not its own).
 	b.wantSat(422, "web", "message.delete", map[string]any{"channel_id": node + "/" + room, "message_id": "no-such-input"}, nil)
 
-	// B's agents: of a turn of one not a guest's, of a turn of A's own person; not a guest's.
+	// B's agents: of a turn of one not a guest's, a turn on behalf of another node or a guest cannot use B's wildcard.
 	mine := b.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "hello"})
 	b.waitReply("socket", mine, "ok: hello")
 	guest := b.addGuest("visitor")
@@ -271,7 +271,7 @@ func TestLinkRemoteFree(t *testing.T) {
 		want int
 	}{
 		{b.s.webWho(b.s.meID(), "me"), 200},
-		{gate.Identity{App: node, Login: "otae", Name: "otae"}, 200},
+		{gate.Identity{App: node, Login: "otae", Name: "otae"}, 422},
 		{b.s.webWho(guest, "visitor"), 403},
 	} {
 		b.s.noteOrigin(caller{Identity: x.who}, mine, "")

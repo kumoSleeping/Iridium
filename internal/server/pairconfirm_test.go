@@ -106,6 +106,9 @@ func TestPrivateLinkPair(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
+			if !tc.back {
+				testReturnVisit(t, a, b, made.ID, source, receiver)
+			}
 		})
 	}
 }

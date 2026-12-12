@@ -373,5 +373,5 @@ func (s *Service) channelCreate(ctx context.Context, c Caller, body []byte) (any
 	if err != nil {
 		return Channel{ID: id, Type: ChannelText, Name: req.Data.Name}, nil
 	}
-	return s.channelFull(st.Session), nil
+	return s.channelFull(c, st.Session), nil
 }

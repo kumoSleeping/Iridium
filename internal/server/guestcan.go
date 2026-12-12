@@ -41,7 +41,7 @@ var errNonGuestHere = &access.Denied{Reason: "someone not a guest is in this cha
 // of another Iridium (isLinkCaller), acts in channel ch as one of its members: ch is a channel it
 // enters (another Iridium's: one its link shares); for an agent, one its session is in too.
 func (s *Server) guestActs(c caller, ch string) bool {
-	if !c.Web() && !s.linkRights(c).Bash || c.script != "" || s.ch == nil || s.nonGuest(c) {
+	if c.script != "" || s.ch == nil || s.nonGuest(c) {
 		return false
 	}
 	if _, is := s.ch.Channel(ch); !is {
@@ -49,6 +49,9 @@ func (s *Server) guestActs(c caller, ch string) bool {
 	}
 	if c.byAgent() && (c.session == "" || !s.ch.In(ch, c.session)) {
 		return false
+	}
+	if !c.Web() {
+		return s.nonGuestAt(c, ch)
 	}
 	return s.entersHere(c, ch)
 }
@@ -156,12 +159,13 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 	if s.nonGuest(c) {
 		return true
 	}
-	l, p, ok := s.turnLink(c)
+	l, _, ok := s.turnLink(c)
 	if !ok || !s.linkRights(c).Bash || s.ch == nil || id == "" {
 		return false
 	}
 	if _, is := s.ch.Channel(id); is {
-		return s.entersHere(p, id)
+		g, found := s.guildOf(id)
+		return found && l.Shares(g)
 	}
 	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Drives(id)
 }

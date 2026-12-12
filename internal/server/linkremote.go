@@ -362,7 +362,7 @@ func (s *Server) remoteID(id string) (app, rest string, ok bool) {
 func (s *Server) readsShared(c caller, app string) error {
 	if c.Web() {
 		if a, known := s.receivedGrant(c, app); known {
-			if a.Bash || len(a.Guilds) > 0 {
+			if a.Bash || len(a.Guilds) > 0 || s.nonGuest(c) && s.offersTo(app) {
 				return nil
 			}
 			return errSharedGuest
@@ -421,7 +421,30 @@ func (b satoriBackend) Forward(ctx context.Context, c satori.Caller, node, metho
 	if err != nil {
 		return nil, err
 	}
-	return s.forwardTo(ctx, cl, app, method, body)
+	out, err := s.forwardTo(ctx, cl, app, method, body)
+	if err != nil {
+		return nil, err
+	}
+	// Direct requests for one channel or one group do not replace the
+	// node's list. Consume peer metadata before replying to the caller.
+	switch method {
+	case "channel.get", "channel.create":
+		var ch satori.Channel
+		if err := json.Unmarshal(out, &ch); err != nil {
+			return nil, err
+		}
+		rows := []satori.Channel{ch}
+		s.acceptChannels(app, rows, false, false)
+		return json.Marshal(rows[0])
+	case "channel.list":
+		var page satori.List[satori.Channel]
+		if err := json.Unmarshal(out, &page); err != nil {
+			return nil, err
+		}
+		s.acceptChannels(app, page.Data, false, false)
+		return json.Marshal(page)
+	}
+	return out, nil
 }
 
 // forwardTo is Forward to Iridium app (an app ID here), c past its check.
@@ -834,22 +857,32 @@ func (s *Server) nodeOnline(app string) bool {
 // asked now, at most remoteWait; one not connected or not answering, as last known, offline.
 func (b satoriBackend) RemoteChannels(ctx context.Context, c satori.Caller, all bool) []satori.Channel {
 	s := b.s
-	body, _ := json.Marshal(map[string]any{"_data": map[string]any{"all": all}})
+	cl := s.callerAs(c)
 	return remoteLists(s, ctx, c, func(app string, online bool) []satori.Channel {
 		if online {
 			cctx, cancel := context.WithTimeout(ctx, remoteWait)
 			defer cancel()
-			raw, err := s.forwardTo(cctx, s.callerAs(c), app, "channel.list", body)
-			var l satori.List[satori.Channel]
-			if err == nil && json.Unmarshal(raw, &l) == nil {
-				if !all {
-					s.remotes.update(s, app, func(n *remoteNode) { n.Channels = l.Data })
+			var rows []satori.Channel
+			for next := ""; ; {
+				body, _ := json.Marshal(map[string]any{"next": next, "_data": map[string]any{"all": all}})
+				raw, err := s.forwardTo(cctx, cl, app, "channel.list", body)
+				var page satori.List[satori.Channel]
+				if err != nil || json.Unmarshal(raw, &page) != nil {
+					break
 				}
-				return l.Data
+				rows = append(rows, page.Data...)
+				if page.Next == "" {
+					s.acceptChannels(app, rows, !all, !all && s.nonGuest(cl) && s.offersTo(app))
+					return rows
+				}
+				next = page.Next
 			}
 		}
-		var out []satori.Channel
-		s.remotes.update(s, app, func(n *remoteNode) { out = slices.Clone(n.Channels) })
+		// Copy before checking visibility: remoteVisible consults the same cache.
+		s.remotes.mu.Lock()
+		out := slices.Clone(s.remotes.node(s, app).Channels)
+		s.remotes.mu.Unlock()
+		out = slices.DeleteFunc(out, func(ch satori.Channel) bool { return ch.Data == nil || !s.remoteVisible(cl, app, ch.ID) })
 		for i := range out {
 			if out[i].Data != nil {
 				d := *out[i].Data
@@ -872,12 +905,20 @@ func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []sato
 			raw, err := s.forwardTo(cctx, s.callerAs(c), app, "guild.list", nil)
 			var l satori.List[satori.Guild]
 			if err == nil && json.Unmarshal(raw, &l) == nil {
-				s.remotes.update(s, app, func(n *remoteNode) { n.Guilds = l.Data })
+				s.remotes.update(s, app, func(n *remoteNode) {
+					n.Guilds = mergeRemote(n.Guilds, l.Data, func(g satori.Guild) string { return g.ID })
+				})
 				return l.Data
 			}
 		}
 		var out []satori.Guild
-		s.remotes.update(s, app, func(n *remoteNode) { out = slices.Clone(n.Guilds) })
+		s.remotes.update(s, app, func(n *remoteNode) {
+			for _, g := range n.Guilds {
+				if g.Data != nil && s.seesRemote(s.callerAs(c), app, satori.Audience{Guild: s.cachedGuild(app, g.Data.ID)}) {
+					out = append(out, g)
+				}
+			}
+		})
 		for i := range out {
 			if out[i].Data != nil {
 				d := *out[i].Data
@@ -923,9 +964,10 @@ type remotes struct {
 // listed (ids here), and of each channel (by its id here) the words said there since (for
 // unread), the latest maxRemoteSaid.
 type remoteNode struct {
-	Channels []satori.Channel         `json:"channels,omitempty"`
-	Guilds   []satori.Guild           `json:"guilds,omitempty"`
-	Said     map[string][]remoteWords `json:"said,omitempty"`
+	Audiences map[string]satori.Audience `json:"audiences,omitempty"`
+	Channels  []satori.Channel           `json:"channels,omitempty"`
+	Guilds    []satori.Guild             `json:"guilds,omitempty"`
+	Said      map[string][]remoteWords   `json:"said,omitempty"`
 }
 
 // remoteWords are words said in a channel another Iridium shares: their number and author.
@@ -996,6 +1038,14 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 	words := false
 	var seq int64
 	s.remotes.update(s, app, func(n *remoteNode) {
+		if here.Type == "channel-removed" {
+			n.Channels = slices.DeleteFunc(n.Channels, func(c satori.Channel) bool { return c.ID == ch })
+			delete(n.Said, ch)
+			delete(n.Audiences, ch)
+			return
+		}
+		n.rememberAudience(ch, here.Audience)
+		here.Audience = nil
 		if !said {
 			return
 		}
@@ -1041,6 +1091,11 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 			}
 		}
 	})
+	if here.Type == "guild-member-removed" || here.Type == "channel-removed" {
+		s.atsChanged()
+		s.unreadSoon()
+		s.hub.Set("channels", s.channelsSeq.Add(1))
+	}
 	if live {
 		s.sat.PutLive(ch, here, here.Type == "message-updated")
 		if words {
@@ -1050,7 +1105,7 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 		s.sat.Put(ch, here)
 	}
 	if words {
-		s.remoteAts(ch, seq, m)
+		s.remoteAts(app, ch, seq, m)
 		s.unreadSoon()
 	}
 }
@@ -1136,12 +1191,12 @@ func (s *Server) remoteName(app, ch string) string {
 
 // remoteAts keeps a mark for each person here not a guest that message m, number seq of channel
 // ch another Iridium shares, names (<at id/> of its login, or everyone), not its own.
-func (s *Server) remoteAts(ch string, seq int64, m *satori.Message) {
+func (s *Server) remoteAts(app, ch string, seq int64, m *satori.Message) {
 	all := strings.Contains(m.Content, `<at type="all"`)
 	had := false
 	for _, p := range s.persons() {
 		c := caller{Identity: s.identity(p.app, p.login, p.name)}
-		if !s.nonGuest(c) || m.User != nil && (m.User.ID == p.login || m.User.ID == p.id) {
+		if !s.remoteVisible(c, app, ch) || m.User != nil && (m.User.ID == p.login || m.User.ID == p.id) {
 			continue
 		}
 		if all || strings.Contains(m.Content, `<at id="`+satori.Escape(p.id)+`"`) {
@@ -1177,7 +1232,7 @@ func (s *Server) remoteUnread(app, ch string, read int64, mine []string) (api.Ch
 // here, id): the caller, a person here not a guest, has read it up to req.Seq.
 func (s *Server) remoteReadPost(w http.ResponseWriter, r *http.Request, app, id string) {
 	c := callerOf(r)
-	if c.byAgent() || !s.nonGuest(c) {
+	if c.byAgent() || !s.remoteVisible(c, app, id) {
 		forbid(w, errSharedGuest)
 		return
 	}
@@ -1235,3 +1290,66 @@ var (
 	_ satori.Forwarder = satoriBackend{}
 	_ satori.Remotes   = satoriBackend{}
 )
+
+// A page lists only the rows its login may see. Deletion events, not an
+// omission in another login's list, remove rows from the node cache.
+func mergeRemote[T any](old, rows []T, key func(T) string) []T {
+	at := make(map[string]int, len(old))
+	for i, row := range old {
+		at[key(row)] = i
+	}
+	for _, row := range rows {
+		k := key(row)
+		if i, ok := at[k]; ok {
+			old[i] = row
+		} else {
+			at[k] = len(old)
+			old = append(old, row)
+		}
+	}
+	return old
+}
+
+func (n *remoteNode) rememberAudience(ch string, a *satori.Audience) {
+	if a == nil {
+		return
+	}
+	if n.Audiences == nil {
+		n.Audiences = map[string]satori.Audience{}
+	}
+	n.Audiences[ch] = *a
+}
+
+// Only a complete listing fetched by a login entitled to return visits
+// can prove the absence of an agent. A narrower listing may omit it.
+func (s *Server) acceptChannels(app string, rows []satori.Channel, cache, refreshReturns bool) {
+	s.remotes.update(s, app, func(n *remoteNode) {
+		if refreshReturns {
+			for ch, a := range n.Audiences {
+				if a.Return {
+					a.Return = false
+					n.Audiences[ch] = a
+				}
+			}
+		}
+		for i := range rows {
+			n.rememberAudience(rows[i].ID, rows[i].Audience)
+			rows[i].Audience = nil
+		}
+		if cache {
+			n.Channels = mergeRemote(n.Channels, rows, func(c satori.Channel) string { return c.ID })
+		}
+	})
+}
+
+func (s *Server) remoteVisible(c caller, app, ch string) bool {
+	s.remotes.mu.Lock()
+	a, known := s.remotes.node(s, app).Audiences[ch]
+	s.remotes.mu.Unlock()
+	if !known {
+		_, modern := s.receivedAccess.Load(app)
+		return !modern && s.nonGuest(c)
+	}
+	a.Guild = s.cachedGuild(app, a.Guild)
+	return s.seesRemote(c, app, a)
+}

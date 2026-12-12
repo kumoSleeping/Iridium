@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -122,6 +123,8 @@ func (s *Server) publishLinkAccess(id string) {
 func (p linkPeer) WatchAccess(ctx context.Context, c sessions.Conn) {
 	id := p.l.ID
 	sub := p.s.linkFeed.Subscribe([]string{id})
+	// Do not hold a grant behind the UI coalescing interval while channel events flow.
+	sub.MinInterval = 0
 	defer sub.Close()
 	p.s.publishLinkAccess(id)
 	_ = sub.Run(ctx, func(event string, b []byte) error {
@@ -178,4 +181,81 @@ func (p linkPeer) CheckCall(m sessions.Msg) error {
 		}
 	}
 	return access.ErrManage
+}
+
+// A return visit follows an active offer in the opposite direction and
+// exists only while an agent from the caller's node is in this channel.
+func (s *Server) returnChannel(c caller, id string) bool {
+	if c.limited || s.ch == nil || s.far == nil {
+		return false
+	}
+	v, ok := s.receivedAccess.Load(c.App)
+	if !ok || !v.(api.LinkAccess).On {
+		return false
+	}
+	return slices.ContainsFunc(s.ch.Agents(id), func(sid string) bool { return s.far.Far(sid) == c.App })
+}
+
+func (s *Server) offersTo(app string) bool {
+	l, ok := s.linkOfWhose(app)
+	return ok && l.On
+}
+
+// Looking up a session's face requires a shared channel. A return visit
+// only conveys the messages and mentions inside the channel itself.
+func (s *Server) seesAgentFace(c caller, id string) bool {
+	if l, ok := s.linkOf(c); ok {
+		return slices.ContainsFunc(s.ch.Of(id), func(ch string) bool {
+			g, found := s.guildOf(ch)
+			return found && s.sharedChannel(c, l, g)
+		})
+	}
+	return s.seesUser(c, ident.AgentOf(s.self, id))
+}
+
+func (s *Server) sharedChannel(c caller, l serverlink.Link, g int64) bool {
+	return l.Shares(g) && (c.Login == "" || s.linkRights(c).Allows(g))
+}
+
+func (b satoriBackend) PeerAudience(c satori.Caller, id string) *satori.Audience {
+	l, ok := b.s.linkOf(b.s.callerAs(c))
+	if !ok {
+		return nil
+	}
+	g, _ := b.s.guildOf(id)
+	if !l.Shares(g) {
+		g = 0
+	}
+	// Snapshot the peer, independent of the login requesting this page.
+	peer := caller{Identity: gate.Identity{App: l.App}}
+	return &satori.Audience{Guild: g, Return: b.s.returnChannel(peer, id)}
+}
+
+func (s *Server) seesRemote(c caller, app string, a satori.Audience) bool {
+	if !c.Web() && !c.Host() {
+		return false
+	}
+	if a.Return && s.nonGuest(c) && s.offersTo(app) {
+		return true
+	}
+	if a.Guild == 0 {
+		return false
+	}
+	grant, known := s.receivedGrant(c, app)
+	if !known {
+		return s.nonGuest(c)
+	}
+	return grant.Allows(a.Guild)
+}
+
+// Live events carry the provider's scope at emission. Cached rows must
+// instead be checked against the most recent scope received from the peer.
+func (s *Server) cachedGuild(app string, group int64) int64 {
+	if v, ok := s.receivedAccess.Load(app); ok {
+		a := v.(api.LinkAccess)
+		if !a.On || !a.All && !slices.Contains(a.Groups, group) {
+			return 0
+		}
+	}
+	return group
 }

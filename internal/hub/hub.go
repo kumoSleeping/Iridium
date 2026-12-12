@@ -137,6 +137,9 @@ func (h *Hub) Seal(session string, proc, n int) {
 
 // Sub is one stream.
 type Sub struct {
+	// MinInterval limits repeat sends of a state. Set before Run.
+	MinInterval time.Duration
+
 	h      *Hub
 	keys   []string
 	wants  map[string]bool
@@ -158,7 +161,7 @@ type Sub struct {
 // Subscribe opens a stream for keys. Every key is due at once: the whole state on connect, and
 // on every reconnect, which is a new stream.
 func (h *Hub) Subscribe(keys []string) *Sub {
-	s := &Sub{h: h, wake: make(chan struct{}, 1), sent: map[string]time.Time{}}
+	s := &Sub{MinInterval: Coalesce, h: h, wake: make(chan struct{}, 1), sent: map[string]time.Time{}}
 	if len(keys) > 0 {
 		s.SetKeys(keys)
 	}
@@ -252,7 +255,7 @@ func (s *Sub) Run(ctx context.Context, emit func(event string, data []byte) erro
 			if !s.dirty[k] {
 				continue
 			}
-			if wait := s.sent[k].Add(Coalesce).Sub(now); wait > 0 {
+			if wait := s.sent[k].Add(s.MinInterval).Sub(now); wait > 0 {
 				soonest(wait)
 				continue
 			}

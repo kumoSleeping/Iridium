@@ -775,9 +775,10 @@ func (w *accessWorld) roles() string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.links.Add(serverlink.Link{ID: "returnlink", Name: "west", App: peer.ID}); err != nil {
+	if _, err := s.links.Add(serverlink.Link{ID: "returnlink", Name: "west", App: peer.ID, Token: "transport", ReceiveOnly: true}); err != nil {
 		t.Fatal(err)
 	}
+	s.receivedAccess.Store(peer.ID, api.LinkAccess{On: true})
 	w.back = api.Token{App: s.appOf(peer), Token: token}
 	far := session.NewInputID()
 	if err := s.keepFar(far, farRow{App: peer.ID, Login: "claude"}); err != nil {

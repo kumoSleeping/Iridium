@@ -350,8 +350,8 @@ func (b satoriBackend) Peer(app string) bool {
 // Sees: the caller sees the session (seenBy).
 func (b satoriBackend) Sees(c satori.Caller, id string) bool {
 	// Another Iridium's channel (linkremote.go): one who reads what it shares.
-	if _, _, ok := b.s.remoteID(id); ok {
-		return b.s.nonGuest(b.s.callerAs(c))
+	if app, _, ok := b.s.remoteID(id); ok {
+		return b.s.remoteVisible(b.s.callerAs(c), app, id)
 	}
 	// Where it is alone, not its whole state: asked for every event of every connection.
 	at, ok := b.s.ss.Where(id)

@@ -410,6 +410,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 - 用 `PATCH internal/serverlinks/{id}` 改 `on`、`all` 或 `groups`。关闭保留配对和名单，重新开启后恢复。选整台时清空组，包含以后新建的组。
 - 提供方按范围和登录名单判断。组成员可读写频道消息，添加或管理 Agent、查看记录、执行命令和操作文件需要 `bash`。
+- A 给 B 的 Link 开启时，A 上有本机 `bash` 的登录可进入 B 上有 A 的 Agent 在场的频道，读消息、发言和 @。关闭 Link 或最后一名 A 的 Agent 离开该频道后，回程权限消失。回程不能管理成员、执行命令、读写机器文件或再转发到其他节点。
 - 对端用连接凭据读取 `GET internal/link/access`。连接后的范围和名单变更随会话连接下发。
 
 ## 身份

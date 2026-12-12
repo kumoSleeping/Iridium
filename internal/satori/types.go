@@ -120,10 +120,11 @@ type GuildMember struct {
 
 // Channel is a session, or a folder sessions are in (ChannelCategory).
 type Channel struct {
-	ID       string `json:"id"`
-	Type     int    `json:"type"`
-	Name     string `json:"name,omitempty"`
-	ParentID string `json:"parent_id,omitempty"`
+	Audience *Audience `json:"_audience,omitempty"`
+	ID       string    `json:"id"`
+	Type     int       `json:"type"`
+	Name     string    `json:"name,omitempty"`
+	ParentID string    `json:"parent_id,omitempty"`
 	// Data: Iridium's own (advanced/internal.md), in channel.get and channel.list: the session as
 	// the carried "list" has it, its words masked.
 	Data *api.Session `json:"_data,omitempty"`
@@ -175,6 +176,7 @@ type Button struct {
 
 // Event is an EVENT's body.
 type Event struct {
+	Audience  *Audience    `json:"_audience,omitempty"`
 	SN        int64        `json:"sn"`
 	Type      string       `json:"type"`
 	Timestamp int64        `json:"timestamp"`
@@ -231,4 +233,11 @@ type PageData struct {
 	// (_data.blocks): ir's --wait reads them.
 	Blocks []api.Block `json:"blocks,omitempty"`
 	Brief  bool        `json:"brief,omitempty"`
+}
+
+// Audience travels only between nodes. One event stream carries both
+// shared groups and return channels for all logins on the receiving node.
+type Audience struct {
+	Guild  int64 `json:"guild,omitempty"`
+	Return bool  `json:"return,omitempty"`
 }

@@ -541,6 +541,11 @@ type Peers interface {
 	Peer(app string) bool
 }
 
+// PeerEvents describes a channel once to a peer, which authorizes its own logins.
+type PeerEvents interface {
+	PeerAudience(Caller, string) *Audience
+}
+
 // Users is a Backend that says who a user is that is no agent of this Iridium's (an app's login,
 // "<app>/<login>", another Iridium's person or agent among them): its name now, its face, a bot
 // or not, and whose it is (_data: node, agent, runs). Not known: false, the user as kept.

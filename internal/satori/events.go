@@ -138,6 +138,7 @@ func (o *outbox) message(session, id string) (entry, bool) {
 // (mentions.go).
 func (s *Service) render(e entry, app, login string) Event {
 	ev := e.ev
+	ev.Audience = nil
 	if ev.Message != nil {
 		m := *ev.Message
 		var cev *channel.Event
@@ -599,13 +600,17 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 					}
 				case cn.peer:
 					// Another Iridium: once, as its app, where it sees the channel.
-					if e.app == "" {
+					left := e.app == cn.app && e.login == "" && e.ev.Type == "guild-member-removed"
+					if e.app == "" || left {
 						var l LoginInfo
 						if len(logins) > 0 {
 							l = logins[0]
 						}
-						if c := (Caller{App: cn.app, Login: l.ID, LoginName: l.Name}); s.sees(c, e) && s.hears(c, e) {
+						if c := (Caller{App: cn.app}); left || s.sees(c, e) && s.hears(c, e) {
 							ev := s.render(e, cn.app, l.ID)
+							if p, ok := s.b.(PeerEvents); ok && ev.Channel != nil {
+								ev.Audience = p.PeerAudience(c, e.session)
+							}
 							if l.ID != "" {
 								lg := s.loginOf(cn.app, l, cn.sn(l.ID), false)
 								ev.Login = &lg

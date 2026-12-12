@@ -32,7 +32,13 @@ func (s *Server) wireSessions() {
 	s.far.OnRemote = func(rm *sessions.Remote) {
 		rm.Here = s.farHere
 		rm.Actor = s.linkActor
-		rm.OnAccess = func(a api.LinkAccess) { s.receivedAccess.Store(rm.App, a); s.terminalsChanged() }
+		rm.OnAccess = func(a api.LinkAccess) {
+			s.receivedAccess.Store(rm.App, a)
+			s.watching.again(rm.App)
+			s.atsChanged()
+			s.unreadSoon()
+			s.terminalsChanged()
+		}
 		rm.Caller = s.farCaller // usagewho.go
 		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }

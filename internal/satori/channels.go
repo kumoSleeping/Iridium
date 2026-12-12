@@ -87,7 +87,7 @@ func (s *Service) channelMasked(ss api.Session) *Channel {
 }
 
 // channelFull is session ss as a channel with Iridium's own of it (_data), its words masked.
-func (s *Service) channelFull(ss api.Session) Channel {
+func (s *Service) channelFull(caller Caller, ss api.Session) Channel {
 	c := s.channelMasked(ss)
 	d := ss
 	d.Name, d.Title = s.b.Mask(d.Name), s.b.Mask(d.Title)
@@ -97,6 +97,9 @@ func (s *Service) channelFull(ss api.Session) Channel {
 		d.Last = &l
 	}
 	c.Data = &d
+	if p, ok := s.b.(PeerEvents); ok {
+		c.Audience = p.PeerAudience(caller, ss.ID)
+	}
 	return *c
 }
 
@@ -183,7 +186,7 @@ func (s *Service) channelGet(ctx context.Context, c Caller, body []byte) (any, e
 	if err != nil {
 		return nil, err
 	}
-	return s.channelFull(st.Session), nil
+	return s.channelFull(c, st.Session), nil
 }
 
 // folder is the folder channel id, if c sees a session in it.
@@ -262,7 +265,7 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	// The folders first, then the channels in them.
 	chans := s.folders(in)
 	for _, ss := range in {
-		chans = append(chans, s.channelFull(ss))
+		chans = append(chans, s.channelFull(c, ss))
 	}
 	// Those other Iridiums share, after these.
 	if r, ok := s.b.(Remotes); ok && req.GuildID == "" {

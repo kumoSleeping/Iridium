@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -226,7 +227,7 @@ func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	// Another Iridium's app, its logins: the groups its link shares (linkremote.go), one check.
 	if l, ok := s.linkOf(c); ok {
 		g, found := guild()
-		return found && l.Shares(g) && (c.Login == "" || s.linkRights(c).Allows(g))
+		return found && s.sharedChannel(c, l, g) || s.returnChannel(c, id)
 	}
 	if c.Web() {
 		if a := s.can(c.Identity, store.Host); len(a.Guilds) > 0 {
@@ -256,7 +257,7 @@ func (s *Server) named(c caller, id string) bool {
 func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	// Another Iridium's (its guild-* events, remoteGuildEvent): as its channels (Sees).
 	if w.Node != "" {
-		return s.nonGuest(c)
+		return s.seesRemote(c, w.Node, satori.Audience{Guild: w.ID})
 	}
 	if l, _, ok := s.turnLink(c); ok {
 		return l.Shares(w.ID) && (c.Login == "" || s.linkRights(c).Allows(w.ID))

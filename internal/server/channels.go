@@ -1569,7 +1569,7 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 	ch, st, err := s.seeingChannel(c, r.PathValue("id"))
 	if errors.Is(err, errNoSession) {
 		// An agent of a channel a guest enters: its face alone, not its session (guest.go).
-		if id := r.PathValue("id"); s.seesUser(c, ident.AgentOf(s.self, id)) { // its whole id
+		if id := r.PathValue("id"); s.seesAgentFace(c, id) {
 			if x, e := s.ss.State(id); e == nil {
 				ch, st, err = id, x, nil
 			}
@@ -1938,7 +1938,7 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	if c.byAgent() || s.isLinkCaller(c) && !s.linkRights(c).Bash {
+	if c.byAgent() || s.isLinkCaller(c) && !s.nonGuestAt(c, ch) {
 		forbid(w, errGuest)
 		return
 	}
