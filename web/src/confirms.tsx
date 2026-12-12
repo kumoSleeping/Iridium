@@ -19,6 +19,7 @@ import { openChat } from "./route";
 import { showSecret } from "./secrets";
 import { useList } from "./store";
 import { errText, toast } from "./toast";
+import { useMe } from "./data";
 import { Switch, titleOf } from "./ui";
 
 export { confirmTitle, confirmName, ConfirmIcon };
@@ -42,16 +43,17 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
  *  goes to this page alone, where it was allowed. */
 function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
   const { who, facts } = useAsked(c);
-  const [guest, setGuest] = useState(true);
+  const me = useMe().data;
+  const [bash, setBash] = useState(false);
   const [channels, setChannels] = useState<string[]>(() => c.channels ?? []);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const ok = sendable(guest, { guilds: [], channels });
+  const ok = sendable(!bash, { guilds: [], channels });
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow ? { guest, ...(guest ? { channels } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow ? { bash, ...(!bash ? { channels } : {}) } : undefined);
       setLeaving(true);
       if (r.invite) showSecret({ invite: r.invite, at: here });
       else if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
@@ -83,11 +85,11 @@ function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
         }
         extra={
           <div className="flex flex-col">
-            <div className="flex min-h-8 items-center gap-2">
-              <span className="min-w-0 flex-1 text-sm">{t("guest.mode")}</span>
-              <Switch label={t("guest.mode")} on={guest} onChange={setGuest} />
-            </div>
-            <Unfold open={guest} bleed>
+            {me?.bash && <div className="flex min-h-8 items-center gap-2">
+                <span className="min-w-0 flex-1 text-sm">{t("access.bash")}</span>
+                <Switch label={t("access.bash")} on={bash} onChange={setBash} />
+              </div>}
+            <Unfold open={!bash} bleed>
               <ChannelPicker picked={channels} set={setChannels} />
             </Unfold>
           </div>

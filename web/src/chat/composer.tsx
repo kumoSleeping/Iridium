@@ -28,7 +28,7 @@ import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { stopTurn } from "./live";
 import { useList } from "../store";
-import { foldersQ, useHome, useMachines, useManages, useWorkspaces } from "../data";
+import { foldersQ, useHome, useMachines, useHostAccess, useWorkspaces } from "../data";
 import { nodeRowOf } from "../noderows";
 import { ago, agentName, cn, fine, IconKey, keep, kept, OwnPopup, SHELL, SHELL_LINE, tilde, Tip, titleOf, useMinute } from "../ui";
 import { MentionMarks, mentionOf, PlaceIcon, SessionFace } from "./mention";
@@ -408,7 +408,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const list = /^\/\S*$/.test(text) && text !== shut ? (text === "/" ? cmds : matching(cmds, text.slice(1))) : [];
   const sessions = useList();
   const machines = useMachines();
-  const full = useManages();
+  const full = useHostAccess();
   const workspaces = useWorkspaces().data ?? [];
   const home = useHome().data; // ~ typed after the @ is this; named, a whole path
   // & names a session or a place; @ calls a member of the channel, by nick, or all of them.

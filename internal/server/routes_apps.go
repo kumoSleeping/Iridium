@@ -604,11 +604,7 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errApprove)
 		return
 	}
-	if len(req.Channels) > 0 {
-		refuse(w, http.StatusBadRequest, "channels", "a channel is no longer given by itself: give folder groups (guilds)")
-		return
-	}
-	slot, err := s.slotOf(c, req.Guest, req.Guilds, nil)
+	slot, err := s.slotOf(c, store.Access{Admin: req.Admin, Bash: req.Bash, Guilds: req.Guilds}, nil)
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -649,7 +645,7 @@ func (s *Server) makeInvite(name string, slot inviteSlot) (*api.Invite, error) {
 func (s *Server) joined(j webapp.Joined) {
 	slot := readSlot(j.Perms)
 	if j.Setup {
-		slot = inviteSlot{}
+		slot = inviteSlot{Access: store.Access{Admin: true, Bash: true}}
 	}
 	var chs []string
 	for _, ch := range slot.Channels {
@@ -657,9 +653,8 @@ func (s *Server) joined(j webapp.Joined) {
 			chs = append(chs, ch)
 		}
 	}
-	gs := slices.DeleteFunc(slot.Guilds, func(g int64) bool { return !s.guildThere(g) })
-	a := store.Access{Admin: j.Setup, Bash: !slot.Guest, Guilds: gs}
-	if err := s.setHostAccess(j.Endpoint.ID, a); err != nil {
+	slot.Guilds = slices.DeleteFunc(slot.Guilds, func(g int64) bool { return !s.guildThere(g) })
+	if err := s.setHostAccess(j.Endpoint.ID, slot.Access); err != nil {
 		s.logf("server: new login %s: %v", j.Endpoint.ID, err)
 		return
 	}
@@ -696,8 +691,20 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		forbid(w, errApprove)
 		return
 	}
+	var slot inviteSlot
 	if ok && a.Allow {
 		switch {
+		case cf.Kind == api.NeedInvite:
+			chs := a.Channels
+			if chs == nil && !a.Bash && len(a.Guilds) == 0 {
+				chs = cf.Channels
+			}
+			var err error
+			slot, err = s.slotOf(c, store.Access{Admin: a.Admin, Bash: a.Bash, Guilds: a.Guilds}, chs)
+			if err != nil {
+				s.fault(w, err)
+				return
+			}
 		case cf.Kind == api.NeedSecretSet && (a.Value == "" || len(a.Value) > secrets.MaxValue):
 			refuse(w, http.StatusUnprocessableEntity, "bad_value", "type the value (64 KiB at most)")
 			return
@@ -719,15 +726,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		_, err = s.st.DeleteLogin(cf.App.ID, cf.Login)
 	case !a.Allow:
 	case cf.Kind == api.NeedInvite:
-		// A guest unless the person says otherwise, in the channels the need offers or those said.
-		guest, chs := a.Guest == nil || *a.Guest, a.Channels
-		if chs == nil {
-			chs = cf.Channels
-		}
-		var slot inviteSlot
-		if slot, err = s.slotOf(c, guest, nil, chs); err == nil {
-			out.Invite, err = s.makeInvite(cf.Name, slot)
-		}
+		out.Invite, err = s.makeInvite(cf.Name, slot)
 		if err == nil {
 			st.Name, st.ExpiresAt = out.Invite.Name, out.Invite.ExpiresAt
 		}

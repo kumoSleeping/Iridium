@@ -119,7 +119,7 @@ function irApiOf(verb: string | undefined, method: string | undefined, args: str
       case "guilds":
         return "ir-ws";
       case "machines":
-        return rest[1] === "shell" ? "remote" : "ir-machines";
+        return rest.includes("access") || rest.includes("master") ? "ir-access" : rest[1] === "shell" ? "remote" : "ir-machines";
       case "shell":
         return "remote";
       case "apps":

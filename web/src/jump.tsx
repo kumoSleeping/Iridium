@@ -24,7 +24,7 @@ import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { ExternalSession, RecallHit, Session } from "./api/types.gen";
 import { seek } from "./chat/channel/seek";
-import { useManages } from "./data";
+import { useHostAccess } from "./data";
 import { t } from "./i18n";
 import { Disc } from "./itemrow";
 import { useJumpWindow, type Item } from "./jump-window";
@@ -220,7 +220,7 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
 
   // Sessions not listed yet, to adopt: a non-guest's (docs/api.md "身份"). Driven by what is typed
   // inside the box (popdata.test.ts meta.inside).
-  const full = useManages();
+  const full = useHostAccess();
   const extQ = useQuery({
     queryKey: ["external-sessions", asked],
     queryFn: ({ signal }) => api.searchExternal(asked, MOST, signal),

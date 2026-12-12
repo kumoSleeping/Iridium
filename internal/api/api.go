@@ -139,7 +139,7 @@ type Session struct {
 	// Channel: a row of the channels (docs/channels.md), not a session: no agent, no record; what
 	// is said in it is its messages. Listed in its folder, as a session is.
 	Channel bool `json:"channel,omitempty"`
-	// Grantable: one a guest may be given (PUT …/guest takes these alone): a channel.
+	// Grantable: a channel that may name a login as a member.
 	Grantable bool `json:"grantable,omitempty"`
 	// Agents: of a channel, the agents in it (docs/channels.md), in the order they joined. In: of
 	// a session, the channels it is in. Spawned: where it was started, if for a channel.

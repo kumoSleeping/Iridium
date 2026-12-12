@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -171,7 +172,7 @@ func TestMigrateToGuest(t *testing.T) {
 		t.Errorf("the owner after a new gate: %q", e.Owner)
 	}
 	who := s.Node() + "/" + info.ID
-	must(t, s.SetAccess(Host, who, Access{Bash: true}))
+	must(t, s.ChangeAccess(Host, who, "", &Access{Bash: true}))
 	must(t, g2.Revoke(info.ID))
 	if _, ok := grantsOf(t, s, Host).Users[who]; ok {
 		t.Fatal("removed login still has access")
@@ -212,5 +213,27 @@ func TestAccessFrom84(t *testing.T) {
 	desk := grantsOf(t, s, "desk")
 	if a := desk.Users["here/reader"]; desk.Master != "here/owner" || len(desk.Users) != 1 || !a.Bash || a.Admin || len(a.Guilds) != 0 || s.Kept("computerUsers:desk") != "" {
 		t.Fatalf("desk: %+v", desk)
+	}
+}
+
+// The daemon upgrades unredeemed invitations before opening the web store.
+func TestPendingInviteAccess(t *testing.T) {
+	s, _ := open(t)
+	for id, raw := range map[string]string{"full": `{"guest":false}`, "narrow": `{"guest":true,"guilds":[7]}`, "new": `{"admin":true}`} {
+		_, err := s.db.Exec(`INSERT INTO invites(id,hash,name,setup,perms,login,created_at,expires_at) VALUES(?,?,?,0,?,'',1,9e18)`, id, "h"+id, id, raw)
+		must(t, err)
+	}
+	must(t, s.UpgradeInviteAccess())
+	must(t, s.UpgradeInviteAccess())
+	st, err := s.Web().Load()
+	must(t, err)
+	grants := map[string]Access{}
+	for _, i := range st.Invites {
+		var grant Access
+		must(t, json.Unmarshal(i.Perms, &grant))
+		grants[i.ID] = grant
+	}
+	if !grants["full"].Bash || grants["full"].Admin || grants["narrow"].Bash || !slices.Equal(grants["narrow"].Guilds, []int64{7}) || !grants["new"].Admin {
+		t.Fatalf("pending grants: %+v", grants)
 	}
 }

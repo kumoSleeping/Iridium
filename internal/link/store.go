@@ -54,6 +54,7 @@ type Pair struct {
 // far it has got: SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet, it asks B to
 // pair as As (this Iridium's name there), Pair how that stands.
 type Link struct {
+	Master  string  `json:"master,omitempty"`
 	ID      string  `json:"id"`
 	Name    string  `json:"name"`
 	URL     string  `json:"url"`
@@ -261,7 +262,7 @@ func save(path string, ls []Link) error {
 func (l Link) view() View {
 	// Offered is a list where nothing is offered too: never null to a page (v0.2.98: a link with
 	// none drew its page blank).
-	v := View{ID: l.ID, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
+	v := View{ID: l.ID, Master: l.Master, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
 	if l.Token == "" {
 		v.Pairing = "asking"
 		if p := l.Pair; p != nil {

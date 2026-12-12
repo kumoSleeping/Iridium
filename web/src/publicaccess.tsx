@@ -3,6 +3,7 @@
 // mistake; ir public and the API do it). Off: 关. On: how it is had, whether it runs, and a key
 // that copies the address (not written out). Being turned on: 开启中.
 
+import { useMe } from "./data";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { PublicState } from "./api/types.gen";
@@ -12,9 +13,10 @@ import { cn, CopyKey } from "./ui";
 
 /** The public address's state: carried ("public"), else asked once. */
 export function usePublic(): PublicState | undefined {
+  const admin = useMe().data?.admin;
   const carried = useCarried<PublicState>("public");
-  const q = useQuery({ queryKey: ["public"], queryFn: api.publicState, staleTime: 60_000, enabled: carried === undefined });
-  return carried ?? q.data ?? undefined;
+  const q = useQuery({ queryKey: ["public"], queryFn: api.publicState, staleTime: 60_000, enabled: !!admin && carried === undefined });
+  return admin ? (carried ?? q.data ?? undefined) : undefined;
 }
 
 /** What 公网访问's line says at its right. */

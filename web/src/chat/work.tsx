@@ -9,7 +9,7 @@ import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, FoldVertical, Plug } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Block, SessionState } from "../api/types.gen";
-import { useManages } from "../data";
+import { useHostAccess } from "../data";
 import { ahead } from "../prefetch";
 import { toast } from "../toast";
 import { workDetails } from "./recordopen";
@@ -206,7 +206,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
   // Its steps are read from the agent's own record: a non-guest's (docs/api.md "身份"); a guest's
   // line says what it did, not opened. Its turn is stopped by one of the channel's people (may),
   // a guest too.
-  const full = useManages();
+  const full = useHostAccess();
   // Nothing to open till it has done a step: before that it only says it is being reached (kumo, 2026-11-24).
   const opens = !!rec && full && from !== undefined && (steps > 0 || !!span);
   const requested = useOpen(channel, n) && opens;

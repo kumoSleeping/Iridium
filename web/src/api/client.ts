@@ -45,11 +45,12 @@ import type {
   AppToken,
   Token,
   NewApp,
-  GuestState,
-  SetGuest,
+  MachineAccess,
+  MachineGrant,
+  MachineMember,
+  SetMaster,
   ComputerGrant,
   SetOwner,
-  SetComputerUsers,
   LocalLogin,
   LocalLoginReply,
   Computer,
@@ -686,11 +687,15 @@ export const api = {
   /** A path at computer (its ID; none: the host) as an argument is written (places.ts placeArg),
    *  this Iridium's own name known first. */
   place: async (computer: string | undefined, path: string) => (await knowOwnNode(), placeArg(computer, path)),
-  /** POST /v1/internal/invites: a login's, or a guest's entering folder groups (docs/api.md "身份"). */
-  invite: (name: string, guest = false, guilds: number[] = []) =>
-    write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...(guest ? { guest, guilds } : {}) } satisfies NewInvite),
-  /** PUT …/logins/{login}/guest: the login in 访客模式 entering folder groups, or not; its warnings back. */
-  setGuest: async (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `${await personAt(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
+  invite: (name: string, grant: MachineGrant) =>
+    write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...grant } satisfies NewInvite),
+  access: (machine: string) => get<MachineAccess>(`/v1/internal/machines/${enc(machine)}/access`),
+  setAccess: (machine: string, who: string, grant: MachineGrant) =>
+    write<MachineMember>("PUT", `/v1/internal/machines/${enc(machine)}/access/${enc(who)}`, grant),
+  revokeAccess: (machine: string, who: string) =>
+    write<{ ok: boolean }>("DELETE", `/v1/internal/machines/${enc(machine)}/access/${enc(who)}`),
+  setMaster: (machine: string, who: string) =>
+    write<{ ok: boolean }>("PUT", `/v1/internal/machines/${enc(machine)}/master`, { who } satisfies SetMaster),
   /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
   /** POST /v1/internal/computers/code: a code by which one computer joins as the caller's own. */
@@ -718,7 +723,6 @@ export const api = {
   grantMachine: (id: string, g: ComputerGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies ComputerGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
   setOwner: (id: string, o: SetOwner) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/owner`, o satisfies SetOwner),
-  setComputerUsers: (id: string, users: string[]) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/users`, { users } satisfies SetComputerUsers),
   /** POST /v1/internal/local/login: this machine's own page logs in as a person (docs/node.md "本机"): login, else name (a new one so named); its cookie set. */
   localLogin: (l: LocalLogin) => write<LocalLoginReply>("POST", "/v1/internal/local/login", l satisfies LocalLogin),
   /** DELETE /v1/internal/local/login: this machine's own page logs out (its device's login removed). */

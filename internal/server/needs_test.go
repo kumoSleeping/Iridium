@@ -130,7 +130,7 @@ func TestApprovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"guest":false}`)})
+	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"bash":true}`)})
 	web := func(id string) caller { return caller{Identity: l.s.webWho(id, id)} }
 	for name, c := range map[string]struct {
 		c    caller

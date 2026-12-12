@@ -21,7 +21,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { api, queryClient } from "../api/client";
 import { reduced } from "../motion";
 import { HomeOnlineMax, type Agent, type HomeLogin, type HomeWindow, type Release, type Role, type Session } from "../api/types.gen";
-import { useApps, useManages, useUpdate, versionShown } from "../data";
+import { useApps, useHostAccess, useUpdate, versionShown } from "../data";
 import { FileWindow } from "../file-window";
 import { t, tIn, useLang, type Lang } from "../i18n";
 import { createAt } from "../places";
@@ -496,7 +496,7 @@ export function Home({ onList }: { onList?: () => void } = {}) {
   const portrait = !!onList;
   useLang();
   const phone = useMedia(PHONE);
-  const full = useManages();
+  const full = useHostAccess();
   // Known not to manage (a guest): 文件 is not drawn (the file browser is not its). Not known yet:
   // drawn all the same, the values "—" till they come, so the capsule is as long from its first
   // draw (kumo, 2026-12-07: refreshed, the bar widened as they came).

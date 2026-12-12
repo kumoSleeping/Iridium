@@ -256,41 +256,29 @@ func (s *Server) coveredBy(people []string, p string) bool {
 	return slices.Contains(people, channel.Everyone) || slices.Contains(people, coverOf(p))
 }
 
-// inviteSlot is what an invite keeps for the login that takes it (webapp.Invite.Perms): whether
-// it is a guest, and a guest's folder groups and channels. One that does not say, or says it
-// badly, makes a guest with nothing (as one taken from before 2026-11-30 said less than all).
+// An approved invitation stores the exact host grant. A channel selected
+// on an agent's request becomes explicit membership when the login joins.
 type inviteSlot struct {
-	Guest    bool     `json:"guest"`
-	Guilds   []int64  `json:"guilds,omitempty"`
+	store.Access
 	Channels []string `json:"channels,omitempty"`
 }
 
-// slotOf is the slot for a login, a guest or not, with folder groups and channels: a guest's
-// groups each there, its channels each grantable (a person's invite gives none: invite; an
-// agent's, the one it was called in).
-func (s *Server) slotOf(c caller, guest bool, guilds []int64, channels []string) (inviteSlot, error) {
-	a := s.can(c.Identity, store.Host)
-	if !guest && a.Bash {
-		return inviteSlot{}, nil
+func (s *Server) slotOf(c caller, a store.Access, channels []string) (inviteSlot, error) {
+	var slot inviteSlot
+	if a.Bash && (len(a.Guilds) > 0 || len(channels) > 0) {
+		return slot, fmt.Errorf("%w: give bash or groups", session.ErrBadRequest)
 	}
-	slot := inviteSlot{Guest: true, Guilds: []int64{}, Channels: []string{}}
-	for _, g := range guilds {
-		if !a.Allows(g) {
-			return slot, access.ErrManage
-		}
-		if !s.guildThere(g) {
-			return slot, fmt.Errorf("%w: %d: no such folder group", session.ErrBadRequest, g)
-		}
-		if !slices.Contains(slot.Guilds, g) {
-			slot.Guilds = append(slot.Guilds, g)
-		}
+	by := s.can(c.Identity, store.Host)
+	if err := s.checkGrant(&a, by, s.hostMaster(c.ID()), nil); err != nil {
+		return slot, err
 	}
+	slot.Access = a
 	for _, ch := range channels {
-		if !a.Bash && !s.entersHere(c, ch) {
+		if !by.Bash && !s.entersHere(c, ch) {
 			return slot, access.ErrManage
 		}
 		if !s.grantable(ch) {
-			return slot, fmt.Errorf("%w: %s: not a channel a guest may enter", session.ErrBadRequest, ch)
+			return slot, fmt.Errorf("%w: %s: not a channel", session.ErrBadRequest, ch)
 		}
 		if !slices.Contains(slot.Channels, ch) {
 			slot.Channels = append(slot.Channels, ch)
@@ -299,17 +287,12 @@ func (s *Server) slotOf(c caller, guest bool, guilds []int64, channels []string)
 	return slot, nil
 }
 
-// readSlot is what invite blob b says; none or bad: a guest with no channels.
 func readSlot(b []byte) inviteSlot {
-	var slot struct {
-		Guest    *bool    `json:"guest"`
-		Guilds   []int64  `json:"guilds"`
-		Channels []string `json:"channels"`
+	var slot inviteSlot
+	if len(b) != 0 && json.Unmarshal(b, &slot) != nil {
+		return inviteSlot{}
 	}
-	if json.Unmarshal(b, &slot) != nil || slot.Guest == nil || *slot.Guest {
-		return inviteSlot{Guest: true, Guilds: slot.Guilds, Channels: slot.Channels}
-	}
-	return inviteSlot{}
+	return slot
 }
 
 // inviteChannels are the channels an agent's invite need (of session) offers a guest: the

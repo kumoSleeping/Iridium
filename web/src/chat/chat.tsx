@@ -8,7 +8,7 @@ import { lazy, memo, Suspense, useRef, useState, type ComponentProps, type React
 import { AppKey, WinKeys } from "../appkey";
 import { chatOf } from "../chats";
 import type { Session } from "../api/types.gen";
-import { useManages } from "../data";
+import { useHostAccess } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
 import { back as goBack, go, openChat, openUsage } from "../route";
@@ -131,7 +131,7 @@ export const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordO
   const usageHere = () => openUsage();
   // A guest sees only the channels it is in, where it adds agents and renames as a member does
   // (docs/api.md "身份"); its row's menu is its own (sessionActions).
-  const full = useManages();
+  const full = useHostAccess();
   // 返回首页 first (kumo, 2026-12-08); no 新建会话 here (kumo, 2026-12-05).
   // A node's channel too: an agent added, its name changed there (docs/link.md "对方 agent 的操作").
   const make = onSheet ? [{ icon: <Plus size={15} />, label: t("channel.addAgent"), run: () => s && requestAnimationFrame(() => pressAdd(s.id)) }] : [];

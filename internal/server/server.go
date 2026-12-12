@@ -48,6 +48,7 @@ import (
 )
 
 type Server struct {
+	accessMu sync.Mutex // serialize roster authorization and writes on this node
 	// personas: the agents' hosts' personas, kept a while (personas.go).
 	personas      personasCache
 	browserRanges browserRangeLog // recently logged 206 range reads (file_browser.go)

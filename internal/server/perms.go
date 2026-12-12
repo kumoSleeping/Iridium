@@ -40,6 +40,9 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 		if !ok || !id.Node || id.App != l.App || !ident.IsPerson(id.ID()) {
 			return store.Access{}
 		}
+		if l.Master == id.ID() {
+			return store.Access{Admin: true, Bash: true}
+		}
 	} else if !id.Web() {
 		return store.Access{}
 	}
@@ -64,13 +67,19 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 	return m.Users[who]
 }
 
+func (s *Server) hostMaster(who string) bool {
+	if s.st == nil || who == "" {
+		return false
+	}
+	m, err := s.st.AccessList(store.Host)
+	return err == nil && who == m.Master
+}
+
 func (s *Server) setHostAccess(login string, a store.Access) error {
-	if err := s.st.SetAccess(store.Host, s.personID(login), a); err != nil {
+	if err := s.st.ChangeAccess(store.Host, s.personID(login), "", &a); err != nil {
 		return err
 	}
-	s.watching.again(login)
-	s.publishList()
-	s.terminalsChanged()
+	s.accessUpdated(store.Host, s.personID(login))
 	return nil
 }
 

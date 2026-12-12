@@ -45,7 +45,7 @@ import { SessionRow, sessionActions } from "../src/sidebar";
 const app = (id: string, more: Partial<App>): App => ({ id, name: id, online: true, usedToday: 0, ...more });
 // This Iridium is "home" (Me.node), its people "home/<login>", its agents "home/agent:<session>".
 const APPS = [app("otae", { type: "iridium", name: "otae" }), app("home", { web: true })];
-const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 knowMe(ME);
 
 // Kaede, an agent of otae, as its channel's member and its message's author give it here.

@@ -15,9 +15,9 @@ import { ComputerDetail, SettingsWindow } from "../src/manage";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // kumo-test, a guest here (who manages nothing), owner of the Mac; and another guest, not.
-const OWNER: Me = { id: "home/k1", name: "kumo-test", app: "home", node: "home", login: "k1", web: true, guest: true, public: true, usedToday: 0 };
+const OWNER: Me = { id: "home/k1", name: "kumo-test", app: "home", node: "home", login: "k1", web: true, admin: false, bash: false, public: true, usedToday: 0 };
 const OTHER: Me = { ...OWNER, id: "home/k2", name: "other", login: "k2" };
-const ADMIN: Me = { ...OWNER, id: "home/k3", name: "admin", login: "k3", guest: false };
+const ADMIN: Me = { ...OWNER, id: "home/k3", name: "admin", login: "k3", admin: true, bash: true };
 // Each as a login of this node in GET internal/apps (Login.id: its login ID).
 const loginOf = (m: Me): Login => ({ app: m.app, id: m.login!, name: m.name, online: true, usedToday: 0 });
 const MAC_M: Computer = { os: "darwin", arch: "arm64", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, shell: true, grant: true };
@@ -71,13 +71,13 @@ describe("a computer's page", () => {
     expect(deleteKey(el)).toBeTruthy();
   });
 
-  test("who manages, not its owner: the same keys", async () => {
+  test("a connection admin can remove the connection but cannot open folders, grant a shell or share it", async () => {
     as(ADMIN);
     const el = await draw(<ComputerDetail a={MAC} />);
-    expect(faceKey(el)).toBeTruthy();
-    expect(shellSwitch(el)).toBeTruthy();
-    expect(foldersLine(el)).toBeTruthy();
-    expect(sharedLine(el)).toBeTruthy();
+    expect(deleteKey(el)).toBeTruthy();
+    expect(shellSwitch(el)).toBeNull();
+    expect(foldersLine(el)).toBeUndefined();
+    expect(sharedLine(el)).toBeUndefined();
   });
 
   test("anyone else: text, nothing to press", async () => {
@@ -101,7 +101,7 @@ describe("a computer's page", () => {
     const hidden = "outside-channel";
     const unrelated = { ...MAC, id: "unrelated", owner: { id: "elsewhere", name: "someone else" } };
     queryClient.setQueryData(["apps"], { apps: [{ ...MAC, users: [hidden] }, unrelated], logins: [loginOf(OWNER), loginOf(OTHER), { ...loginOf(ADMIN), app: "another-app" }], invites: [] });
-    const share = vi.spyOn(api, "setComputerUsers").mockResolvedValue({ ok: true });
+    const share = vi.spyOn(api, "setAccess").mockResolvedValue({ who: OTHER.id, admin: false, bash: true });
     const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
     const row = el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!;
     expect(row.textContent).toContain(t("share.count", { n: 1 }));
@@ -114,7 +114,7 @@ describe("a computer's page", () => {
     expect(document.body.textContent).not.toContain(hidden);
     await act(async () => rows[0].click());
     await act(async () => keyOf(document.body, t("guest.pick"))!.click());
-    expect(share).toHaveBeenCalledWith("mac", [hidden, OTHER.login]);
+    expect(share).toHaveBeenCalledExactlyOnceWith("mac", OTHER.id, { bash: true });
   });
 
   test("its folders: one taken off (not its last), or all of them again", async () => {

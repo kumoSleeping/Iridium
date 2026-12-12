@@ -18,7 +18,7 @@ import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
 import { getCarried, setCarried, useList, useListRow, useSession } from "../../store";
 import { errText, toast } from "../../toast";
-import { useManages } from "../../data";
+import { useHostAccess } from "../../data";
 import { Marked, sessionTags, TagDots, useAgentColor, type Tags } from "../../colors";
 import { sameRole, saveAsRole, useRoles } from "../../roles";
 import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
@@ -150,7 +150,7 @@ function CardOf({ channel, a, can, call, record, may, done, edit }: Parameters<t
   const node = useNode(a);
   // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
   // its card keeps 提及.
-  const full = useManages();
+  const full = useHostAccess();
   const keys: CardKey[] = [];
   // No 发消息 (kumo, 2026-12-05: no private chat with an agent either).
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(callOf(a))) });
@@ -397,7 +397,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   useLang();
   const qc = useQueryClient();
   // A guest: no 编辑资料 of an agent, no record (docs/api.md "身份"; menu.ts memberMenu).
-  const full = useManages();
+  const full = useHostAccess();
   // 存为角色's: the roles there are, asked for ahead (roles.tsx prefetchRoles).
   const roles = useRoles();
   // A node's agent (who.ts): its session there by "<node>/<session>" (nodeRec), what is done to it

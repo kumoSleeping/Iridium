@@ -13,7 +13,7 @@ import type { SessionState as LiveSession } from "../api/types.gen";
 import { api } from "../api/client";
 import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens, Model, Preset, QuotaWindow } from "../api/types.gen";
 import { parse, type El } from "../satori";
-import { useAgent, useManages } from "../data";
+import { useAgent, useHostAccess } from "../data";
 import { t, useLang } from "../i18n";
 import { useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
@@ -548,7 +548,7 @@ export { modeName };
 export function useMode(s: LiveSession) {
   const [want, setWant] = useState<string | null>(null);
   const info = useAgent(s.agent);
-  const full = useManages();
+  const full = useHostAccess();
   const modes: Mode[] = (s.modes ?? info?.modes ?? MODES[s.agent] ?? []).filter((id) => full || id === s.mode || !BYPASS_MODES.includes(id)).map((id) => ({ id }));
   const now = want ?? s.mode ?? info?.defaultMode ?? modes[0]?.id ?? "default";
   if (want !== null && s.mode === want) setWant(null);

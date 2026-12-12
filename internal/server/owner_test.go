@@ -29,9 +29,9 @@ func TestDesktopComputerOwner(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 
 	// pair pairs a computer on machine; run connects it saying program.
@@ -174,10 +174,10 @@ func TestDesktopComputerOwner(t *testing.T) {
 	}
 
 	path := "/v1/internal/apps/" + pc.App.ID
-	if code := kumo.do("PUT", path+"/owner", api.SetOwner{Login: padMe.Login}, nil); code != 200 {
+	if code := kumo.do("PUT", "/v1/internal/machines/"+pc.App.ID+"/master", api.SetMaster{Who: padMe.ID}, nil); code != 200 {
 		t.Fatalf("owner transfer: %d", code)
 	}
-	if code := pad.do("PUT", path+"/users", api.SetComputerUsers{Users: []string{me.Login}}, nil); code != 200 {
+	if code := pad.do("PUT", grantPath(pc.App.ID, me.ID), api.MachineGrant{Bash: true}, nil); code != 200 {
 		t.Fatalf("owner sharing: %d", code)
 	}
 	checkTransfer := func() {
@@ -248,10 +248,10 @@ func TestGuestOwnComputer(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me api.Me
-	if pad.do("GET", "/v1/internal/me", nil, &me); !me.Guest || me.Login == "" {
+	if pad.do("GET", "/v1/internal/me", nil, &me); me.Bash || me.Login == "" {
 		t.Fatalf("pad: %+v", me)
 	}
 
@@ -354,11 +354,11 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae", Bash: true}, &inv)
 	otae := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me, other, guest api.Me
 	kumo.do("GET", "/v1/internal/me", nil, &me)
@@ -458,10 +458,9 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 		t.Fatal("another places a session there")
 	}
 
-	// A guest may use a shared computer in person or through its agent, but only its
-	// owner or an administrator can replace its users or change its settings.
-	usersPath := "/v1/internal/apps/" + mac + "/users"
-	setUsers := api.SetComputerUsers{Users: []string{guest.Login}}
+	// Shared access allows use through a turn, but never delegation.
+	usersPath := grantPath(mac, guest.ID)
+	setUsers := api.MachineGrant{Bash: true}
 	if code := kumo.do("PUT", usersPath, setUsers, nil); code != 200 {
 		t.Fatalf("share: %d", code)
 	}
@@ -471,7 +470,7 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	if err := l.s.usesComputer(web(guest.Login, true), mac); err != nil {
 		t.Fatalf("shared guest turn: %v", err)
 	}
-	if code := pad.do("PUT", usersPath, api.SetComputerUsers{Users: []string{other.Login}}, nil); code != 403 {
+	if code := pad.do("PUT", grantPath(mac, other.ID), setUsers, nil); code != 403 {
 		t.Fatalf("guest reshared computer: %d", code)
 	}
 	if l.s.seesGrant(web(guest.Login, false), api.Need{Computer: mac}) {
@@ -482,7 +481,7 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 		t.Fatalf("list computers: %d", code)
 	}
 	i := slices.IndexFunc(listed.Apps, func(a api.App) bool { return a.ID == mac })
-	if i < 0 || !slices.Equal(listed.Apps[i].Users, setUsers.Users) {
+	if i < 0 || !slices.Equal(listed.Apps[i].Users, []string{guest.Login}) {
 		t.Fatal("shared guest missing from computer listing")
 	}
 
@@ -503,7 +502,7 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 		t.Fatal("an agent of another's turn uses a guest's computer")
 	}
 
-	if code := pad.do("PUT", usersPath, api.SetComputerUsers{Users: []string{other.Login}}, nil); code != 200 {
+	if code := pad.do("PUT", grantPath(mac, other.ID), setUsers, nil); code != 200 {
 		t.Fatalf("guest owner sharing: %d", code)
 	}
 

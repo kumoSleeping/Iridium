@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 
+	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
@@ -36,11 +38,7 @@ ALTER TABLE logins DROP COLUMN guest;`
 
 const Host = "host"
 
-type Access struct {
-	Admin  bool
-	Bash   bool
-	Guilds []int64
-}
+type Access api.MachineGrant
 
 func (a Access) Allows(guild int64) bool {
 	return a.Bash || slices.Contains(a.Guilds, guild)
@@ -104,54 +102,74 @@ func (s *Store) AccessList(machine string) (MachineAccess, error) {
 	return m, nil
 }
 
-func putAccess(tx *sql.Tx, machine, who string, a Access) error {
-	if a.Bash || len(a.Guilds) == 0 {
-		a.Guilds = []int64{}
-	}
-	data, err := json.Marshal(a.Guilds)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT OR REPLACE INTO access(machine,who,admin,bash,guilds) VALUES(?,?,?,?,?)`, machine, who, a.Admin, a.Bash, string(data))
-	return err
-}
-
-func (s *Store) SetAccess(machine, who string, a Access) error {
-	defer s.accessChanged()
-	return s.Tx(func(tx *sql.Tx) error { return putAccess(tx, machine, who, a) })
-}
-
-// Replace a Computer's shares only if ownership has not changed since the request.
-func (s *Store) SetComputerUsers(machine, owner string, users []string) error {
+// ChangeAccess replaces a single grant, or removes it when a is nil.
+// A Computer can change owners on a desktop reconnect. Verify the owner
+// again under the same write lock as the grant.
+func (s *Store) ChangeAccess(machine, who, owner string, a *Access) error {
 	defer s.accessChanged()
 	return s.Tx(func(tx *sql.Tx) error {
-		var current string
-		if err := tx.QueryRow(`SELECT owner FROM apps WHERE id=? AND type='computer'`, machine).Scan(&current); err != nil {
+		if machine != Host && !strings.HasPrefix(machine, "link:") {
+			var current string
+			if err := tx.QueryRow(`SELECT owner FROM apps WHERE id=? AND type='computer'`, machine).Scan(&current); err != nil {
+				return err
+			}
+			if current == "" || ident.PersonOf(s.Node(), current) != owner {
+				return gate.ErrComputerOwner
+			}
+		}
+		if a == nil {
+			_, err := tx.Exec(`DELETE FROM access WHERE machine=? AND who=?`, machine, who)
 			return err
 		}
-		if current == "" || owner != current {
-			return gate.ErrComputerOwner
-		}
-		if _, err := tx.Exec(`DELETE FROM access WHERE machine=?`, machine); err != nil {
-			return err
-		}
-		for _, id := range users {
-			if id == owner {
-				continue
+		if !strings.HasPrefix(machine, "link:") {
+			node, login, ok := ident.Login(who)
+			if !ok || node != s.Node() || owner == who {
+				return gate.ErrNotFound
 			}
 			var exists bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM logins WHERE app=? AND id=?)`, s.Node(), id).Scan(&exists); err != nil {
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM logins WHERE app=? AND id=?)`, node, login).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
 				return gate.ErrNotFound
 			}
-			if err := putAccess(tx, machine, ident.PersonOf(s.Node(), id), Access{Bash: true}); err != nil {
-				return err
-			}
 		}
-		return nil
+		guilds := a.Guilds
+		if a.Bash || len(guilds) == 0 {
+			guilds = []int64{}
+		}
+		data, err := json.Marshal(guilds)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT OR REPLACE INTO access(machine,who,admin,bash,guilds) VALUES(?,?,?,?,?)`, machine, who, a.Admin, a.Bash, string(data))
+		return err
 	})
+}
+
+func (s *Store) SetHostMaster(who string) error {
+	defer s.accessChanged()
+	return s.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM access WHERE machine='host' AND who=?`, who); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR REPLACE INTO meta(key,value) VALUES('master',?)`, who)
+		return err
+	})
+}
+
+func (s *Store) DropAccess(machine string) error {
+	defer s.accessChanged()
+	_, err := s.db.Exec(`DELETE FROM access WHERE machine=?`, machine)
+	return err
+}
+
+// Existing unused links to a login remain device links. Keep the rights of
+// invitations issued before host roles were split.
+func (s *Store) UpgradeInviteAccess() error {
+	_, err := s.db.Exec(`UPDATE invites SET perms=json_set(json_remove(perms,'$.guest'), '$.bash',json(CASE WHEN json_extract(perms,'$.guest')=0 THEN 'true' ELSE 'false' END))
+ WHERE login='' AND json_valid(perms) AND json_type(perms,'$.guest') IN ('true','false')`)
+	return err
 }
 
 // UpgradeComputerAccess consumes only explicit shares. An interrupted

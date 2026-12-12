@@ -42,7 +42,7 @@ export function LocalLogin() {
               <button key={l.id} type="button" disabled={busy} onClick={() => void go({ login: l.id })} className="g-press flex h-10 items-center gap-2.5 rounded-md px-2 text-left text-sm text-ink hover:g-picked">
                 <Avatar src={l.avatar} name={l.name} size={24} />
                 <span className="min-w-0 flex-1 truncate">{l.name}</span>
-                {l.guest && <span className="text-xs text-ink-3">{t("guest.tag")}</span>}
+                {!l.bash && !l.admin && <span className="text-xs text-ink-3">{t("guest.tag")}</span>}
               </button>
             ))}
           </div>

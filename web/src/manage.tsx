@@ -9,13 +9,13 @@
 // settings, no roles, no quota (kumo, 2026-12-08). Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bot, ChevronLeft, Cpu, HardDrive, IdCard, Inbox, KeyRound, Link2, Monitor, MonitorDown, Network, Palette, PencilLine, Plus, RefreshCw, Server, Share2, SquarePlus, Trash2, Users, type LucideIcon } from "lucide-react";
+import { Bot, ChevronLeft, Crown, Cpu, HardDrive, IdCard, Inbox, KeyRound, Link2, Monitor, MonitorDown, Network, Palette, PencilLine, Plus, RefreshCw, Server, Share2, SquarePlus, Trash2, Users, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useWindowBack } from "./file-window";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
-import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, ServerLink } from "./api/types.gen";
-import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setComputerUsers, setOwner, systems, useFacePick, useGrant } from "./apps";
+import type { Agent, App, Computer, ExecAgent, Joined, Login, MachineGrant, Need, PendingInvite, ServerLink } from "./api/types.gen";
+import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, shareComputer, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
 import { useLinkName, useOffers } from "./offers";
@@ -44,7 +44,7 @@ import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
 import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
-import { FolderPicker, GrantPicker, GroupPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
+import { AccessFields, GrantPicker, GroupPicker, LoginAccess } from "./guest";
 import { Row as ListRow } from "./sidebar";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -97,6 +97,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const data = q.data;
   const me = useMe().data;
   const manages = managesApps(me);
+  const bash = !!me?.bash;
   const needs = useConfirms();
   const update = useUpdate().data;
   const all = useComputers();
@@ -111,7 +112,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   // The Links out to other Iridiums (docs/link.md): each a row of its own; the other Iridium as
   // an app here is that row, not one more.
   const links = manages ? (data?.links ?? []) : [];
-  const others = manages ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host && !links.some((l) => l.app === a.id)) : [];
+  const others = manages || bash ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host && !links.some((l) => l.app === a.id)) : [];
   // Link is the Iridiums alone, Bot the Satori apps (kumo, 2026-12-05: not one group of both). An
   // Iridium that is an app here with no Link of this one's (it linked here before there were
   // Links both ways, or the Link was taken away) is among the Links.
@@ -119,16 +120,21 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
   const apps = others.filter((a) => a.type !== "iridium");
   const invites = manages ? (data?.invites ?? []) : [];
   const appLogins = (id: string) => (data?.logins ?? []).filter((l) => l.app === id);
-  // The credentials: this machine's own way in alone (docs/api.md "身份": GET secrets).
-  const local = manages && !!me?.local;
-  const secrets = useQuery({ ...secretsQ, enabled: local }).data?.secrets;
+  const secrets = useQuery({ ...secretsQ, enabled: bash }).data?.secrets;
   const roles = useRoles();
   // Every kind the agents list has, installed or not (the Agent page).
   const kinds = useAgents().data ?? [];
   // A link the last request answered here gave (an invite's): 请求 stays, its page showing it, till
   // the page is left (kumo, 2026-12-08); leaving lets the link go.
   const held = useSecret()?.at === NEED_HERE;
-  const tops: Top[] = ["me", "looks", "cache", ...(manages ? ([...["ir", "roles", "computers", "agents"], ...(needs.length || held ? ["requests"] : []), ...(local ? ["secrets"] : []), "members", "apps", "links"] as Top[]) : [])];
+  const tops: Top[] = ["me", "looks", "cache"];
+  if (bash || manages) {
+    tops.push("ir", "computers", "apps");
+    if (needs.length || held) tops.push("requests");
+  }
+  if (bash) tops.push("roles", "agents", "secrets");
+  if (manages) tops.push("members");
+  if (manages || (bash && peers.length)) tops.push("links");
   // The page a route's tab stands for (the agents and the roles are not here, kumo 2026-12-08: the
   // list); one not there, the list.
   const pathOf = (x?: SettingsTab): string[] => {
@@ -208,12 +214,12 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
         />
         )}
       </Group>
-      {manages && (
-        <Group>
-          {row("ir", icon(Server, "ir"), "Iridium", update?.available ? <span className="size-1.5 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined, undefined, !!update?.available)}
-          {row("roles", icon(IdCard, "roles"), t("role.title"), n(roles.length), rolesBoardAhead)}
+      {(manages || bash) && (
+          <Group>
+            {row("ir", icon(Server, "ir"), "Iridium", bash && update?.available ? <span className="size-1.5 rounded-full bg-err" aria-label={t("settings.updateReady")} /> : undefined, undefined, bash && !!update?.available)}
+          {bash && row("roles", icon(IdCard, "roles"), t("role.title"), n(roles.length), rolesBoardAhead)}
           {row("computers", icon(Monitor, "computers"), t("manage.computers"), n(computers.length), joinCodeAhead)}
-          {row("agents", icon(Cpu, "agents"), "Agent", n(kinds.filter((x) => !x.missing).length))}
+          {bash && row("agents", icon(Cpu, "agents"), "Agent", n(kinds.filter((x) => !x.missing).length))}
         </Group>
       )}
       <Group>
@@ -221,18 +227,18 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
         {row("cache", icon(HardDrive, "cache"), t("cache.title"), <CacheTotal />, cacheAhead)}
         <InstallRow rail={!wide} />
       </Group>
-      {manages && (needs.length > 0 || held || local) && (
+      {(bash || (manages && (needs.length > 0 || held))) && (
         <Group>
           {/* While something waits on a person: its count on the red the me key's dot is (kumo, 2026-11-27). */}
           {(needs.length > 0 || held) && row("requests", icon(Inbox, "requests"), t("manage.requests"), needs.length > 0 && <span className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-need px-1 text-[11px] font-medium text-on-ink">{needs.length}</span>, undefined, needs.length > 0)}
-          {local && row("secrets", icon(KeyRound, "secrets"), t("manage.secrets"), n(secrets?.length ?? 0))}
+          {bash && row("secrets", icon(KeyRound, "secrets"), t("manage.secrets"), n(secrets?.length ?? 0))}
         </Group>
       )}
-      {manages && (
-        <Group>
-          {row("members", icon(Users, "members"), t("manage.members"), n(logins.length))}
+      {(manages || bash) && (
+          <Group>
+            {manages && row("members", icon(Users, "members"), t("manage.members"), n(logins.length))}
           {row("apps", icon(Bot, "apps"), t("settings.apps"), n(apps.length))}
-          {row("links", icon(Network, "links"), "Link", n(links.length + peers.length))}
+          {(manages || peers.length > 0) && row("links", icon(Network, "links"), "Link", n(links.length + peers.length))}
         </Group>
       )}
     </div>
@@ -240,7 +246,7 @@ export function SettingsWindow({ tab, theme, setTheme }: { tab?: SettingsTab; th
 
   const page =
     cur === "me" ? (
-      <MeDetail own={own} computers={own && !manages ? computers : []} add={!!own && !manages} />
+      <MeDetail own={own} computers={own && !manages && !bash ? computers : []} add={!!own && !manages && !bash} />
     ) : cur === "looks" ? (
       <LooksPage theme={theme} setTheme={setTheme} />
     ) : cur === "cache" ? (
@@ -435,7 +441,7 @@ function AgentsPage({ computers }: { computers: App[] }) {
   return (
     <div className="flex flex-col">
       <Head name="Agent" />
-      {me?.local && s && (
+      {me?.bash && s && (
         <Block>
           <Field label={t("manage.idle")}>
             <Pills wrap label={t("manage.idle")} value={idle} onChange={setIdle} options={[...new Set([...IDLE, idle])].map((v) => ({ value: v, label: idleName(v) }))} />
@@ -467,7 +473,7 @@ function AgentKind({ a, missing, modes, at }: { a: Agent; missing?: boolean; mod
         <span className="min-w-0 flex-1 truncate">{agentName(a)}</span>
         <span className="shrink-0 text-xs font-normal text-ink-3 tabular-nums">{missing ? t("home.notInstalled") : at?.version || t("home.installed")}</span>
       </div>
-      {me?.local && s && modes.length > 1 && (
+      {me?.bash && s && modes.length > 1 && (
         <Field label={t("manage.approval")}>
           {/* Its choices wrap onto a second line where they do not fit, none cut off (kumo, 2026-12-08). */}
           <Pills wrap label={t("manage.approval")} value={mode} onChange={setMode} options={[{ value: "", label: t("manage.default") }, ...modes.map((m) => ({ value: m, label: modeName({ id: m }) }))]} />
@@ -612,29 +618,28 @@ function InstallRow({ rail }: { rail?: boolean }) {
 /** The Iridium this page talks to: its face (pressed, changed), its version and the update, Beta
  *  更新 (betas offered too), 公网访问 read only (ir public turns it on or off). */
 function IrPage() {
+  const me = useMe().data;
   const irFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   return (
     <div className="flex flex-col">
       <Head
         avatar={
-          <Tip label={t("apps.serverFace")}>
+          me?.bash ? <Tip label={t("apps.serverFace")}>
             <button type="button" aria-label={t("apps.serverFace")} onClick={irFace.open} className="face-o group g-press grid shrink-0 rounded-full">
               <ServerFace size={40} over={<FaceChangeOver size={40} />} />
             </button>
-          </Tip>
+          </Tip> : <ServerFace size={40} />
         }
         name="Iridium"
       />
       {irFace.crop}
       {irFace.input}
       <Block>
-        <div className="flex flex-col px-2">
-          <UpdateItem manages shown />
-        </div>
-        <BetaSwitch />
-        <Field label={t("public.title")}>
-          <PublicLine />
-        </Field>
+        {me?.bash && <>
+          <div className="flex flex-col px-2"><UpdateItem manages shown /></div>
+          <BetaSwitch />
+        </>}
+        {me?.admin && <Field label={t("public.title")}><PublicLine /></Field>}
       </Block>
     </div>
   );
@@ -807,6 +812,7 @@ function SecretsList() {
 
 /** Link: the other Iridiums linked here, each opening its page, then the line making one. */
 function LinksList({ links, peers, apps }: { links: ServerLink[]; peers: App[]; apps?: App[] }) {
+  const admin = useMe().data?.admin;
   const nav = useContext(Nav);
   return (
     <div className="flex flex-col">
@@ -818,7 +824,7 @@ function LinksList({ links, peers, apps }: { links: ServerLink[]; peers: App[]; 
         {peers.map((a) => (
           <ItemRow key={a.id} id={`p:${a.id}`} face={<PeerFace src={a.avatar} size={FACE} id={a.id} name={a.name} />} name={<span className="truncate">{a.name}</span>} line={<PeerSeen a={a} />} onClick={() => nav.open(`p:${a.id}`)} />
         ))}
-        <AddItemRow id="link-new" label={t("manage.new")} onClick={() => nav.open(NEW_LINK)} />
+        {admin && <AddItemRow id="link-new" label={t("manage.new")} onClick={() => nav.open(NEW_LINK)} />}
       </Block>
     </div>
   );
@@ -827,6 +833,7 @@ function LinksList({ links, peers, apps }: { links: ServerLink[]; peers: App[]; 
 /** Bot: the Satori apps, each opening its page, then the line making one (kumo, 2026-12-02: a Bot
  *  connecting by Satori, its TOKEN filled in there). */
 function AppsList({ apps, appLogins }: { apps: App[]; appLogins: (id: string) => Login[] }) {
+  const bash = useMe().data?.bash;
   const nav = useContext(Nav);
   return (
     <div className="flex flex-col">
@@ -836,7 +843,7 @@ function AppsList({ apps, appLogins }: { apps: App[]; appLogins: (id: string) =>
           const n = appLogins(a.id).length;
           return <ItemRow key={a.id} id={`p:${a.id}`} face={<Avatar src={a.avatar} name={a.name} size={FACE} />} name={<span className="truncate">{a.name}</span>} line={n > 1 ? t("apps.loginCount", { n }) : <Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />} onClick={() => nav.open(`p:${a.id}`)} />;
         })}
-        <AddItemRow id="app-new" label={t("manage.new")} onClick={() => nav.open(NEW_APP)} />
+        {bash && <AddItemRow id="app-new" label={t("manage.new")} onClick={() => nav.open(NEW_APP)} />}
       </Block>
     </div>
   );
@@ -851,7 +858,7 @@ function MembersList({ logins, invites, invite }: { logins: Login[]; invites: Pe
       <Head name={t("manage.members")} />
       <Block>
         {logins.map((l) => (
-          <ItemRow key={l.id} id={`l:${l.id}`} face={<Avatar src={l.avatar} name={l.name} size={FACE} />} name={<span className="truncate">{l.name}</span>} line={<><Seen online={l.online} at={l.lastSeenAt || l.createdAt || 0} />{l.guest && <span>{t("guest.tag")}</span>}{!l.approvedAt && <span>{t("apps.pending")}</span>}</>} onClick={() => nav.open(`l:${l.id}`)} />
+          <ItemRow key={l.id} id={`l:${l.id}`} face={<Avatar src={l.avatar} name={l.name} size={FACE} />} name={<span className="truncate">{l.name}</span>} line={<><Seen online={l.online} at={l.lastSeenAt || l.createdAt || 0} />{l.master ? <span>Master</span> : l.admin ? <span>{t("access.admin")}</span> : !l.bash && <span>{t("guest.tag")}</span>}{!l.approvedAt && <span>{t("apps.pending")}</span>}</>} onClick={() => nav.open(`l:${l.id}`)} />
         ))}
         {invites.map((i) => (
           <ItemRow key={i.id} id={`i:${i.id}`} face={<Pending size={FACE} />} name={<span className="truncate text-ink-3">{i.setup ? t("term.setup") : i.name || t("manage.unusedInvite")}</span>} line={i.expiresAt ? t("term.until", { time: clock(i.expiresAt) }) : ""} onClick={() => nav.open(`i:${i.id}`)} />
@@ -969,20 +976,18 @@ function Pending({ size = 24 }: { size?: number }) {
   );
 }
 
-/** A new invite: its name, 访客模式 (off at first, as an invite with none said was before
- *  2026-11-30: kumo's choice to confirm), a guest's folder groups; not made while a guest has none. */
 export function NewInvite({ done }: { done: (id?: string) => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
-  const [guest, setGuest] = useState(false);
-  const [given, setGiven] = useState<Given>(NOTHING);
+  const me = useMe().data;
+  const [grant, setGrant] = useState<MachineGrant>(() => ({ bash: !!me?.bash }));
   const [busy, setBusy] = useState(false);
-  const ok = sendable(guest, given);
+  const ok = !!grant.admin || !!grant.bash || !!grant.guilds?.length || (!me?.bash && !me?.guilds?.length);
   const make = async () => {
     if (!ok) return;
     setBusy(true);
     try {
-      const inv = await api.invite(name.trim(), guest, given.guilds);
+      const inv = await api.invite(name.trim(), grant);
       showSecret({ invite: inv, at: HERE });
       await qc.invalidateQueries({ queryKey: ["apps"] });
       done(inv.id);
@@ -1004,10 +1009,7 @@ export function NewInvite({ done }: { done: (id?: string) => void }) {
         <Field label={t("term.name")}>
           <input autoFocus={fine()} value={name} maxLength={12} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md g-field px-2.5 text-sm placeholder:text-ink-3" />
         </Field>
-        <GuestField on={guest} onChange={setGuest} />
-        <Unfold open={guest} bleed>
-          <FolderPicker given={given} set={setGiven} />
-        </Unfold>
+        <AccessFields value={grant} set={setGrant} />
       </Block>
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey onClick={() => done()}>{t("me.cancel")}</SecondKey>
@@ -1067,7 +1069,9 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
   // Not a guest: anyone's, all of it. A guest sees its own alone (ManagePage): no 访客模式 to
   // change, nothing removed, its name and face its profile's (PUT me/profile).
   const full = managesApps(me);
-  const gh = useQuery(githubQ).data?.bindings.find((b) => b.member === l.id);
+  const bindings = useQuery(githubQ).data?.bindings ?? [];
+  const member = `${l.app}/${l.id}`;
+  const gh = bindings.find((b) => b.member === member);
   // 添加电脑's line has a join code in it: asked for ahead of that page.
   const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices" | "auth">("");
   const flip = (x: "passkeys" | "github" | "devices" | "auth") => () => setOpen((o) => (o === x ? "" : x));
@@ -1076,9 +1080,15 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
   useQuery({ ...devicesQ(l.id), enabled: !!me?.public || !!me?.local });
   const mine = l.id === me?.login;
   const face = useFacePick((b) => api.profile({ avatar: b }, full ? l.id : undefined).then(() => Promise.all([qc.invalidateQueries({ queryKey: ["apps"] }), mine && qc.invalidateQueries({ queryKey: ["me"] })])));
-  // 访客模式, and a guest's folder groups: changed at once, what the server says of it under it.
-  // Not one's own (kumo, 2026-12-07: making oneself a guest is never meant).
-  const gst = useGuest(l);
+  const editable = full && !mine && !l.master && (!l.admin || me?.master);
+  const designate = async () => {
+    try {
+      await api.setMaster("host", `${l.app}/${l.id}`);
+      await Promise.all(["apps", "me"].map((key) => qc.invalidateQueries({ queryKey: [key] })));
+    } catch (error) {
+      toast(t("err.action"), { error: true, description: errText(error) });
+    }
+  };
   return (
     <div className="flex flex-1 flex-col">
       <Head
@@ -1103,13 +1113,16 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
       />
       {face.crop}
       {face.input}
-      {full && !mine && (
+      {(editable || (me?.local && !l.master)) && (
         <Block>
-          <GuestField on={gst.now.guest} onChange={(on) => on !== gst.now.guest && void gst.put({ guest: on, ...NOTHING })} />
-          <GuestLines note={{ error: gst.note.error }} />
-          <Unfold open={gst.now.guest} bleed>
-            <FolderPicker given={gst.now} set={(g) => void gst.put({ guest: true, ...g })} />
-          </Unfold>
+          {me?.local && !l.master && (
+            <Field label={t("access.master")}>
+              <SureKey label={t("access.master")} sure={t("access.confirm")} run={() => void designate()} className="size-9">
+                <Crown size={17} />
+              </SureKey>
+            </Field>
+          )}
+          {editable && <LoginAccess login={l} />}
         </Block>
       )}
       <Block>
@@ -1144,7 +1157,7 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
             </Unfold>
           </>
         )}
-        {(gh || mine) && (
+        {(mine || (me?.bash && gh)) && (
           <>
           <Field label="GitHub" onClick={flip("github")} open={is("github")}>
             {gh ? (
@@ -1154,11 +1167,16 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
             )}
           </Field>
           <Unfold open={open === "github"}>
-            <GitHubFold member={l.id} mine={mine} />
+            <GitHubFold member={member} mine={mine} />
           </Unfold>
           </>
         )}
       </Block>
+      {mine && me?.bash && !full && bindings.filter((b) => b.member !== member).map((b) => (
+        <Block key={b.member} title={b.name}>
+          <GitHubFold member={b.member} mine={false} />
+        </Block>
+      ))}
       {/* Its computers (kumo, 2026-12-02), each opening its detail; one's own ends in 添加电脑. */}
       {(computers.length > 0 || add) && (
         <Block title={t("manage.computers")}>
@@ -1168,7 +1186,7 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
       )}
       {/* Its removal at its foot, never one's own (kumo, 2026-12-03: a trash key by the name was
           odd, and offered for oneself). */}
-      {full && !mine && (
+      {editable && (
         <SureFoot label={t("apps.removeLogin")} sure={t("term.revokeSure")} run={() => void revoke(qc, l.id, l.name)} />
       )}
     </div>
@@ -1346,6 +1364,7 @@ function LinkState({ l, peer }: { l: ServerLink; peer?: App }) {
  *  there, and once that ended without a TOKEN, 重试; the agents offered there, each as its login
  *  stands there; its removal at the foot (the channels kept here stay). */
 export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; theirs: Login[] }) {
+  const bash = useMe().data?.bash;
   const qc = useQueryClient();
   // The name it asks by there, changed before it asks again (taken there, say).
   const [as, setAs] = useState(l.as ?? "");
@@ -1403,7 +1422,7 @@ export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; the
           {l.url ? <span className="min-w-0 truncate select-all">{l.url}</span> : <span className="text-ink-3">{t("link.dialsIn")}</span>}
         </Field>
         {peer?.version && <PeerVersion a={peer} />}
-        {peer && <SyncSwitch app={peer.id} />}
+        {bash && peer && <SyncSwitch app={peer.id} />}
         <Unfold open={l.pairing === "pending"}>
           <Field label={t("manage.pairCode")}>
             <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{code}</span>
@@ -1513,6 +1532,7 @@ function AppToken({ a }: { a: App }) {
 }
 
 export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
+  const me = useMe().data;
   const qc = useQueryClient();
   // Another Iridium's: its release, and 同步更新 where there is an update source.
   const source = useUpdate().data?.source;
@@ -1520,8 +1540,8 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   return (
     <div className="flex flex-1 flex-col">
       <Head
-        avatar={<AvatarKey label={t("term.avatar")} onClick={face.open} src={a.avatar} name={a.name} size={40} />}
-        name={<Name id={a.id} name={a.name} />}
+        avatar={me?.admin ? <AvatarKey label={t("term.avatar")} onClick={face.open} src={a.avatar} name={a.name} size={40} /> : <Avatar src={a.avatar} name={a.name} size={FACE} />}
+        name={<Name id={a.id} name={a.name} fixed={!me?.admin} />}
         figures={
           <span className="flex items-center gap-1.5">
             <PeerSeen a={a} />
@@ -1530,17 +1550,17 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
       />
       {face.crop}
       {face.input}
-      <AppToken a={a} />
+      {me?.bash && a.type !== "iridium" && <AppToken a={a} />}
       {a.type === "iridium" && (a.version || source) && (
         <Block>
           {a.version && <PeerVersion a={a} />}
-          <SyncSwitch app={a.id} />
+          {me?.bash && <SyncSwitch app={a.id} />}
         </Block>
       )}
       {/* One login: the app is one bot, its face and name the head's (kumo, 2026-12-02). Several
           (an app that brought them): each a row, its face changed by pressing it, removed by its
           trash key. */}
-      {logins.length > 1 && (
+      {me?.admin && logins.length > 1 && (
         <Block title={t("manage.logins")}>
           {logins.map((l) => (
             <AppLoginRow key={l.id} a={a} l={l} />
@@ -1548,7 +1568,7 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
         </Block>
       )}
       {/* An Iridium that is an app here is a Link; a Bot is an app (kumo, 2026-12-08). */}
-      <SureFoot label={t(a.type === "iridium" ? "apps.delete" : "apps.deleteApp")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
+      {me?.admin && <SureFoot label={t(a.type === "iridium" ? "apps.delete" : "apps.deleteApp")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />}
     </div>
   );
 }
@@ -1652,7 +1672,9 @@ export function ComputerDetail({ a }: { a: App }) {
   // Who may change it: its owner, or who manages (the routes' own test, owncomputer.go), whether
   // it is connected now or not (kumo, 2026-12-08: one's own computer drawn as text when it was
   // away, nothing to press); away, a press says so.
-  const may = !a.host && (managesApps(me) || (!!me?.login && a.owner?.id === me.login));
+  const owns = !!me?.login && a.owner?.id === me.login;
+  const may = !a.host && (managesApps(me) || owns);
+  const shared = !!me?.login && a.users?.includes(me.login);
   const roots = m?.roots?.length ? m.roots.join("、") : t("grant.allFolders");
   const setShell = async (on: boolean) => {
     setShellAsked(on);
@@ -1706,10 +1728,10 @@ export function ComputerDetail({ a }: { a: App }) {
         )}
         {!a.host && m && (
           <Field label={t("apps.shell")}>
-            {may ? <Switch label={t("apps.shell")} on={shellAsked ?? !!m.shell} onChange={(on) => void setShell(on)} /> : <span className={m.shell ? "" : "text-ink-3"}>{m.shell ? t("manage.on") : t("manage.off")}</span>}
+            {owns ? <Switch label={t("apps.shell")} on={shellAsked ?? !!m.shell} onChange={(on) => void setShell(on)} /> : <span className={m.shell ? "" : "text-ink-3"}>{m.shell ? t("manage.on") : t("manage.off")}</span>}
           </Field>
         )}
-        {!a.host && m && may && (
+        {!a.host && m && owns && (
           <>
             <Field label={t("manage.folders")} onClick={() => setFolders((o) => !o)} open={folders}>
               <span className="min-w-0 truncate">{roots}</span>
@@ -1719,7 +1741,7 @@ export function ComputerDetail({ a }: { a: App }) {
             </Unfold>
           </>
         )}
-        {!a.host && m && !may && (
+        {!a.host && m && shared && (
           <Field label={t("manage.folders")}>
             <span className="min-w-0 truncate">{roots}</span>
           </Field>
@@ -1731,12 +1753,12 @@ export function ComputerDetail({ a }: { a: App }) {
         {!a.host && m && (
           <Field label={t("manage.owner")}>
             <span className="min-w-0 truncate">{a.owner ? (owner?.name ?? a.owner.name) : <span className="text-ink-3">{t("manage.none")}</span>}</span>
-            {me?.login && may && (
+            {me?.login && (owns || (!a.owner && may)) && (
               <SecondKey onClick={() => void setOwner(qc, a.id, a.owner?.id === me.login ? { clear: true } : {})}>{a.owner?.id === me.login ? t("apps.notMine") : t("apps.mine")}</SecondKey>
             )}
           </Field>
         )}
-        {!a.host && m && a.owner && <ComputerUsers a={a} logins={logins ?? []} may={may} />}
+        {!a.host && m && a.owner && <ComputerUsers a={a} logins={logins ?? []} may={owns} />}
       </Block>
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
@@ -1745,14 +1767,13 @@ export function ComputerDetail({ a }: { a: App }) {
   );
 }
 
-/** 共享给 (kumo #4728): the logins of ir_web a computer is shared with besides its owner. Its owner
- *  and who manages pick them as a guest's grants are picked (guest.tsx GrantPicker), among the
- *  logins they see (one shared with that they do not see stays); anyone else reads the names. */
+/** The owner edits individual grants. Other viewers see names only. */
 function ComputerUsers({ a, logins, may }: { a: App; logins: Login[]; may: boolean }) {
   const qc = useQueryClient();
+  const node = useMe().data?.node;
   const users = a.users ?? [];
   const options = logins.filter((l) => ofWeb(l) && l.id !== a.owner?.id).map((l) => ({ id: l.id, name: l.name, face: <Avatar src={l.avatar} name={l.name} size={18} /> }));
-  if (may) return <GrantPicker label={t("share.with")} none={t("share.none")} options={options} picked={users} set={(ids) => void setComputerUsers(qc, a.id, ids)} />;
+  if (may && node) return <GrantPicker label={t("share.with")} none={t("share.none")} options={options} picked={users} set={(ids) => void shareComputer(qc, a, node, ids)} />;
   const names = options.filter((o) => users.includes(o.id)).map((o) => o.name);
   return (
     <Field label={t("share.with")}>

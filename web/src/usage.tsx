@@ -30,7 +30,7 @@ import { SystemMark } from "./me";
 import { motion, reduced } from "./motion";
 import { errText } from "./toast";
 import { hueColor, useHues } from "./hues";
-import { keptQuery, manages, useApps } from "./data";
+import { keptQuery, canUseHost, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
 import { useCarriedPick, useListRow } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
@@ -65,7 +65,7 @@ export const usageAhead = (at?: UsageAt) => {
   const scope = scopeOf(at, queryClient.getQueryData<Apps>(["apps"]), kept("usage.scope"));
   void queryClient.prefetchQuery(usageQ(FIRST_RANGE, at, scope));
   // Everyone's here: its 额度 too, and the usage here its 5 小时 and 7 天 windows are split by.
-  if (at?.node || at?.session || !manages(queryClient.getQueryData<Me>(["me"]))) return;
+  if (at?.node || at?.session || !canUseHost(queryClient.getQueryData<Me>(["me"]))) return;
   void queryClient.prefetchQuery(usageQ(1));
   if (scope === "used") void queryClient.prefetchQuery(usageQ(7));
   void queryClient.prefetchQuery(quotaQ);

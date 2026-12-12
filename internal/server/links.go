@@ -139,7 +139,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		if i := slices.IndexFunc(s.links.List(), func(v serverlink.View) bool { return v.ID == id }); i >= 0 {
 			app = s.links.List()[i].App
 		}
-		if err := s.links.Remove(id); err != nil {
+		if err := s.removeLink(id); err != nil {
 			if errors.Is(err, serverlink.ErrNoLink) {
 				refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
 				return
@@ -158,6 +158,15 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		reply(w, http.StatusOK, map[string]any{"ok": true})
 	}))
+}
+
+func (s *Server) removeLink(id string) error {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	if err := s.links.Remove(id); err != nil {
+		return err
+	}
+	return s.st.DropAccess("link:" + id)
 }
 
 // linkViews are the links as listed: each by the name of its Iridium's app here, once it is one

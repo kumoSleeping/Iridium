@@ -191,9 +191,9 @@ func TestTerminalAtAComputer(t *testing.T) {
 	l := serveLive(t, s, cfg, work, func(s *Server, _ config.Config, _ string) { s.Remote = hub; s.WatchMachines() })
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae", Bash: true}, &inv)
 	otae := enter(l, inv.URL)
 	var last *executor.Executor
 	join := func(name string, o executor.Options) string {
@@ -264,8 +264,8 @@ func TestTerminalAtAComputer(t *testing.T) {
 	if code := otae.do("GET", "/v1/internal/me", nil, &friend); code != 200 {
 		t.Fatalf("otae: %d", code)
 	}
-	users := "/v1/internal/apps/" + pc + "/users"
-	if code := kumo.do("PUT", users, api.SetComputerUsers{Users: []string{friend.Login}}, nil); code != 200 {
+	users := grantPath(pc, friend.ID)
+	if code := kumo.do("PUT", users, api.MachineGrant{Bash: true}, nil); code != 200 {
 		t.Fatalf("share: %d", code)
 	}
 	theirs := *own
@@ -275,7 +275,7 @@ func TestTerminalAtAComputer(t *testing.T) {
 		t.Fatalf("shared, its socket: %d", code)
 	}
 	shared.until("go on? ")
-	if code := kumo.do("PUT", users, api.SetComputerUsers{Users: []string{}}, nil); code != 200 {
+	if code := kumo.do("DELETE", users, nil, nil); code != 200 {
 		t.Fatalf("unshare: %d", code)
 	}
 	end := time.After(5 * time.Second)

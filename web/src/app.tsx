@@ -19,7 +19,7 @@ import { firstScreen, mayPrefetch} from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
 import { listFromDevice } from "./device/first";
-import { agentsQ, manages, NO_ME, type Me, secretsQ, selfQ, useApps, useGuestFollow, useHome, useManages, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
+import { agentsQ, canUseHost, NO_ME, type Me, secretsQ, selfQ, useApps, useGuestFollow, useHome, useHostAccess, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, loadFileBrowser, warmFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
@@ -165,14 +165,14 @@ export const loadChat = ChatPage.load;
 const loadPanels = () => {
   for (const p of [SettingsPanel, SettingsWindow, UsagePage, Jump]) void p.load().catch(() => {});
   // The quota, which the window's kinds of agent show (a non-guest's).
-  if (manages(queryClient.getQueryData<Me>(["me"]))) void queryClient.prefetchQuery(quotaQ);
+  if (canUseHost(queryClient.getQueryData<Me>(["me"]))) void queryClient.prefetchQuery(quotaQ);
   // The cache's figures, which the window's 这个浏览器 shows.
   void import("./device/state").then((m) => m.ahead());
   void queryClient.prefetchQuery(agentsQ);
   void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 });
   // The credentials' rows too: their page slid in empty and filled after. This machine's own way
   // in alone (docs/api.md "身份": GET secrets).
-  if (queryClient.getQueryData<Me>(["me"])?.local) void queryClient.prefetchQuery(secretsQ);
+  if (canUseHost(queryClient.getQueryData<Me>(["me"]))) void queryClient.prefetchQuery(secretsQ);
 };
 /** The usage's key pointed at or pressed: its code, and the figures it first draws. */
 const usageAhead = () => (loadPanels(), void import("./usage").then((m) => m.usageAhead()).catch(() => {}));
@@ -190,7 +190,7 @@ const usageAhead = () => (loadPanels(), void import("./usage").then((m) => m.usa
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => !document.hidden && void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
 opened.add(() => void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
 // The roles and the quota: a non-guest's (docs/api.md "身份"), not asked for a guest.
-const fullNow = () => manages(queryClient.getQueryData<Me>(["me"]));
+const fullNow = () => canUseHost(queryClient.getQueryData<Me>(["me"]));
 void settled().then(() => (fullNow() && (rolesBoardAhead(), void queryClient.prefetchQuery(quotaQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPanel.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 }), void queryClient.prefetchQuery(termsQ)));
 // This device's cookie kept fresh by its key (devicekey.ts), from the start: it lasts minutes.
 void import("./devicekey").then((m) => m.keepFresh());
@@ -294,7 +294,7 @@ export function App() {
   const places = usePlaces();
   // Non-guest, or a guest (docs/api.md "身份"): both by their groups and folders, a guest's
   // channels given one by one flat (tree.ts guestTree).
-  const full = manages(useMe().data);
+  const full = canUseHost(useMe().data);
   // The groups the Iridiums linked here share, after this one's (noderows.ts): none for a guest.
   const far = useNodeRows();
   const treeNow = useMemo(() => {
@@ -624,7 +624,7 @@ export function App() {
 function Empty({ onSheet, listOut, onMe, onSide }: { onSheet?: () => void; listOut?: boolean; onMe?: () => void; onSide?: () => void }) {
   // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage (its 额度
   // too); the roles (a non-guest's).
-  const full = useManages();
+  const full = useHostAccess();
   const lead = [...(onSheet ? [{ icon: <Bars size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: () => openUsage() }, agentsItem(), ...(full ? [{ icon: <IdCard size={15} />, label: t("role.title"), run: () => openRoles() }] : []), allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   return (
     // The phone's sheet comes over the home page, which stays where it is (kumo, 2026-12-08: it was

@@ -328,12 +328,20 @@ func (m *Manager) Get(id string) (Link, bool) { return m.get(id) }
 
 // SetGroups makes gs (CheckGroups') the folder groups link id shares with B.
 func (m *Manager) SetGroups(id string, gs []int64) error {
+	return m.edit(id, func(l *Link) { l.Groups = slices.Clone(gs) })
+}
+
+func (m *Manager) SetMaster(id, who string) error {
+	return m.edit(id, func(l *Link) { l.Master = who })
+}
+
+func (m *Manager) edit(id string, change func(*Link)) error {
 	var err error
 	if !m.change(id, false, func(l *Link) {
-		was := l.Groups
-		l.Groups = slices.Clone(gs)
+		was := *l
+		change(l)
 		if err = save(m.path, m.links); err != nil {
-			l.Groups = was
+			*l = was
 		}
 	}) {
 		return ErrNoLink

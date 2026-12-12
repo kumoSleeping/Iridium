@@ -16,6 +16,7 @@ Admin, a person at a terminal:
   ir start [--headless] [--no-server] | stop | status | server on|off   ir as this computer's service (at login too), its window unless --headless | stopped and taken away | what runs here | this computer's own Iridium on or off
   ir computer join <address> [--name n] [--roots a,b] [--no-shell] [--proxy] | ls | leave <address>   this computer a computer of another Iridium (a person there allows it), kept | those joined | not any more
   ir serve [--no-server]   what ir start runs, in this terminal, till it closes
+  ir master <login>    designate the Master of this node
   ir public [cloudflare [--host <host>] | url <address> | off] | pair [<address>] --name n --env file:VAR   the public address (on: how; off: turned on step by step, a person at a terminal) | an app's TOKEN and login by pairing, into a file; no address: here (--help on each)
 `
 

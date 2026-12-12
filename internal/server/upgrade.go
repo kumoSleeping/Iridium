@@ -84,6 +84,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-held-sessions", (*Server).upgradeHeldSessions},
 	{"0.3.0-drop-memories", (*Server).upgradeDropMemories},
 	{"0.3.0-access", (*Server).upgradeAccess},
+	{"0.3.0-access-invites", func(s *Server) error { return s.st.UpgradeInviteAccess() }},
 }
 
 // upgrade runs each step of list not yet done, in order.

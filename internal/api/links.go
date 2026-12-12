@@ -3,6 +3,7 @@ package api
 // ServerLink is a Link from this Iridium out to another one, B (docs/link.md), as listed (GET
 // /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
 type ServerLink struct {
+	Master  string            `json:"master,omitempty"`
 	ID      string            `json:"id"`
 	Name    string            `json:"name"`
 	URL     string            `json:"url"`

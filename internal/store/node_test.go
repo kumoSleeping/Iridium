@@ -298,7 +298,7 @@ func TestRenameLeftovers(t *testing.T) {
 func TestAccessIdentityChanges(t *testing.T) {
 	s, _ := open(t)
 	const machine = "link:desk"
-	must(t, s.SetAccess(machine, "old/person", Access{Bash: true}))
+	must(t, s.ChangeAccess(machine, "old/person", "", &Access{Bash: true}))
 	must(t, s.Keep("master", s.Node()+"/owner"))
 	if !grantsOf(t, s, machine).Users["old/person"].Bash || grantsOf(t, s, Host).Master == "" {
 		t.Fatal("missing initial rights")

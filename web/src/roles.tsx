@@ -13,7 +13,7 @@ import { choicesQ, HERE, type At } from "./chat/choices";
 import { t } from "./i18n";
 import { zh, type Key } from "./i18n/zh";
 import { getCarried, useCarried } from "./store";
-import { agentsQ, keptQuery, manages, useManages } from "./data";
+import { agentsQ, keptQuery, canUseHost, useHostAccess } from "./data";
 import { hostPersonasQ } from "./persona";
 import { openRoles } from "./rolesopen";
 import { errText, toast } from "./toast";
@@ -26,7 +26,7 @@ import { agentName, cn, Logo } from "./ui";
 export function useRoles(node?: string, channel?: string): Role[] {
   const v = useCarried<number>("roles") ?? 0;
   // A non-guest's (docs/api.md "身份"): none for a guest.
-  const full = useManages();
+  const full = useHostAccess();
   const q = useQuery({ ...(node ? farRolesQ(node, channel, v) : rolesQ(v)), placeholderData: keepPreviousData, enabled: full });
   return (full && q.data) || NONE;
 }
@@ -82,7 +82,7 @@ export const sameRole = (roles: Role[], agent: string, name: string | undefined)
  *  pressed. A guest's: none of it. */
 export function rolesBoardAhead() {
   void import("./roleboard").catch(() => {});
-  if (!manages(queryClient.getQueryData<Me>(["me"]))) return;
+  if (!canUseHost(queryClient.getQueryData<Me>(["me"]))) return;
   prefetchRoles();
   void queryClient.prefetchQuery(hostPersonasQ);
   void queryClient.fetchQuery(agentsQ).then(

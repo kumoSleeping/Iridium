@@ -241,9 +241,13 @@ var accessTable = map[string]accessRow{
 	"PUT internal/me/device":         {who: "HMDSGNAPLKR", body: `{"device":"phone"}`}, // an app: a 422 of its own
 	"PUT internal/apps/{id}/profile": {who: "HMD", body: `{"name":""}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/device":  {who: "HMD", body: `{"device":"phone"}`, id: "$KUMO"},
-	"PUT internal/apps/{id}/users":   {id: "$PC", body: `{"users":[]}`},
-	"PUT internal/apps/{id}/owner":   {who: "HMD", body: `{"clear":true}`},
-	"PUT internal/apps/{id}/sync":    {who: "HMS", body: `{"on":false}`, id: "$PEER"}, // Sync updates are managed with the connection.
+
+	"GET internal/machines/{m}/access":          {who: "HMDSGA"},
+	"PUT internal/machines/{m}/access/{who}":    {who: "HMD"},
+	"DELETE internal/machines/{m}/access/{who}": {who: "HMD"},
+	"PUT internal/machines/{m}/master":          {who: "H", body: `{"who":"$KUMO"}`},
+	"PUT internal/apps/{id}/owner":              {who: "HMD", body: `{"clear":true}`},
+	"PUT internal/apps/{id}/sync":               {who: "HMS", body: `{"on":false}`, id: "$PEER"}, // Sync updates are managed with the connection.
 
 	"POST internal/apps":                              {who: "HMSA", body: `{"name":""}`}, // an agent: a need
 	"POST internal/apps/{id}/token":                   {who: "HMSA"},
@@ -466,6 +470,10 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	return w
 }
 
+func grantPath(m, who string) string {
+	return "/v1/internal/machines/" + url.PathEscape(m) + "/access/" + url.PathEscape(who)
+}
+
 func (l *live) nameLogin(ch, login string) {
 	l.t.Helper()
 	if err := l.s.ch.SetPeople(ch, append(l.s.ch.People(ch), l.s.personID(login))); err != nil {
@@ -661,7 +669,12 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 				return ident.AgentOf(w.l.s.self, "nobody") // not to take C's agent, or A's, out
 			}
 			return ident.AgentOf(w.l.s.self, t.agent)
+		case "{m}":
+			return store.Host
 		case "{who}":
+			if strings.HasPrefix(p, "internal/machines/") {
+				return url.PathEscape(w.l.s.personID(w.login('N')))
+			}
 			return ident.AgentOf(w.l.s.self, t.agent)
 		case "{app}":
 			return w.l.s.self
@@ -782,7 +795,7 @@ func (w *accessWorld) roles() string {
 		{"link:peerlink", s.loginID(w.peer.App.ID, "mio"), store.Access{Bash: true}},
 		{"link:peerlink", s.loginID(w.peer.App.ID, "reader"), store.Access{Guilds: []int64{w.groupA}}},
 	} {
-		if err := s.st.SetAccess(row.machine, row.who, row.grant); err != nil {
+		if err := s.st.ChangeAccess(row.machine, row.who, "", &row.grant); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -952,13 +965,9 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 	check('M', "owner", !tc.unowned)
 	if tc.shared {
 		// An owner's agent may use this Computer, but cannot share or unshare it.
-		for _, users := range [][]string{{w.guest, w.login('N')}, {}} {
-			body, err := json.Marshal(api.SetComputerUsers{Users: users})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if code, _ := w.do('A', "PUT", "/v1/internal/apps/"+b.id+"/users", body, ""); code != 403 {
-				t.Errorf("owner's agent replacing Computer users: %d, want 403", code)
+		for method, user := range map[string]string{"PUT": w.login('N'), "DELETE": w.guest} {
+			if code, _ := w.do('A', method, grantPath(b.id, s.personID(user)), []byte(`{"bash":true}`), ""); code != 403 {
+				t.Errorf("owner agent %s: %d", method, code)
 			}
 		}
 	}
@@ -968,6 +977,11 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 	check('H', "host", false)
 	if !tc.unowned {
 		for _, k := range []byte("DH") {
+			for _, who := range []string{s.personID(w.login('D')), ""} {
+				if code, _ := w.do(k, "PUT", "/v1/internal/machines/"+b.id+"/master", []byte(fmt.Sprintf(`{"who":%q}`, who)), ""); code != 403 {
+					t.Errorf("master change by %c: %d, want 403", k, code)
+				}
+			}
 			for _, body := range []string{`{}`, `{"clear":true}`} {
 				if code, _ := w.do(k, "PUT", "/v1/internal/apps/"+b.id+"/owner", []byte(body), ""); code != 403 {
 					t.Errorf("owner change by %c: %d, want 403", k, code)

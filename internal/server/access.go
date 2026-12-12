@@ -431,7 +431,7 @@ func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 		App: s.self, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(s.personID(info.ID)), Device: s.deviceOf(info.ID),
-		Guest: !a.Bash, Guilds: a.Guilds,
+		Admin: a.Admin, Bash: a.Bash, Master: s.hostMaster(s.personID(info.ID)), Guilds: a.Guilds,
 		RenewLocked: s.web().RenewLocked(info.ID),
 	}
 	l.Authenticator, _ = s.web().Authenticator(info.ID)
@@ -446,7 +446,8 @@ func (s *Server) meOf(c caller, info gate.EndpointInfo) api.Me {
 	if id.Host() || id.Web() {
 		m.Device = s.deviceOf(info.ID) // an app has none (k_glossary "电脑")
 	}
-	m.Guest = !s.nonGuest(c)
+	a := s.can(c.Identity, store.Host)
+	m.Master, m.Admin, m.Bash, m.Guilds = s.hostMaster(c.ID()), a.Admin, a.Bash, a.Guilds
 	m.Shell = !c.byAgent() && s.termsAt(c, "") == nil
 	return m
 }

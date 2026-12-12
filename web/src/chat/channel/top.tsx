@@ -10,7 +10,7 @@ import { Archive, Check, Plus, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
-import { agentsAt, appsAt, isComputer, useApps, useAppsAt, useMe, useManages } from "../../data";
+import { agentsAt, appsAt, isComputer, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
 import { useCarried, useList, useSession } from "../../store";
@@ -128,7 +128,7 @@ export function TopRight({ id }: { id: string }) {
   // Its agents' own model menus too (members.tsx MemberItems). A guest of the channel adds
   // agents of this Iridium and sets theirs as a member does (docs/api.md "身份"); no Bot, no
   // Iridium linked: those not asked ahead for it.
-  const full = useManages();
+  const full = useHostAccess();
   const apps = useAppsAt(id).data;
   // A node's channel: what is added is that node's — its roles, kinds, Bots and linked Iridiums
   // (docs/link.md "对方 agent 的操作": 远端和本地一样).
@@ -269,7 +269,7 @@ export function TopRight({ id }: { id: string }) {
 function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
   // A guest: its agents as a member has them; no record, no scripts (docs/api.md "身份").
-  const full = useManages();
+  const full = useHostAccess();
   const scripts = useScripts(id) ?? [];
   const members = useMembers(id);
   const speaks = mayAct(members);
@@ -502,7 +502,7 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
   const people = peopleOf(members, farPeopleOf(members));
   // A guest adds this Iridium's agents alone: no Bot, no session there is, no Iridium linked
   // (docs/api.md "身份"). On a node's channel, a non-guest sees that node's Bots and Links too.
-  const full = useManages();
+  const full = useHostAccess();
   // No computers: they are not invited (the owner, 2026-11-14).
   const apps = (d?.apps ?? []).filter((a) => !isComputer(a));
   // Each app by what its logins' IDs begin with (who.ts appPrefixAt: a bot "<node>/<app>"), its
@@ -517,12 +517,12 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
   // themselves, which the people follow. Its row is that: checked while it enters this channel, a
   // press naming it among the people or taking its name out; one in by this channel's group is in
   // by the group, not pressed here. None where it may not be given (an agent's own session).
-  const guests = new Set((d?.logins ?? []).filter((l) => l.guest).map((l) => loginOf(appOf(l), l.id)));
+  const guests = new Set((d?.logins ?? []).filter((l) => !l.bash && apps.some((a) => a.web && a.id === l.app)).map((l) => loginOf(appOf(l), l.id)));
   const apart = (m: string) => guests.has(m);
   const row = useList()?.find((x) => x.id === id);
   const grantable = !!row?.grantable;
   const byGroup = (l: Login) => !!row?.workspace && !!l.guilds?.includes(row.workspace);
-  const enters = (l: Login) => !!l.channels?.includes(id) || byGroup(l);
+  const enters = (l: Login) => people.includes(loginOf(appOf(l), l.id)) || byGroup(l);
   const entry = (l: Login) => {
     const me = loginOf(appOf(l), l.id);
     run(() => api.setPeople(id, enters(l) ? people.filter((p) => p !== me) : [...people, me]).finally(() => void qc.invalidateQueries({ queryKey: ["apps"] })));

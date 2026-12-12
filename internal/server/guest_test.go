@@ -106,7 +106,7 @@ func TestAdminRemovalRequiresMaster(t *testing.T) {
 			slot = i.Perms
 		}
 	}
-	if len(slot) == 0 || !readSlot(slot).Guest {
+	if len(slot) == 0 || readSlot(slot).Bash || readSlot(slot).Admin {
 		t.Fatal("admin granted host use without bash")
 	}
 	remove(master, second, 200)
@@ -125,9 +125,9 @@ func TestInviteAsGuest(t *testing.T) {
 	}
 	l.s.st.Assign(w.a, g, true)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true, Guilds: []int64{g}}, &inv)
-	l.want(400, "socket", "POST", "/v1/internal/invites", api.NewInvite{Guest: true, Channels: []string{w.a}}, nil)
-	l.want(400, "socket", "POST", "/v1/internal/invites", api.NewInvite{Guest: true, Guilds: []int64{g + 100}}, nil)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guilds: []int64{g}}, &inv)
+	l.want(400, "socket", "POST", "/v1/internal/invites", api.NewInvite{Bash: true, Guilds: []int64{g}}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/invites", api.NewInvite{Guilds: []int64{g + 100}}, nil)
 	var slot []byte
 	for _, i := range l.s.web().Invites() {
 		if i.Name == "pad" {
@@ -143,13 +143,13 @@ func TestInviteAsGuest(t *testing.T) {
 		t.Fatalf("the invite's 访客模式 and folder groups: %s %+v", slot, lt)
 	}
 	// An agent's (of a non-guest's turn: a guest's invites none), as it is called in A.
-	if code := l.do("agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "nope"}, nil); code != 403 {
+	if code := l.do("agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "nope", Bash: true}, nil); code != 403 {
 		t.Fatalf("an agent of a guest's turn asks for an invite: %d", code)
 	}
 	l.s.noteOrigin(caller{Identity: l.s.webWho(w.kumo, "kumo")}, w.helperA, "")
 	l.s.route.Add(route.Call{Session: w.helperA, Channel: w.a, Seq: 1})
 	var p api.Pending
-	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pal"}, &p)
+	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pal", Bash: true}, &p)
 	if len(p.Need.Channels) != 1 || p.Need.Channels[0] != w.a {
 		t.Fatalf("the need's channels: %+v", p.Need)
 	}
@@ -161,18 +161,18 @@ func TestInviteAsGuest(t *testing.T) {
 			json.Unmarshal(i.Perms, &got)
 		}
 	}
-	if !got.Guest || len(got.Channels) != 1 || got.Channels[0] != w.a {
+	if got.Bash || len(got.Channels) != 1 || got.Channels[0] != w.a {
 		t.Fatalf("allowed as asked: %+v", got)
 	}
-	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pam"}, &p)
-	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, Guest: new(bool)}, nil)
+	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pam", Bash: true}, &p)
+	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, Bash: true}, nil)
 	for _, i := range l.s.web().Invites() {
 		if i.Name == "pam" {
 			got = inviteSlot{}
 			json.Unmarshal(i.Perms, &got)
 		}
 	}
-	if got.Guest {
+	if !got.Bash {
 		t.Fatalf("allowed as not a guest: %+v", got)
 	}
 }
@@ -398,7 +398,7 @@ func TestGuestLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.s.joined(webapp.Joined{Endpoint: other, Perms: []byte(`{"guest":true}`)}) // in none
+	l.s.joined(webapp.Joined{Endpoint: other, Perms: []byte(`{}`)}) // in none
 	// A's people by name: not every login of this node.
 	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.personID(w.kumo), w.l.s.personID(w.guest)}}, nil)
 	var page satori.List[satori.Channel]

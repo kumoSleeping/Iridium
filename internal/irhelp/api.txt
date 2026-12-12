@@ -205,7 +205,7 @@ GET internal/github/token?user - -> GitHubToken  the token your git and gh use (
 GET internal/github/pull/{owner}/{repo}/{number} - -> GitHubPull  a pull request as the caller's own bound account sees it (its card on the page); person only; 204 none bound
 
 # apps (admin)
-GET internal/me - -> Me  the caller: app, login, local (this machine's window, ir, page; login: the person it is logged in as, none: it speaks nowhere), web, guest
+GET internal/me - -> Me  the caller: app, login, local (this machine's window, ir, page; login: the person it is logged in as, none: it speaks nowhere), web, admin, bash
 POST internal/local/login {login?, name?, avatar?, window?} -> {login, name, device, token?}  this machine's own ir or page logs in as a person (a device's login of theirs, listed and removed among theirs): login (id or name), else the one named name (a new one so named if none), else the one not a guest there is (409 several: name one); ir gets the token (ir login keeps it; window: the desktop app's, for its window), the page a cookie; this machine's own, in person only
 GET internal/local/login - -> {login, name, device}  the login this machine's own ir or page came by; 404 none
 DELETE internal/local/login - -> {ok}  that login goes (ir logout)
@@ -215,7 +215,10 @@ GET internal/link/sessions - -> WebSocket  an Iridium linked serves the sessions
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
 PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; not a guest (a computer's: its owner too)
 PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); not a guest
-PUT internal/apps/{id}/users {users} -> {ok}  whom a computer is shared with: people of this node by login ID, each using it as its owner does (files, command lines, its turns' agents), not its settings; [] none; its owner in person; a new owner starts with none
+GET internal/machines/{m}/access - -> MachineAccess the grants for host, a Computer app ID, or <node>/link (members see their own grant)
+PUT internal/machines/{m}/access/{who} {admin?, bash?, guilds?} -> MachineMember give a login <node>/<login> rights on this machine, replacing its previous grant
+DELETE internal/machines/{m}/access/{who} - -> {ok} remove a grant, in person
+PUT internal/machines/{m}/master {who} -> {ok} assign the Master of host (from this machine), link:<ID> or a Computer
 PUT internal/apps/{id}/sync {on} -> Settings  同步更新 with linked Iridium {id} on or off, on both sides (asked of it first; on: 409 not reached, neither changed; off: this side's half anyway); not a guest
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a person of this node, id or name), else the caller's own; clear: nobody's; person only (a guest: its own computer, to nobody)
 GET internal/joined - -> Joined[]  this computer as a computer of other Iridiums: each one's address, whether connected, else what its join last said (配对码 ABC-DEF: a person there checks it and allows); not a guest  view=host,connected,status
@@ -232,7 +235,7 @@ PUT internal/apps/{id}/logins/{login}/avatar {avatar} -> {ok}  give it one: a PN
 DELETE internal/apps/{id}/logins/{login}/avatar - -> {ok}  take it away; person only
 PUT internal/me/logins/{login}/avatar {avatar} -> {ok}  an app gives a login of its own a face (as above); the app's own TOKEN only
 PUT internal/me/logins/{login}/profile {name, avatar?} -> {ok}  an app names a login of its own and gives it a face (base64); the app's own TOKEN only (another Iridium: its agents and people, each a login of its app here, made as they first speak, approved at once)
-POST internal/invites {name?, guest?, guilds?, login?} -> Invite  签发: a one-time link (10 min) that logs in the one device that opens it: a new login, a guest in these folder groups or not; login: one more device of that login there (lost devices, expired with nothing bound), by who manages, or by the login itself in person (a guest too; not from a device added by 添加设备: 403 added_device; 5 unused at most: 429 too_many_links); an agent gets 202 {need} (not for login)
+POST internal/invites {name?, bash?, guilds?, admin?, login?} -> Invite a one-time link for a new login, or login for another device of an existing one. Only the Master can grant admin. An agent asks for approval.
 GET internal/apps/{app}/logins/{login}/devices - -> Devices  its devices' logins (30 days each), issued links not used yet, its authenticator; it or a person not a guest
 DELETE internal/apps/{app}/logins/{login}/devices/{device} - -> {ok}  删除: that device's login ends now (its row gone, no renewal), its open streams too; it or a person not a guest
 POST internal/apps/{app}/logins/{login}/devices/{device}/unlock - -> {ok}  let a device renew again before its hour (locked by wrong codes); person only
@@ -241,7 +244,7 @@ PUT internal/apps/{app}/logins/{login}/authenticator {code} -> {ok}  bind it wit
 DELETE internal/apps/{app}/logins/{login}/authenticator - -> {ok}  remove it; it or a person not a guest
 GET internal/needs - -> Needs  waiting for a person; person only  view=pending.id,pending.kind,pending.name
 GET internal/needs/{id}?wait - -> NeedState  how a need went; wait up to 60 s
-POST internal/needs/{id} {allow, value?, forSession?, offered?, groups?, guest?, channels?} -> NeedReply  allow or deny; person only (a guest: a new computer's pairing, its own then)
+POST internal/needs/{id} {allow, value?, forSession?, offered?, groups?, bash?, admin?, guilds?, channels?} -> NeedReply  allow or deny; person only (a guest: a new computer's pairing, its own then)
 POST internal/pair {name, type?, os?, arch?, program?, shell?, noShell?, agentShell?, home?, machineId?, joinCode?} -> {code, request}  ask to pair, by a name no app here has (taken: 409 name_taken at once, nothing asked: ask by another); joinCode (POST internal/computers/code): a computer, its maker's at once, no card (used, expired or wrong: 403 bad_code)
 POST internal/pair/back {token} -> {ok}  another Iridium, allowed here with something offered to it in turn, hands over the TOKEN this one links back to it with; that Iridium's own TOKEN only
 GET internal/pair/{request} - -> {status, token?}  pairing outcome; token given once

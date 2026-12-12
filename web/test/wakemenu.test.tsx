@@ -93,7 +93,7 @@ beforeEach(() => {
   fetched = globalThis.fetch;
   globalThis.fetch = (async () => new Response("{}", { status: 404 })) as typeof fetch;
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(["me"], { id: "home/me1", name: "kumo", app: "home", node: "home", login: "me1", local: true, public: false, usedToday: 0 });
+  client.setQueryData(["me"], { id: "home/me1", name: "kumo", app: "home", node: "home", login: "me1", local: true, public: false, admin: true, bash: true, usedToday: 0 });
   client.setQueryData(["apps"], { apps: [{ id: "otae", name: "otae", type: "iridium", online: true, usedToday: 0 }], logins: [] as Login[], invites: [] });
   client.setQueryData(["members", FAR], far);
   client.setQueryData(["members", LOCAL], local);

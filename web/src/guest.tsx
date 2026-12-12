@@ -1,23 +1,18 @@
-// 访客模式 (docs/api.md "身份"; kumo, 2026-11-30, 2026-12-02): a person of this node a guest (only the
-// folder groups chosen for it, and channels given by themselves before, and its own computers)
-// or not (everything), what an invite, a login's detail in 管理 and an agent's invite need (its
-// one channel) choose with, one switch; a Bot's warning where one is paired or set up. One
-// implementation for each, wherever it is drawn.
 import { Popover } from "@base-ui/react/popover";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, FolderOpen } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, api } from "./api/client";
-import type { Login, Session, Workspace } from "./api/types.gen";
+import { api } from "./api/client";
+import type { Login, MachineGrant, Session, Workspace } from "./api/types.gen";
 import { Face } from "./chat/channel/face";
 import { t } from "./i18n";
-import { Field } from "./rows";
+import { Field, Unfold } from "./rows";
 import { useList } from "./store";
-import { useWorkspaces } from "./data";
+import { useMe, useWorkspaces } from "./data";
 import { usePlaces } from "./reorder";
 import { buildTree } from "./tree";
 import { FIELD_LINE } from "./rows";
-import { errText } from "./toast";
+import { errText, toast } from "./toast";
 import { cn, Logo, MENU_ITEM, PopSurface, Switch, titleOf } from "./ui";
 
 /** A channel a guest may be given: as the server's list marks it (Session.grantable, the guest
@@ -37,19 +32,31 @@ export function offered(list: Session[], picked: readonly string[]): Session[] {
  *  themselves (given before 2026-12-02, or by an agent's invite, or named among a channel's
  *  people). */
 export type Given = { guilds: number[]; channels: string[] };
-export const NOTHING: Given = { guilds: [], channels: [] };
+
 
 /** Whether a form, a guest or not, and what it gives may be sent: not a guest, or a guest given
  *  something. */
 export const sendable = (guest: boolean, g: Given) => !guest || g.guilds.length + g.channels.length > 0;
 
-/** 访客模式, one switch (kumo, 2026-12-02: in place of 信任 / 基本). */
-export function GuestField({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+/** The same grant controls are used for an invite and an existing login. */
+export function AccessFields({ value, set }: { value: MachineGrant; set: (g: MachineGrant) => void }) {
+  const me = useMe().data;
   return (
-    <Field label={t("guest.mode")}>
-      <span className="flex-1" />
-      <Switch label={t("guest.mode")} on={on} onChange={onChange} />
-    </Field>
+    <>
+      {me?.master && (
+        <Field label={t("access.admin")}>
+          <Switch label={t("access.admin")} on={!!value.admin} onChange={(admin) => set({ ...value, admin })} />
+        </Field>
+      )}
+      {(me?.bash || value.bash) && (
+        <Field label={t("access.bash")}>
+          <Switch label={t("access.bash")} on={!!value.bash} onChange={(bash) => set({ admin: value.admin, bash })} />
+        </Field>
+      )}
+      <Unfold open={!value.bash} bleed>
+        <GroupPicker picked={value.guilds ?? []} set={(guilds) => set({ ...value, guilds })} />
+      </Unfold>
+    </>
   );
 }
 
@@ -111,19 +118,10 @@ function useShownGroups(): Shown[] {
 }
 
 /** Picked rows' ids, from what is given and back. */
-const idsOf = (g: Given) => [...g.guilds.map((x) => `g:${x}`), ...g.channels.map((x) => `c:${x}`)];
+
 const givenOf = (ids: string[]): Given => ({ guilds: ids.filter((x) => x.startsWith("g:")).map((x) => Number(x.slice(2))), channels: ids.filter((x) => x.startsWith("c:")).map((x) => x.slice(2)) });
 
-/** The folder groups a guest may be given, and the channels it keeps (FolderPicker over the
- *  groups and the list as carried: whole as it opens). */
-export function FolderPicker({ given, set }: { given: Given; set: (g: Given) => void }) {
-  const list = useList() ?? [];
-  const groups = useShownGroups();
-  return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(groups, list, given)} picked={idsOf(given)} set={(ids) => set(givenOf(ids))} />;
-}
-
-/** The folder groups a Link shares with the other Iridium (docs/link.md "共享"): the guest's
- *  picker (FolderPicker), its groups alone, none at first. */
+/** A machine grant only selects groups. Individual channels name their members directly. */
 export function GroupPicker({ picked, set }: { picked: readonly number[]; set: (gs: number[]) => void }) {
   const list = useList() ?? [];
   const groups = useShownGroups();
@@ -190,52 +188,19 @@ export function GrantPicker({ label, none, options, picked, set }: { label: stri
   );
 }
 
-/** What a change of 访客模式 said back: the server's lines on agents run unattended in the
- *  channels given, shown as they are; or why it was not made. */
-export type GuestNote = { error?: string };
-
-/** A login's 访客模式 and what a guest is given in 管理, changed at once (PUT …/guest): drawn
- *  changed as it is pressed, put back if refused (one making itself a guest: 409). The answer to the last change is the one kept, whatever order they come back in. */
-export type GuestNow = { guest: boolean } & Given;
-export function useGuest(l: Login) {
+/** Serialize edits for the same login. While saving, show the last choice. */
+export function LoginAccess({ login }: { login: Login }) {
   const qc = useQueryClient();
-  const was: GuestNow = { guest: !!l.guest, guilds: l.guilds ?? [], channels: l.channels ?? [] };
-  const [now, setNow] = useState<GuestNow>(was);
-  const [note, setNote] = useState<GuestNote>({});
-  const seq = useRef(0);
-  // What the list says changed elsewhere (another page, ir): taken, unless a change is on its way.
-  const said = `${was.guest} ${was.guilds.join(",")} ${was.channels.join(",")}`;
-  const [seen, setSeen] = useState(said);
-  if (said !== seen && seq.current === 0) (setSeen(said), setNow(was));
-  const put = async (next: GuestNow) => {
-    const before = now;
-    const n = ++seq.current;
-    setNow(next);
-    try {
-      const r = await api.setGuest(l.id, next.guest, next.guilds, next.channels);
-      if (n !== seq.current) return;
-      setNow({ guest: r.guest, guilds: r.guilds ?? [], channels: r.channels ?? [] });
-      setNote({});
-      await qc.invalidateQueries({ queryKey: ["apps"] });
-    } catch (e) {
-      if (n !== seq.current) return;
-      setNow(before);
-      setNote({ error: e instanceof ApiError && e.status === 409 ? t("guest.ownGuest") : `${t("guest.failed")}：${errText(e)}` });
-    } finally {
-      if (n === seq.current) seq.current = 0;
-    }
-  };
-  return { now, note, put };
+  const who = `${login.app}/${login.id}`;
+  const save = useMutation({
+    scope: { id: `host-access:${who}` },
+    mutationFn: async (grant: MachineGrant) => {
+      if (grant.admin || grant.bash || grant.guilds?.length) await api.setAccess("host", who, grant);
+      else await api.revokeAccess("host", who);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["apps"] }),
+    onError: (error) => toast(t("guest.failed"), { error: true, description: errText(error) }),
+  });
+  const grant = { admin: login.admin, bash: login.bash, guilds: login.guilds };
+  return <AccessFields value={save.isPending ? save.variables : grant} set={(next) => save.mutate(next)} />;
 }
-
-/** What changing it went wrong with, a faint line; nothing when it went (kumo, 2026-12-03: no
- *  list of the agents run unattended in the channels given, in red). */
-export function GuestLines({ note }: { note: GuestNote }) {
-  if (!note.error) return null;
-  return (
-    <p role="status" className="g-fade m-0 pb-2 text-xs leading-5 text-ink-3">
-      {note.error}
-    </p>
-  );
-}
-

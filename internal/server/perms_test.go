@@ -113,7 +113,7 @@ func TestAppLimited(t *testing.T) {
 
 	// Its TOKEN says it is a guest.
 	var me api.Me
-	if l.want(200, app.Token, "GET", "/v1/internal/me", nil, &me); !me.Guest {
+	if l.want(200, app.Token, "GET", "/v1/internal/me", nil, &me); me.Bash {
 		t.Fatalf("me: %+v", me)
 	}
 }
@@ -157,10 +157,10 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Fatal("Satori's channels")
 	}
 	var me api.Me
-	if l.asLogin(tok, info.ID, "GET", "/v1/internal/me", nil, &me); !me.Guest {
+	if l.asLogin(tok, info.ID, "GET", "/v1/internal/me", nil, &me); me.Bash {
 		t.Fatalf("guest, said not a guest: %+v", me)
 	}
-	if me = (api.Me{}); l.asLogin(tok, nonGuest.Login, "GET", "/v1/internal/me", nil, &me) != 200 || me.Guest {
+	if me = (api.Me{}); l.asLogin(tok, nonGuest.Login, "GET", "/v1/internal/me", nil, &me) != 200 || !me.Bash {
 		t.Fatalf("not a guest, not said so: %+v", me)
 	}
 	for name, c := range map[string]struct {
@@ -188,8 +188,8 @@ func TestGuestAndNonGuestLogins(t *testing.T) {
 		t.Error("a login not a guest does not get the whole list")
 	}
 	for _, lg := range as.Logins {
-		if lg.App == l.s.self && lg.Guest != (lg.ID == info.ID) {
-			t.Errorf("%s, a guest: %v", lg.Name, lg.Guest)
+		if lg.App == l.s.self && lg.Bash == (lg.ID == info.ID) {
+			t.Errorf("%s, a guest: %v", lg.Name, !lg.Bash)
 		}
 	}
 }
@@ -210,7 +210,7 @@ func TestInviteGuest(t *testing.T) {
 		l.s.joined(j)
 		return l.s.nonGuest(caller{Identity: l.s.webWho(info.ID, "")})
 	}
-	if _, err := l.s.makeInvite("pad", inviteSlot{}); err != nil {
+	if _, err := l.s.makeInvite("pad", inviteSlot{Access: store.Access{Bash: true}}); err != nil {
 		t.Fatal(err)
 	}
 	var slot []byte
@@ -332,13 +332,13 @@ func TestUnownedLinkAccess(t *testing.T) {
 	node := w.peer.App.ID
 	const key = "link:peerlink"
 	peer := gate.Identity{App: node, Node: true, Self: s.self, Login: "member"}
-	if err := s.st.SetAccess(key, node+"/*", store.Access{Bash: true}); err != nil {
+	if err := s.st.ChangeAccess(key, node+"/*", "", &store.Access{Bash: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !s.can(peer, key).Bash {
 		t.Fatal("upgrade lost wildcard access")
 	}
-	if err := s.st.SetAccess(key, peer.ID(), store.Access{Guilds: []int64{w.groupA}}); err != nil {
+	if err := s.st.ChangeAccess(key, peer.ID(), "", &store.Access{Guilds: []int64{w.groupA}}); err != nil {
 		t.Fatal(err)
 	}
 	if a := s.can(peer, key); a.Bash || !a.Allows(w.groupA) {

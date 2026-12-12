@@ -165,7 +165,7 @@ export interface Session {
    */
   channel?: boolean;
   /**
-   * Grantable: one a guest may be given (PUT …/guest takes these alone): a channel.
+   * Grantable: a channel that may name a login as a member.
    */
   grantable?: boolean;
   /**
@@ -948,7 +948,7 @@ export interface App {
   owner?: AppOwner;
   /**
    * Users: the logins of this node (IDs) a computer is shared with besides its owner
-   * (PUT /v1/internal/apps/{id}/users); a guest sees those it sees, its own computer's all.
+   * through the machine roster. The owner can see all shares.
    */
   users?: string[];
 }
@@ -968,11 +968,25 @@ export interface SetOwner {
   clear?: boolean;
 }
 /**
- * SetComputerUsers is PUT /v1/internal/apps/{id}/users: whom a computer is shared with, the
- * whole list (logins of this node by ID); none, its owner's alone.
+ * MachineGrant replaces one entry. Bash includes every group in the machine's scope.
  */
-export interface SetComputerUsers {
-  users: string[];
+export interface MachineGrant {
+  admin?: boolean;
+  bash?: boolean;
+  guilds?: number /* int64 */[];
+}
+export interface MachineMember {
+  who: string;
+  admin: boolean;
+  bash: boolean;
+  guilds?: number /* int64 */[];
+}
+export interface MachineAccess {
+  master: string;
+  users: MachineMember[];
+}
+export interface SetMaster {
+  who: string;
 }
 /**
  * LocalLogin is POST /v1/internal/local/login (docs/node.md "本机"): this machine's own window or
@@ -1084,13 +1098,12 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Guest: a login of this node in 访客模式 (docs/api.md "身份"); not said of another app's, limited
-   * as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
-   * enters; Channels: those it was given one by one (to who manages only).
+   * Host grants, visible to its managers.
    */
-  guest?: boolean;
+  master?: boolean;
+  admin?: boolean;
+  bash?: boolean;
   guilds?: number /* int64 */[];
-  channels?: string[];
   /**
    * Of a login of this node: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
    * some device of it from renewing (for an hour, or till one not a guest unlocks it:
@@ -1098,40 +1111,6 @@ export interface Login {
    */
   authenticator?: boolean;
   renewLocked?: boolean;
-}
-/**
- * SetGuest is PUT /v1/internal/apps/{app}/logins/{login}/guest: the login out of 访客模式, or in
- * it with the folder groups it is given (Guilds: it enters every channel in them,
- * those made there later too). Channels: of those it was given one by one before, the ones it
- * keeps; none is given this way any more (kumo, 2026-12-02).
- */
-export interface SetGuest {
-  guest: boolean;
-  guilds?: number /* int64 */[];
-  channels?: string[];
-}
-/**
- * GuestState answers PUT …/guest: whether the login is a guest, its folder groups and channels
- * now. Warn: each agent of a channel it enters that runs unattended (an approval mode that asks
- * nobody): what a guest asks of it there it does with no one asked.
- */
-export interface GuestState {
-  guest: boolean;
-  guilds: number /* int64 */[];
-  channels: string[];
-  warn?: GuestWarn[];
-}
-/**
- * GuestWarn is an agent that runs unattended in a channel a guest is given: the channel (its id,
- * its name), the agent's kind, its nick there, its approval mode (the agent's own id for it:
- * auto, dontAsk, bypassPermissions, danger-full-access).
- */
-export interface GuestWarn {
-  channel: string;
-  name?: string;
-  agent: Agent;
-  nick: string;
-  mode: string;
 }
 /**
  * Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
@@ -1317,11 +1296,10 @@ export interface Me {
    */
   local?: boolean;
   web?: boolean; // a login of this node
-  /**
-   * Guest: it sees only the channels it is given (an app, every one: those whose people name it)
-   * and manages nothing (docs/api.md "身份"); the host never.
-   */
-  guest?: boolean;
+  master?: boolean;
+  admin: boolean;
+  bash: boolean;
+  guilds?: number /* int64 */[];
   /**
    * Shell: it may open a shell at this Iridium's own computer (POST internal/terms with no
    * computer), as the server decides it: the page's terminal keys there are drawn by this alone.
@@ -1332,20 +1310,13 @@ export interface Me {
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of this node: not a guest (the default), or a guest with
- * the folder groups it is given (Guilds). An agent's goes to a confirmation that one not a guest
- * (or the host) allows, who says there whether it is a guest and its channels (NeedAnswer). Channels: refused, but
- * for none (one channel is given by naming the login among its people, or by an agent's invite).
+ * NewInvite grants a new login access, or issues another device for Login.
  */
 export interface NewInvite {
   name?: string;
-  guest?: boolean;
+  admin?: boolean;
+  bash?: boolean;
   guilds?: number /* int64 */[];
-  channels?: string[];
-  /**
-   * Login: 签发 again for this login there (its ID or name): the link logs in one more device
-   * of it; Name, Guest, Guilds and Channels are not read then.
-   */
   login?: string;
 }
 /**
@@ -1538,9 +1509,11 @@ export interface NeedAnswer {
    */
   groups?: number /* int64 */[];
   /**
-   * Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
+   * Invite approvals may also name the channel that initiated the request.
    */
-  guest?: boolean;
+  admin?: boolean;
+  bash?: boolean;
+  guilds?: number /* int64 */[];
   channels?: string[];
 }
 /**
@@ -2819,6 +2792,7 @@ export interface GitHubPull {
  * /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
  */
 export interface ServerLink {
+  master?: string;
   id: string;
   name: string;
   url: string;

@@ -14,7 +14,7 @@ import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
 import { commandDone, firstScreen, fresh, freshState, isWhole, nodeStateSoon, QUEUE_LAG, stateAhead, type Sent } from "../../chats";
-import { NO_ME, useApps, useMe, useManages, useWhoList, useWorkspaces } from "../../data";
+import { NO_ME, useApps, useMe, useHostAccess, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
 import { motion, pushIn, pushing } from "../../motion";
 import { openUsage, type UsageAt } from "../../route";
@@ -829,7 +829,7 @@ export function ReadMarks({ readers, agents }: { readers: Reader[]; agents: Agen
  *  not of the channel's people). */
 export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off?: boolean }) {
   // A guest sees no agent's own session (docs/api.md "身份"): its name, not a key to it.
-  const full = useManages();
+  const full = useHostAccess();
   // Its record fetched ahead, the window whole as it opens.
   const ahead = useAhead(full ? () => void recordAhead(a.session) : undefined, [a.session, full]);
   const head = (

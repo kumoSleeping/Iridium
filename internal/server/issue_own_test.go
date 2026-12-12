@@ -53,11 +53,11 @@ func TestIssueOwnLink(t *testing.T) {
 	l := start(t)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "tab", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "tab"}, &inv)
 	tab := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
 	l.grantAdmin(kumo)
 
@@ -91,7 +91,7 @@ func TestIssueOwnLink(t *testing.T) {
 		t.Fatalf("an admin issues for a group member: %d", code)
 	}
 	// A guest makes no new login, and names none that is not there.
-	if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Name: "new"}, nil); code != 403 {
+	if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Name: "new", Bash: true}, nil); code != 403 {
 		t.Fatalf("a guest invites: %d", code)
 	}
 	if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Login: "nosuch"}, nil); code != 403 {

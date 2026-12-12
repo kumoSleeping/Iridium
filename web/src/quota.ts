@@ -5,7 +5,7 @@ import { useQuery } from "./api/query";
 import { sessionQuotaQ } from "./chats";
 import { api, queryClient } from "./api/client";
 import type { Agent, AgentInfo, AgentQuota, Quota, QuotaWindow } from "./api/types.gen";
-import { useAgents, useManages } from "./data";
+import { useAgents, useHostAccess } from "./data";
 import { t } from "./i18n";
 import { agentName, AGENTS } from "./ui";
 
@@ -17,7 +17,7 @@ const quotaAt = (session?: string) => (session ? sessionQuotaQ(session) : quotaQ
 /** Read a session's account independently of this node's accounts.
  *  Keep both behind the same permission check, including cached data. */
 export const useQuota = (session?: string): Quota | undefined => {
-  const full = useManages();
+  const full = useHostAccess();
   const q = useQuery<AgentQuota | Quota | null, Error, Quota>({
     ...(quotaAt(session) as { queryKey: readonly string[]; queryFn: () => Promise<AgentQuota | Quota | null>; select?: (q: AgentQuota | Quota | null) => Quota; staleTime: number }),
     enabled: full,
@@ -83,7 +83,7 @@ export function quotaAgents(has: readonly { agent: string }[], infos: readonly A
 /** Iridium's quota read again (refreshQuota, each agent of quotaAgents): the usage window opened
  *  on everyone's here (usage.tsx). A guest's: nothing. */
 export function useRefreshQuota(has: readonly { agent: string }[] | undefined) {
-  const full = useManages();
+  const full = useHostAccess();
   const infos = useAgents().data ?? undefined;
   const q = useQuota();
   return () => full && quotaAgents(has ?? [], infos, q).forEach((a) => refreshQuota(a));

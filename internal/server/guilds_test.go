@@ -30,11 +30,11 @@ func TestCreateGuild(t *testing.T) {
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "otae", Bash: true}, &inv)
 	otae := enter(l, inv.URL)
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	var me api.Me
 	kumo.do("GET", "/v1/internal/me", nil, &me)
@@ -127,7 +127,7 @@ func TestCreateGuild(t *testing.T) {
 	if code := pad.do("GET", "/v1/internal/me", nil, &guest); code != 200 {
 		t.Fatalf("guest login: %d", code)
 	}
-	if code := kumo.do("PUT", "/v1/internal/apps/"+mac+"/users", api.SetComputerUsers{Users: []string{guest.Login}}, nil); code != 200 {
+	if code := kumo.do("PUT", grantPath(mac, guest.ID), api.MachineGrant{Bash: true}, nil); code != 200 {
 		t.Fatalf("sharing: %d", code)
 	}
 	for who, b := range map[string]*browser{"another login": otae, "a shared guest": pad} {

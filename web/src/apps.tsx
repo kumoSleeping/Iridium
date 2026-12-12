@@ -238,14 +238,18 @@ export async function setOwner(qc: QueryClient, id: string, o: SetOwner) {
   }
 }
 
-/** Shares computer id with users (logins of this node, by ID), the whole list; [] none. */
-export async function setComputerUsers(qc: QueryClient, id: string, users: string[]) {
-  try {
-    await api.setComputerUsers(id, users);
-    void qc.invalidateQueries({ queryKey: ["apps"] });
-  } catch (e) {
-    toast(t("err.action"), { error: true, description: errText(e) });
-  }
+/** Change only the grants edited here. Other logins may be outside this viewer's list. */
+export async function shareComputer(qc: QueryClient, app: App, node: string, picked: string[]) {
+  const before = new Set(app.users);
+  const after = new Set(picked);
+  const changes = [...new Set([...before, ...after])].filter((id) => before.has(id) !== after.has(id));
+  const results = await Promise.allSettled(changes.map((id) => {
+    const who = `${node}/${id}`;
+    return after.has(id) ? api.setAccess(app.id, who, { bash: true }) : api.revokeAccess(app.id, who);
+  }));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) toast(t("err.action"), { error: true, description: errText(failed.reason) });
+  void qc.invalidateQueries({ queryKey: ["apps"] });
 }
 
 /** Asks computer a's for g (api.grantMachine): anything more is confirmed at its terminal, which

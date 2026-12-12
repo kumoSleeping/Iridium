@@ -1,5 +1,5 @@
 // 身份 on the page (docs/api.md "身份"; src/guest.tsx): the channels a guest may be given,
-// the invite form's submit rules, a login's 访客模式 changed with the server's warnings and the last
+// the invite form's submit rules, a login's host access changed with the server's warnings and the last
 // full login's refusal, an agent's invite need's defaults; and every entry point a guest
 // does not have, absent for it and there for a full one.
 import { Dialog } from "@base-ui/react/dialog";
@@ -28,8 +28,8 @@ const row = (id: string, title: string, more: Partial<Session> = {}) => ({ id, t
 // before and no longer so, an agent's own session, a subagent's.
 const LIST = [row("c2", "Beta", { grantable: true, workspace: 2, cwd: "/s" }), row("c1", "Alpha", { grantable: true, workspace: 1 }), row("old", "Old", { archived: true }), row("a1", "agent", { agent: "claude", channel: false }), row("sub", "sub", { subagent: true })];
 
-const GUEST: Me = { id: "home/m1", name: "mika", app: "home", node: "home", login: "m1", web: true, guest: true, public: true, usedToday: 0 };
-const FULL: Me = { id: "home/k1", name: "kumo", app: "home", node: "home", login: "k1", web: true, public: true, usedToday: 0 };
+const GUEST: Me = { id: "home/m1", name: "mika", app: "home", node: "home", login: "m1", web: true, admin: false, bash: false, public: true, usedToday: 0 };
+const FULL: Me = { id: "home/k1", name: "kumo", app: "home", node: "home", login: "k1", web: true, public: true, admin: true, bash: true, usedToday: 0 };
 
 const roots: ReturnType<typeof createRoot>[] = [];
 async function draw(node: ReactNode): Promise<HTMLDivElement> {
@@ -51,7 +51,7 @@ const click = async (el: Element | null | undefined) => {
   expect(el).toBeTruthy();
   await act(async () => (el as HTMLElement).click());
 };
-const toggle = (el: HTMLElement, label = t("guest.mode")) => el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${label}"]`);
+const toggle = (el: HTMLElement, label = t("access.bash")) => el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${label}"]`);
 const keyOf = (el: HTMLElement, words: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === words);
 // The channels' line (guest.tsx GrantPicker) and its popover's rows, in the page's portal.
 const line = (el: HTMLElement, label = t("guest.channels")) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(label));
@@ -89,8 +89,18 @@ describe("the channels a guest may be given", () => {
 
 });
 
+for (const bash of [false, true]) {
+  test(`settings separate admin and bash (bash=${bash})`, async () => {
+    as({ ...FULL, admin: !bash, bash });
+    await draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>);
+    expect(label(t("manage.members"))(document.body)).toBe(!bash);
+    expect(label(t("role.title"))(document.body)).toBe(bash);
+    expect(label("Agent")(document.body)).toBe(bash);
+  });
+}
+
 describe("the invite form", () => {
-  test("访客模式 off at first, sent as it is; on, not sent without a folder group; sent with those picked", async () => {
+  test("a bash invitation can be narrowed to the selected groups", async () => {
     expect(sendable(false, { guilds: [], channels: [] })).toBe(true);
     expect(sendable(true, { guilds: [], channels: [] })).toBe(false);
     expect(sendable(true, { guilds: [1], channels: [] })).toBe(true);
@@ -98,7 +108,7 @@ describe("the invite form", () => {
     const invite = vi.spyOn(api, "invite").mockResolvedValue({ id: "i1", url: "http://x/_ir/join#t", expiresAt: 1 });
     const el = await draw(<NewInvite done={() => {}} />);
     const make = () => keyOf(el, t("manage.makeLink"))!;
-    expect(toggle(el)!.getAttribute("aria-checked")).toBe("false");
+    expect(toggle(el)!.getAttribute("aria-checked")).toBe("true");
     expect(make().disabled).toBe(false);
     await click(toggle(el));
     expect(make().disabled).toBe(true);
@@ -109,14 +119,14 @@ describe("the invite form", () => {
     await click(keyOf(document.body, t("guest.pick")));
     expect(make().disabled).toBe(false);
     await click(make());
-    expect(invite).toHaveBeenCalledWith("", true, [1]);
+    expect(invite).toHaveBeenCalledWith("", expect.objectContaining({ bash: false, guilds: [1] }));
   });
 });
 
-describe("a login's 访客模式 in 管理", () => {
-  const mika: Login = { app: "home", id: "m1", name: "mika", online: false, usedToday: 0, approvedAt: 1, guest: false };
+describe("a login's host access in 管理", () => {
+  const mika: Login = { app: "home", id: "m1", name: "mika", online: false, usedToday: 0, approvedAt: 1, admin: false, bash: true };
 
-  test("one's own login: no 访客模式 switch; another's has it", async () => {
+  test("one's own login: no host access switch; another's has it", async () => {
     as(FULL);
     const own = await draw(<LoginDetail l={{ ...mika, id: "k1", name: "kumo" }} />);
     expect(toggle(own)).toBeNull();
@@ -125,14 +135,27 @@ describe("a login's 访客模式 in 管理", () => {
   });
 });
 
+test("only a Master may appoint admins, independently of host use", async () => {
+  const login: Login = { app: "home", id: "m2", name: "other", online: false, usedToday: 0 };
+  as({ ...FULL, master: true });
+  const change = vi.spyOn(api, "setAccess").mockResolvedValue({ who: "home/m2", admin: true, bash: false });
+  const el = await draw(<LoginDetail l={login} />);
+  await click(toggle(el, t("access.admin")));
+  expect(change).toHaveBeenCalledWith("host", "home/m2", expect.objectContaining({ admin: true }));
+  as({ ...FULL, master: false, bash: false });
+  const restricted = await draw(<LoginDetail l={login} />);
+  expect(toggle(restricted, t("access.admin"))).toBeNull();
+  expect(toggle(restricted, t("access.bash"))).toBeNull();
+});
+
 describe("an agent's invite need", () => {
   const need: Need = { id: "n1", kind: "invite", name: "ipad", asker: "builder", session: "a1", createdAt: 1, expiresAt: 2, channels: ["c1"] };
 
-  test("访客模式 with the channel it was called in; off sends no channels; none picked, not allowed", async () => {
+  test("host access with the channel it was called in; off sends no channels; none picked, not allowed", async () => {
     as(FULL);
     const answer = vi.spyOn(api, "answerConfirm").mockResolvedValue({ id: "n1", kind: "invite", state: "allowed" } as never);
     const el = await draw(<ConfirmCard c={need} at="a1" />);
-    expect(toggle(el)!.getAttribute("aria-checked")).toBe("true");
+    expect(toggle(el)!.getAttribute("aria-checked")).toBe("false");
     expect(line(el)!.textContent).toBe(`${t("guest.channels")}Alpha`);
     await click(line(el));
     expect(rowOf("Alpha")!.getAttribute("aria-checked")).toBe("true");
@@ -140,10 +163,10 @@ describe("an agent's invite need", () => {
     await click(keyOf(document.body, t("guest.pick")));
     const allow = () => keyOf(el, t("confirm.allow"))!;
     await click(allow());
-    expect(answer).toHaveBeenLastCalledWith("n1", true, { guest: true, channels: ["c1"] });
+    expect(answer).toHaveBeenLastCalledWith("n1", true, { bash: false, channels: ["c1"] });
   });
 
-  test("访客模式 off, or on with none", async () => {
+  test("host access off, or on with none", async () => {
     as(FULL);
     const answer = vi.spyOn(api, "answerConfirm").mockResolvedValue({ id: "n1", kind: "invite", state: "allowed" } as never);
     const el = await draw(<ConfirmCard c={need} at="a1" />);
@@ -153,7 +176,7 @@ describe("an agent's invite need", () => {
     await click(toggle(el));
     expect(allow().disabled).toBe(false);
     await click(allow());
-    expect(answer).toHaveBeenLastCalledWith("n1", true, { guest: false });
+    expect(answer).toHaveBeenLastCalledWith("n1", true, { bash: true });
   });
 });
 
@@ -166,7 +189,7 @@ const sidebarOf = (tree: Tree) =>
 const ENTRIES: Entry[] = [
   { name: "设置's Iridium line (its update, 公网访问)", draw: () => draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>), present: label("Iridium") },
   { name: "设置's 成员, Bot, Link", draw: () => draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>), present: (el) => label(t("manage.members"))(el) && label(t("settings.apps"))(el) && label("Link")(el) },
-  { name: "a login's 访客模式 and removal in 设置", draw: () => draw(<LoginDetail l={{ app: "home", id: "m1", name: "mika", online: false, usedToday: 0, guest: true }} />), present: (el) => !!toggle(el) },
+  { name: "a login's host access and removal in 设置", draw: () => draw(<LoginDetail l={{ app: "home", id: "m1", name: "mika", online: false, usedToday: 0, admin: false, bash: false }} />), present: (el) => !!toggle(el) },
 ];
 
 describe("a guest of a channel acts there as a member", () => {
@@ -182,7 +205,7 @@ describe("a guest of a channel acts there as a member", () => {
     [GUEST, "bypassPermissions", "manual|plan|auto|bypassPermissions"],
     [FULL, "auto", MODES.join("|")],
   ] as const)
-    test(`${me.guest ? "guest" : "not a guest"}, in ${mode}: ${want}`, async () => {
+    test(`${!me.bash ? "guest" : "not a guest"}, in ${mode}: ${want}`, async () => {
       as(me);
       expect((await draw(<Modes mode={mode} />)).textContent).toBe(want);
     });

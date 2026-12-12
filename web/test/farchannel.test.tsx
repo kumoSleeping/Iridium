@@ -32,7 +32,7 @@ import { appPrefixAt } from "../src/who";
 
 // This Iridium is "home" (Me.node); otae a node linked to it.
 const APPS = [{ id: "otae", name: "otae", type: "iridium", online: true, usedToday: 0 }, { id: "home", name: "ir_web", web: true, online: true, usedToday: 0 }] as App[];
-const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+const ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
 knowMe(ME);
 
 const FAR = "otae/c1";

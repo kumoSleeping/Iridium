@@ -323,7 +323,10 @@ func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
 	// address for the same app (that Iridium moved) goes.
 	for _, old := range s.links.List() {
 		if old.App == info.ID && old.URL != l.URL {
-			_ = s.links.Remove(old.ID)
+			if err := s.removeLink(old.ID); err != nil {
+				s.error(w, err)
+				return
+			}
 		}
 	}
 	if _, err := s.links.Add(l); err != nil {

@@ -127,7 +127,7 @@ describe("its turn, as this one's agents' are", () => {
     client.setQueryData(["apps"], { apps: APPS, logins: [] as Login[], invites: [] });
     // One not a guest: its lines' records asked for, through otae; not given (an older otae),
     // each line what its message says.
-    const me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, usedToday: 0 };
+    const me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
     client.setQueryData(["me"], me);
     knowMe(me);
     const box = document.createElement("div");

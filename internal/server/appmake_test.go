@@ -20,7 +20,7 @@ func TestMakeApp(t *testing.T) {
 	l := start(t)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
 
 	var tok api.Token
@@ -76,7 +76,7 @@ func TestMakeApp(t *testing.T) {
 	}
 
 	// A guest: neither.
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
 	pad := enter(l, inv.URL)
 	if code := pad.do("POST", "/v1/internal/apps", api.NewApp{Name: "padbot"}, nil); code != 403 {
 		t.Fatalf("made by a guest: %d", code)

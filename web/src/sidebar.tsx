@@ -36,7 +36,7 @@ import { Paged } from "./chat/channel/pages";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
 import { saveAsRole } from "./roles";
-import { manages, useApps, useMachines, useMe, useSaidLine, useManages, useUpdate } from "./data";
+import { canUseHost, useApps, useMachines, useMe, useSaidLine, useHostAccess, useUpdate } from "./data";
 import { jeb } from "./fun";
 import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM, PopSurface } from "./ui";
 import { AppName } from "./appkey";
@@ -183,7 +183,7 @@ export function Sidebar(p: Props) {
   // A guest's list is its groups and folders as a non-guest's, its channels given one by one flat
   // (app.tsx, tree.ts guestTree); nothing dragged into a new place (docs/api.md "身份"). Its
   // "+" makes a channel in a group given to it, of this computer (makes).
-  const full = useManages();
+  const full = useHostAccess();
   // Nothing made in a node's group (docs/node.md "目标"): its channels are made there.
   // A node's group: a channel made there as its guest makes one (create.tsx newChannelThere).
   const makes = (w: WsNode) => (w.node ? full && w.id > 0 : full || (w.id > 0 && !w.machine));
@@ -1090,7 +1090,7 @@ const UpdateKeyPart = lazy(() => import("./updatekey").then((m) => ({ default: m
 function UpdateKey() {
   const u = useUpdate().data;
   const me = useMe().data;
-  if (!u?.available || !manages(me)) return null;
+  if (!u?.available || !canUseHost(me)) return null;
   return (
     <Suspense>
       <UpdateKeyPart />
@@ -1283,7 +1283,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, aw
   const host = useMachines(true).find((m) => !m.id);
   const me = useMe().data;
   // A guest: no change to the group or its sessions (docs/api.md "身份").
-  const full = manages(me);
+  const full = canUseHost(me);
   // A node's group (docs/node.md "目标"): its own there, nothing changed here.
   const real = id !== 0 && full && !node;
   // Where it is not connected: its node, or its computer (away).
@@ -1850,7 +1850,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
       (err) => toast(t("err.action"), { error: true, description: errText(err) }),
     );
   };
-  const full = useManages();
+  const full = useHostAccess();
   const mark = s.archived && full && !s.gone ? (
     <IconKey label={t("menu.unarchive")} onClick={restore} className="-mr-1 size-6 text-ink-3 pointer-coarse:size-8">
       <ArchiveRestore size={14} />
@@ -2058,7 +2058,7 @@ function FolderRow({ f, depth, label, hung, open, prepare, onToggle, foldBack, n
   const me = useMe().data;
   // Dragged among the folders of its group (reorder.ts): the panels' and 本机's, as a group.
   const dim = useDragged("f", f.path);
-  const real = manages(me);
+  const real = canUseHost(me);
   const dragging = real
     ? {
         draggable: fine(),
@@ -2130,7 +2130,7 @@ function FolderRow({ f, depth, label, hung, open, prepare, onToggle, foldBack, n
 }
 
 function SessionMenu({ s, at, close, rename }: { s: Session; at: { x: number; y: number } | null; close: () => void; rename: () => void }) {
-  const full = useManages();
+  const full = useHostAccess();
   const items = sessionActions(s, rename, full);
   const anchor = usePointAnchor(at);
   return (
@@ -2214,7 +2214,7 @@ function Empty() {
   const listed = useList() !== undefined;
   const down = useLink().live === false;
   // The file browser to make one in: a non-guest's (docs/api.md "身份").
-  const full = useManages();
+  const full = useHostAccess();
   if (!listed && !down) return null;
   return (
     <div className="g-fade flex flex-col items-center gap-3 px-2 pt-10 text-center text-sm text-ink-3">

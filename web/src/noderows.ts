@@ -8,7 +8,7 @@ import { useEffect } from "react";
 import { queryClient, sat } from "./api/client";
 import { useQuery } from "./api/query";
 import type { Session, Workspace } from "./api/types.gen";
-import { keptQuery, manages, useApps, useMe } from "./data";
+import { keptQuery, canUseHost, useApps, useMe } from "./data";
 import { isFar, NODE_TYPE } from "./node";
 import { settled } from "./prefetch";
 import { events, type SatoriEvent } from "./stream";
@@ -48,7 +48,7 @@ let nodesWere: string | undefined;
 
 /** The nodes' rows as last read; none for a guest. */
 export function useNodeRows(): NodeRows {
-  const full = manages(useMe().data);
+  const full = canUseHost(useMe().data);
   // Read by nodeRowsAhead and readSoon alone, not as the page first draws: kept from before till then.
   const q = useQuery({ ...nodeRowsQ, enabled: false });
   const apps = useApps().data?.apps;
@@ -76,7 +76,7 @@ export function useNodeRows(): NodeRows {
 
 /** A node's channel's row as last read, drawn again as it is read again; none for this one's own. */
 export function useNodeRow(id: string | null | undefined): Session | undefined {
-  const full = manages(useMe().data);
+  const full = canUseHost(useMe().data);
   const q = useQuery({ ...nodeRowsQ, enabled: false });
   return full && isFar(id) ? q.data?.channels.find((c) => c.id === id) : undefined;
 }

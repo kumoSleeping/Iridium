@@ -209,7 +209,7 @@ func TestAppsAndClaude(t *testing.T) {
 	}
 	var me api.Me
 	l.want(200, bot, "GET", "/v1/internal/me", nil, &me)
-	if me.ID != botID || me.App != botID || me.Login != "" || me.Name != "bot" || me.Web || me.Local || !me.Guest {
+	if me.ID != botID || me.App != botID || me.Login != "" || me.Name != "bot" || me.Web || me.Local || me.Bash {
 		t.Fatalf("me: %+v", me)
 	}
 
@@ -233,7 +233,7 @@ func TestAppsAndClaude(t *testing.T) {
 	if l.want(200, bot, "GET", "/v1/internal/apps", nil, &pub); pub.Full || len(pub.Invites) != 0 {
 		t.Errorf("the public list: %+v", pub)
 	}
-	l.want(403, bot, "POST", "/v1/internal/invites", api.NewInvite{Name: "other"}, nil)
+	l.want(403, bot, "POST", "/v1/internal/invites", api.NewInvite{Name: "other", Bash: true}, nil)
 	l.want(403, bot, "DELETE", "/v1/internal/apps/bot", nil, nil)
 	if code := l.do("socket", "PUT", "/v1/internal/apps/"+botID+"/rules", map[string]any{"rules": map[string]any{}}, nil); code != 404 && code != 405 {
 		t.Errorf("the rules route: %d", code)
@@ -343,7 +343,7 @@ func TestPublicOrigin(t *testing.T) {
 	// as the window's page sends.
 	window := http.Header{"Cookie": {lw.Cookie + "=" + lw.CookieValue}, "Origin": {l.base}, "Sec-Fetch-Site": {"same-origin"}}
 	var waits api.Pending
-	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "win"}, &waits)
+	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{Name: "win", Bash: true}, &waits)
 	for _, c := range []struct {
 		hdr  http.Header
 		want int
@@ -399,7 +399,7 @@ func TestPublicOrigin(t *testing.T) {
 	}
 	// The socket is still 本机; a person's ir gets the link, an agent's a confirmation.
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad"}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Bash: true}, &inv)
 	if !strings.HasPrefix(inv.URL, "https://ir.example.com/_ir/join#") || inv.Name != "pad" || inv.ExpiresAt == 0 {
 		t.Fatalf("invite: %+v", inv)
 	}

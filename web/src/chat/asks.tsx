@@ -16,7 +16,7 @@ import { useSecret } from "../secrets";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { cn, tilde, Tip, MenuPortal, MENU_ITEM } from "../ui";
-import { useManages } from "../data";
+import { useHostAccess } from "../data";
 import { useCarried } from "../store";
 import { argOf, inputOf, kindOf } from "./fold";
 import { Markdown } from "./markdown";
@@ -53,7 +53,7 @@ function useAnswer(session: string, toasts = true) {
  *  exactly its needs (the stream's "needs", as GET needs); a plan or a tool approval is a
  *  non-guest member's. */
 export function useWait(a: Ask): string | undefined {
-  const full = useManages();
+  const full = useHostAccess();
   const needs = useCarried<Needs>("needs");
   if (full) return undefined;
   if (a.kind !== "question") return t("ask.waitNonGuest");
