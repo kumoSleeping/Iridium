@@ -734,9 +734,40 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 	return h.stop(ctx)
 }
 
-// DrivenKey is the prefix of the kept note of a session that drives an agent for another
-// Iridium: "driven:<session>", its value whose and which session there.
-const DrivenKey = "driven:"
+// HeldKey is the prefix of the kept notes of sessions held by linked Iridiums:
+// "held:<session>/<whose>", its value HeldOwn ("own") for a session of this node's own that joined
+// whose's channel, or HeldPeer ("peer") for a session started here for a linked Iridium.
+const (
+	HeldKey  = "held:"
+	HeldOwn  = "own"
+	HeldPeer = "peer"
+)
+
+func HeldPrefix(id string) string       { return HeldKey + id + "/" }
+func HeldKeyOf(id, whose string) string { return HeldKey + id + "/" + whose }
+
+func ParseHeldKey(key string) (id, whose string, ok bool) {
+	rest, has := strings.CutPrefix(key, HeldKey)
+	if !has {
+		return "", "", false
+	}
+	i := strings.LastIndexByte(rest, '/')
+	if i <= 0 || i == len(rest)-1 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
+
+func ParseHeldValue(val string) (forPeer, ok bool) {
+	switch val {
+	case HeldOwn:
+		return false, true
+	case HeldPeer:
+		return true, true
+	default:
+		return false, false
+	}
+}
 
 // List is the hosted sessions, then those the Discovery found that Iridium does not host,
 // pinned first, then the most recent: by the key one was dragged to, else its last activity.
@@ -764,17 +795,32 @@ func (m *Manager) list(ctx context.Context, agentsOnly bool) ([]api.Session, err
 	vis := m.visibility()
 	out := make([]api.Session, 0, len(hosted))
 	seen := map[string]bool{}
-	// One that drives an agent for another Iridium's channel (DrivenKey) is no row here: the
-	// channel it works in is that Iridium's (docs/link.md "无转发").
-	var driven map[string]string
+	// One started for another Iridium's channel (HeldPeer) and in no channel here is no row
+	// here: the channel it works in is that Iridium's (docs/link.md "无转发"). A session of this
+	// node's own (HeldOwn) stays listed here even when it joins a peer's channel.
+	held := map[string]bool{}
 	if !agentsOnly {
-		driven, _ = m.o.Store.KeptUnder(DrivenKey)
+		heldRows, _ := m.o.Store.KeptUnder(HeldKey)
+		for k, v := range heldRows {
+			if id, _, ok := ParseHeldKey(k); ok {
+				if forPeer, vok := ParseHeldValue(v); vok && forPeer {
+					held[id] = true
+				}
+			}
+		}
 	}
+	chanOf := m.chanOf.Load()
 	for _, h := range hosted {
 		as := h.discoveredAs()
-		if driven[DrivenKey+h.id] != "" {
-			seen[h.id], seen[as] = true, true
-			continue
+		if held[h.id] {
+			var in []string
+			if chanOf != nil {
+				_, in = (*chanOf)(h.id)
+			}
+			if len(in) == 0 {
+				seen[h.id], seen[as] = true, true
+				continue
+			}
 		}
 		out = append(out, m.elsewhere(h.summary(over[h.id], !h.shownIn(vis)), as))
 		// A hosted Codex session is on disk under its thread: listed once, as hosted.

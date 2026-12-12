@@ -420,7 +420,7 @@ func (s *Server) selfBegun(id string) (gate.Identity, bool) {
 	}
 	// One run for another Iridium (linkOrigin), since a restart: its person whose input was
 	// given it last, as Owner counts it; never this one's host, who opened it for that one.
-	if whose := s.drivenFor(id); whose != "" {
+	if whose := s.remoteHolder(id); whose != "" {
 		login := s.st.LastLogin(id, whose)
 		return s.identity(whose, login, cmp.Or(s.st.Kept(usageNameKey(api.Sender(whose, login))), login)), true
 	}
@@ -521,7 +521,7 @@ func (s *Server) Owner(id string) (who, via string) {
 	// A session run for another Iridium: its use is that Iridium's (the caller there, the input
 	// says: session.payer), never this one's own; a turn no input of its began, the caller there
 	// whose input was given to it last.
-	if whose := s.drivenFor(id); whose != "" {
+	if whose := s.remoteHolder(id); whose != "" {
 		if login := s.st.LastLogin(id, whose); login != "" {
 			return api.Sender(whose, login), whose
 		}

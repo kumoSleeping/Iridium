@@ -264,7 +264,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// An agent's session in a channel (here, or another Iridium's it runs for) is titled by its
 	// agent's name, never by the channel's words it was first given.
 	m.SetMemberTitle(func(id string) (string, bool) {
-		if len(s.ch.Of(id)) == 0 && s.drivenFor(id) == "" {
+		if hs, forPeer := s.holdersOf(id); len(s.ch.Of(id)) == 0 && (!forPeer || len(hs) == 0) {
 			return "", false
 		}
 		return s.ch.Name(id), true

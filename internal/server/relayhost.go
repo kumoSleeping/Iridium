@@ -45,7 +45,7 @@ func (h relayHost) IrNode(ir string) string { return h.s.callerApp(ir) }
 
 // Drives: the link of the Iridium session id is run here for (session.DrivenKey), as a call's Ir.
 func (h relayHost) Drives(id string) string {
-	if whose := h.s.drivenFor(id); whose != "" {
+	if whose := h.s.remoteHolder(id); whose != "" {
 		if l, ok := h.s.linkOfWhose(whose); ok {
 			return l.ID
 		}

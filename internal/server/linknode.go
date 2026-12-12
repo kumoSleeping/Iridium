@@ -601,19 +601,28 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 		}
 		path += "/" + url.PathEscape(m)
 	}
-	// An agent here putting itself in (docs/link.md "加入"): that Iridium may drive it, from before
-	// it is asked (it reads it as it lets it in); not, where it refused and had not before.
-	sid := s.joinsThere(r, sub)
-	had := sid == "" || s.st.Kept(joinedKey(app, sid)) != ""
+	// An agent here putting itself or a same-node teammate of its active channel into app's channel
+	// (docs/link.md "加入"): app may drive it before it is asked (it reads its state as it lets it
+	// in); rolled back if app refuses and did not hold it already.
+	c := callerOf(r)
+	sid, allowHop, err := s.joinsThere(r, c, sub)
+	if err != nil {
+		s.error(w, err)
+		return true
+	}
+	if sid == "" {
+		_, allowHop = s.leavesThere(r, c, app, sub)
+	}
+	had := sid == "" || s.heldBy(app, sid)
 	if !had {
-		if err := s.st.Keep(joinedKey(app, sid), "1"); err != nil {
+		if err := s.st.Keep(heldKey(sid, app), s.joinHeldValue(sid)); err != nil {
 			s.error(w, err)
 			return true
 		}
 	}
 	in := false
 	send := s.nodeSend
-	if it := cmp.Or(sid, s.leavesThere(r, sub)); it != "" && s.holdsItself(callerOf(r), it) {
+	if allowHop {
 		send = s.nodeSent
 	}
 	send(w, r, app, path, nil, func(n nodeIDs, raw []byte) []byte {
@@ -625,46 +634,113 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 		out, _ := json.Marshal(n.members(ms))
 		return out
 	})
-	if !had && !in {
-		if err := s.st.Keep(joinedKey(app, sid), ""); err != nil {
-			s.logf("server: %s, not let in at %s: %v", sid, app, err)
+	if !had {
+		if !in {
+			if err := s.st.ForgetKept(heldKey(sid, app)); err != nil {
+				s.logf("server: %s, not let in at %s: %v", sid, app, err)
+			}
+		} else {
+			s.m.Refresh([]string{sid})
 		}
 	}
 	return true
 }
 
-// holdsItself: c, the agent of session sid in a turn another Iridium called, is one this Iridium
-// runs for that one (linkPeer.Owns, driven:): that Iridium holds it, and may put it in a channel
-// of any Iridium linked here, whose own rules let it in or not (joinsItself there; docs/link.md
-// "加入"), and take it out again (leavesThere). Nothing else of that Iridium goes on to a third
-// (readsShared), nor a session of this one's own.
-func (s *Server) holdsItself(c caller, sid string) bool {
+// canBringThere reports whether c, an agent hosted here, may put target (itself or a same-node
+// teammate in c's active channel) into or take it out of another linked Iridium's channel, and
+// whether the call is an allowed 3rd-hop self/teammate migration in a linked turn. Sessions in
+// this Iridium's own local channels are never forwarded on a linked turn (TestOwnSessionNotTakenOn).
+func (s *Server) canBringThere(ctx context.Context, c caller, target string) (ok, allowHop bool) {
+	if c.session == "" || target == "" || s.m == nil {
+		return false, false
+	}
+	if st, err := s.m.State(target); err != nil || st.Channel {
+		return false, false
+	}
 	ir := s.calledAt(c)
-	if ir == "" || c.session != sid || s.links == nil {
+	if ir == "" {
+		return target == c.session || s.peers(c.session, target), false
+	}
+	if s.links == nil || s.ch != nil && (len(s.ch.Of(c.session)) > 0 || len(s.ch.Of(target)) > 0) {
+		return false, false
+	}
+	l, found := s.links.Get(ir)
+	if !found {
+		return false, false
+	}
+	whose := linkWhose(l)
+	callerPeer, ok1 := s.heldValue(whose, c.session)
+	targetPeer, ok2 := s.heldValue(whose, target)
+	if !ok1 || !ok2 || !callerPeer || !targetPeer {
+		return false, false
+	}
+	if target != c.session && !s.callerChannelHas(ctx, c.session, ir, target) {
+		return false, false
+	}
+	return true, true
+}
+
+func (s *Server) callerChannelHas(ctx context.Context, callerSession, ir, target string) bool {
+	call, ok := s.route.WorkChannel(callerSession)
+	if !ok || call.Channel == "" {
 		return false
 	}
-	l, ok := s.links.Get(ir)
-	return ok && linkPeer{s: s, l: l}.Owns(sid)
-}
-
-// leavesThere is the session of r's caller, an agent here, where r takes it out of another
-// Iridium's channel (DELETE …/members/self); "" none.
-func (s *Server) leavesThere(r *http.Request, sub string) string {
-	if c := callerOf(r); r.Method == http.MethodDelete && sub == "members" && r.PathValue("member") == "self" {
-		return c.session
+	raw, err := s.callerDo(ctx, callerSession, ir, http.MethodGet, "/v1/internal/channels/"+url.PathEscape(call.Channel)+"/members", nil)
+	if err != nil {
+		return false
 	}
-	return ""
+	var ms api.ChannelMembers
+	if json.Unmarshal(raw, &ms) != nil {
+		return false
+	}
+	return slices.ContainsFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session == target })
 }
 
-// joinsThere is the session of r's caller, an agent here, where r puts it in another Iridium's
-// channel (POST …/members session=<its own>); "" none.
-func (s *Server) joinsThere(r *http.Request, sub string) string {
-	c := callerOf(r)
+// leavesThere is the session hosted here that r's agent caller takes out of app's channel.
+func (s *Server) leavesThere(r *http.Request, c caller, app, sub string) (string, bool) {
+	if r.Method != http.MethodDelete || sub != "members" || c.session == "" {
+		return "", false
+	}
+	target := ""
+	switch m := r.PathValue("member"); {
+	case m == "self":
+		target = c.session
+	case strings.HasPrefix(m, app+"/"+ident.AgentPrefix):
+		target = strings.TrimPrefix(m, app+"/"+ident.AgentPrefix)
+	case strings.HasPrefix(m, ident.AgentPrefix):
+		target = strings.TrimPrefix(m, ident.AgentPrefix)
+	default:
+		return "", false
+	}
+	ok, hop := s.canBringThere(r.Context(), c, target)
+	if !ok {
+		return "", false
+	}
+	return target, hop
+}
+
+// joinsThere is the session hosted here that r's agent caller puts into another Iridium's channel.
+// When c names a local agent session here that is neither itself nor a teammate in c's active
+// channel, refuse here instead of forwarding to the peer (where joinsItself would otherwise let in
+// a session that peer already holds in another channel).
+func (s *Server) joinsThere(r *http.Request, c caller, sub string) (string, bool, error) {
 	var req api.NewMember
-	if r.Method != http.MethodPost || sub != "members" || r.PathValue("member") != "" || c.session == "" || !peekJSON(r, &req) || req.Session != c.session {
-		return ""
+	if r.Method != http.MethodPost || sub != "members" || r.PathValue("member") != "" || c.session == "" || !peekJSON(r, &req) || req.Session == "" {
+		return "", false, nil
 	}
-	return c.session
+	ok, hop := s.canBringThere(r.Context(), c, req.Session)
+	if !ok {
+		if s.m != nil {
+			if st, err := s.m.State(req.Session); err == nil && !st.Channel {
+				if s.calledAt(c) != "" {
+					return "", false, errThirdHop
+				}
+				return "", false, errNotMember
+			}
+		}
+		return "", false, nil
+	}
+	return req.Session, hop, nil
 }
 
 // members is ms, a channel's members as Iridium app gives them, as here: its id "<app>/<id>",

@@ -162,7 +162,7 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 	if _, is := s.ch.Channel(id); is {
 		return s.entersHere(p, id)
 	}
-	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Owns(id)
+	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Drives(id)
 }
 
 // linkNonGuest: c is another Iridium's, in channel {id} its link shares (nonGuestAt): one not a
@@ -186,19 +186,30 @@ func (s *Server) usesAgent(c caller, ch, id string) (*api.SessionState, error) {
 // Iridium runs for a channel here is, driven by this one (that one let it, as it asked). False:
 // c is none such.
 func (s *Server) joinsItself(c caller, ch string, req api.NewMember) (caller, bool) {
-	sid, ok := strings.CutPrefix(c.Login, ident.AgentPrefix)
-	if !ok || sid == "" || req.Session != sid || !s.isLinkCaller(c) || !s.nonGuestAt(c, ch) {
+	callerSID, ok := strings.CutPrefix(c.Login, ident.AgentPrefix)
+	target := req.Session
+	if !ok || callerSID == "" || target == "" || !s.isLinkCaller(c) || !s.nonGuestAt(c, ch) {
 		return caller{}, false
 	}
-	if r, far := s.farOf(sid); !far {
-		if err := s.keepFar(sid, farRow{App: c.App}); err != nil {
-			s.logf("server: %s of app %s, joining %s: %v", sid, c.App, ch, err)
+	if s.ch != nil {
+		if _, is := s.ch.Channel(target); is {
+			return caller{}, false
+		}
+	}
+	if s.m != nil {
+		if _, err := s.m.State(target); err == nil {
+			return caller{}, false
+		}
+	}
+	if r, far := s.farOf(target); !far {
+		if err := s.keepFar(target, farRow{App: c.App}); err != nil {
+			s.logf("server: %s of app %s, joining %s: %v", target, c.App, ch, err)
 			return caller{}, false
 		}
 	} else if r.App != c.App {
 		return caller{}, false
 	}
-	return s.linkAgent(c.Identity, sid)
+	return s.linkAgent(c.Identity, target)
 }
 
 // guestMember checks a new member a guest adds to channel ch (memberAdd, a new channel's): a new

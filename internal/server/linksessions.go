@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/coder/websocket"
@@ -196,8 +197,8 @@ type linkPeer struct {
 	l serverlink.Link
 }
 
-// whose is how the sessions run for B are kept (session.DrivenKey: "<whose>/<B's ID for
-// it>"), and the channels of B its turns' usage is for (TurnFor): linkWhose.
+// whose is how the sessions B holds here are kept (heldKey: "held:<whose>/<session>"), and the
+// channels of B its turns' usage is for (TurnFor): linkWhose.
 func (p linkPeer) whose() string { return linkWhose(p.l) }
 
 // linkWhose is the Iridium of link l as what is of it here is kept: its app here, or the link
@@ -209,16 +210,8 @@ func linkWhose(l serverlink.Link) string {
 	return "link:" + l.ID
 }
 
-// Owns: session id is run for B.
-func (p linkPeer) Owns(id string) bool {
-	return strings.HasPrefix(p.s.st.Kept(session.DrivenKey+id), p.whose()+"/")
-}
-
-// Joined: session id, one of this Iridium's own, put itself in a channel of B's (joinedKey).
-func (p linkPeer) Joined(id string) bool { return p.s.st.Kept(joinedKey(p.whose(), id)) != "" }
-
-// Drives: session id is run for B, or put itself in a channel of B's.
-func (p linkPeer) Drives(id string) bool { return p.Owns(id) || p.Joined(id) }
+// Drives: session id is held by B (started here for B, or put into a channel of B's).
+func (p linkPeer) Drives(id string) bool { return p.s.heldBy(p.whose(), id) }
 
 // Theirs: turn of session id ("" the one it is at now), or its input input, is B's (relay.Whose,
 // as a call's Ir).
@@ -226,10 +219,70 @@ func (p linkPeer) Theirs(id, turn, input string) bool {
 	return p.s.relay.Whose(id, turn, input) == p.Ir()
 }
 
-// joinedKey keeps that session id of this Iridium's own put itself in a channel of whose's
-// (linkPeer.whose; nodeMembersAt): this one lets that Iridium drive it (docs/link.md "加入"),
-// till it is in none there (Close).
-func joinedKey(whose, id string) string { return "joined:" + whose + "/" + id }
+// heldKey keeps that linked Iridium whose holds session id here ("held:<id>/<whose>").
+func heldKey(id, whose string) string { return session.HeldKeyOf(id, whose) }
+
+func (s *Server) heldValue(whose, id string) (forPeer, ok bool) {
+	if s.st == nil || whose == "" || id == "" {
+		return false, false
+	}
+	return session.ParseHeldValue(s.st.Kept(heldKey(id, whose)))
+}
+
+func (s *Server) heldBy(whose, id string) bool {
+	_, ok := s.heldValue(whose, id)
+	return ok
+}
+
+// joinHeldValue is the held value for session id when it joins another linked Iridium's channel:
+// peer-started if id is already held as peer-started, else HeldOwn.
+func (s *Server) joinHeldValue(id string) string {
+	if _, forPeer := s.holdersOf(id); forPeer {
+		return session.HeldPeer
+	}
+	return session.HeldOwn
+}
+
+// holdersOf are the linked Iridiums (linkPeer.whose, sorted) that currently hold session id, and
+// whether id was started for a linked Iridium (forPeer).
+func (s *Server) holdersOf(id string) (out []string, forPeer bool) {
+	if s.st == nil || id == "" {
+		return nil, false
+	}
+	prefix := session.HeldPrefix(id)
+	rows, _ := s.st.KeptUnder(prefix)
+	for k, v := range rows {
+		whose := strings.TrimPrefix(k, prefix)
+		if peer, ok := session.ParseHeldValue(v); ok && whose != "" {
+			out = append(out, whose)
+			if peer {
+				forPeer = true
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, forPeer
+}
+
+// remoteHolder is the linked Iridium (linkPeer.whose) a peer-started session id (in no local
+// channel here) defaults to at rest or for a turn no input began: its sole holder, or the holder
+// that gave it input last. "" when id is this node's own session or no holder matches.
+func (s *Server) remoteHolder(id string) string {
+	if s.ch != nil && len(s.ch.Of(id)) > 0 {
+		return ""
+	}
+	hs, forPeer := s.holdersOf(id)
+	if !forPeer || len(hs) == 0 {
+		return ""
+	}
+	if len(hs) == 1 {
+		return hs[0]
+	}
+	if o, ok := s.keptOriginOf(lastOriginKey(id)); ok && slices.Contains(hs, o.App) {
+		return o.App
+	}
+	return ""
+}
 
 // From: B, as the app its words come by here (whose), with whose call c is at B (c.Who) the
 // login of it they came from: the turn's use is counted to that one, under B (session.payer),
@@ -268,19 +321,6 @@ func (s *Server) callBy(c session.Call, o *gate.Identity) session.Call {
 	return c
 }
 
-// drivenFor is whose session id is run for (linkPeer.whose: B as an app here, or the link where
-// B is none), "" none.
-func (s *Server) drivenFor(id string) string {
-	if s.st == nil {
-		return ""
-	}
-	whose, _, ok := strings.Cut(s.st.Kept(session.DrivenKey+id), "/")
-	if !ok {
-		return ""
-	}
-	return whose
-}
-
 // AskFor: B's person whose turn raised ask request of session id (askOriginOf: its input came
 // from B, linkOrigin), as B named them (session.Call's Who); "" one not B's.
 func (p linkPeer) AskFor(id, request string) string {
@@ -308,25 +348,25 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 	here := ""
 	if o.Resume != "" {
 		switch h := s.st.Kept(drivesKey(app, o.Resume)); {
-		case p.Owns(o.Resume):
+		case p.Drives(o.Resume):
 			here = o.Resume
-		case s.st.Kept(droveKey(o.Resume)) == app:
+		case s.st.Kept(droveKey(o.Resume, app)) != "":
 			// One B was done with (Close), back: B's again, if it is still here.
 			if _, err := s.ss.State(o.Resume); err != nil {
 				break
 			}
 			here = o.Resume
-			if err := s.st.Keep(session.DrivenKey+here, app+"/"+here); err != nil {
+			if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 				return "", err
 			}
-			if err := s.st.Keep(droveKey(here), ""); err != nil {
+			if err := s.st.ForgetKept(droveKey(here, app)); err != nil {
 				return "", err
 			}
 			s.m.Refresh([]string{here})
 			s.logf("server: session %s here runs for app %s again", here, app)
-		case h != "" && h != o.Resume && p.Owns(h):
+		case h != "" && h != o.Resume && p.Drives(h):
 			here = h
-			if err := s.st.Keep(session.DrivenKey+here, app+"/"+here); err != nil {
+			if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 				return "", err
 			}
 			s.logf("server: session %s here, run for app %s as %s there: that one is told its ID here", here, app, o.Resume)
@@ -371,7 +411,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			return "", err
 		}
 		here = id
-		if err := s.st.Keep(session.DrivenKey+here, app+"/"+here); err != nil {
+		if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
 			return "", err
 		}
 		s.m.Refresh([]string{here})
@@ -385,30 +425,37 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 	return here, nil
 }
 
-// Close: B has done with session id, one run for it: its agent stops; the session stays, B's no
-// more. One of this Iridium's own (Joined), in none of B's channels now: B's to drive no more,
-// its agent left as it is.
+// Close: B has done with session id. For a session of this node's own (HeldOwn), only B's hold is
+// removed and the process is left untouched. For a session started for a linked Iridium, B's
+// release is noted under droveKey (for Open Resume) and its process stops only when no linked
+// Iridium holds id and id is in no local channel here.
 func (p linkPeer) Close(ctx context.Context, id string) error {
-	if !p.Owns(id) && p.Joined(id) {
-		return p.s.st.Keep(joinedKey(p.whose(), id), "")
-	}
-	if !p.Owns(id) {
+	whose := p.whose()
+	forPeer, ok := p.s.heldValue(whose, id)
+	if !ok {
 		return session.ErrNotFound
 	}
-	if err := p.s.ss.Stop(ctx, id); err != nil && !errors.Is(err, session.ErrNotLive) {
+	if err := p.s.st.ForgetKept(heldKey(id, whose)); err != nil {
 		return err
 	}
-	// Whose it was, kept: B may bring it back (an agent archived in its channel, back: Open
-	// with it as Resume).
-	if err := p.s.st.Keep(droveKey(id), p.whose()); err != nil {
+	if !forPeer {
+		return nil
+	}
+	if err := p.s.st.Keep(droveKey(id, whose), "1"); err != nil {
 		return err
 	}
-	return p.s.st.Keep(session.DrivenKey+id, "")
+	if rem, _ := p.s.holdersOf(id); len(rem) == 0 && (p.s.ch == nil || len(p.s.ch.Of(id)) == 0) {
+		if err := p.s.ss.Stop(ctx, id); err != nil && !errors.Is(err, session.ErrNotLive) {
+			return err
+		}
+	}
+	p.s.m.Refresh([]string{id})
+	return nil
 }
 
-// droveKey keeps whose session id was run for, B (linkPeer.whose), once B is done with it
-// (Close): B's to carry on again (Open with it as Resume).
-func droveKey(id string) string { return "drove:" + id }
+// droveKey keeps that linked Iridium whose held peer-started session id before releasing it
+// (Close), so whose may carry it on again (Open with it as Resume).
+func droveKey(id, whose string) string { return "drove:" + id + "/" + whose }
 
 // Choices: what a session of the login shared with B may be started with here, as this
 // Iridium's own add menu has it for that kind.

@@ -249,7 +249,7 @@ func TestFarMember(t *testing.T) {
 	if b.s.far.Far(far) != "" {
 		t.Fatal("still routed there")
 	}
-	if a.s.st.Kept("driven:"+far) != "" {
+	if a.s.heldBy(b.s.self, far) {
 		t.Fatal("A still runs it for B")
 	}
 }
@@ -494,9 +494,9 @@ func TestFarIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.s.far.Put(bid, rm.App)
-	whose, _, _ := strings.Cut(a.s.st.Kept(session.DrivenKey+x), "/")
+	whose := a.s.remoteHolder(x)
 	a.s.st.Keep(drivesKey(whose, bid), x)
-	a.s.st.Keep(session.DrivenKey+x, whose+"/"+bid)
+	a.s.st.Keep(heldKey(x, whose), session.HeldPeer)
 	// A takes no ID but its own (no Alias).
 	if err := b.s.ss.SetEffort(ctx, bid, "max"); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("called by B's ID: %v", err)
@@ -548,8 +548,8 @@ func TestFarIDs(t *testing.T) {
 		t.Fatalf("no message of it: %+v", msgs)
 	}
 	// A's own record of whose it is names it by its one ID now (its ir goes to B by it).
-	if got := a.s.st.Kept(session.DrivenKey + x); got != whose+"/"+x {
-		t.Fatalf("A's driven row: %q", got)
+	if peer, ok := a.s.heldValue(whose, x); !ok || !peer {
+		t.Fatalf("A's held row: peer=%v ok=%v", peer, ok)
 	}
 	// Called by its one ID: in the channel, and set at A.
 	b.send("web", ch, api.Send{Text: "@" + nick + " pong"})
@@ -866,8 +866,8 @@ func TestFarAgentCard(t *testing.T) {
 
 	// Archived out of the channel: A is done with it; kept here, listed as archived.
 	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/"+member+"?archive=1", nil, &ms)
-	if b.s.far.Far(far) != rm.App || a.s.drivenFor(far) != "" {
-		t.Fatalf("A not done with it, or forgotten here: %q %q", b.s.far.Far(far), a.s.drivenFor(far))
+	if b.s.far.Far(far) != rm.App || a.s.remoteHolder(far) != "" {
+		t.Fatalf("A not done with it, or forgotten here: %q %q", b.s.far.Far(far), a.s.remoteHolder(far))
 	}
 	if st, err := b.s.ss.State(far); err != nil || !st.Archived {
 		t.Fatalf("archived here: %+v %v", st, err)
@@ -878,8 +878,8 @@ func TestFarAgentCard(t *testing.T) {
 	// Brought back: run for B again, in the channel under the name it had.
 	ms = api.ChannelMembers{}
 	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/archived/"+member, nil, &ms)
-	if b.s.far.Far(far) != rm.App || a.s.drivenFor(far) == "" || !b.s.ch.In(ch, far) || len(ms.Archived) != 0 {
-		t.Fatalf("not back: %q %q %v %+v", b.s.far.Far(far), a.s.drivenFor(far), b.s.ch.In(ch, far), ms.Archived)
+	if b.s.far.Far(far) != rm.App || a.s.remoteHolder(far) == "" || !b.s.ch.In(ch, far) || len(ms.Archived) != 0 {
+		t.Fatalf("not back: %q %q %v %+v", b.s.far.Far(far), a.s.remoteHolder(far), b.s.ch.In(ch, far), ms.Archived)
 	}
 	if r, ok := b.s.farOf(far); !ok || r.App != rm.App || r.Login != "claude" {
 		t.Fatalf("not kept as A's: %+v", r)
@@ -981,7 +981,7 @@ func TestLinkJoinItself(t *testing.T) {
 	b.want(403, "web", "DELETE", "/v1/internal/channels/"+made.ID+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, sid))+"?archive=1", nil, nil)
 	// It leaves: B's no more, its agent going on at A.
 	a.want(200, "agent-in:"+sid, "DELETE", "/v1/internal/channels/"+room+"/members/self", nil, nil)
-	for end := time.Now().Add(10 * time.Second); a.s.st.Kept(joinedKey(b.s.self, sid)) != ""; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); a.s.heldBy(b.s.self, sid); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("still B's at A")
 		}

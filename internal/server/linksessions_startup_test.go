@@ -55,7 +55,7 @@ func TestLinkFirstHostedSnapshotAfterStartup(t *testing.T) {
 	if err := st.SetProfile(store.ChannelProfileKey(id), store.Profile{Avatar: glyph}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Keep(session.DrivenKey+id, linkWhose(link)+"/"+id); err != nil {
+	if err := st.Keep(heldKey(id, linkWhose(link)), session.HeldPeer); err != nil {
 		t.Fatal(err)
 	}
 

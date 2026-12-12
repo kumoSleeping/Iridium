@@ -142,7 +142,7 @@ func TestUpgradeUsageLink(t *testing.T) {
 	if _, err := s.links.Add(serverlink.Link{ID: "l1", Name: "Bee", URL: "https://bee.example", App: "appB"}); err != nil {
 		t.Fatal(err)
 	}
-	s.st.Keep(session.DrivenKey+"run", "appX/run")
+	s.st.Keep(oldDrivenPrefix+"run", "appX/run")
 	for _, u := range []store.Usage{
 		{Terminal: oldLinkUsage, Session: "run", Agent: "claude", Model: "m", Input: 1},
 		{Terminal: oldLinkUsage, Session: "done", Agent: "claude", Model: "m", Input: 2},
@@ -659,5 +659,66 @@ func TestUpgradeComputerType(t *testing.T) {
 	}
 	if _, err := g.CheckName("oldpc", api.TypeComputer); err != gate.ErrNameTaken {
 		t.Fatalf("a computer by its name: %v", err)
+	}
+}
+
+// Legacy single-owner driven:<id>, secondary joined:<whose>/<id>, and single-owner drove:<id> keys
+// migrate losslessly into multi-node held:<whose>/<id> and drove:<whose>/<id> keys, removing the
+// old keys and remaining idempotent on repeat runs.
+func TestUpgradeHeldSessions(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	st := b.s.st
+	for k, v := range map[string]string{
+		oldDrivenPrefix + "s1":       "nodeB/s1",
+		oldJoinedPrefix + "nodeC/s1": "1",
+		oldDrivenPrefix + "s2":       "nodeB/oldB2",
+		oldJoinedPrefix + "nodeD/s3": "1",
+		oldDrovePrefix + "s4":        "nodeB",
+	} {
+		if err := st.Keep(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Keep(upgradePrefix+"0.3.0-held-sessions", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+
+	for k, want := range map[string]string{
+		heldKey("s1", "nodeB"):  "peer",
+		heldKey("s1", "nodeC"):  "peer",
+		heldKey("s2", "nodeB"):  "peer",
+		heldKey("s3", "nodeD"):  "own",
+		droveKey("s4", "nodeB"): "1",
+	} {
+		if got := st.Kept(k); got != want {
+			t.Errorf("Kept(%q) = %q, want %q", k, got, want)
+		}
+	}
+	for _, prefix := range []string{oldDrivenPrefix, oldJoinedPrefix} {
+		if left, err := st.KeptUnder(prefix); err != nil || len(left) != 0 {
+			t.Errorf("leftover %q: %v (err=%v)", prefix, left, err)
+		}
+	}
+	if got := st.Kept(oldDrovePrefix + "s4"); got != "" {
+		t.Errorf("legacy drove:s4 still kept: %q", got)
+	}
+	if got, peer := b.s.holdersOf("s1"); !peer || !slices.Equal(got, []string{"nodeB", "nodeC"}) {
+		t.Errorf("holdersOf(s1) = %v, want [nodeB nodeC]", got)
+	}
+	// Idempotent second run changes nothing.
+	if err := b.s.upgradeHeldSessions(); err != nil {
+		t.Fatalf("second upgradeHeldSessions: %v", err)
+	}
+	if got := st.Kept(droveKey("s4", "nodeB")); got != "1" {
+		t.Errorf("droveKey after second run = %q, want 1", got)
+	}
+	// Releasing the original driven nodeB keeps s1 peer-started while nodeC still holds it.
+	if err := st.ForgetKept(heldKey("s1", "nodeB")); err != nil {
+		t.Fatal(err)
+	}
+	if got, peer := b.s.holdersOf("s1"); !peer || !slices.Equal(got, []string{"nodeC"}) {
+		t.Errorf("holdersOf(s1) after nodeB release = %v (forPeer=%v), want [nodeC] (forPeer=true)", got, peer)
 	}
 }

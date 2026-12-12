@@ -209,10 +209,15 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	}
 	s := l.s
 	var of store.UsageOf
-	whose, only := s.drivenFor(id), []string(nil)
-	// Asked by an Iridium it put itself in a channel of (Joined): the turns that one called alone.
-	if w := s.callerApp(ask.Ir); whose == "" && w != "" && s.st.Kept(joinedKey(w, id)) != "" {
-		whose, only = w, []string{w}
+	whose, only := "", []string(nil)
+	if w := s.callerApp(ask.Ir); w != "" && s.heldBy(w, id) {
+		whose = w
+		hs, forPeer := s.holdersOf(id)
+		if !forPeer || s.ch != nil && len(s.ch.Of(id)) > 0 || len(hs) > 1 {
+			only = []string{w}
+		}
+	} else {
+		whose = s.remoteHolder(id)
 	}
 	if whose == "" {
 		of.Keep = func(m string) bool { return m == at.Computer }
@@ -222,7 +227,7 @@ func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageA
 	of.Sessions = func(x string) bool {
 		v, seen := runFor[x]
 		if !seen {
-			v = s.drivenFor(x) == whose || s.st.Kept(joinedKey(whose, x)) != ""
+			v = s.heldBy(whose, x)
 			runFor[x] = v
 		}
 		return v

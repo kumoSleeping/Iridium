@@ -119,12 +119,8 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 // woke (linkOrigin): it goes to them there (linkPeer.AskFor), needs no one here (kumo,
 // 2026-12-08: never the host's for another's turn).
 func (s *Server) theirsThere(n api.Need) bool {
-	whose := s.drivenFor(n.Session)
-	if whose == "" {
-		return false
-	}
 	o, ok := s.askOriginOf(n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":"))
-	return ok && o.App == whose
+	return ok && s.heldBy(o.App, n.Session)
 }
 
 // streamFilter is an event stream's hub.Filter: "needs" as the caller sees it (needsFor), the

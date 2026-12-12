@@ -1440,3 +1440,287 @@ func TestFarTurnDirectSpeakerAndOwnNodeArg(t *testing.T) {
 		t.Fatalf("web HTTP caller /v1/internal/me with mismatched Satori-User-ID: %d %s", code, raw)
 	}
 }
+
+// A session hosted on A for B may, in a turn B called, migrate itself and a sleeping same-node
+// teammate from the same calling channel on B into C's shared channel (while refusing a session
+// from a different channel on B). B and C then hold both sessions equally: removing them from B
+// does not stop their live processes on A while C still holds them; C wakes and drives them
+// (including forwarding ir to C), and removing from the last holder stops the process.
+func TestMultiNodeHoldRefCountAndTeammateMigration(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	c := start(t)
+	pairBoth(t, c, r.a)
+
+	gc, err := c.s.st.CreateWorkspace("gc", filepath.Join(c.work, "gc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cCh satori.Channel
+	c.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "c-room"}, "_data": map[string]any{"cwd": atHost(c.work)}}, &cCh)
+	if err := c.s.st.Assign(cCh.ID, gc, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lk := range c.s.links.List() {
+		if lk.App == r.a.s.self {
+			c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gc}}, nil)
+		}
+	}
+
+	// Add a sleeping teammate `mate` on A into B's same channel r.ch, and `outsider` on A into a
+	// different channel `otherCh` on B.
+	var ms api.ChannelMembers
+	r.b.want(200, "web", "POST", "/v1/internal/channels/"+r.ch+"/members", api.NewMember{Node: r.a.s.self, Agent: "claude", Nick: "mate"}, &ms)
+	iMate := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Shown == "mate" })
+	if iMate < 0 {
+		t.Fatalf("mate missing in r.ch: %+v", ms.Members)
+	}
+	mate := ms.Members[iMate].Session
+	// Start mate once so its process is live, then wait for it to return to idle (sleeping teammate).
+	r.b.send("web", r.ch, api.Send{Text: "@mate warmup"})
+	r.b.waitSaid("web", r.ch, "ok: #", "warmup")
+
+	otherCh := r.b.create(200, "web", api.NewSession{Cwd: place.At("", r.b.s.ownName()) + ":" + r.b.work})
+	var otherMS api.ChannelMembers
+	r.b.want(200, "web", "POST", "/v1/internal/channels/"+otherCh+"/members", api.NewMember{Node: r.a.s.self, Agent: "claude", Nick: "outsider"}, &otherMS)
+	iOut := slices.IndexFunc(otherMS.Members, func(m api.ChannelMember) bool { return m.Shown == "outsider" })
+	if iOut < 0 {
+		t.Fatalf("outsider missing in otherCh: %+v", otherMS.Members)
+	}
+	outsider := otherMS.Members[iOut].Session
+
+	// Wake `r.far` (lead) in r.ch on B with HOLD.
+	r.b.send("web", r.ch, api.Send{Text: "@" + r.nick + " HOLD"})
+	waitFarTurn(t, r.a, r.b, r.far)
+	bTurnOpen := true
+	defer func() {
+		if bTurnOpen {
+			r.b.send("web", r.ch, api.Send{Text: "@" + r.nick + " done"})
+		}
+	}()
+
+	cRoom := "/v1/internal/channels/" + url.PathEscape(c.s.self+"/"+cCh.ID) + "/members"
+	// Bringing `outsider` from another channel on B is refused with 403 errThirdHop.
+	if code, raw := r.ir("POST", cRoom, api.NewMember{Session: outsider}); code != 403 || c.s.ch.In(cCh.ID, outsider) {
+		t.Fatalf("outsider migrated across channels: %d %s", code, raw)
+	}
+	// Lead migrates both itself and sleeping teammate `mate` from r.ch into C's channel in one turn.
+	if code, raw := r.ir("POST", cRoom, api.NewMember{Session: r.far}); code != 200 || !c.s.ch.In(cCh.ID, r.far) {
+		t.Fatalf("lead self-migration to C: %d %s", code, raw)
+	}
+	if code, raw := r.ir("POST", cRoom, api.NewMember{Session: mate}); code != 200 || !c.s.ch.In(cCh.ID, mate) {
+		t.Fatalf("sleeping teammate migration to C: %d %s", code, raw)
+	}
+
+	// Both B and C now hold r.far and mate on A; neither leaks into A's own top-level session list.
+	wantHolders := []string{r.b.s.self, c.s.self}
+	slices.Sort(wantHolders)
+	for _, sid := range []string{r.far, mate} {
+		if got, peer := r.a.s.holdersOf(sid); !peer || !slices.Equal(got, wantHolders) {
+			t.Fatalf("holdersOf(%s) = %v, want %v", sid, got, wantHolders)
+		}
+	}
+	aRows, err := r.a.s.m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(aRows, func(s api.Session) bool { return s.ID == r.far || s.ID == mate }) {
+		t.Fatalf("peer-held sessions leaked into A's own session list: %+v", aRows)
+	}
+
+	// End lead's B-turn cleanly, then remove BOTH lead and mate from B's channel (triggering Close from B).
+	r.b.send("web", r.ch, api.Send{Text: "@" + r.nick + " done"})
+	bTurnOpen = false
+	for deadline := time.Now().Add(10 * time.Second); !r.seen(false); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("B turn did not finish")
+		}
+	}
+	for _, sid := range []string{r.far, mate} {
+		r.b.want(200, "web", "DELETE", "/v1/internal/channels/"+r.ch+"/members/"+url.PathEscape(ident.AgentOf(r.b.s.self, sid)), nil, nil)
+	}
+
+	// Because C still holds both sessions, B's Close must NOT stop their live processes on A!
+	for _, sid := range []string{r.far, mate} {
+		if got, peer := r.a.s.holdersOf(sid); !peer || !slices.Equal(got, []string{c.s.self}) {
+			t.Fatalf("holdersOf(%s) after leaving B = %v, want [%s]", sid, got, c.s.self)
+		}
+		st, err := r.a.s.m.State(sid)
+		if err != nil || !st.Live {
+			t.Fatalf("session %s process stopped when leaving B despite C holding it: %+v %v", sid, st, err)
+		}
+	}
+	aRowsAfterB, err := r.a.s.m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(aRowsAfterB, func(s api.Session) bool { return s.ID == r.far || s.ID == mate }) {
+		t.Fatalf("peer-started sessions appeared in A's sidebar list after leaving B while C still holds them: %+v", aRowsAfterB)
+	}
+
+	// Wake `mate` and `lead` from C's channel: both answer on C, and `lead`'s ir forwards to C.
+	c.send("web", cCh.ID, api.Send{Text: "@mate hello-from-c"})
+	c.waitSaid("web", cCh.ID, "ok: #", "hello-from-c")
+
+	c.send("web", cCh.ID, api.Send{Text: "@" + r.nick + " HOLD"})
+	waitFarTurn(t, r.a, c, r.far)
+	var selfCard api.Self
+	if code := r.a.do("agent-in:"+r.far, "GET", "/v1/internal/self", nil, &selfCard); code != 200 || !slices.ContainsFunc(selfCard.Channels, func(m api.MeChannel) bool { return m.Channel == cCh.ID }) {
+		t.Fatalf("GET /v1/internal/self in C's turn did not forward to C: %d %+v", code, selfCard)
+	}
+	c.send("web", cCh.ID, api.Send{Text: "@" + r.nick + " done"})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := c.s.ss.State(r.far); err == nil && st.Status == api.StatusIdle {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("C turn did not finish")
+		}
+	}
+
+	// Local-turn isolation on A: even when C already holds a local session `localOut` in another
+	// channel `cCh2`, an unrelated agent `localLead` in a different local channel on A cannot add
+	// `localOut` into `cCh` via joinsItself (403).
+	var cCh2 satori.Channel
+	c.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "c-room-2"}, "_data": map[string]any{"cwd": atHost(c.work)}}, &cCh2)
+	if err := c.s.st.Assign(cCh2.ID, gc, true); err != nil {
+		t.Fatal(err)
+	}
+	local1 := r.a.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(r.a.work), Text: "l1"})
+	r.a.waitReply("web", local1, "ok: l1")
+	localLead := r.a.agentOf(local1)
+	local2 := r.a.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(r.a.work), Text: "l2"})
+	r.a.waitReply("web", local2, "ok: l2")
+	localOut := r.a.agentOf(local2)
+	r.a.want(200, "agent-in:"+localOut, "POST", "/v1/internal/channels/"+url.PathEscape(c.s.self+"/"+cCh2.ID)+"/members", api.NewMember{Session: localOut}, nil)
+	if !r.a.s.heldBy(c.s.self, localOut) {
+		t.Fatal("C should hold localOut after self-join into cCh2")
+	}
+	var rawLocal string
+	if code := r.a.do("agent-in:"+localLead, "POST", cRoom, api.NewMember{Session: localOut}, &rawLocal); code != 403 || c.s.ch.In(cCh.ID, localOut) {
+		t.Fatalf("local non-teammate added localOut into C channel: %d %s", code, rawLocal)
+	}
+
+	// Removing `mate` from C (the last holder, with zero local channels on A) stops its process on A.
+	c.want(200, "web", "DELETE", "/v1/internal/channels/"+cCh.ID+"/members/"+url.PathEscape(ident.AgentOf(c.s.self, mate)), nil, nil)
+	if got, _ := r.a.s.holdersOf(mate); len(got) != 0 {
+		t.Fatalf("holdersOf(mate) after leaving C = %v, want empty", got)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := r.a.s.m.State(mate)
+		if err == nil && !st.Live {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("mate process still live after last holder released it: %+v %v", st, err)
+		}
+	}
+}
+
+// A standalone session started on A itself (in A's sidebar, in no local channel on A) that puts
+// itself into B's shared channel remains visible in A's own sidebar list, never attributes default
+// turns to B, cannot be hopped by B to C, and is NOT stopped when B removes it while a turn is
+// actively running on A.
+func TestOwnStandaloneSessionJoinKeepsSidebarAndLiveTurn(t *testing.T) {
+	t.Parallel()
+	a, b := start(t), start(t)
+	pairBoth(t, a, b)
+
+	gb, err := b.s.st.CreateWorkspace("gb", filepath.Join(b.work, "gb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bCh satori.Channel
+	b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "b-room"}, "_data": map[string]any{"cwd": atHost(b.work)}}, &bCh)
+	if err := b.s.st.Assign(bCh.ID, gb, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lk := range b.s.links.List() {
+		if lk.App == a.s.self {
+			b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gb}}, nil)
+		}
+	}
+
+	// Standalone sidebar session on A: not in any channel on A (len(a.s.ch.Of(own)) == 0).
+	own, err := a.s.m.Create(t.Context(), api.NewSession{Agent: api.AgentClaude, Cwd: a.work}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.s.ch.Of(own)) != 0 {
+		t.Fatalf("expected standalone session in 0 local channels, got %v", a.s.ch.Of(own))
+	}
+
+	// own joins B's shared channel.
+	bRoom := "/v1/internal/channels/" + url.PathEscape(b.s.self+"/"+bCh.ID) + "/members"
+	a.want(200, "agent-in:"+own, "POST", bRoom, api.NewMember{Session: own}, nil)
+	if !b.s.ch.In(bCh.ID, own) {
+		t.Fatal("own should be in B's channel")
+	}
+	if forPeer, ok := a.s.heldValue(b.s.self, own); !ok || forPeer {
+		t.Fatalf("own session heldValue: ok=%v forPeer=%v, want ok=true forPeer=false", ok, forPeer)
+	}
+	if got := a.s.remoteHolder(own); got != "" {
+		t.Fatalf("remoteHolder(own) = %q, want empty", got)
+	}
+
+	// Scenario 2 (#380): own MUST remain visible in A's sidebar list while held by B!
+	rows, err := a.s.m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rows, func(s api.Session) bool { return s.ID == own }) {
+		t.Fatalf("standalone own session disappeared from A's sidebar list after joining B: %+v", rows)
+	}
+
+	// Scenario 1 (#380): start a live turn on A, then remove own from B's channel (Close);
+	// A's running turn and live process MUST NOT be stopped!
+	gate := filepath.Join(t.TempDir(), "release")
+	if _, err := a.s.m.Send(t.Context(), own, "local-work "+gate+" UNTIL", "网页"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := a.s.m.State(own)
+		if err == nil && st.Live && st.Status == api.StatusRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("own never entered running state on A: %+v %v", st, err)
+		}
+	}
+
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+bCh.ID+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, own)), nil, nil)
+	if a.s.heldBy(b.s.self, own) {
+		t.Fatal("B should no longer hold own after removal")
+	}
+	st, err := a.s.m.State(own)
+	if err != nil || !st.Live || st.Status != api.StatusRunning {
+		t.Fatalf("B's Close stopped A's own running standalone session: %+v %v", st, err)
+	}
+
+	// Release the gate and verify the running turn on A completes cleanly without interruption.
+	if err := os.WriteFile(gate, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := a.s.m.State(own)
+		if err == nil && st.Live && st.Status == api.StatusIdle && st.Last != nil && strings.Contains(st.Last.Text, "local-work") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("own turn on A did not complete cleanly: %+v %v", st, err)
+		}
+	}
+
+	// Also verify remoteHolder returns "" (never alphabetical hs[0]) when multiple peers hold a
+	// peer-started session that has no recorded lastOriginKey.
+	const uncalled = "uncalled-peer-session"
+	if err := a.s.st.Keep(heldKey(uncalled, "nodeZ"), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.st.Keep(heldKey(uncalled, "nodeA"), session.HeldPeer); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.s.remoteHolder(uncalled); got != "" {
+		t.Fatalf("remoteHolder with multiple holders and no input history = %q, want empty", got)
+	}
+}

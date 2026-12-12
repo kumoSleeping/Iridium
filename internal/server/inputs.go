@@ -180,8 +180,8 @@ func (f relayFacts) AgentColors(ch string) (map[string]string, bool) {
 func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Computer, bool) {
 	s := f.s
 	// A turn another Iridium called: the hosts and its person's computers there (farcomputers.go).
-	if whose := s.drivenFor(id); whose != "" && o.App == whose {
-		if l, ok := s.linkOfWhose(whose); ok {
+	if s.heldBy(o.App, id) {
+		if l, ok := s.linkOfWhose(o.App); ok {
 			return s.farComputersFor(id, l.ID, o)
 		}
 	}

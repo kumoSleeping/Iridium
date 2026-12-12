@@ -19,6 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/upgrade"
 )
@@ -78,6 +79,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.2.123-computer-type", (*Server).upgradeComputerType},
 	{"0.2.125-own-agent-logins", (*Server).upgradeOwnAgentLogins},
 	{"0.3.0-active-names", (*Server).upgradeActiveNames},
+	{"0.3.0-held-sessions", (*Server).upgradeHeldSessions},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -289,7 +291,8 @@ func (s *Server) upgradeUsageLink() error {
 	var moved int64
 	lost := 0
 	for _, id := range ids {
-		whose := cmp.Or(s.drivenFor(id), only)
+		drivenWhose, _, _ := strings.Cut(s.st.Kept(oldDrivenPrefix+id), "/")
+		whose := cmp.Or(drivenWhose, only)
 		if whose == "" {
 			lost++
 			continue
@@ -305,7 +308,12 @@ func (s *Server) upgradeUsageLink() error {
 }
 
 // oldLinkUsage is what the use of a session run for another Iridium was counted to before 0.2.111.
-const oldLinkUsage = "link"
+const (
+	oldLinkUsage    = "link"
+	oldDrivenPrefix = "driven:"
+	oldJoinedPrefix = "joined:"
+	oldDrovePrefix  = "drove:"
+)
 
 // upgradeModels: a model kept as an older Iridium named it, a session's or a role's, named as
 // now (harness.ModelNamer: dsh's of before 2026-11-08, of no provider).
@@ -997,4 +1005,68 @@ func (s *Server) upgradeActiveNames() error {
 		}
 		return st.UpdatedAt
 	})
+}
+
+// upgradeHeldSessions merges single-owner driven:<id> and secondary joined:<whose>/<id> keys into
+// per-session held:<id>/<whose> keys, and converts single-owner drove:<id>=<whose> keys into
+// drove:<id>/<whose>=1 keys.
+func (s *Server) upgradeHeldSessions() error {
+	driven, err := s.st.KeptUnder(oldDrivenPrefix)
+	if err != nil {
+		return err
+	}
+	migrated := 0
+	for k, v := range driven {
+		id := strings.TrimPrefix(k, oldDrivenPrefix)
+		whose, _, ok := strings.Cut(v, "/")
+		if ok && id != "" && whose != "" {
+			if err := s.st.Keep(heldKey(id, whose), session.HeldPeer); err != nil {
+				return err
+			}
+			migrated++
+		}
+	}
+	if _, err := s.st.ForgetKeptUnder(oldDrivenPrefix); err != nil {
+		return err
+	}
+	joined, err := s.st.KeptUnder(oldJoinedPrefix)
+	if err != nil {
+		return err
+	}
+	for k, v := range joined {
+		rest := strings.TrimPrefix(k, oldJoinedPrefix)
+		whose, id, ok := strings.Cut(rest, "/")
+		if ok && v != "" && whose != "" && id != "" && s.st.Kept(heldKey(id, whose)) == "" {
+			if err := s.st.Keep(heldKey(id, whose), s.joinHeldValue(id)); err != nil {
+				return err
+			}
+			migrated++
+		}
+	}
+	if _, err := s.st.ForgetKeptUnder(oldJoinedPrefix); err != nil {
+		return err
+	}
+	drove, err := s.st.KeptUnder(oldDrovePrefix)
+	if err != nil {
+		return err
+	}
+	for k, v := range drove {
+		rest := strings.TrimPrefix(k, oldDrovePrefix)
+		if strings.Contains(rest, "/") {
+			continue
+		}
+		if rest != "" && v != "" {
+			if err := s.st.Keep(droveKey(rest, v), "1"); err != nil {
+				return err
+			}
+		}
+		if err := s.st.ForgetKept(k); err != nil {
+			return err
+		}
+	}
+	if migrated > 0 {
+		s.m.Refresh(nil)
+	}
+	s.logf("server: upgrade: %d remote session holds migrated", migrated)
+	return nil
 }

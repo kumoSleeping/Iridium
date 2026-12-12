@@ -59,12 +59,14 @@ func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) boo
 	if !x.Takes(ir, sessions.TakesIr) || x.s.links == nil {
 		return false
 	}
-	// B's ID for it: "<whose>/<B's ID>" (session.DrivenKey).
-	_, there, ok := strings.Cut(x.s.st.Kept(session.DrivenKey+id), "/")
-	if !ok || there == "" {
+	l, ok := x.s.links.Get(ir)
+	if !ok {
 		return false
 	}
-	return x.s.links.Forward(w, r, ir, there)
+	if !x.s.heldBy(linkWhose(l), id) {
+		return false
+	}
+	return x.s.links.Forward(w, r, ir, id)
 }
 
 func (x linkIr) Greeted(ir string, h sessions.Hello) { x.hello.Store(ir, h) }
