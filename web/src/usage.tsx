@@ -68,9 +68,9 @@ export const usageAhead = (at?: UsageAt) => {
   void queryClient.prefetchQuery(usageQ(FIRST_RANGE, at, scope));
   // Everyone's here: its 额度 too, and the usage here its 5 小时 and 7 天 windows are split by.
   if (at?.node || at?.session || !manages(queryClient.getQueryData<Me>(["me"]))) return;
-  void queryClient.prefetchQuery(usageQ(1));
-  if (scope === "used") void queryClient.prefetchQuery(usageQ(7));
-  void queryClient.prefetchQuery(quotaQ);
+  void queryClient.prefetchQuery(usageQ(1, at, scope));
+  void queryClient.prefetchQuery(quotaQ(scope));
+  if (scope === "used") void queryClient.prefetchQuery(quotaQ()); // The local accounts to refresh on open.
 };
 /** The last days' usage by weekday and hour: the heat map's. */
 const heatQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["usage", days, at.node ?? "", at.session ?? "", "weekhour", scope], queryFn: () => api.usage(days, undefined, "weekhour", at.node, at.session, scope), staleTime: 30_000 });
@@ -413,33 +413,40 @@ export function UsagePage() {
       if (!scoped) return;
       const other = scope === "used" ? "agents" : "used";
       void qc.prefetchQuery(usageQ(days, where, other));
+      if (manages(qc.getQueryData<Me>(["me"]))) {
+        void qc.prefetchQuery(quotaQ(other));
+        void qc.prefetchQuery(usageQ(1, where, other));
+        void qc.prefetchQuery(usageQ(7, where, other));
+      }
       if (view === "heat" && days > 1) void qc.prefetchQuery(heatQ(days, where, other));
     }, 300);
     return () => clearTimeout(id);
   }, [came, qc, view, where, scope, scoped, days]);
   const rows = useMemo(() => (u?.rows ?? []).filter((r) => !hidden.has(r.agent)), [u, hidden]);
-  // The quota of this Iridium's accounts (everyone's here alone), each window's used part split by
-  // who used it in its span: the last 24 hours by hour (5 小时), the last 7 days (7 天).
+  // Attribute each quota window using usage in the same scope and on its execution node.
   const here = !where.node && !where.session;
-  const quota = quotaRead(useQuota());
+  const quota = quotaRead(useQuota(scope));
   // Opened, each agent's quota read again (refreshQuota: once a minute at most), drawn meanwhile
   // as last read (docs/前端设计规范.md "额度在打开时读").
   const refreshQuota = useRefreshQuota(apps?.apps.find((a) => a.host)?.computer?.agents);
   useEffect(() => void (here && refreshQuota()), [here]);
-  const hourQ = useQuery({ ...usageQ(1), enabled: here && quota.length > 0 }).data;
-  const weekQ = useQuery({ ...usageQ(7), enabled: here && quota.length > 0 }).data;
-  const hourU = useMemo(() => byVia(hourQ), [hourQ]);
-  const weekU = useMemo(() => byVia(weekQ), [weekQ]);
+  const hourQ = useQuery({ ...usageQ(1, where, scope), enabled: here && quota.length > 0 }).data;
+  const weekQ = useQuery({ ...usageQ(7, where, scope), enabled: here && quota.length > 0 }).data;
+  const hourU = useMemo(() => keyUsage(hourQ), [hourQ, keyUsage]);
+  const weekU = useMemo(() => keyUsage(weekQ), [weekQ, keyUsage]);
   const s = useMemo(() => summarize(rows, day, m.value), [rows, day, m]);
   const groups = useMemo(() => grouped(u, s.byLogin, scope), [u, s.byLogin, scope]);
   // Colours from every login in the range, so a harness taken out recolours no one: each its
   // avatar's, apart from the others' (hues.ts).
-  // Node detail rows share the login's colour across machines. Quota keeps its local byVia keys.
-  const people = nodes ? q.data : u;
+  // Include logins seen only in a quota window. Node views share the raw login's hue across nodes.
   const ids = useMemo(() => {
-    const terms = { ...hourU?.terminals, ...weekU?.terminals, ...people?.terminals };
-    return [...new Set([...(people?.rows ?? []), ...(weekU?.rows ?? []), ...(hourU?.rows ?? [])].map((r) => r.terminal))].map((id) => [id, terms[id]?.avatar] as [string, string | undefined]);
-  }, [people, weekU, hourU]);
+    const avatars = new Map<string, string | undefined>();
+    for (const snapshot of nodes ? [hourQ, weekQ, q.data] : [hourU, weekU, u]) {
+      if (!snapshot) continue;
+      for (const { terminal } of snapshot.rows) avatars.set(terminal, snapshot.terminals[terminal]?.avatar);
+    }
+    return [...avatars];
+  }, [nodes, hourQ, weekQ, q.data, hourU, weekU, u]);
   // The rows in the measure's order: reordered, each slides from where it was to where it is.
   const listRef = useRef<HTMLElement>(null);
   const spots = useRef(new Map<string, number>());
@@ -619,9 +626,11 @@ export function UsagePage() {
     day && chip("day", dayLabel(day), () => setDay(null), undefined, "shrink-0"),
     (!all || filter.only) && chip("who", pickedName, everyone, pickedColor && <Dot color={pickedColor} on />, "shrink-0"),
   ];
-  // Quota always uses local sources. Without a source list, shares orders each window by its tokens.
+  // Quota follows harness filters. Left-hand login and node selections apply to usage alone.
   const quotaShares = here && (
-    <UsageQuota qs={quota} hour={hourU} week={weekU} hidden={hidden} order={nodes ? [] : s.order} color={(id) => colors.get(id)} name={(id) => who(!nodes && u?.terminals[id] ? u : weekU?.terminals[id] ? weekU : hourU, id).name} />
+    <UsageQuota qs={quota} hour={hourU} week={weekU} hidden={hidden} order={nodes ? [] : s.order}
+      color={loginColor} name={(id) => who(u?.terminals[id] ? u : weekU?.terminals[id] ? weekU : hourU, id).name}
+      nodes={nodes ? { order: groups.map((g) => g.id), name: groupName, avatar: (id) => u?.terminals[id]?.avatar || nodeIn(id, apps?.apps).face } : undefined} />
   );
   const figure = u && <Figure text={metric === "cost" ? dollars(total) : tokens(Math.round(total))} k={metric} />;
   const chart = !u ? (

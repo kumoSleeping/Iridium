@@ -743,7 +743,8 @@ export const api = {
   /** GET /v1/internal/usage: the last days' tokens by day, app, agent and model; terminal: one app only; by hour: the last 24 hours'; its days and hours by this computer's clock (offset; otae #1260); by weekhour: by weekday and hour; node: only the turns run at that Iridium (its ID); session: where that session runs (another Iridium's, asked of it); scope used: this node's own wherever it ran. */
   usage: (days: number, terminal?: string, by?: "hour" | "weekhour", node?: string, session?: string, scope?: "agents" | "used") => get<Usage>(`/v1/internal/usage?days=${days}&offset=${-new Date().getTimezoneOffset() * 60 || 0}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${node ? `&node=${enc(node)}` : ""}${session ? `&session=${enc(session)}` : ""}${scope === "used" ? "&scope=used" : ""}`),
   /** GET /v1/internal/quota: each agent's account as last read, its quota windows or its balance. */
-  quota: () => get<Quota>("/v1/internal/quota"),
+  quota: (scope: "agents" | "used" = "agents", offset = -new Date().getTimezoneOffset() * 60 || 0) =>
+    get<Quota>(scope === "used" ? `/v1/internal/quota?scope=used&offset=${offset}` : "/v1/internal/quota"),
   /** GET /v1/internal/sessions/{id}/quota: the account session id's agent runs under where it runs (another Iridium's, asked of it); refresh: read now first. */
   sessionQuota: (id: string, refresh = false) => get<AgentQuota | null>(`/v1/internal/sessions/${encodeURIComponent(id)}/quota${refresh ? "?refresh=1" : ""}`),
   /** POST /v1/internal/quota/refresh: agent's quota read now, at most 20 s; the answer is all of it, as quota. */

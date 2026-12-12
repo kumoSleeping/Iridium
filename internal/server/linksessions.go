@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -448,6 +450,32 @@ func (p linkPeer) PeerUsage(_ context.Context, ask sessions.UsageAsk) (api.Usage
 	}
 	u.Rows, u.Channels = rows, nil
 	return u, nil
+}
+
+// PeerQuota answers with the offered agents' cached windows, with the requesting link as the
+// source. Account names, plans and monetary balances belong to the executor.
+func (p linkPeer) PeerQuota(ctx context.Context, offset int) (api.Quota, error) {
+	out := api.Quota{Agents: []api.AgentQuota{}}
+	if offset < -maxOffset || offset > maxOffset {
+		return out, fmt.Errorf("%w: invalid quota offset", session.ErrBadRequest)
+	}
+	offered := p.now().Offered
+	if len(offered) == 0 {
+		return out, nil
+	}
+	for _, q := range p.s.m.Quota().Agents {
+		for _, offer := range offered {
+			if offer.Agent == q.Agent && len(q.Windows) > 0 {
+				out.Agents = append(out.Agents, api.AgentQuota{Agent: q.Agent, Windows: slices.Clone(q.Windows), At: q.At, Live: q.Live})
+				break
+			}
+		}
+	}
+	app := p.whose()
+	err := p.s.countOtherTokens(ctx, &out, time.Now().In(time.FixedZone("", offset)), func(terminal, via string) bool {
+		return terminal == app || via == app // the two paths counted by PeerUsage
+	})
+	return out, err
 }
 
 var _ sessions.Peer = linkPeer{}

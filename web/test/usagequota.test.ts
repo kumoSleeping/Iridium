@@ -18,4 +18,16 @@ describe("shares", () => {
     expect(got.map(([id]) => id)).toEqual(["phone", "kumo", OTHER]);
     expect(got.map(([, p]) => p)).toEqual([10, 30, 10]);
   });
+
+  test("a node's own callers and other tokens divide its quota even when only others used it", () => {
+    const u = { ...hours, rows: [
+      row("2026-12-08T12", "kumo", 100),
+      { ...row("2026-12-08T12", "phone", 50), machine: "jp" },
+      { ...row("2026-12-08T12", "phone", 800), machine: "other" },
+    ] };
+    const window = { group: "session", percent: 60, otherTokens: 100 };
+    expect(shares("claude", window, u, known, [], now, "")).toEqual([["kumo", 30], [OTHER, 30]]);
+    expect(shares("claude", window, u, known, [], now, "jp")).toEqual([["phone", 20], [OTHER, 40]]);
+    expect(shares("claude", window, u, known, [], now, "idle")).toEqual([[OTHER, 60]]);
+  });
 });

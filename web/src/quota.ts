@@ -7,14 +7,18 @@ import type { Agent, AgentInfo, AgentQuota, Quota, QuotaWindow } from "./api/typ
 import { useAgents, useManages } from "./data";
 import { t } from "./i18n";
 import { agentName, AGENTS } from "./ui";
+import type { UsageScope } from "./usagevia";
 
 /** Each agent's account (GET /v1/internal/quota), asked again each minute while shown, not carried
  *  (kumo, 2026-11-24); one that fails keeps the last, and its read time says how old. */
-export const quotaQ = { queryKey: ["quota"], queryFn: api.quota, staleTime: 30_000, refetchInterval: 60_000 } as const;
+export const quotaQ = (scope: UsageScope = "agents") => {
+  const offset = -new Date().getTimezoneOffset() * 60 || 0;
+  return { queryKey: scope === "used" ? ["quota", "used", offset] : ["quota"], queryFn: () => api.quota(scope, offset), staleTime: 30_000, refetchInterval: 60_000 };
+};
 /** The accounts' quota: a non-guest's (docs/api.md "身份"); a guest is shown none. */
-export const useQuota = () => {
+export const useQuota = (scope: UsageScope = "agents") => {
   const full = useManages();
-  const q = useQuery({ ...quotaQ, enabled: full }).data;
+  const q = useQuery({ ...quotaQ(scope), enabled: full }).data;
   return full ? q : undefined;
 };
 
@@ -42,8 +46,10 @@ export function refreshQuota(agent: Agent, now = Date.now()) {
     .quotaRefresh(agent)
     .then(async (q) => {
       // One asked before this answer was made would come after it with less.
-      await queryClient.cancelQueries({ queryKey: quotaQ.queryKey });
-      queryClient.setQueryData<Quota>(quotaQ.queryKey, q);
+      const local = quotaQ().queryKey;
+      await queryClient.cancelQueries({ queryKey: local });
+      queryClient.setQueryData<Quota>(local, q);
+      void queryClient.invalidateQueries({ queryKey: ["quota", "used"] });
     })
     .catch(() => {})
     .finally(() => {
