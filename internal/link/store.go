@@ -54,6 +54,8 @@ type Pair struct {
 // far it has got: SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet, it asks B to
 // pair as As (this Iridium's name there), Pair how that stands.
 type Link struct {
+	On      bool    `json:"on"`
+	All     bool    `json:"all,omitempty"`
 	Master  string  `json:"master,omitempty"`
 	ID      string  `json:"id"`
 	Name    string  `json:"name"`
@@ -143,7 +145,10 @@ func check(n NewLink, dialsIn bool) (Link, error) {
 	if err != nil {
 		return Link{}, err
 	}
-	return Link{ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered, Groups: groups}, nil
+	if n.All {
+		groups = nil
+	}
+	return Link{On: true, All: n.All, ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered, Groups: groups}, nil
 }
 
 // peerHost marks a synthetic address used only on the peer transport.
@@ -262,7 +267,7 @@ func save(path string, ls []Link) error {
 func (l Link) view() View {
 	// Offered is a list where nothing is offered too: never null to a page (v0.2.98: a link with
 	// none drew its page blank).
-	v := View{ID: l.ID, Master: l.Master, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
+	v := View{On: l.On, All: l.All, ID: l.ID, Master: l.Master, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
 	if l.Token == "" {
 		v.Pairing = "asking"
 		if p := l.Pair; p != nil {
@@ -279,7 +284,7 @@ func (l Link) view() View {
 }
 
 // Shares: l shares folder group g with B.
-func (l Link) Shares(g int64) bool { return g != 0 && slices.Contains(l.Groups, g) }
+func (l Link) Shares(g int64) bool { return l.On && g != 0 && (l.All || slices.Contains(l.Groups, g)) }
 
 // offer is l's offer of login, if any.
 func (l Link) offer(login string) (Offer, bool) {

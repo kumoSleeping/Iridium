@@ -198,7 +198,8 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
-	resp, err := s.linkc.Fetch(r.Context(), id, path, r.Header)
+	as := s.linkLogin(callerOf(r), app)
+	resp, err := s.linkc.Fetch(r.Context(), id, path, r.Header, &as)
 	if errors.Is(err, serverlink.ErrOffline) {
 		placeError(w, errOffline)
 		return true
@@ -263,7 +264,8 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
-	resp, err := s.linkc.Fetch(r.Context(), id, path, nil)
+	as := s.linkLogin(callerOf(r), app)
+	resp, err := s.linkc.Fetch(r.Context(), id, path, nil, &as)
 	if errors.Is(err, serverlink.ErrOffline) {
 		placeError(w, errOffline)
 		return true

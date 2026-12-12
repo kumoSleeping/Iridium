@@ -282,8 +282,7 @@ func (s *Server) accessUpdated(machine, who string) {
 		s.watching.again(strings.TrimPrefix(who, s.self+"/"))
 		s.publishList()
 	case strings.HasPrefix(machine, "link:"):
-		node, _, _ := ident.Split(who)
-		s.watching.again(node)
+		s.publishLinkAccess(strings.TrimPrefix(machine, "link:"))
 	default:
 		s.dropTermSockets()
 	}

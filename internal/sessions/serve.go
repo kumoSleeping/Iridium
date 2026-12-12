@@ -176,7 +176,7 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		mu.Lock()
 		w := watched[n.Session]
 		mu.Unlock()
-		if w && n.Kind != session.NoticeWriting && n.Kind != session.NoticeThinking && n.Kind != session.NoticeUnwritten { // the words and thoughts as they come go as drafts
+		if w && p.Drives(n.Session) && n.Kind != session.NoticeWriting && n.Kind != session.NoticeThinking && n.Kind != session.NoticeUnwritten { // the words and thoughts as they come go as drafts
 			if !tells(p, n) {
 				return
 			}
@@ -224,6 +224,9 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 						return nil
 					}
 					_, id, _ := strings.Cut(st.Key, ":")
+					if !p.Drives(id) {
+						return nil
+					}
 					if strings.HasPrefix(st.Key, "session:") {
 						data = withAskFor(p, id, data)
 					}
@@ -241,6 +244,9 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	}
 	if err := greeted(ctx, c, p, watch); err != nil {
 		return err
+	}
+	if a, ok := p.(interface{ WatchAccess(context.Context, Conn) }); ok {
+		go a.WatchAccess(ctx, c)
 	}
 	for {
 		m, err := c.Read(ctx)
@@ -305,6 +311,11 @@ func greeted(ctx context.Context, c Conn, p Peer, watch func([]string)) error {
 // each checking at its entry what it is of; else one of Sessions' (PeerMay) of a session p drives
 // (Drives).
 func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessage, error) {
+	if a, ok := p.(interface{ CheckCall(Msg) error }); ok {
+		if err := a.CheckCall(m); err != nil {
+			return nil, err
+		}
+	}
 	if PeerCalls[m.M] {
 		return call(ctx, reflect.ValueOf(p), peerType, m.M, m.A)
 	}

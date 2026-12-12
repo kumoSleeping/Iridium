@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
@@ -55,7 +56,9 @@ var bg = context.Background()
 // made there over the connection it dialed (Attach). Its sessions' states carry App as their
 // Iridium: where they are, and not here.
 type Remote struct {
-	App string // that Iridium, as an app here
+	OnAccess func(api.LinkAccess)
+	Actor    func(context.Context) (string, bool)
+	App      string // that Iridium, as an app here
 	// Notify is told each notice of its sessions; OnState, each state of one ({key, value}, the
 	// value's Iridium made App); OnDraft, each piece of what one's agent writes. Set before Attach.
 	Notify  func(session.Notice)
@@ -204,6 +207,11 @@ func (r *Remote) Attach(ctx context.Context, c Conn) (err error) {
 			r.mu.Unlock()
 			if ch != nil {
 				ch <- m
+			}
+		case m.Access != nil:
+			var a api.LinkAccess
+			if r.OnAccess != nil && json.Unmarshal(m.Access, &a) == nil {
+				r.OnAccess(a)
 			}
 		case m.Notice != nil:
 			n := r.ours(*m.Notice)
@@ -461,6 +469,9 @@ func (r *Remote) call(ctx context.Context, method string, out []any, args ...any
 		defer cancel()
 	}
 	m := Msg{M: method}
+	if r.Actor != nil {
+		m.Who, m.Limited = r.Actor(ctx)
+	}
 	for _, a := range args {
 		b, err := json.Marshal(a)
 		if err != nil {

@@ -60,7 +60,7 @@ var errNoTerm = errors.New("no terminals at that computer")
 // computers its agent is told list this host for it, #1164).
 func (s *Server) termsAt(c caller, computer string) error {
 	if computer == "" {
-		if s.nonGuest(c) || s.isLinkCaller(c) || s.hostAgent(c, nil) || c.agent && s.isLinkCaller(caller{Identity: c.Identity}) {
+		if s.nonGuest(c) || s.linkRights(c).Bash || s.hostAgent(c, nil) {
 			return nil
 		}
 		return access.ErrManage
@@ -71,7 +71,7 @@ func (s *Server) termsAt(c caller, computer string) error {
 // termUser: c is of a kind that may have terminals at all: the host, a login of this node (a guest
 // has its own computer's), their agents, another Iridium's logins. Never another app or its
 // logins.
-func (s *Server) termUser(c caller) bool { return c.Host() || c.Web() || s.isLinkCaller(c) }
+func (s *Server) termUser(c caller) bool { return c.Host() || c.Web() || s.linkRights(c).Bash }
 
 // opener is who c is as a terminal's opener: a login of this node, the host, an app's login (not the
 // app, which every login of it is).

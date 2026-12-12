@@ -2792,6 +2792,8 @@ export interface GitHubPull {
  * /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
  */
 export interface ServerLink {
+  on: boolean;
+  all?: boolean;
   master?: string;
   id: string;
   name: string;
@@ -2849,6 +2851,7 @@ export interface ServerLinkOffer {
  * the code both sides show, named As there ("" this Iridium's own name).
  */
 export interface NewServerLink {
+  all?: boolean;
   name?: string;
   url: string;
   token?: string;
@@ -2864,7 +2867,16 @@ export interface NewServerLink {
  * as it is).
  */
 export interface ServerLinkPatch {
+  on?: boolean;
+  all?: boolean;
   groups?: number /* int64 */[];
+}
+export interface LinkAccess {
+  on: boolean;
+  all: boolean;
+  groups: number /* int64 */[];
+  master: string;
+  users: MachineMember[];
 }
 
 //////////

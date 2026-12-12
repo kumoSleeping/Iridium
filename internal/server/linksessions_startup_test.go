@@ -64,6 +64,9 @@ func TestLinkFirstHostedSnapshotAfterStartup(t *testing.T) {
 	m.Refresh([]string{id})
 	s := New(cfg, m, h, t.Logf)
 	defer s.Close()
+	if _, err := s.links.Add(link); err != nil {
+		t.Fatal(err)
+	}
 	if s.initErr != nil {
 		t.Fatal(s.initErr)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Server connections (服务端连接, docs/link.md): this Iridium dials out to another one over Satori
@@ -25,6 +26,7 @@ import (
 // linkRoutes are the links' routes: a person not a guest, in person (admin): never an agent's ir,
 // never an app. The TOKEN goes in and never out.
 func (s *Server) linkRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/internal/link/access", s.getLinkAccess)
 	mux.HandleFunc("GET /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, s.linkViews())
 	}))
@@ -81,7 +83,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			return
 		}
 		id := r.PathValue("id")
-		if req.Groups != nil {
+		if req.Groups != nil && (req.All == nil || !*req.All) {
 			gs, err := serverlink.CheckGroups(*req.Groups)
 			if err == nil {
 				err = s.checkGroups(gs)
@@ -90,7 +92,10 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 				refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 				return
 			}
-			if err := s.links.SetGroups(id, gs); err != nil {
+			req.Groups = &gs
+		}
+		if req.Groups != nil || req.All != nil || req.On != nil {
+			if err := s.links.SetScope(id, req); err != nil {
 				if errors.Is(err, serverlink.ErrNoLink) {
 					refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
 					return
@@ -98,7 +103,8 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 				s.error(w, err)
 				return
 			}
-			s.logf("server: %s shares %d folder groups over link %s", callerOf(r).Name, len(gs), id)
+
+			s.publishLinkAccess(id)
 		}
 		i := slices.IndexFunc(s.linkViews(), func(v serverlink.View) bool { return v.ID == id })
 		if i < 0 {
@@ -230,6 +236,9 @@ func (s *Server) openLinks() {
 	}
 	m.OnTokens = s.reloadSecrets
 	m.OnChange = s.terminalsChanged
+	m.InitAccess = func(l serverlink.Link) error {
+		return s.st.ChangeAccess("link:"+l.ID, l.App+"/*", "", &store.Access{Bash: true})
+	}
 	s.links = m
 	if s.linkc == nil {
 		s.linkc = m

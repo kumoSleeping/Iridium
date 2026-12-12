@@ -1938,8 +1938,8 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	if c.byAgent() {
-		forbid(w, errors.New("a person goes on, not an agent"))
+	if c.byAgent() || s.isLinkCaller(c) && !s.linkRights(c).Bash {
+		forbid(w, errGuest)
 		return
 	}
 	if err := s.inChannel(c, ch); err != nil {

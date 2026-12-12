@@ -400,6 +400,12 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 对方共享的频道就是 Satori 里 `channel_id` 为 `<node>/<id>` 的频道（`docs/link.md`“重新设计”）：读、说、表情、成员都用 Satori；消息里的文件 `ir:<node>/<id>` 在 `GET /v1/internal/sessions/{<node>/<频道>}/files/{<node>/<id>}`（`/` 写 `%2F`）。主机、非访客的网页登录，和它们回合里的 agent 能用；访客、应用、访客回合里的 agent 403。对方的人和 agent 同对方的非访客成员（见 `docs/link.md`“Link 互信”）：别人的话也能撤回、别人的表情也能删、`reaction.clear` 都行；改话同本地，只改自己的。
 
+## Link 范围
+
+- 用 `PATCH internal/serverlinks/{id}` 改 `on`、`all` 或 `groups`。关闭保留配对和名单，重新开启后恢复。选整台时清空组，包含以后新建的组。
+- 提供方按范围和登录名单判断。组成员可读写频道消息，添加或管理 Agent、查看记录、执行命令和操作文件需要 `bash`。
+- 对端用连接凭据读取 `GET internal/link/access`。连接后的范围和名单变更随会话连接下发。
+
 ## 身份
 
 按目标机器和登录判权，详见 [机器名单](access.md)。本节的访客指没有主机 `bash` 权限的登录。

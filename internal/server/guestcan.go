@@ -41,7 +41,7 @@ var errNonGuestHere = &access.Denied{Reason: "someone not a guest is in this cha
 // of another Iridium (isLinkCaller), acts in channel ch as one of its members: ch is a channel it
 // enters (another Iridium's: one its link shares); for an agent, one its session is in too.
 func (s *Server) guestActs(c caller, ch string) bool {
-	if !c.Web() && !s.isLinkCaller(c) || c.script != "" || s.ch == nil || s.nonGuest(c) {
+	if !c.Web() && !s.linkRights(c).Bash || c.script != "" || s.ch == nil || s.nonGuest(c) {
 		return false
 	}
 	if _, is := s.ch.Channel(ch); !is {
@@ -143,7 +143,7 @@ func (s *Server) webGuest(c caller, r *http.Request) bool {
 // channel shared with it, and whose + there, list them (docs/link.md "对方 agent 的操作").
 func (s *Server) readsChoices(c caller, r *http.Request) bool {
 	q := r.URL.Query()
-	return s.webGuest(c, r) || s.isLinkCaller(c) && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")))
+	return s.webGuest(c, r) || s.linkRights(c).Bash && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")))
 }
 
 // nonGuestAt: c acts on channel or session id as one not a guest, judged as its person (an
@@ -157,7 +157,7 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 		return true
 	}
 	l, p, ok := s.turnLink(c)
-	if !ok || s.ch == nil || id == "" {
+	if !ok || !s.linkRights(c).Bash || s.ch == nil || id == "" {
 		return false
 	}
 	if _, is := s.ch.Channel(id); is {
@@ -322,7 +322,7 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 	// Another Iridium's: in a folder group its link shares.
 	given := func(g int64) bool {
 		if linked {
-			return l.Shares(g)
+			return l.Shares(g) && s.linkRights(c).Bash
 		}
 		return c.Web() && s.can(c.Identity, store.Host).Allows(g)
 	}

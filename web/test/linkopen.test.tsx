@@ -15,8 +15,8 @@ import { PHONE } from "../src/ui";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const LOCAL_ME = { id: "home/o1", name: "otae", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
-const KUMO: ServerLink = { id: "lk1", name: "kumo", url: "https://ir.kumo.example", app: "ir_kumo", connected: true, offered: [], groups: [] };
-const JEB: ServerLink = { id: "lk2", name: "jeb_", url: "https://jeb.example", app: "ir_jeb", connected: true, offered: [], groups: [] };
+const KUMO: ServerLink = { on: true, id: "lk1", name: "kumo", url: "https://ir.kumo.example", app: "ir_kumo", connected: true, offered: [], groups: [] };
+const JEB: ServerLink = { on: true, id: "lk2", name: "jeb_", url: "https://jeb.example", app: "ir_jeb", connected: true, offered: [], groups: [] };
 const APPS = [
   { id: "ir_kumo", name: "kumo", type: "iridium", online: true },
   { id: "ir_jeb", name: "jeb_", type: "iridium", online: true },

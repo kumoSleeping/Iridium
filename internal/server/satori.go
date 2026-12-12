@@ -173,6 +173,9 @@ func (b satoriBackend) Who(r *http.Request) (satori.Caller, bool) {
 		return satori.Caller{}, false
 	}
 	sc := satori.Caller{App: id.App, AppName: id.Name, Login: id.Login}
+	if id.Node && id.Login != "" {
+		sc.Self = callerOf(r)
+	}
 	// Another Iridium's login reading the record of an agent of a channel it is shared (linkEntry).
 	if sid, ok := r.Context().Value(linkRecordKey{}).(string); ok {
 		sc.Self = caller{Identity: id, record: sid}

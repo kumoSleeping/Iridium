@@ -48,7 +48,9 @@ import (
 )
 
 type Server struct {
-	accessMu sync.Mutex // serialize roster authorization and writes on this node
+	linkFeed       *hub.Hub
+	receivedAccess sync.Map   // app ID to api.LinkAccess
+	accessMu       sync.Mutex // serialize roster authorization and writes on this node
 	// personas: the agents' hosts' personas, kept a while (personas.go).
 	personas      personasCache
 	browserRanges browserRangeLog // recently logged 206 range reads (file_browser.go)
@@ -230,7 +232,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
+	s := &Server{linkFeed: hub.New(), cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
 	s.self = s.st.Node()
 	s.used.Store(time.Now().UnixMilli())
 	s.ir = linkIr{s: s, hello: &sync.Map{}}

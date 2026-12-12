@@ -37,12 +37,10 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 	}
 	if link {
 		l, ok := s.links.Get(linkID)
-		if !ok || !id.Node || id.App != l.App || !ident.IsPerson(id.ID()) {
+		if !ok {
 			return store.Access{}
 		}
-		if l.Master == id.ID() {
-			return store.Access{Admin: true, Bash: true}
-		}
+		return s.linkGrant(l, id, true)
 	} else if !id.Web() {
 		return store.Access{}
 	}
@@ -50,12 +48,6 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 	if err != nil {
 		s.logf("server: access for %s: %v", machine, err)
 		return store.Access{}
-	}
-	if link {
-		if grant, ok := m.Users[id.ID()]; ok {
-			return grant
-		}
-		return m.Users[ident.People(id.App)]
 	}
 	if machine != store.Host && m.Master == "" {
 		return store.Access{}
@@ -234,7 +226,7 @@ func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	// Another Iridium's app, its logins: the groups its link shares (linkremote.go), one check.
 	if l, ok := s.linkOf(c); ok {
 		g, found := guild()
-		return found && l.Shares(g) || s.named(c, id)
+		return found && l.Shares(g) && (c.Login == "" || s.linkRights(c).Allows(g))
 	}
 	if c.Web() {
 		if a := s.can(c.Identity, store.Host); len(a.Guilds) > 0 {
@@ -267,7 +259,7 @@ func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 		return s.nonGuest(c)
 	}
 	if l, _, ok := s.turnLink(c); ok {
-		return l.Shares(w.ID)
+		return l.Shares(w.ID) && (c.Login == "" || s.linkRights(c).Allows(w.ID))
 	}
 	if s.nonGuest(c) {
 		return true
@@ -309,7 +301,21 @@ type linkShare struct {
 func (s *Server) linkShares(l serverlink.Link) ([]linkShare, error) {
 	at := map[string][]string{}
 	var apps []string
-	for _, g := range l.Groups {
+	if !l.On {
+		return nil, fs.ErrNotExist
+	}
+	groups := l.Groups
+	if l.All {
+		ws, err := s.st.Workspaces()
+		if err != nil {
+			return nil, err
+		}
+		groups = nil
+		for _, w := range ws {
+			groups = append(groups, w.ID)
+		}
+	}
+	for _, g := range groups {
 		w, err := s.st.Workspace(g)
 		if err != nil {
 			continue

@@ -58,6 +58,8 @@ var (
 
 // Manager runs the links kept at a path: each its event stream from B, from Start till Close.
 type Manager struct {
+	InitAccess func(Link) error
+
 	path  string
 	local Local
 	logf  func(string, ...any)
@@ -186,6 +188,13 @@ func (m *Manager) List() []View {
 // by it: B as an app here stays the new link's (linked again, B is the same Iridium: not a second
 // app of its name).
 func (m *Manager) Add(l Link) (View, error) {
+	l.On = true
+	if l.All {
+		l.Groups = nil
+	}
+	if err := m.initialize(l); err != nil {
+		return View{}, err
+	}
 	m.mu.Lock()
 	was := slices.Clone(m.links)
 	// The same address; for one with none (it dials in), the same Iridium.
@@ -328,7 +337,45 @@ func (m *Manager) Get(id string) (Link, bool) { return m.get(id) }
 
 // SetGroups makes gs (CheckGroups') the folder groups link id shares with B.
 func (m *Manager) SetGroups(id string, gs []int64) error {
-	return m.edit(id, func(l *Link) { l.Groups = slices.Clone(gs) })
+	return m.SetScope(id, api.ServerLinkPatch{Groups: &gs})
+}
+
+func (m *Manager) initialize(l Link) error {
+	if l.App == "" || l.Token == "" || l.Master != "" || m.InitAccess == nil {
+		return nil
+	}
+	return m.InitAccess(l)
+}
+
+func (m *Manager) UpgradeAccess() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.links {
+		l := &m.links[i]
+		l.On = true
+		if err := m.initialize(*l); err != nil {
+			return err
+		}
+	}
+	return save(m.path, m.links)
+}
+
+func (m *Manager) SetScope(id string, p api.ServerLinkPatch) error {
+	return m.edit(id, func(l *Link) {
+		if p.On != nil {
+			l.On = *p.On
+		}
+		if p.Groups != nil {
+			l.All = false
+			l.Groups = slices.Clone(*p.Groups)
+		}
+		if p.All != nil {
+			l.All = *p.All
+		}
+		if l.All {
+			l.Groups = nil
+		}
+	})
 }
 
 func (m *Manager) SetMaster(id, who string) error {
@@ -371,7 +418,16 @@ func (m *Manager) change(id string, keep bool, f func(l *Link)) bool {
 	defer m.mu.Unlock()
 	for i := range m.links {
 		if m.links[i].ID == id {
+			l := m.links[i]
+			ready := l.App != "" && l.Token != ""
 			f(&m.links[i])
+			if !ready {
+				if err := m.initialize(m.links[i]); err != nil {
+					m.links[i] = l
+					m.logf("link access: %v", err)
+					return false
+				}
+			}
 			if keep {
 				if err := save(m.path, m.links); err != nil {
 					m.logf("link %s: %v", id, err)

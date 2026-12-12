@@ -31,6 +31,8 @@ func (s *Server) wireSessions() {
 	s.far = sessions.NewRouter(local)
 	s.far.OnRemote = func(rm *sessions.Remote) {
 		rm.Here = s.farHere
+		rm.Actor = s.linkActor
+		rm.OnAccess = func(a api.LinkAccess) { s.receivedAccess.Store(rm.App, a); s.terminalsChanged() }
 		rm.Caller = s.farCaller // usagewho.go
 		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
@@ -211,7 +213,7 @@ func linkWhose(l serverlink.Link) string {
 }
 
 // Drives: session id is held by B (started here for B, or put into a channel of B's).
-func (p linkPeer) Drives(id string) bool { return p.s.heldBy(p.whose(), id) }
+func (p linkPeer) Drives(id string) bool { return p.now().On && p.s.heldBy(p.whose(), id) }
 
 // Theirs: turn of session id ("" the one it is at now), or its input input, is B's (relay.Whose,
 // as a call's Ir).

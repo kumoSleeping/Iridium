@@ -3,6 +3,8 @@ package api
 // ServerLink is a Link from this Iridium out to another one, B (docs/link.md), as listed (GET
 // /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
 type ServerLink struct {
+	On      bool              `json:"on"`
+	All     bool              `json:"all,omitempty"`
 	Master  string            `json:"master,omitempty"`
 	ID      string            `json:"id"`
 	Name    string            `json:"name"`
@@ -44,6 +46,7 @@ type ServerLinkOffer struct {
 // Token, the TOKEN of an app made at B by hand; none, it pairs at B: a person there allows it by
 // the code both sides show, named As there ("" this Iridium's own name).
 type NewServerLink struct {
+	All     bool              `json:"all,omitempty"`
 	Name    string            `json:"name,omitempty"`
 	URL     string            `json:"url"`
 	Token   string            `json:"token,omitempty"`
@@ -56,5 +59,15 @@ type NewServerLink struct {
 // ServerLinkPatch is PATCH /v1/internal/serverlinks/{id}: what is changed of a link (absent:
 // as it is).
 type ServerLinkPatch struct {
+	On     *bool    `json:"on,omitempty"`
+	All    *bool    `json:"all,omitempty"`
 	Groups *[]int64 `json:"groups,omitempty"`
+}
+
+type LinkAccess struct {
+	On     bool            `json:"on"`
+	All    bool            `json:"all"`
+	Groups []int64         `json:"groups"`
+	Master string          `json:"master"`
+	Users  []MachineMember `json:"users"`
 }

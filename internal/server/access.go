@@ -11,6 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -29,6 +30,8 @@ const (
 
 // caller is who sent a request: the gate's identity, and for the socket whether an agent ran ir.
 type caller struct {
+	linkFor string
+	limited bool
 	gate.Identity
 	socket  bool
 	agent   bool
@@ -78,7 +81,7 @@ func callerOf(r *http.Request) caller {
 	}
 	id, _ := gate.FromContext(r.Context())
 	// A session's own TOKEN: its agent's ir, at the machine (docs/exec.md "远端的 ir").
-	c := caller{Identity: id, agent: id.Session != "", session: id.Session}
+	c := caller{Identity: id, agent: id.Session != "", session: id.Session, linkFor: r.Header.Get(serverlink.ForHeader), limited: r.Header.Get(serverlink.LimitedHeader) != ""}
 	if id.Web() {
 		c.web = webapp.SessionOf(r.Context())
 	}

@@ -61,7 +61,10 @@ func (s *Server) isLinkCaller(c caller) bool {
 // its turn is for; nonGuestAt, guestChannel, guildSeen). linkOf itself excludes agents so Post
 // and inChannel still treat a local agent as one here.
 func (s *Server) turnLink(c caller) (serverlink.Link, caller, bool) {
-	p := caller{Identity: c.Identity}
+	p := caller{Identity: c.Identity, linkFor: c.linkFor, limited: c.limited}
+	if c.byAgent() && !ident.IsPerson(p.ID()) {
+		p.Login = gate.HostID
+	}
 	l, ok := s.linkOf(p)
 	return l, p, ok
 }
@@ -133,7 +136,7 @@ func (s *Server) linkRecordEntry(w http.ResponseWriter, r *http.Request, method 
 		ChannelID string `json:"channel_id"`
 	}
 	_ = json.Unmarshal(body, &req)
-	if !s.linkRecord(l, req.ChannelID) {
+	if !s.linkRights(callerOf(r)).Bash || !s.linkRecord(l, req.ChannelID) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_session", "no such session")
 		return r, false
 	}
@@ -357,6 +360,14 @@ func (s *Server) remoteID(id string) (app, rest string, ok bool) {
 // (errThirdHop: one hop, never passed on, docs/link.md "Link 互信"); a guest, an app or an agent
 // of their turns (errSharedGuest).
 func (s *Server) readsShared(c caller, app string) error {
+	if c.Web() {
+		if a, known := s.receivedGrant(c, app); known {
+			if a.Bash || len(a.Guilds) > 0 {
+				return nil
+			}
+			return errSharedGuest
+		}
+	}
 	switch {
 	case s.nonGuest(c) || c.session != "" && app != "" && c.App == app:
 		return nil
@@ -543,15 +554,15 @@ func newestOf(raw json.RawMessage) int64 {
 // forwarding to the Iridium app that runs that session, where it goes as the person its turn is
 // for; a person by its login, name and face; each with the person its turn is for (c's identity).
 func (s *Server) linkLogin(c caller, app string) serverlink.Login {
-	full := c.ID()
-	if c.Host() && c.Login != "" {
-		full = s.personID(c.Login)
+	full, limited := s.linkPerson(c.Identity)
+	if full == "" {
+		full = gate.HostID
 	}
 	id := strings.TrimPrefix(full, s.self+"/")
 	// A person by their own name, not the app's they came by.
 	name := cmp.Or(s.Tag(full), c.Name, id)
 	// Whom it is for by its whole ID, as IDs cross a Link.
-	as := serverlink.Login{ID: id, Name: name, For: full, ForName: name}
+	as := serverlink.Login{ID: id, Name: name, For: full, ForName: name, Limited: limited}
 	// An app's login (another Iridium's person, whose words here woke an agent): that login, not
 	// its app, which c.ID() is of every login of it.
 	if !c.Web() && !c.Host() && c.Login != "" {
@@ -881,14 +892,17 @@ func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []sato
 // remoteLists is what of returns of each Iridium linked here, asked at once, in their order: for
 // one who reads what they share (manager) alone.
 func remoteLists[T any](s *Server, ctx context.Context, c satori.Caller, of func(app string, online bool) []T) []T {
-	if s.linkc == nil || !s.nonGuest(s.callerAs(c)) {
+	cl := s.callerAs(c)
+	if s.linkc == nil || !cl.Web() && !cl.Host() {
 		return nil
 	}
 	apps := s.nodeApps()
 	got := make([][]T, len(apps))
 	var wg sync.WaitGroup
 	for i, app := range apps {
-		wg.Go(func() { got[i] = of(app, s.nodeOnline(app)) })
+		if s.readsShared(cl, app) == nil {
+			wg.Go(func() { got[i] = of(app, s.nodeOnline(app)) })
+		}
 	}
 	wg.Wait()
 	var out []T

@@ -85,6 +85,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-drop-memories", (*Server).upgradeDropMemories},
 	{"0.3.0-access", (*Server).upgradeAccess},
 	{"0.3.0-access-invites", func(s *Server) error { return s.st.UpgradeInviteAccess() }},
+	{"0.3.0-link-access", (*Server).upgradeLinkAccess},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -1108,4 +1109,25 @@ func (s *Server) upgradeAccess() error {
 	}
 	slices.Sort(lines)
 	return os.WriteFile(filepath.Join(s.cfg.StatePath(), "iridium.access.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+func (s *Server) upgradeLinkAccess() error {
+	if s.links == nil || len(s.links.List()) == 0 {
+		return nil
+	}
+	if err := s.links.UpgradeAccess(); err != nil {
+		return err
+	}
+	p := filepath.Join(s.cfg.StatePath(), "iridium.access.txt")
+	file, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	for _, l := range s.links.List() {
+		if _, err := fmt.Fprintf(file, "link:%s on=%t Master=%q bash=%s/*\n", l.ID, l.On, l.Master, l.App); err != nil {
+			return err
+		}
+	}
+	return nil
 }
