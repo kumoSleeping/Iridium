@@ -894,6 +894,8 @@ export const SystemID = "system";
  * App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
  */
 export interface App {
+  received?: LinkAccess; // the incoming grant visible to this login
+  linkGrant?: MachineGrant; // nil until a peer advertises its access policy
   id: string;
   name: string;
   type?: string; // computer (it paired as one, saying its system), else what it is shown as (bot…)
@@ -1884,6 +1886,7 @@ export interface ChannelMember {
  * ChannelMembers are a channel's members: Channel, its id.
  */
 export interface ChannelMembers {
+  limited?: boolean; // linked channel with messages and mentions only
   channel: string;
   members: ChannelMember[];
   /**
@@ -2877,11 +2880,14 @@ export interface NewServerLink {
  * as it is).
  */
 export interface ServerLinkPatch {
+  offered?: ServerLinkOffer[];
   on?: boolean;
   all?: boolean;
   groups?: number /* int64 */[];
 }
 export interface LinkAccess {
+  offered: string[];
+  folders?: LinkGroup[];
   on: boolean;
   all: boolean;
   groups: number /* int64 */[];

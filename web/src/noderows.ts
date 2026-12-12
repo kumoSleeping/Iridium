@@ -2,8 +2,7 @@
 // and channel.list, of which the rows a node's (_data.node) are kept; this one's own come with the
 // carried states as always. Read once the page is idle (so the sidebar is whole as drawn, kept by
 // this browser for the next start), and again, a few seconds at most apart, as an event of a node's
-// channel comes or a node goes or comes back (useNodeRows). Not for a guest: it sees nothing of a
-// node.
+// channel comes or a node goes or comes back (useNodeRows).
 import { useEffect } from "react";
 import { queryClient, sat } from "./api/client";
 import { useQuery } from "./api/query";
@@ -11,6 +10,7 @@ import type { Session, Workspace } from "./api/types.gen";
 import { keptQuery, canUseHost, useApps, useMe } from "./data";
 import { isFar, NODE_TYPE } from "./node";
 import { settled } from "./prefetch";
+import { useCarried } from "./store";
 import { events, type SatoriEvent } from "./stream";
 
 /** What the nodes share here: their groups (Workspace, its id the number there, node its app's ID
@@ -46,17 +46,23 @@ export const nodeRowsQ = { queryKey: ["noderows"], staleTime: 30_000, ...keptQue
 /** The nodes and whether each is connected, as last seen (useNodeRows). */
 let nodesWere: string | undefined;
 
-/** The nodes' rows as last read; none for a guest. */
+function useNodeAccess() {
+  const me = useMe().data;
+  const apps = useApps().data?.apps;
+  return canUseHost(me) || !!apps?.some((a) => !!(a.linkGrant?.bash || a.linkGrant?.guilds?.length));
+}
+
 export function useNodeRows(): NodeRows {
-  const full = canUseHost(useMe().data);
+  const full = useNodeAccess();
   // Read by nodeRowsAhead and readSoon alone, not as the page first draws: kept from before till then.
   const q = useQuery({ ...nodeRowsQ, enabled: false });
   const apps = useApps().data?.apps;
   // A node gone or back: its rows read again at once (offline, as last known, or as they are now;
   // #953: 已断开 stayed a while after it was back).
+  const channels = useCarried<number>("channels");
   const nodes = (apps ?? [])
     .filter((a) => a.type === NODE_TYPE)
-    .map((a) => `${a.id}:${a.online ? 1 : 0}`)
+    .map((a) => `${a.id}:${a.online ? 1 : 0}:${JSON.stringify(a.linkGrant)}:${channels}`)
     .join(" ");
   useEffect(() => {
     if (full && !q.dataUpdatedAt) nodeRowsAhead();
@@ -76,13 +82,13 @@ export function useNodeRows(): NodeRows {
 
 /** A node's channel's row as last read, drawn again as it is read again; none for this one's own. */
 export function useNodeRow(id: string | null | undefined): Session | undefined {
-  const full = canUseHost(useMe().data);
+  const full = useNodeAccess();
   const q = useQuery({ ...nodeRowsQ, enabled: false });
   return full && isFar(id) ? q.data?.channels.find((c) => c.id === id) : undefined;
 }
 
 /** A node's channel's row as last read, at the time asked (a row dropped on a chat); none for this
- *  one's own, nor for a guest (no node's rows are read for it). */
+ *  one's own. */
 export const nodeRowOf = (id: string | null | undefined): Session | undefined =>
   isFar(id) ? queryClient.getQueryData<NodeRows>(nodeRowsQ.queryKey)?.channels.find((c) => c.id === id) : undefined;
 

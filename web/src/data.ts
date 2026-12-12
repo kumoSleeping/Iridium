@@ -15,7 +15,7 @@ import { setHome } from "./ui";
 import { useGuilds } from "./guilds";
 import { opened } from "./stream";
 import { scratchNamed } from "./tree";
-import { isFar } from "./node";
+import { isFar, farNode } from "./node";
 import { knowApps } from "./places";
 import { appPrefix, loginID } from "./who";
 
@@ -147,7 +147,6 @@ export const manages = (me?: Me | null) => !!me?.admin;
 export const canUseHost = (me?: Me | null) => !!me?.bash;
 export const useHostAccess = () => canUseHost(useMe().data);
 
-
 /** 访客模式 changed while the page is open (docs/api.md "身份"; kumo, 2026-12-02: a login made a
  *  guest and not again 16 s later drew as a guest's till reloaded, its "me" kept five minutes):
  *  who this is is asked again as the stream's count of app changes moves (such a change moves
@@ -215,7 +214,9 @@ export const appsAt = (id: string) => ({ queryKey: ["apps", id], staleTime: 60_0
 export function useAppsAt(id: string) {
   const far = isFar(id);
   const local = useApps();
-  const remote = useQuery({ ...appsAt(id), enabled: far && canUseHost(useMe().data) });
+  const host = canUseHost(useMe().data);
+  const grant = local.data?.apps.find((a) => a.id === farNode(id))?.linkGrant;
+  const remote = useQuery({ ...appsAt(id), enabled: far && (grant === undefined ? host : !!grant.bash) });
   return far ? remote : local;
 }
 

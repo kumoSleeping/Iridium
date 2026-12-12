@@ -84,6 +84,21 @@ func (s *Server) linkAccess(l serverlink.Link) (api.LinkAccess, error) {
 		return api.LinkAccess{}, err
 	}
 	out := api.LinkAccess{On: l.On, Master: l.Master, All: l.All, Groups: l.Groups, Users: []api.MachineMember{}}
+	out.Offered = []string{}
+	for _, o := range l.Offered {
+		out.Offered = append(out.Offered, o.Login)
+	}
+	if l.All || len(l.Groups) > 0 {
+		ws, err := s.st.Workspaces()
+		if err != nil {
+			return api.LinkAccess{}, err
+		}
+		for _, w := range ws {
+			if l.All || slices.Contains(l.Groups, w.ID) {
+				out.Folders = append(out.Folders, api.LinkGroup{ID: w.ID, Name: w.Name})
+			}
+		}
+	}
 	for who, g := range a.Users {
 		out.Users = append(out.Users, accessMember(who, g))
 	}
@@ -263,4 +278,39 @@ func (s *Server) cachedGuild(app string, group int64) int64 {
 		}
 	}
 	return group
+}
+
+// Only roster managers receive other logins' grants. A connection manager
+// may still disconnect a peer without seeing or using its capabilities.
+func (s *Server) receivedView(c caller, a *api.App) {
+	v, ok := s.receivedAccess.Load(a.ID)
+	if !ok {
+		return
+	}
+	access := v.(api.LinkAccess)
+	grant, _ := s.receivedGrant(c, a.ID)
+	a.LinkGrant = (*api.MachineGrant)(&grant)
+	if !grant.Bash {
+		a.Far = false
+		a.Shares = nil
+	} else if access.Offered != nil {
+		a.Shares = access.Offered
+	}
+	if !c.Web() && !c.Host() {
+		return
+	}
+	if !grant.Admin && !grant.Bash && len(grant.Guilds) == 0 && access.Master != c.ID() {
+		return
+	}
+	if !grant.Admin && access.Master != c.ID() {
+		access.Master = ""
+		access.Users = []api.MachineMember{accessMember(c.ID(), grant)}
+		if !grant.Bash {
+			access.Offered = nil
+			access.All = false
+			access.Groups = grant.Guilds
+			access.Folders = slices.DeleteFunc(slices.Clone(access.Folders), func(g api.LinkGroup) bool { return !grant.Allows(g.ID) })
+		}
+	}
+	a.Received = &access
 }

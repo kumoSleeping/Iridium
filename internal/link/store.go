@@ -127,20 +127,9 @@ func check(n NewLink, dialsIn bool) (Link, error) {
 	if strings.ContainsFunc(tok, unicode.IsSpace) {
 		return Link{}, bad("token: the TOKEN of this Iridium's app at B, or none (it pairs there)")
 	}
-	seen := map[string]bool{}
-	var offered []Offer
-	for _, x := range n.Offered {
-		// The login is the kind: one each (kumo, 2026-12-07: logins named apart, Fable or a
-		// role's name, were the same claude twice or more at B).
-		o := Offer{Login: string(x.Agent), Agent: x.Agent, Cwd: x.Cwd}
-		if !o.Agent.Known() {
-			return Link{}, bad("offered %q: a kind of agent (claude, codex, pi, dsh, agy); roles are not offered", cmp.Or(string(x.Agent), x.Login))
-		}
-		if seen[o.Login] {
-			return Link{}, bad("offered agent %s twice", o.Login)
-		}
-		seen[o.Login] = true
-		offered = append(offered, o)
+	offered, err := CheckOffers(n.Offered)
+	if err != nil {
+		return Link{}, err
 	}
 	name := strings.TrimSpace(n.Name)
 	named := name != ""
@@ -300,4 +289,23 @@ func (l Link) offer(login string) (Offer, bool) {
 		return Offer{}, false
 	}
 	return l.Offered[i], true
+}
+
+func CheckOffers(entries []api.ServerLinkOffer) ([]Offer, error) {
+	seen := map[string]bool{}
+	var offered []Offer
+	for _, x := range entries {
+		// The login is the kind: one each (kumo, 2026-12-07: logins named apart, Fable or a
+		// role's name, were the same claude twice or more at B).
+		o := Offer{Login: string(x.Agent), Agent: x.Agent, Cwd: x.Cwd}
+		if !o.Agent.Known() {
+			return nil, bad("offered %q: a kind of agent (claude, codex, pi, dsh, agy); roles are not offered", cmp.Or(string(x.Agent), x.Login))
+		}
+		if seen[o.Login] {
+			return nil, bad("offered agent %s twice", o.Login)
+		}
+		seen[o.Login] = true
+		offered = append(offered, o)
+	}
+	return offered, nil
 }

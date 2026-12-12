@@ -67,7 +67,15 @@ func TestLinkScopeChanges(t *testing.T) {
 		t.Fatal("missing migrated grant")
 	}
 	all := true
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &all}, nil)
+	offers := []api.ServerLinkOffer{{Agent: api.AgentCodex}}
+	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &all, Offered: &offers}, nil)
+	if snap := get(); !slices.Equal(snap.Offered, []string{"codex"}) {
+		t.Fatal("wrong offered agents")
+	}
+	if _, err := rm.Choices(t.Context(), "claude"); err == nil {
+		t.Fatal("old agent offer retained")
+	}
+
 	g, err := a.s.st.CreateWorkspace("later", a.work+"/new")
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +89,7 @@ func TestLinkScopeChanges(t *testing.T) {
 	}
 	cli := gate.HostIdentity
 	cli.Login = b.s.meID()
-	if _, err := rm.Choices(gate.NewContext(t.Context(), cli), "claude"); err != nil {
+	if _, err := rm.Choices(gate.NewContext(t.Context(), cli), "codex"); err != nil {
 		t.Fatalf("signed-in CLI: %v", err)
 	}
 	if err := a.s.st.ChangeAccess("link:"+id, b.s.self+"/*", "", &store.Access{Bash: true}); err != nil {

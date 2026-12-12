@@ -266,7 +266,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	if err != nil {
 		return api.ChannelMembers{}, err
 	}
-	out := api.ChannelMembers{Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: s.memberOf(c)}
+	out := api.ChannelMembers{Limited: s.isLinkCaller(c) && !s.nonGuestAt(c, ch), Channel: ch, Members: []api.ChannelMember{}, Joined: s.inChannel(c, ch) == nil, Me: s.memberOf(c)}
 	for _, m := range ms {
 		am := api.ChannelMember{Member: m.Member, Session: m.Session, Nick: m.Called(), Seen: m.Seen}
 		if m.Agent() {

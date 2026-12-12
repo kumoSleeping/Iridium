@@ -32,7 +32,7 @@ function draw(node: ReactNode) {
 }
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const text = () => document.querySelector<HTMLElement>('[role="dialog"]')?.textContent ?? "";
-const rowOf = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((r) => r.textContent?.includes(name));
+const rowOf = (name: string) => [...document.querySelectorAll<HTMLElement>("section [aria-label]")].find((r) => r.getAttribute("aria-label")?.startsWith(name + " · "));
 
 beforeEach(() => {
   queryClient.clear();
@@ -64,8 +64,8 @@ for (const phone of [false, true])
         </Dialog.Root>,
       );
       await flush();
-      // The list of both, neither opened by itself.
-      expect(text()).not.toContain(KUMO.url);
+      // The old route now selects the first machine.
+      expect(text()).toContain(KUMO.url);
       expect(text()).not.toContain(JEB.url);
       await act(async () => rowOf("jeb_")!.click());
       await flush();

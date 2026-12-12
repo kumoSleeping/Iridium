@@ -39,22 +39,22 @@ export type Given = { guilds: number[]; channels: string[] };
 export const sendable = (guest: boolean, g: Given) => !guest || g.guilds.length + g.channels.length > 0;
 
 /** The same grant controls are used for an invite and an existing login. */
-export function AccessFields({ value, set }: { value: MachineGrant; set: (g: MachineGrant) => void }) {
+export function AccessFields({ value, set, canAdmin, canBash, groups }: { canAdmin?: boolean; canBash?: boolean; groups?: Shown[]; value: MachineGrant; set: (g: MachineGrant) => void }) {
   const me = useMe().data;
   return (
     <>
-      {me?.master && (
+      {(canAdmin ?? me?.master) && (
         <Field label={t("access.admin")}>
           <Switch label={t("access.admin")} on={!!value.admin} onChange={(admin) => set({ ...value, admin })} />
         </Field>
       )}
-      {(me?.bash || value.bash) && (
+      {((canBash ?? me?.bash) || value.bash) && (
         <Field label={t("access.bash")}>
           <Switch label={t("access.bash")} on={!!value.bash} onChange={(bash) => set({ admin: value.admin, bash })} />
         </Field>
       )}
       <Unfold open={!value.bash} bleed>
-        <GroupPicker picked={value.guilds ?? []} set={(guilds) => set({ ...value, guilds })} />
+        <GroupPicker options={groups} picked={value.guilds ?? []} set={(guilds) => set({ ...value, guilds })} />
       </Unfold>
     </>
   );
@@ -122,10 +122,10 @@ function useShownGroups(): Shown[] {
 const givenOf = (ids: string[]): Given => ({ guilds: ids.filter((x) => x.startsWith("g:")).map((x) => Number(x.slice(2))), channels: ids.filter((x) => x.startsWith("c:")).map((x) => x.slice(2)) });
 
 /** A machine grant only selects groups. Individual channels name their members directly. */
-export function GroupPicker({ picked, set }: { picked: readonly number[]; set: (gs: number[]) => void }) {
+export function GroupPicker({ picked, set, options }: { options?: Shown[]; picked: readonly number[]; set: (gs: number[]) => void }) {
   const list = useList() ?? [];
   const groups = useShownGroups();
-  return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(groups, list, { guilds: [...picked], channels: [] })} picked={picked.map((g) => `g:${g}`)} set={(ids) => set(givenOf(ids).guilds)} />;
+  return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(options ?? groups, list, { guilds: [...picked], channels: [] })} picked={picked.map((g) => `g:${g}`)} set={(ids) => set(givenOf(ids).guilds)} />;
 }
 
 /** The channels offered (offered), as the picker's rows. */

@@ -38,6 +38,7 @@ type ChannelMember struct {
 
 // ChannelMembers are a channel's members: Channel, its id.
 type ChannelMembers struct {
+	Limited bool            `json:"limited,omitempty"` // linked channel with messages and mentions only
 	Channel string          `json:"channel"`
 	Members []ChannelMember `json:"members"`
 	// Joined: the caller is one of its people (may speak, answer, change the members); not

@@ -33,6 +33,15 @@ func (s *Server) wireSessions() {
 		rm.Here = s.farHere
 		rm.Actor = s.linkActor
 		rm.OnAccess = func(a api.LinkAccess) {
+			if len(a.Offered) > 0 {
+				var logins []api.PairLogin
+				for _, login := range a.Offered {
+					logins = append(logins, api.PairLogin{ID: login, Name: login})
+				}
+				if err := s.pairLogins(rm.App, api.Need{Pair: &api.PairRequest{Logins: logins}}); err != nil {
+					s.logf("server: offered agents: %v", err)
+				}
+			}
 			s.receivedAccess.Store(rm.App, a)
 			s.watching.again(rm.App)
 			s.atsChanged()
@@ -353,9 +362,9 @@ func (p linkPeer) Ir() string { return p.l.ID }
 
 func (p linkPeer) offerFor(kind api.Agent, login string) (serverlink.Offer, bool) {
 	if login != "" {
-		return p.l.Offer(login)
+		return p.now().Offer(login)
 	}
-	for _, o := range p.l.Offered {
+	for _, o := range p.now().Offered {
 		if api.Agent(o.Agent) == kind {
 			return o, true
 		}
@@ -395,7 +404,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 	var off serverlink.Offer
 	if !o.Only {
 		var ok bool
-		off, ok = p.l.Offer(o.Login)
+		off, ok = p.now().Offer(o.Login)
 		if !ok {
 			return "", fmt.Errorf("%w: %s is not shared", session.ErrBadRequest, o.Login)
 		}
@@ -424,7 +433,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			here = h
 			s.logf("server: session %s here, run for app %s as %s there: that one is told its ID here", here, app, o.Resume)
 		case o.Login != "" && revive.RanFor(p.l.URL, o.Resume):
-			if roff, ok := p.l.Offer(o.Login); ok {
+			if roff, ok := p.now().Offer(o.Login); ok {
 				if h, ok := s.reviveDrive(app, o.Resume, roff, o.Resume); ok {
 					here = h
 				}
@@ -578,7 +587,7 @@ func (p linkPeer) PeerSessions(ctx context.Context) ([]api.Session, error) {
 // Choices: what a session of the login shared with B may be started with here, as this
 // Iridium's own add menu has it for that kind.
 func (p linkPeer) Choices(ctx context.Context, login string) (api.AgentChoices, error) {
-	off, ok := p.l.Offer(login)
+	off, ok := p.now().Offer(login)
 	if !ok {
 		return api.AgentChoices{}, fmt.Errorf("%w: %s is not shared", session.ErrNotFound, login)
 	}

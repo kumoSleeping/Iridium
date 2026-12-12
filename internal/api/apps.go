@@ -18,10 +18,12 @@ const SystemID = "system"
 
 // App is an app as listed, or the host (Host) or this node's app (Web) beside them. No secrets.
 type App struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Type   string `json:"type,omitempty"`   // computer (it paired as one, saying its system), else what it is shown as (bot…)
-	Avatar string `json:"avatar,omitempty"` // URL for <img src>
+	Received  *LinkAccess   `json:"received,omitempty"`  // the incoming grant visible to this login
+	LinkGrant *MachineGrant `json:"linkGrant,omitempty"` // nil until a peer advertises its access policy
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Type      string        `json:"type,omitempty"`   // computer (it paired as one, saying its system), else what it is shown as (bot…)
+	Avatar    string        `json:"avatar,omitempty"` // URL for <img src>
 	// Host: the host, listed with the apps but not managed. Web: this node's app, the built-in one
 	// (its logins people).
 	Host   bool `json:"host,omitempty"`

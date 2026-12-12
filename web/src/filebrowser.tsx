@@ -119,7 +119,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
   const shell = !!app && mayShell(app, me);
   // Each Iridium linked here is a place too (docs/node.md "目标"): what it shares, read only,
   // marked by its node's badge; not connected, greyed, 已断开.
-  const nodes = (apps ?? []).filter((a) => a.type === NODE_TYPE).map((a) => nodeIn(a.id, apps));
+  const nodes = (apps ?? []).filter((a) => a.type === NODE_TYPE && (!a.linkGrant || a.linkGrant.bash)).map((a) => nodeIn(a.id, apps));
   const node = nodes.find((n) => n.id === machine);
   // At a node: a channel here, its agent from there added in the folder shown (addingAt).
   const nodeHere = !!node && !!folders.data?.path && folders.data.open && node.online;

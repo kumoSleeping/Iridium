@@ -98,3 +98,11 @@ describe("another Iridium's pairing card", () => {
     expect(answer).toHaveBeenLastCalledWith("n1", true, { offered: [], groups: [1] });
   });
 });
+
+test("a Link can only offer people as Master", async () => {
+  const theirs = ["kumo", "agent:work", "claude", "helper~abcdef", "script:daily"].map((id) => ({ app: BEE.id, id, name: id, online: true, usedToday: 0 }));
+  const el = await draw(<LinkDetail l={LINK} peer={BEE} theirs={theirs} />);
+  await click([...el.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Master")));
+  await click(el.querySelector(`button[aria-label="${t("machines.login")}"]`));
+  expect([...document.body.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toEqual(["kumo"]);
+});

@@ -92,7 +92,11 @@ describe("the channels a guest may be given", () => {
 for (const bash of [false, true]) {
   test(`settings separate admin and bash (bash=${bash})`, async () => {
     as({ ...FULL, admin: !bash, bash });
-    await draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>);
+    await draw(
+      <Dialog.Root open>
+        <SettingsWindow theme="auto" setTheme={() => {}} />
+      </Dialog.Root>,
+    );
     expect(label(t("manage.members"))(document.body)).toBe(!bash);
     expect(label(t("role.title"))(document.body)).toBe(bash);
     expect(label("Agent")(document.body)).toBe(bash);
@@ -187,10 +191,47 @@ const label = (words: string) => (el: HTMLElement) => !!el.querySelector(`[aria-
 const sidebarOf = (tree: Tree) =>
   draw(<Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />);
 const ENTRIES: Entry[] = [
-  { name: "设置's Iridium line (its update, 公网访问)", draw: () => draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>), present: label("Iridium") },
-  { name: "设置's 成员, Bot, Link", draw: () => draw(<Dialog.Root open><SettingsWindow theme="auto" setTheme={() => {}} /></Dialog.Root>), present: (el) => label(t("manage.members"))(el) && label(t("settings.apps"))(el) && label("Link")(el) },
-  { name: "a login's host access and removal in 设置", draw: () => draw(<LoginDetail l={{ app: "home", id: "m1", name: "mika", online: false, usedToday: 0, admin: false, bash: false }} />), present: (el) => !!toggle(el) },
+  {
+    name: "设置's Iridium line (its update, 公网访问)",
+    draw: () =>
+      draw(
+        <Dialog.Root open>
+          <SettingsWindow theme="auto" setTheme={() => {}} />
+        </Dialog.Root>,
+      ),
+    present: label("Iridium"),
+  },
+  {
+    name: "设置's 成员 and Bot",
+    draw: () =>
+      draw(
+        <Dialog.Root open>
+          <SettingsWindow theme="auto" setTheme={() => {}} />
+        </Dialog.Root>,
+      ),
+    present: (el) => label(t("manage.members"))(el) && label(t("settings.apps"))(el),
+  },
+  {
+    name: "a login's host access and removal in 设置",
+    draw: () => draw(<LoginDetail l={{ app: "home", id: "m1", name: "mika", online: false, usedToday: 0, admin: false, bash: false }} />),
+    present: (el) => !!toggle(el),
+  },
 ];
+
+test("the machine group ends with Add, and only host admins and bash users see this computer", async () => {
+  queryClient.setQueryData(["apps"], { apps: [{ id: "host", host: true, name: "home" }], logins: [], invites: [] });
+  for (const me of [GUEST, { ...FULL, admin: false }, { ...FULL, bash: false }]) {
+    as(me);
+    const el = await draw(
+      <Dialog.Root open>
+        <SettingsWindow theme="auto" setTheme={() => {}} />
+      </Dialog.Root>,
+    );
+    const group = el.querySelector(`section[aria-label="${t("machines.title")}"]`)!;
+    const names = [...group.querySelectorAll("[aria-label]")].map((x) => x.getAttribute("aria-label"));
+    expect(names).toEqual(me.admin || me.bash ? [t("app.local"), t("machines.add")] : [t("machines.add")]);
+  }
+});
 
 describe("a guest of a channel acts there as a member", () => {
   beforeEach(() => queryClient.setQueryData(["members", "c1"], { channel: "c1", multi: false, members: [], joined: true }));

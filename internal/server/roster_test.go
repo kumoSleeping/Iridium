@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 )
@@ -106,6 +107,9 @@ func TestLinkRoster(t *testing.T) {
 	}
 	designate := "/v1/internal/machines/link:" + link + "/master"
 	a.want(422, "socket", "PUT", designate, api.SetMaster{Who: a.s.personID(master)}, nil)
+	for _, invalid := range []string{"agent:session", "claude"} {
+		a.want(422, "socket", "PUT", designate, api.SetMaster{Who: b.s.self + "/" + invalid}, nil)
+	}
 	a.want(200, "socket", "PUT", designate, api.SetMaster{Who: b.s.personID(master)}, nil)
 	call(localAdmin, "PUT", base+"/master", api.SetMaster{Who: b.s.personID(localAdmin)}, nil, 403)
 	call(localAdmin, "PUT", path, grant, nil, 403)
@@ -124,7 +128,33 @@ func TestLinkRoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(master, "PUT", path, specific, nil, 200)
+	// The settings window receives the scope with the connection list. A
+	// group member sees their own grant and no machine actions or other users.
+	waitApp := func(login string, test func(api.App) bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+			var apps api.Apps
+			call(login, "GET", "/v1/internal/apps", nil, &apps, 200)
+			if slices.ContainsFunc(apps.Apps, func(x api.App) bool { return x.ID == a.s.self && test(x) }) {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("no matching incoming view for %s", login)
+			}
+		}
+	}
+	waitApp(reader, func(app api.App) bool {
+		r := app.Received
+		return app.LinkGrant != nil && !app.LinkGrant.Bash && slices.Equal(app.LinkGrant.Guilds, []int64{group}) && !app.Far && len(app.Shares) == 0 && r != nil && r.Master == "" && len(r.Users) == 1 && r.Users[0].Who == b.s.personID(reader) && len(r.Folders) == 1 && r.Folders[0].ID == group
+	})
+	waitApp(master, func(app api.App) bool {
+		return app.LinkGrant != nil && app.LinkGrant.Admin && app.LinkGrant.Bash && app.Received != nil && app.Received.Master == b.s.personID(master) && len(app.Received.Users) == 2 && app.Far
+	})
 	call(master, "PUT", path, grant, nil, 200)
+	call(master, "PUT", grantPath(key, b.s.self+"/*"), specific, nil, 200)
+	waitApp(localAdmin, func(app api.App) bool {
+		return app.LinkGrant != nil && !app.LinkGrant.Bash && slices.Equal(app.LinkGrant.Guilds, []int64{group})
+	})
 	call(master, "PUT", grantPath(key, b.s.self+"/*"), grant, nil, 200)
 	var list api.MachineAccess
 	call(master, "GET", base+"/access", nil, &list, 200)

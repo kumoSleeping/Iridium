@@ -138,7 +138,7 @@ export function TopRight({ id }: { id: string }) {
     if (far) void qc.prefetchQuery(agentsAt(id));
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) prefetchChoices(qc, [m.agent as Agent], far ? { channel: id } : HERE);
-    if (!full) return;
+    if (!full || members?.limited) return;
     if (far) void qc.prefetchQuery(appsAt(id));
     const ch = far ? id : undefined;
     // What each Iridium linked shares here, its roles and models asked of it (InviteBody's tabs).
@@ -175,7 +175,7 @@ export function TopRight({ id }: { id: string }) {
   const [script, setScript] = useState<ScriptPage | null>(null);
   // The + open by itself on a channel just made with no agent (create.tsx), once it may be
   // pressed (its members known). A guest too, of a channel it is in; a node's channel's too.
-  const may = mayAct(members);
+  const may = mayAct(members) && !members?.limited;
   const [adding, setAdding] = useState(false);
   // In the phone's layout no + of its own (kumo + Neon, 2026-11-26): the members' list has it at
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
@@ -273,7 +273,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
   const scripts = useScripts(id) ?? [];
   const members = useMembers(id);
   const speaks = mayAct(members);
-  const may = speaks;
+  const may = speaks && !members?.limited;
   const agents = (members?.members ?? []).filter((m) => m.session);
   // Each one's light as the page's header has it (lib.ts agentRow): its carried state first.
   const states = useStates(agents.map((m) => m.session!));
@@ -321,14 +321,14 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         </PageOf>
       )}
       {far ? (
-        <FarMembers id={id} members={members} may={may} call={speaks ? lent.call : undefined} record={full ? lent.record : undefined} ask={ask} head={head} />
+        <FarMembers id={id} members={members} may={may} call={speaks ? lent.call : undefined} record={full && !members?.limited ? lent.record : undefined} ask={ask} head={head} />
       ) : (
         <>
       {/* No agents, no head for them (kumo, 2026-11-25). */}
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m, i) => {
         const a = agentRow(m.session!, m, states[i], list?.find((x) => x.id === m.session));
-        return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full ? lent.record : undefined} ask={ask} />;
+        return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full && !members?.limited ? lent.record : undefined} ask={ask} />;
       })}
       {/* Each app brought in, by its name, its logins under it (kumo, 2026-11-30): all of them
           where it came in whole, else those named. This node's people and the host's are every new
@@ -363,7 +363,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
       {/* The channel's commands (docs/channels.md "命令"), if it has any: a row each, pressed its
           card. What wakes an agent is not listed here (kumo, 2026-11-24): it is the agent's own,
           in its 唤醒 and its 编辑资料. */}
-      {full && <Commands id={id} scripts={scripts} script={script} />}
+      {full && !members?.limited && <Commands id={id} scripts={scripts} script={script} />}
       {/* Its agents taken out and archived (kumo, 2026-11-27), at the foot: one pressed back at work here. */}
       {may && (members?.archived?.length ?? 0) > 0 && (
         <Sub icon={<Archive size={15} />} label={t("channel.archived")} now={String(members!.archived!.length)} i={0}>

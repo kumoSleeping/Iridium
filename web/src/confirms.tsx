@@ -440,7 +440,7 @@ function PairCard({ c }: { c: Need }) {
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen, all, groups: all ? [] : groups } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen, ...(all ? { all: true, groups: [] } : { groups }) } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));

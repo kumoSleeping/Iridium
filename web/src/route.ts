@@ -7,7 +7,7 @@ import { openRoles } from "./rolesopen";
 
 /** The settings' pages a row pushes (kumo, 2026-12-07: one column, the settings and 管理 in one
  *  window); "ir" (公网访问, the update) is the column itself, at its Iridium group. */
-export const SETTINGS_TABS = ["me", "cache", "ir", "requests", "computers", "agents", "roles", "secrets", "links", "apps", "members"] as const;
+export const SETTINGS_TABS = ["me", "cache", "ir", "requests", "machines", "computers", "agents", "roles", "secrets", "links", "apps", "members"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /** The old parts' names (管理's, the settings' pages'), still in links and bookmarks: accounts, 管理
  *  itself, is the column. */

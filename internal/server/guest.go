@@ -378,7 +378,7 @@ func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 		if !(webPerson(c) && a.Owner != nil && a.Owner.ID == c.Login) {
 			a.Users = slices.DeleteFunc(slices.Clone(a.Users), func(id string) bool { return !sees(s.personID(id)) })
 		}
-		if a.Web || a.Host || a.Computer != nil || a.Type == api.TypeComputer || sees(a.ID) {
+		if a.Web || a.Host || a.Computer != nil || a.Type == api.TypeComputer || a.Received != nil || sees(a.ID) {
 			out.Apps = append(out.Apps, a)
 		}
 	}

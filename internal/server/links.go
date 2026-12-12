@@ -106,12 +106,16 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			}
 			req.Groups = &gs
 		}
-		if req.Groups != nil || req.All != nil || req.On != nil {
+		if req.Groups != nil || req.All != nil || req.On != nil || req.Offered != nil {
 			if _, ok := s.links.Outgoing(id); !ok {
 				refuse(w, 422, "no_such_link", serverlink.ErrNoLink.Error())
 				return
 			}
 			if err := s.links.SetScope(id, req); err != nil {
+				if errors.Is(err, serverlink.ErrBad) {
+					fail(w, 400, err.Error())
+					return
+				}
 				if errors.Is(err, serverlink.ErrNoLink) {
 					refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
 					return

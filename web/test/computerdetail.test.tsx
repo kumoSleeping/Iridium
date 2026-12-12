@@ -71,6 +71,24 @@ describe("a computer's page", () => {
     expect(deleteKey(el)).toBeTruthy();
   });
 
+  test("the owner can transfer or release a computer through a single owner row", async () => {
+    as(OWNER);
+    queryClient.setQueryData(["apps"], { apps: [MAC], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
+    const set = vi.spyOn(api, "setMaster").mockResolvedValue({ ok: true });
+    const el = await draw(<ComputerDetail a={MAC} />);
+    const owner = [...el.querySelectorAll("button")].filter((b) => b.textContent?.startsWith(t("manage.owner")));
+    expect(owner).toHaveLength(1);
+    expect(keyOf(el, t("apps.notMine"))).toBeTruthy();
+    await act(async () => owner[0]!.click());
+    await act(async () => el.querySelector<HTMLButtonElement>(`button[aria-label="${t("machines.login")}"]`)!.click());
+    await act(async () => keyOf(document.body, OTHER.name)!.click());
+    const transfer = el.querySelector<HTMLButtonElement>(`button[aria-label="${t("access.master")}"]`)!;
+    await act(async () => transfer.click());
+    expect(set).not.toHaveBeenCalled();
+    await act(async () => transfer.click());
+    expect(set).toHaveBeenCalledExactlyOnceWith(MAC.id, OTHER.id);
+  });
+
   test("a connection admin can remove the connection but cannot open folders, grant a shell or share it", async () => {
     as(ADMIN);
     const el = await draw(<ComputerDetail a={MAC} />);
@@ -103,10 +121,10 @@ describe("a computer's page", () => {
     queryClient.setQueryData(["apps"], { apps: [{ ...MAC, users: [hidden] }, unrelated], logins: [loginOf(OWNER), loginOf(OTHER), { ...loginOf(ADMIN), app: "another-app" }], invites: [] });
     const share = vi.spyOn(api, "setAccess").mockResolvedValue({ who: OTHER.id, admin: false, bash: true });
     const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
-    const row = el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!;
-    expect(row.textContent).toContain(t("share.count", { n: 1 }));
-    expect(el.querySelector('[data-flip="item:computer:unrelated"]')).toBeNull();
-    await act(async () => row.click());
+    const row = el.querySelector<HTMLElement>(`[aria-label="${MAC.name} · ${t("machines.private")}"]`)!;
+    expect(row.matches('[aria-current="true"],[aria-selected="true"]')).toBe(true);
+    expect(el.querySelectorAll(`[aria-label="${MAC.name} · ${t("machines.private")}"]`)).toHaveLength(1);
+    expect(el.querySelector(`[aria-label="${t("nav.back")}"]`)).toBeNull();
     await act(async () => sharedLine(el)!.click());
     const rows = [...document.body.querySelectorAll<HTMLButtonElement>('[role="group"] button[role="checkbox"]')];
     expect(rows.length).toBe(1);
@@ -115,6 +133,39 @@ describe("a computer's page", () => {
     await act(async () => rows[0].click());
     await act(async () => keyOf(document.body, t("guest.pick"))!.click());
     expect(share).toHaveBeenCalledExactlyOnceWith("mac", OTHER.id, { bash: true });
+  });
+
+  test("an incoming Link's Master edits its roster independently of a computer with the same name", async () => {
+    as(OWNER);
+    const incoming: App = {
+      id: "east",
+      name: MAC.name,
+      type: "iridium",
+      online: true,
+      usedToday: 0,
+      linkGrant: { admin: true, bash: true },
+      received: { on: true, master: OWNER.id, users: [], offered: [], all: true, groups: [] },
+    };
+    queryClient.setQueryData(["apps"], { apps: [MAC, incoming], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
+    const grant = vi.spyOn(api, "setAccess").mockResolvedValue({ who: OTHER.id, admin: false, bash: true });
+    const el = await draw(
+      <Dialog.Root open>
+        <SettingsWindow tab="machines" theme="auto" setTheme={() => {}} />
+      </Dialog.Root>,
+    );
+    const group = el.querySelector(`section[aria-label="${t("machines.title")}"]`)!;
+    const rows = [...group.querySelectorAll<HTMLElement>("[aria-label]")].filter((r) => r.getAttribute("aria-label")?.startsWith(MAC.name));
+    expect(rows).toHaveLength(2);
+    const peer = rows.find((r) => r.getAttribute("aria-label")?.includes(t("machines.in")))!;
+    await act(async () => peer.click());
+    expect(peer.matches('[aria-current="true"],[aria-selected="true"]')).toBe(true);
+    expect(el.querySelector(`[aria-label="${t("nav.back")}"]`)).toBeNull();
+    const pick = el.querySelector<HTMLButtonElement>(`button[aria-label="${t("machines.addUser")}"]`)!;
+    await act(async () => pick.click());
+    await act(async () => keyOf(document.body, OTHER.name)!.click());
+    await act(async () => el.querySelector<HTMLElement>(`[role="switch"][aria-label="${t("access.bash")}"]`)!.click());
+    await act(async () => keyOf(el, t("manage.save"))!.click());
+    expect(grant).toHaveBeenCalledExactlyOnceWith("east/link", OTHER.id, expect.objectContaining({ bash: true }));
   });
 
   test("its folders: one taken off (not its last), or all of them again", async () => {

@@ -379,7 +379,19 @@ func (m *Manager) Outgoing(id string) (Link, bool) {
 }
 
 func (m *Manager) SetScope(id string, p api.ServerLinkPatch) error {
+	var offered []Offer
+	if p.Offered != nil {
+		var err error
+		offered, err = CheckOffers(*p.Offered)
+		if err != nil {
+			return err
+		}
+	}
 	return m.edit(id, func(l *Link) {
+		if p.Offered != nil {
+			l.Offered = offered
+		}
+
 		if p.On != nil {
 			l.On = *p.On
 		}

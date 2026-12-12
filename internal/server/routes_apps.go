@@ -277,12 +277,20 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 				pc.Home, pc.Roots = "", nil
 			}
 		}
+		if a.Type == linkAppType && (c.Web() || c.Host()) {
+			s.receivedView(c, &a)
+		}
 		visible = append(visible, a)
 	}
 	out.Apps = visible
 	if !manages {
 		full := out
 		out = publicApps(out, s.self)
+		for i, a := range out.Apps {
+			if a.LinkGrant != nil && a.LinkGrant.Bash {
+				out.Apps[i].Far, out.Apps[i].Shares = full.Apps[i].Far, full.Apps[i].Shares
+			}
+		}
 		// Another Iridium's person adding to a channel its link shares (?channel=): the apps as
 		// one not a guest sees them, each Iridium's shares with them and whether it takes seats now
 		// (its + lists them, FarRows).
@@ -413,7 +421,7 @@ func publicApps(in api.Apps, self string) api.Apps {
 	for _, a := range in.Apps {
 		out.Apps = append(out.Apps, api.App{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Host: a.Host, Web: a.Web,
 			Online: a.Online, Connections: a.Connections, LastSeenAt: a.LastSeenAt, Device: a.Device, Computer: a.Computer, Owner: a.Owner, Users: a.Users,
-			Version: a.Version, Old: a.Old})
+			Version: a.Version, Old: a.Old, Received: a.Received, LinkGrant: a.LinkGrant})
 	}
 	for _, l := range in.Logins {
 		if l.ApprovedAt == 0 && l.App != self {

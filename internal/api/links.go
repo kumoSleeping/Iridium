@@ -63,17 +63,20 @@ type NewServerLink struct {
 // ServerLinkPatch is PATCH /v1/internal/serverlinks/{id}: what is changed of a link (absent:
 // as it is).
 type ServerLinkPatch struct {
-	On     *bool    `json:"on,omitempty"`
-	All    *bool    `json:"all,omitempty"`
-	Groups *[]int64 `json:"groups,omitempty"`
+	Offered *[]ServerLinkOffer `json:"offered,omitempty"`
+	On      *bool              `json:"on,omitempty"`
+	All     *bool              `json:"all,omitempty"`
+	Groups  *[]int64           `json:"groups,omitempty"`
 }
 
 type LinkAccess struct {
-	On     bool            `json:"on"`
-	All    bool            `json:"all"`
-	Groups []int64         `json:"groups"`
-	Master string          `json:"master"`
-	Users  []MachineMember `json:"users"`
+	Offered []string        `json:"offered"`
+	Folders []LinkGroup     `json:"folders,omitempty"`
+	On      bool            `json:"on"`
+	All     bool            `json:"all"`
+	Groups  []int64         `json:"groups"`
+	Master  string          `json:"master"`
+	Users   []MachineMember `json:"users"`
 }
 
 type LinkScope struct {

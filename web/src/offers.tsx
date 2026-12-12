@@ -52,11 +52,16 @@ export function useLinkName(hint: string, box: string) {
 
 /** The kinds of agent here that may be offered, those chosen as a Link's offers, and their rows;
  *  the folder groups chosen to share, and their picker (a field's line of its own). */
-export function useOffers(scope?: LinkScope) {
+export function useOffers(scope?: LinkScope, save?: (offers:ServerLinkOffer[])=>void) {
   const [groups, setGroups] = useState<number[]>(scope?.groups ?? []);
   const kinds = (useAgents().data ?? []).filter((x) => !x.missing).map((x) => x.agent);
-  const [on, setOn] = useState<Agent[]>(() => scope?.offered?.flatMap(o => o.agent ? [o.agent] : []) ?? []);
-  const flip = (a: Agent) => setOn((v) => (v.includes(a) ? v.filter((x) => x !== a) : [...v, a]));
+  const [draft, setOn] = useState<Agent[]>(() => scope?.offered?.flatMap(o => o.agent ? [o.agent] : []) ?? []);
+  const active=scope?.offered??[];
+  const on=save?active.flatMap(o=>o.agent?[o.agent]:[]):draft;
+  const flip=(a:Agent)=>{
+   if(save) save(on.includes(a)?active.filter(o=>o.agent!==a):[...active,{login:a,agent:a}]);
+   else setOn(v=>v.includes(a)?v.filter(x=>x!==a):[...v,a]);
+  };
   const chosen: ServerLinkOffer[] = kinds.filter((k) => on.includes(k)).map((a) => ({ login: a, agent: a }));
   const rows = (
     <div className="flex flex-col text-sm">

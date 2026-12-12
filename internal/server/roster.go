@@ -204,7 +204,7 @@ func (s *Server) rosterLogin(t roster, who string, wildcard bool) bool {
 		return false
 	}
 	if t.link != nil {
-		return serverlink.ValidLogin(id)
+		return serverlink.ValidLogin(id) && !api.Agent(id).Known()
 	}
 	e, ok := s.gate().Endpoint(id)
 	return ok && e.Kind == gate.KindPanel
