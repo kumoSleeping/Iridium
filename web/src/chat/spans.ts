@@ -33,6 +33,7 @@ export const spanSub = (f: () => void) => (spanSubs.add(f), () => void spanSubs.
 export const onSpans = (f: () => void) => (savedSubs.add(f), () => void savedSubs.delete(f));
 export const spanKey = (session: string, from: number) => `${session} ${from}`;
 export const spanBlocks = (session: string, from: number): Block[] | undefined => spans.get(spanKey(session, from))?.blocks;
+export const spanWhole = (session: string, from: number) => !!spans.get(spanKey(session, from))?.whole;
 export const spanBrief = (session: string, from: number) => !!spans.get(spanKey(session, from))?.brief;
 export const spansVersion = () => spanVer;
 
@@ -52,26 +53,36 @@ export function readSteps(session: string, from: number, to?: number, want?: num
   if (it.coming) return it.coming;
   const done = () => it.whole || (it.to === undefined && it.want !== undefined && stepsOf(it.blocks, false).length >= it.want);
   if (done()) return Promise.resolve(it);
-  let added = false;
+  let changed = false;
   it.coming = (async () => {
     do {
       const at = it.next;
+      const wasWhole = it.whole;
       const p = await api.messages(session, { after: at, brief: true }, { priority: "low" } as RequestInit);
-      if (p.end <= at) break;
+      if (p.end <= at) {
+        if (!it.whole) {
+          it.whole = true;
+          changed = true;
+          told();
+        }
+        break;
+      }
       const got = p.blocks.filter((b) => lineOf(b) >= at && (it.to === undefined || lineOf(b) < it.to));
       it.next = p.end;
       it.whole = it.to !== undefined && it.next >= it.to;
-      if (got.length) {
-        it.blocks = [...it.blocks, ...got];
-        it.brief ||= !!p.brief;
-        added = true;
+      if (got.length || (!wasWhole && it.whole)) {
+        if (got.length) {
+          it.blocks = [...it.blocks, ...got];
+          it.brief ||= !!p.brief;
+        }
+        changed = true;
         told();
       }
     } while (!done());
     return it;
   })().finally(() => {
     it.coming = undefined;
-    if (added) notifySaved();
+    if (changed) notifySaved();
   });
   return it.coming;
 }
@@ -142,20 +153,23 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
   if (!items?.length) return false;
   let changed = false;
   for (const item of items) {
-    if (!item.session || typeof item.from !== "number" || !item.blocks.length) continue;
+    if (!item.session || typeof item.from !== "number") continue;
+    const ended = typeof item.to === "number" && item.to > item.from;
+    if (!item.blocks.length && !ended) continue;
     const k = spanKey(item.session, item.from);
     const cur = spans.get(k);
     const isBrief = item.brief ?? false;
     // The first screen can fill in a result (including its pictures) without
     // adding a step. Keep a complete span over an unfinished one.
-    if (cur && (!cur.brief || cur.blocks.length > item.blocks.length || (cur.whole && !item.to))) continue;
+    if (cur && (!cur.brief || cur.blocks.length > item.blocks.length || (cur.whole && !ended))) continue;
+    if (cur && cur.whole && ended && !cur.blocks.length && !item.blocks.length) continue;
     const last = item.blocks.at(-1);
-    const next = Math.max(item.to ?? 0, last ? lineOf(last) + 1 : item.from);
+    const next = Math.max(ended ? item.to! : 0, last ? lineOf(last) + 1 : item.from);
     spans.set(k, {
       blocks: item.blocks,
       next,
-      ...(item.to ? { to: item.to } : {}),
-      whole: !!item.to,
+      ...(ended ? { to: item.to } : {}),
+      whole: ended,
       brief: isBrief,
     });
     changed = true;
@@ -192,19 +206,27 @@ export function collectSpans(msgs: readonly SpanRef[]): KeptSpan[] {
   const seen = new Set<string>();
   const out: KeptSpan[] = [];
   for (const m of msgs) {
-    const own = m.work ? (m.author.kind === "agent" ? m.author.session : m.src?.session) : m.src?.session;
-    // A node's agent's, read through the node (who.ts recordID, page.tsx GroupView).
-    const session = own && m.author.kind === "agent" && m.author.node ? `${m.author.node}/${own}` : own;
-    const from = m.work ? m.work.from : m.src?.from;
-    if (!session || from === undefined) continue;
-    const k = spanKey(session, from);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const sp = spans.get(k);
-    if (!sp || !sp.blocks.length) continue;
-    const blocks = briefBlocks(sp.blocks);
-    if (!blocks.length) continue;
-    out.push({ session, from, ...(sp.to !== undefined ? { to: sp.to } : {}), next: sp.next, whole: sp.whole, brief: true, blocks });
+    const qualify = (s: string | undefined) => (s && m.author.kind === "agent" && m.author.node ? `${m.author.node}/${s}` : s);
+    const refs: { session: string; from: number }[] = [];
+    if (m.work) {
+      const s = qualify(m.author.kind === "agent" ? m.author.session : m.src?.session);
+      if (s) refs.push({ session: s, from: m.work.from });
+    }
+    if (m.src?.from !== undefined) {
+      const s = qualify(m.src.session);
+      if (s) refs.push({ session: s, from: m.src.from });
+    }
+    for (const { session, from } of refs) {
+      const k = spanKey(session, from);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const sp = spans.get(k);
+      if (!sp) continue;
+      const blocks = briefBlocks(sp.blocks);
+      const ended = sp.whole && sp.to !== undefined && sp.to > from;
+      if (!blocks.length && !ended) continue;
+      out.push({ session, from, ...(sp.to !== undefined ? { to: sp.to } : {}), next: sp.next, whole: sp.whole, brief: true, blocks });
+    }
   }
   return out;
 }
@@ -214,11 +236,12 @@ export function restoreSpans(kept: readonly KeptSpan[] | undefined): boolean {
   if (!kept?.length) return false;
   let changed = false;
   for (const c of kept) {
-    if (!c.session || typeof c.from !== "number" || !Array.isArray(c.blocks) || !c.blocks.length) continue;
+    const ended = (c.whole || (typeof c.to === "number" && c.next >= c.to)) && typeof c.to === "number" && c.to > c.from;
+    if (!c.session || typeof c.from !== "number" || !Array.isArray(c.blocks) || (!c.blocks.length && !ended)) continue;
     const k = spanKey(c.session, c.from);
     const cur = spans.get(k);
     const isBrief = c.brief ?? false;
-    if (cur && (!cur.brief || cur.blocks.length >= c.blocks.length || cur.whole)) continue;
+    if (cur && ((!cur.brief && cur.blocks.length > 0) || cur.blocks.length > c.blocks.length || cur.whole)) continue;
     spans.set(k, { blocks: c.blocks, next: c.next, ...(c.to !== undefined ? { to: c.to } : {}), whole: c.whole || (c.to !== undefined && c.next >= c.to), brief: isBrief });
     changed = true;
   }

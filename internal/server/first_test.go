@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -194,7 +195,7 @@ func TestFirstWorkRanges(t *testing.T) {
 		}
 		return json.RawMessage(`{"_data":{"brief":true,"start":20,"end":60,"blocks":[{"kind":"result","at":"20.0","id":"edit","error":true,"images":[{"mime":"image/png"}]},{"kind":"tool","at":"30.0","id":"test"},{"kind":"tool","at":"50.0","id":"later"}]}}`), 200
 	}
-	work := firstWorks(ask, log, "", 0)
+	work := firstWorks("home", ask, log, "", 0)
 	if !slices.Equal(reads, []string{"0", "20"}) || len(work) != 2 {
 		t.Fatalf("ranges %v: %+v", reads, work)
 	}
@@ -236,5 +237,73 @@ func TestBriefWork(t *testing.T) {
 	diff, _ := in["_diff"].(map[string]any)
 	if diff["added"] != float64(2) || diff["taken"] != float64(1) {
 		t.Fatalf("brief edit _diff: got %v, want +2 -1", diff)
+	}
+}
+
+// A message carrying both <iridium:work> and pre-reply _data.from..to collects both spans,
+// including an empty completed span so the client does not re-fetch it on mount.
+func TestFirstWorksDualSpan(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"10\" to=\"20\"/>","_data":{"from":0,"to":10}}`),
+	}}
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		if path != "/v1/internal/block.list" {
+			return nil, 400
+		}
+		return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":25,"blocks":[{"kind":"tool","at":"12.0","id":"t1","name":"Read"}]}}`), 200
+	}
+	work := firstWorks("home", ask, log, "", 0)
+	if len(work) != 2 {
+		t.Fatalf("dual span count = %d, want 2: %+v", len(work), work)
+	}
+	if work[0].From == nil || *work[0].From != 10 || work[0].To != 20 || len(work[0].Blocks) != 1 {
+		t.Fatalf("work tag span = %+v, want [10,20) with 1 block", work[0])
+	}
+	if work[1].From == nil || *work[1].From != 0 || work[1].To != 10 || work[1].Blocks == nil || len(work[1].Blocks) != 0 {
+		t.Fatalf("pre-reply span = %+v, want [0,10) with empty non-nil blocks", work[1])
+	}
+}
+
+// A linked-node agent in a local channel (<other>/agent:<sid>) keeps its "<node>/" prefix for
+// both the internal/block.list route and the returned firstWork.Session key, matching the client.
+func TestFirstWorksLinkedAgentNodePrefix(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"0\" to=\"5\"/>"}`),
+		json.RawMessage(`{"user":{"id":"other/agent:b"},"content":"<iridium:work steps=\"1\" from=\"10\" to=\"20\"/>"}`),
+	}}
+	var (
+		mu    sync.Mutex
+		asked []string
+	)
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		if path != "/v1/internal/block.list" {
+			return nil, 400
+		}
+		b, _ := json.Marshal(body)
+		var q struct {
+			ChannelID string `json:"channel_id"`
+		}
+		_ = json.Unmarshal(b, &q)
+		mu.Lock()
+		asked = append(asked, q.ChannelID)
+		mu.Unlock()
+		switch q.ChannelID {
+		case "a":
+			return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":10,"blocks":[{"kind":"tool","at":"1.0","id":"t1","name":"Read"}]}}`), 200
+		case "other/b":
+			return json.RawMessage(`{"_data":{"brief":true,"start":10,"end":25,"blocks":[{"kind":"tool","at":"12.0","id":"t2","name":"Bash"}]}}`), 200
+		default:
+			return nil, 404
+		}
+	}
+	work := firstWorks("home", ask, log, "", 0)
+	if len(work) != 2 {
+		t.Fatalf("linked agent work count = %d, want 2 (asked=%v): %+v", len(work), asked, work)
+	}
+	if work[0].Session != "other/b" || len(work[0].Blocks) != 1 {
+		t.Fatalf("linked agent work = %+v, want session other/b with 1 block", work[0])
+	}
+	if work[1].Session != "a" || len(work[1].Blocks) != 1 {
+		t.Fatalf("local agent work = %+v, want session a with 1 block", work[1])
 	}
 }

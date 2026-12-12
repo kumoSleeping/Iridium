@@ -26,7 +26,7 @@ import { StopKey } from "./live";
 import { Pictures } from "./pictures";
 import { DiffStat, KindIcon, lasted, overIt, overRow, ROW, STEP_POP, STEP_POP_MAX, StepCard, StepLine, ThinkingLine, tok, took, tookOf, type Over } from "./said";
 export { overRow, STEP_POP, type Over };
-import { allStepsOf, readSteps, spanBlocks, spanBrief, spanSub, stepsOf } from "./spans";
+import { allStepsOf, readSteps, spanBlocks, spanBrief, spanSub, spanWhole, stepsOf } from "./spans";
 
 export { allStepsOf, readSteps, stepsOf };
 
@@ -64,6 +64,7 @@ const sameOnly = (a: Only | null, b: Only | null) => !!a && !!b && a.name === b.
 const isOnly = (s: Step, o: Only | null) => !o || (o.name === "" ? s.kind === "thinking" : s.kind === "tool" && s.name === o.name && (!o.sorted || (cmdOfCall(s) === o.cmd && !!s.result?.error === !!o.failed)));
 
 const useSpan = (session: string | null, from: number | undefined): Block[] | undefined => useSyncExternalStore(spanSub, () => (from === undefined || !session ? undefined : spanBlocks(session, from)));
+const useSpanWhole = (session: string | null, from: number | undefined): boolean => useSyncExternalStore(spanSub, () => (from === undefined || !session ? false : spanWhole(session, from)));
 
 // --- which lines are open, kept in this browser ---
 
@@ -189,6 +190,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
   const opens = !!rec && full && from !== undefined && (steps > 0 || !!span);
   const open = useOpen(channel, n) && opens;
   const blocks = useSpan(rec, from);
+  const whole = useSpanWhole(rec, from);
   const [card, setCard] = useState<Card | null>(null);
   const [only, setOnly] = useState<Only | null>(null);
   // Before its first step: being reached for its first REACH ms, thinking after (kumo, 2026-11-24).
@@ -212,11 +214,12 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
   // filtering or restoring the list never fetches a step's body.
   useEffect(() => {
     if (!opens || from === undefined) return;
+    if (whole && !running) return;
     let active = true;
     void readSteps(session, from, end, work && end === undefined ? steps : undefined)
       .catch(() => { if (active) setUnread(true); });
     return () => { active = false; };
-  }, [opens, session, from, steps, running, end, thinking]);
+  }, [opens, session, from, steps, running, end, thinking, whole]);
   const recorded = useMemo(() => (end === undefined ? blocks : blocks?.filter((b) => parseInt(b.at) < end)), [blocks, end]);
   const all = useMemo(() => (recorded ? allStepsOf(recorded, running, limit) : undefined), [recorded, running, limit]);
   const runs = useMemo(() => (all ? foldLine(all) : []), [all]);
@@ -455,7 +458,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
         {running && (thinking && !steps ? <Elapsed key="think" since={thinking} /> : !!steps && !!work?.at && <Elapsed since={work.at} />)}
         {running && may && can.stop && <StopKey session={session} esc={esc} />}
       </div>
-      {opens && <StepList reveal={reveal} session={session} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} card={card} setCard={setCard} stepKey={stepKey} shut={() => toggle()} />}
+      {opens && <StepList reveal={reveal} session={session} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} reserve={work && work.steps > 0 && !whole && !unread ? work.steps : 0} card={card} setCard={setCard} stepKey={stepKey} shut={() => toggle()} />}
     </div>
   );
 }
@@ -541,8 +544,9 @@ const aside = (el: Element) => ({
 
 /** The steps under a line, opened in place: a row each, all of them, none scrolled in the list
  *  itself. A row pressed: its card out of the row; pressed again, or a press elsewhere, puts it away. */
-function StepList({ reveal, session, steps, live, held, only, open, card, setCard, stepKey, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; live?: string; held?: string; only: Only | null; open: boolean; card: Card | null; setCard: (c: Card | null) => void; stepKey: (step: Step) => ButtonHTMLAttributes<HTMLButtonElement>; shut: () => void }) {
+function StepList({ reveal, session, steps, live, held, only, open, reserve, card, setCard, stepKey, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; live?: string; held?: string; only: Only | null; open: boolean; reserve: number; card: Card | null; setCard: (c: Card | null) => void; stepKey: (step: Step) => ButtonHTMLAttributes<HTMLButtonElement>; shut: () => void }) {
   const list = useMemo(() => (only ? steps?.filter((s) => isOnly(s, only)) : steps) ?? [], [steps, only]);
+  const missing = !only && reserve > list.length ? reserve - list.length : 0;
   // Made as it is first opened.
   const ever = useEver(open);
   // Opened already as it is first drawn (kept open): there at once, not opening under the eyes.
@@ -561,6 +565,13 @@ function StepList({ reveal, session, steps, live, held, only, open, card, setCar
               {list.map((s) => (
                 <WorkStep key={s.at} session={session} step={s} button={stepKey(s)} />
               ))}
+              {missing > 0 && (
+                <div aria-busy="true" aria-hidden="true" inert className="flex min-w-0 flex-col">
+                  {Array.from({ length: missing }, (_, i) => (
+                    <div key={i} data-step-placeholder="" className="h-7 shrink-0 pointer-coarse:h-9" />
+                  ))}
+                </div>
+              )}
               {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
               {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
               {(live ?? held) !== undefined && (!only || only.name === "") && (

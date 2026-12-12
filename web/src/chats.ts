@@ -586,6 +586,9 @@ const whole = new Set<string>();
  *  transcript-only session). */
 export const isWhole = (id: string) => whole.has(id) && (!!heldLog(id) || !!peekChat(id)?.log.loaded);
 const firsts = new Map<string, Promise<void>>();
+/** Channels with an api.first() request in flight (including post-fromDevice background refresh). */
+const firstLive = new Map<string, Promise<void>>();
+export const firstPending = (id: string): Promise<void> | undefined => firstLive.get(id) ?? firsts.get(id);
 /** When each state the first screens brought came (ms). */
 const stateCame = new Map<string, number>();
 export const freshState = (id: string) => fresh(stateCame.get(id) ?? 0);
@@ -640,26 +643,37 @@ export function firstScreen(id: string, it: Chat = chatOf(id), init?: RequestIni
     if (await fromDevice(id, it)) {
       whole.add(id);
       const mine = getCarried<SessionState>(key);
-      void api
+      const bg = api
         .first(id, {}, init)
         .then((f) => {
           if (getCarried(key) === mine) setCarried(key, f.session);
           putFirst(id, f, log);
           copyLater(id);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (firstLive.get(id) === bg) firstLive.delete(id);
+        });
+      firstLive.set(id, bg);
       return;
     }
-    try {
-      const f = await api.first(id, {}, init);
-      if (getCarried(key) === was) setCarried(key, f.session);
-      putFirst(id, f, log);
-      whole.add(id);
-      copyLater(id);
-    } catch {
-      // Stopped (the mouse left its row): nothing came. Else the page asks part by part.
-      if (!init?.signal?.aborted) whole.add(id);
-    }
+    const req = api
+      .first(id, {}, init)
+      .then((f) => {
+        if (getCarried(key) === was) setCarried(key, f.session);
+        putFirst(id, f, log);
+        whole.add(id);
+        copyLater(id);
+      })
+      .catch(() => {
+        // Stopped (the mouse left its row): nothing came. Else the page asks part by part.
+        if (!init?.signal?.aborted) whole.add(id);
+      })
+      .finally(() => {
+        if (firstLive.get(id) === req) firstLive.delete(id);
+      });
+    firstLive.set(id, req);
+    await req;
   })().finally(() => {
     firsts.delete(id);
     if (it.coming === p) it.coming = undefined;
@@ -721,8 +735,8 @@ function putFirst(id: string, f: First, log: Messages): void {
     stateCame.set(x, Date.now());
   }
   if (!f.log) return;
-  channelLog(id).log.take(f.log);
   if (f.work?.length) seedSpans(f.work);
+  channelLog(id).log.take(f.log);
   if (f.reads && !getCarried(`reads:${id}`)) setCarried(`reads:${id}`, f.reads);
 }
 

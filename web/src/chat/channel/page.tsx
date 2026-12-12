@@ -13,7 +13,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
-import { commandDone, firstScreen, fresh, freshState, isWhole, nodeStateSoon, QUEUE_LAG, stateAhead, type Sent } from "../../chats";
+import { commandDone, firstPending, firstScreen, fresh, freshState, isWhole, nodeStateSoon, QUEUE_LAG, stateAhead, type Sent } from "../../chats";
 import { NO_ME, useApps, useMe, useHostAccess, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
 import { motion, pushIn, pushing } from "../../motion";
@@ -188,7 +188,20 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // once it is back, the messages still being written then with it.
   useEffect(() => {
     let live = true;
-    const back = () => void log.newer(true).then(() => live && changed(), () => {});
+    const back = () => {
+      const pending = firstPending(id);
+      if (pending) {
+        void pending.then(() => {
+          if (!live) return;
+          changed();
+          const more = firstPending(id);
+          if (more && more !== pending) return void back();
+          if (!fresh(log.came)) void log.newer(true).then(() => live && changed(), () => {});
+        });
+        return;
+      }
+      void log.newer(true).then(() => live && changed(), () => {});
+    };
     // Held from before and not on screen since: what was at work then may have ended unheard
     // (its lines kept their stop keys: kumo, 2026-11-25), so those are read again.
     if (!fresh(log.came)) back();

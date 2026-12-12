@@ -228,7 +228,7 @@ func (s *Server) first(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if out.Log != nil {
-		wg.Go(func() { out.Work = firstWorks(ask, out.Log, "", 0) })
+		wg.Go(func() { out.Work = firstWorks(s.self, ask, out.Log, "", 0) })
 	}
 	wg.Wait()
 	reply(w, http.StatusOK, out)
@@ -378,7 +378,7 @@ type workReq struct {
 
 // firstWorks returns minimal brief tool summaries for the newest messages in log (both
 // <iridium:work> spans and legacy _data.from/block spans), batching block.list per session.
-func firstWorks(ask func(method, path string, body any) (json.RawMessage, int), log *firstPage, own string, since int64) []firstWork {
+func firstWorks(self string, ask func(method, path string, body any) (json.RawMessage, int), log *firstPage, own string, since int64) []firstWork {
 	var want []workReq
 	seen := map[string]bool{}
 	for i := len(log.Data) - 1; i >= 0 && len(want) < firstWorkMax; i-- {
@@ -389,32 +389,41 @@ func firstWorks(ask func(method, path string, body any) (json.RawMessage, int), 
 		if m.At < since {
 			continue
 		}
-		_, sess, _ := ident.Session(m.User.ID)
+		node, sess, _ := ident.Session(m.User.ID)
 		if m.Data != nil && m.Data.Session != "" {
 			sess = m.Data.Session
 		}
-		if sess == "" || sess == own {
+		if sess == "" {
 			continue
 		}
-		var req workReq
+		if node != "" && node != self && !strings.Contains(sess, "/") {
+			sess = node + "/" + sess
+		}
+		if sess == own {
+			continue
+		}
+		add := func(req workReq) {
+			if len(want) >= firstWorkMax {
+				return
+			}
+			fromKey := "-"
+			if req.from != nil {
+				fromKey = strconv.FormatInt(*req.from, 10)
+			}
+			key := req.session + "\x00" + req.block + "\x00" + fromKey + "\x00" + strconv.FormatInt(req.to, 10)
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			want = append(want, req)
+		}
 		if wf, wt, ws, ok := parseWorkTag(m.Content); ok {
 			from := wf
-			req = workReq{session: sess, from: &from, to: wt, steps: ws}
-		} else if m.Data != nil && (m.Data.From != nil || m.Data.Block != "") {
-			req = workReq{session: sess, block: m.Data.Block, from: m.Data.From, to: max(m.Data.To, 0)}
-		} else {
-			continue
+			add(workReq{session: sess, from: &from, to: wt, steps: ws})
 		}
-		fromKey := "-"
-		if req.from != nil {
-			fromKey = strconv.FormatInt(*req.from, 10)
+		if m.Data != nil && (m.Data.From != nil || m.Data.Block != "") {
+			add(workReq{session: sess, block: m.Data.Block, from: m.Data.From, to: max(m.Data.To, 0)})
 		}
-		key := req.session + "\x00" + req.block + "\x00" + fromKey + "\x00" + strconv.FormatInt(req.to, 10)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		want = append(want, req)
 	}
 	if len(want) == 0 {
 		return nil
