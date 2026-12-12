@@ -192,11 +192,10 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		}
 	})
 	defer stopTap()
-	var sub *hub.Sub
+	stopWatch := func() {}
 	defer func() {
-		if sub != nil {
-			sub.Close()
-		}
+		cancel()
+		stopWatch()
 	}()
 	watch := func(ids []string) {
 		var keys []string
@@ -210,13 +209,23 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		mu.Lock()
 		watched = w
 		mu.Unlock()
-		if sub != nil {
-			sub.Close()
+		stopWatch()
+		s := h.Subscribe(keys)
+		wctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		stopWatch = func() {
+			stop()
+			s.Close()
+			<-done
 		}
-		sub = h.Subscribe(keys)
-		s := sub
 		go func() {
-			_ = s.Run(ctx, func(event string, data []byte) error {
+			defer close(done)
+			_ = s.Run(wctx, func(event string, data []byte) error {
+				// Finish a frame already being written with the connection's context.
+				// Cancelling a WebSocket write would close the whole connection.
+				if err := wctx.Err(); err != nil {
+					return err
+				}
 				switch event {
 				case "state":
 					var st api.StateEvent
