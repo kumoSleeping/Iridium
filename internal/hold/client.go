@@ -128,9 +128,22 @@ func (in *Input) open() error {
 	return nil
 }
 
+// CloseIdle releases the writer between turns. Never stall the output reader on
+// a write to a full pipe: the next idle poll can close it instead.
+func (in *Input) CloseIdle() {
+	if in.mu.TryLock() {
+		in.closeLocked()
+		in.mu.Unlock()
+	}
+}
+
 func (in *Input) Close() error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	return in.closeLocked()
+}
+
+func (in *Input) closeLocked() error {
 	if in.f == nil {
 		return nil
 	}
@@ -172,6 +185,11 @@ func (t *Tail) Offset() int64 { return t.start }
 // Read gives the lines completed since the last call; none while the file does not exist yet.
 func (t *Tail) Read() ([]Line, error) {
 	if t.f == nil {
+		// The log is append-only. While idle, reopen only for new bytes, even
+		// if the last read ended partway through a line (pos > Offset()).
+		if st, err := os.Stat(t.path); err == nil && st.Size() <= t.pos {
+			return nil, nil
+		}
 		f, err := os.Open(t.path)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -207,11 +225,11 @@ func (t *Tail) Read() ([]Line, error) {
 			t.start = end + 1
 			chunk = chunk[i+1:]
 		}
+		if err != nil && err != io.EOF {
+			return lines, err
+		}
 		if err == io.EOF || n == 0 {
 			return lines, nil
-		}
-		if err != nil {
-			return lines, err
 		}
 	}
 }
@@ -227,9 +245,12 @@ func (t *Tail) add(b []byte) {
 	t.partial = append(t.partial, b...)
 }
 
+// Close releases the reader. Read resumes at pos with any partial line intact.
 func (t *Tail) Close() error {
 	if t.f == nil {
 		return nil
 	}
-	return t.f.Close()
+	err := t.f.Close()
+	t.f = nil
+	return err
 }

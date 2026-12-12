@@ -561,7 +561,7 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 	defer h.m.wg.Done()
 	tail := hold.NewTail(filepath.Join(h.dir, hold.FileOutLog), outStart, agents.MaxLine)
 	defer tail.Close()
-	feed := func() int {
+	feed := func() (int, bool) {
 		lines, err := tail.Read()
 		if err != nil {
 			h.logf("reading out.log: %v", err)
@@ -581,7 +581,7 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 			h.drv.Feed(l.Data, l.Off < replay)
 		}
 		h.replaying.Store(false)
-		return len(lines)
+		return len(lines), err == nil
 	}
 	// How far the output was read, saved now and then and as the daemon goes (seenMeta).
 	// Saved too once the output is quiet: a turn's end read and not saved would be read again as
@@ -601,7 +601,7 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 	told := false // NoticeCaught, once caught and nothing more to read now
 	var looked, read time.Time
 	for {
-		n := feed()
+		n, readOK := feed()
 		if !caught && tail.Offset() >= replay {
 			caught = true
 			h.caught.Store(true)
@@ -625,6 +625,17 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 				save()
 			}
 			continue
+		}
+		// At EOF the daemon can let go of both files. The holder stays live:
+		// WriteLine reopens the pipe, and Read notices output even without input.
+		if caught && readOK {
+			h.mu.Lock()
+			idle, in := h.idleLocked(), h.in
+			h.mu.Unlock()
+			if idle {
+				in.CloseIdle()
+				tail.Close()
+			}
 		}
 		if tail.Offset() != savedAt {
 			save()
@@ -856,7 +867,11 @@ func (h *Hosted) waitingLocked() []string {
 func (h *Hosted) idleSince() (bool, time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.live && !h.starting && h.turn == agent.Idle && len(h.asks) == 0 && len(h.tasks) == 0, h.lastActive
+	return h.idleLocked(), h.lastActive
+}
+
+func (h *Hosted) idleLocked() bool {
+	return h.live && !h.starting && h.turn == agent.Idle && len(h.asks) == 0 && len(h.tasks) == 0
 }
 
 // onEvent is the driver's emit.
