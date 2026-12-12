@@ -3166,6 +3166,8 @@ export interface Script {
  * is given beside what woke it.
  */
 export interface Trigger {
+  limited?: boolean;
+  by?: string; // the login that scheduled this wake
   message?: MessageTrigger;
   command?: string;
   cron?: string;
@@ -3191,6 +3193,8 @@ export interface MessageTrigger {
  * or an agent "agent:<session>"; Name, what it goes by; an agent's Session, Nick and Model.
  */
 export interface ScriptBy {
+  limited?: boolean;
+  who?: string; // login responsible for this version
   member?: string;
   name?: string;
   session?: string;

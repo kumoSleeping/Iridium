@@ -275,6 +275,14 @@ func TestTerminalAtAComputer(t *testing.T) {
 		t.Fatalf("shared, its socket: %d", code)
 	}
 	shared.until("go on? ")
+	var shell api.Term
+	if code := otae.do("POST", "/v1/internal/terms", api.NewTerm{Computer: atRef("pc")}, &shell); code != 200 {
+		t.Fatalf("shared shell: %d", code)
+	}
+	started := s.terms.Get(shell.ID)
+	if started == nil {
+		t.Fatal("missing shared terminal")
+	}
 	if code := kumo.do("DELETE", users, nil, nil); code != 200 {
 		t.Fatalf("unshare: %d", code)
 	}
@@ -285,6 +293,11 @@ func TestTerminalAtAComputer(t *testing.T) {
 		case <-end:
 			t.Fatal("unshared, its socket is open still")
 		}
+	}
+	select {
+	case <-started.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("shared shell survived revocation")
 	}
 	p.typeIn("y\r")
 	if x := p.told("exit"); x["exit"] != float64(3) {

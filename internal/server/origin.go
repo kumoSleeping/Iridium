@@ -60,9 +60,10 @@ type noted struct {
 
 // keptOrigin is an identity as the store keeps it.
 type keptOrigin struct {
-	App   string `json:"app"`
-	Login string `json:"login,omitempty"`
-	Name  string `json:"name,omitempty"`
+	Limited bool   `json:"limited,omitempty"`
+	App     string `json:"app"`
+	Login   string `json:"login,omitempty"`
+	Name    string `json:"name,omitempty"`
 	// Local: by this machine's own way in, logged in as the login (gate.Identity.Local).
 	Local bool `json:"local,omitempty"`
 }
@@ -82,7 +83,7 @@ func (s *Server) keepOrigin(key string, o *gate.Identity) {
 	}
 	v := ""
 	if o != nil {
-		b, _ := json.Marshal(keptOrigin{App: o.App, Login: o.Login, Name: o.Name, Local: o.Local})
+		b, _ := json.Marshal(keptOrigin{App: o.App, Login: o.Login, Name: o.Name, Local: o.Local, Limited: o.Limited})
 		v = string(b)
 	}
 	if err := s.st.Keep(key, v); err != nil {
@@ -103,7 +104,7 @@ func (s *Server) keptOriginOf(key string) (gate.Identity, bool) {
 		return gate.HostIdentity, true
 	}
 	o := s.identity(k.App, k.Login, k.Name)
-	o.Local = k.Local
+	o.Local, o.Limited = k.Local, k.Limited
 	return o, true
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"net/http"
 	"slices"
 	"strings"
@@ -324,6 +325,7 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 	}
 	start.Agent, start.Cwd, start.Nick = api.Agent(req.Login), req.Cwd, req.Nick
 	rm := s.far.Remote(req.App)
+	ctx = gate.NewContext(ctx, c.Identity)
 	id, err := rm.Open(ctx, sessions.Open{Login: req.Login, Channel: s.channelName(ch), New: &start})
 	if err != nil {
 		return "", err

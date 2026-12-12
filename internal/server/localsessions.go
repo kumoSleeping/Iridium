@@ -167,7 +167,9 @@ func (l localSessions) SendAs(ctx context.Context, id, want, text string, call s
 func (s *Server) linkCallOrigin(call session.Call) gate.Identity {
 	app, _, login := session.FromParts(call.From)
 	name := []rune(strings.TrimSpace(call.Name))
-	return s.identity(app, login, cmp.Or(string(name[:min(len(name), 64)]), login))
+	o := s.identity(app, login, cmp.Or(string(name[:min(len(name), 64)]), login))
+	o.Limited = call.Limited
+	return o
 }
 
 // sendLinked is SendAs of call, another Iridium's.

@@ -736,7 +736,7 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 	if c.session != "" && s.ch != nil {
 		by = cmp.Or(s.ch.Shown(c.session), by)
 	}
-	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: s.opener(c), Session: c.session}
+	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: s.opener(c), Limited: c.Limited, Session: c.session}
 	// An agent's (its command line, its shell): nothing pages in it.
 	agent := line != "" || s.agentAsks(c)
 	if computer == "" {
@@ -760,7 +760,7 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 	if !mc.Has(wire.CapTerm) {
 		return nil, errNoTerm
 	}
-	meta, _ := json.Marshal(termMeta{By: in.By, Opener: in.Opener, Session: in.Session, Pinned: pin})
+	meta, _ := json.Marshal(termMeta{By: in.By, Opener: in.Opener, Limited: in.Limited, Session: in.Session, Pinned: pin})
 	t := s.terms.Add(in, cols, rows)
 	t.Pin(pin)
 	far := newFarTerm(s, mc, t, -1)
@@ -801,6 +801,7 @@ func (s *Server) termWatch(t *term.Terminal) {
 // before 2026-12-06 may have a "channel" too: terminals are of no channel now, it is not read.
 // Pinned as it was opened: one pinned or unpinned later is taken up as it opened.
 type termMeta struct {
+	Limited bool   `json:"limited,omitempty"`
 	By      string `json:"by,omitempty"`
 	Opener  string `json:"opener,omitempty"`
 	Session string `json:"session,omitempty"`
@@ -939,7 +940,7 @@ func (s *Server) termsSync(id string) {
 		case t == nil && st.Exit == nil:
 			var meta termMeta
 			_ = json.Unmarshal(st.Meta, &meta)
-			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Opener: meta.Opener, Session: meta.Session, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
+			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Opener: meta.Opener, Limited: meta.Limited, Session: meta.Session, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
 			t.Pin(meta.Pinned)
 			far := newFarTerm(s, mc, t, st.End)
 			t.Start(far)
@@ -1022,7 +1023,7 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 // termSocks are the terminal sockets open at the computers joined here (termSocket): whose each
 // is, and how it ends. As who uses a computer changes (its users, its owner, it or a login
 // removed: gate.Config.OnUsers), those of people no longer among its users end
-// (dropTermSockets).
+// (enforce).
 type termSocks struct {
 	mu   sync.Mutex
 	open map[*termSock]struct{}
@@ -1050,18 +1051,6 @@ func (ts *termSocks) add(c caller, computer string, end context.CancelFunc) func
 	}
 }
 
-// dropTermSockets ends the terminal sockets of people who may not use their computer now: not
-// among its users (mayUseComputer), or it is gone.
-func (s *Server) dropTermSockets() {
-	s.termSocks.mu.Lock()
-	defer s.termSocks.mu.Unlock()
-	for k := range s.termSocks.open {
-		if info, ok := s.gate().Endpoint(k.computer); !ok || !s.can(k.c.Identity, info.ID).Bash {
-			k.end()
-		}
-	}
-}
-
 // termSocket is GET /v1/internal/terms/{id}/ws: the terminal for a page that draws it. Binary
 // messages are bytes: down, what its program wrote, from place ?from (0: all that is kept); up,
 // what is typed. Text messages are JSON: down {"t":"hello","cols","rows","at"} first, then
@@ -1082,9 +1071,7 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if t.Computer != "" {
-		defer s.termSocks.add(callerOf(r), t.Computer, cancel)()
-	}
+	defer s.termSocks.add(callerOf(r), t.Computer, cancel)()
 	// Who types here: a CLI agent given its prompt by them is counted to them (cliusage).
 	who := callerOf(r).ID()
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)

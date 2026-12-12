@@ -328,6 +328,7 @@ func (s *Server) callBy(c session.Call, o *gate.Identity) session.Call {
 	if o == nil || o.Login == unknownOrigin {
 		return c
 	}
+	_, c.Limited = s.linkPerson(*o)
 	if !o.Web() && !o.Host() && o.Login != "" {
 		c.Who, c.Name = s.loginID(o.App, o.Login), cmp.Or(o.Name, o.Login)
 		return c

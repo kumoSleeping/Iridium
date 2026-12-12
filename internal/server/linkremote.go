@@ -61,7 +61,7 @@ func (s *Server) isLinkCaller(c caller) bool {
 // its turn is for; nonGuestAt, guestChannel, guildSeen). linkOf itself excludes agents so Post
 // and inChannel still treat a local agent as one here.
 func (s *Server) turnLink(c caller) (serverlink.Link, caller, bool) {
-	p := caller{Identity: c.Identity, linkFor: c.linkFor, limited: c.limited}
+	p := caller{Identity: c.Identity, linkFor: c.linkFor}
 	if c.byAgent() && !ident.IsPerson(p.ID()) {
 		p.Login = gate.HostID
 	}
@@ -255,6 +255,7 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 			origin = s.identity(c.App, login, cmp.Or(f.Name, login))
 		}
 	}
+	origin.Limited = c.Limited
 	r, err := s.relay.Post(ctx, relay.Post{Channel: ch, Text: text, Given: given, Images: images, Files: s.files.Refs(ch, refs), ID: o.ID, Quote: o.Quote,
 		From: from,
 		User: satori.User{ID: member, Name: name}, Member: member, By: c.App,

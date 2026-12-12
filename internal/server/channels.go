@@ -560,6 +560,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		nick = ""
 	}
 	if err == nil {
+		s.ownCron(c, req.On, nil)
 		m, err = s.ch.Join(ch, id, req.On, nick, req.FromArchive)
 	}
 	if err != nil {
@@ -1354,6 +1355,9 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 
 func (s *Server) peopleChanged(ch string, before, after []string) {
 	s.sat.PeopleChanged(ch, before, after)
+	if slices.ContainsFunc(before, func(id string) bool { return !slices.Contains(after, id) }) {
+		s.enforce(accessChange{machine: store.Host, channel: ch})
+	}
 	for _, p := range slices.Concat(before, after) {
 		if node, login, ok := ident.Login(p); ok && node == s.self && slices.Contains(before, p) != slices.Contains(after, p) {
 			s.watching.again(login)
@@ -1443,6 +1447,7 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if p.On != nil && was.Agent() {
+		s.ownCron(c, *p.On, was.On())
 		if err := s.ring(ch, was.Member, *p.On); err != nil {
 			s.memberFault(w, err)
 			return

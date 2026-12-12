@@ -120,7 +120,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 				return
 			}
 
-			s.publishLinkAccess(id)
+			s.accessUpdated("link:"+id, "")
 		}
 		vs := s.linkViews(callerOf(r))
 		i := slices.IndexFunc(vs, func(v serverlink.View) bool { return v.ID == id })
@@ -186,9 +186,12 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 func (s *Server) removeLink(id string) error {
 	s.accessMu.Lock()
 	defer s.accessMu.Unlock()
+	l, _ := s.links.Get(id)
 	if err := s.links.Remove(id); err != nil {
 		return err
 	}
+	s.enforce(accessChange{machine: "link:" + l.App})
+	s.receivedAccess.Delete(l.App)
 	return s.st.DropAccess("link:" + id)
 }
 

@@ -126,6 +126,12 @@ func (s *Server) steers(h http.HandlerFunc) http.HandlerFunc {
 
 // guestHere: c is a guest acting in the channel the request's {id} names (guestActs).
 func (s *Server) guestHere(c caller, r *http.Request) bool {
+	// A local login may manage a remote channel only under its own grant
+	// there. The provider checks the channel against the shared groups.
+	if app, _, remote := s.remoteID(r.PathValue("id")); remote && c.Web() {
+		grant, _ := s.receivedGrant(c, app)
+		return grant.Bash
+	}
 	ch, _, err := s.seeingChannel(c, r.PathValue("id"))
 	return err == nil && s.guestActs(c, ch)
 }

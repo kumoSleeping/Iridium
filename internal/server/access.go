@@ -31,7 +31,7 @@ const (
 // caller is who sent a request: the gate's identity, and for the socket whether an agent ran ir.
 type caller struct {
 	linkFor string
-	limited bool
+
 	gate.Identity
 	socket  bool
 	agent   bool
@@ -81,7 +81,8 @@ func callerOf(r *http.Request) caller {
 	}
 	id, _ := gate.FromContext(r.Context())
 	// A session's own TOKEN: its agent's ir, at the machine (docs/exec.md "远端的 ir").
-	c := caller{Identity: id, agent: id.Session != "", session: id.Session, linkFor: r.Header.Get(serverlink.ForHeader), limited: r.Header.Get(serverlink.LimitedHeader) != ""}
+	id.Limited = id.Limited || r.Header.Get(serverlink.LimitedHeader) != ""
+	c := caller{Identity: id, agent: id.Session != "", session: id.Session, linkFor: r.Header.Get(serverlink.ForHeader)}
 	if id.Web() {
 		c.web = webapp.SessionOf(r.Context())
 	}
@@ -186,7 +187,7 @@ func (s *Server) openGate() error {
 		LocalExecToken: s.matchLocalExec,
 		OnRevoke:       s.revoked,
 		OnTerminals:    s.terminalsChanged,
-		OnUsers:        s.dropTermSockets,
+		OnUsers:        func(id string) { s.enforce(accessChange{machine: id}) },
 		OnProfile:      s.botChanged,
 		Open:           openPath,
 		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
@@ -235,6 +236,7 @@ func (s *Server) terminalsChanged() {
 // revoked forgets a revoked app's or login's web sessions and its machine. An executor's
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
+	s.enforce(accessChange{machine: store.Host, who: s.personID(id)})
 	s.watching.again(id)
 	// A person of this node's ("<self>/<id>"), an app's logins all together and each of them.
 	logins := strings.TrimSuffix(s.appMember(id), "*")

@@ -53,6 +53,7 @@ type Exit struct {
 
 // Info is what a terminal is, from its opening.
 type Info struct {
+	Limited  bool // the opener did not have host use on the originating node
 	ID       string
 	Computer string // the computer it is at ("": Iridium's own)
 	Line     string // the command line it runs; "": a person's shell

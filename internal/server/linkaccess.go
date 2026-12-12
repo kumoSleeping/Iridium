@@ -29,7 +29,7 @@ func (s *Server) linkRights(c caller) store.Access {
 			p.Login = gate.HostID
 		}
 	}
-	return s.linkGrant(l, p.Identity, !c.limited)
+	return s.linkGrant(l, p.Identity, !c.Limited)
 }
 
 func (s *Server) linkGrant(l serverlink.Link, id gate.Identity, wildcard bool) store.Access {
@@ -154,6 +154,11 @@ func (s *Server) linkPerson(id gate.Identity) (string, bool) {
 		}
 		return s.personID(id.Login), false
 	}
+	if id.Node && !id.Web() && !id.Limited && s.linkRights(caller{Identity: id}).Bash {
+		// A linked turn can act for this node only on the routes that explicitly
+		// allow it (e.g. joining a teammate). Ordinary forwarding stops at one hop.
+		return s.personID(gate.HostID), false
+	}
 	return id.ID(), !s.nonGuestID(id)
 }
 
@@ -186,7 +191,7 @@ func (p linkPeer) CheckCall(m sessions.Msg) error {
 // A return visit follows an active offer in the opposite direction and
 // exists only while an agent from the caller's node is in this channel.
 func (s *Server) returnChannel(c caller, id string) bool {
-	if c.limited || s.ch == nil || s.far == nil {
+	if c.Limited || s.ch == nil || s.far == nil {
 		return false
 	}
 	v, ok := s.receivedAccess.Load(c.App)

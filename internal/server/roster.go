@@ -272,7 +272,7 @@ func (s *Server) setMaster(w http.ResponseWriter, r *http.Request, c caller, t r
 	if t.machine == store.Host && t.Master != "" {
 		s.watching.again(strings.TrimPrefix(t.Master, s.self+"/"))
 	}
-	s.accessUpdated(t.machine, who)
+	s.accessUpdated(t.machine, t.Master)
 	reply(w, 200, map[string]bool{"ok": true})
 }
 
@@ -282,9 +282,14 @@ func (s *Server) accessUpdated(machine, who string) {
 		s.watching.again(strings.TrimPrefix(who, s.self+"/"))
 		s.publishList()
 	case strings.HasPrefix(machine, "link:"):
-		s.publishLinkAccess(strings.TrimPrefix(machine, "link:"))
-	default:
-		s.dropTermSockets()
+		id := strings.TrimPrefix(machine, "link:")
+		s.publishLinkAccess(id)
+		l, ok := s.links.Get(id)
+		if !ok || l.App == "" {
+			return
+		}
+		machine = "link:" + l.App
 	}
+	s.enforce(accessChange{machine: machine, who: who})
 	s.terminalsChanged()
 }

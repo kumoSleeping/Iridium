@@ -20,6 +20,7 @@ import "github.com/kumoSleeping/iridium/internal/api"
 // alone ("" neither: a person's own to the session), and that one's events in them (the greet
 // after an invite…); the one that runs it writes them with its own words in one <iridium>.
 type Call struct {
+	Limited bool   `json:"limited,omitempty"`
 	Ir      string `json:"ir,omitempty"`
 	Channel string `json:"channel,omitempty"`
 	Seq     int64  `json:"seq,omitempty"`
