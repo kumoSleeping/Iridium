@@ -139,9 +139,6 @@ type Driver struct {
 	effort   string // its thinking level
 	pick     struct{ model, effort string }
 	mode     string
-	// readFile reads a file agy read (set as it is spawned): a picture it read, whose
-	// bytes its ACP does not carry.
-	readFile func(string) ([]byte, error)
 	models   []agent.Model
 	commands []agent.Command
 	plan     string
@@ -281,7 +278,6 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	model, effort := SplitEffort(o.Model)
 	d.mu.Lock()
 	d.want, d.mode = w, mode
-	d.readFile = os.ReadFile
 	d.pick.model, d.pick.effort = model, cmp.Or(effort, o.Effort)
 	d.mu.Unlock()
 	env = agent.SetEnv(env, "AGY_CLI_DISABLE_AUTO_UPDATE", "1")
@@ -1381,9 +1377,9 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			delete(d.tools, u.ToolCallID)
 			d.withdrawFor(u.ToolCallID)
 			text := resultOf(u)
-			pic := d.pictureOf(u)
-			if live && text == "" && pic == nil {
-				text = d.readTextOf(u, t)
+			var pic json.RawMessage
+			if live {
+				text, pic = readResult(u, t, text)
 			}
 			d.record(transcript.Entry{Kind: string(api.BlockKindResult), ID: u.ToolCallID, Text: text, Error: u.Status == "failed", Content: pic})
 			if !d.loading {

@@ -1239,6 +1239,7 @@ export function StepCard({ s, session }: { s: Step; session: string }) {
             </Lead>
           ) : null}
           {/* Nothing came back (a cd), or not yet: no line for it, no 暂无结果 (kumo, 2026-11-25). */}
+          {!!s.result?.images?.length && <Pictures session={session} s={s} />}
           {/* The sessions it names by id, each a card going there (ir send, ir wait); not a list's
               many (ir ls): the sidebar has those. ir new's is under its line (Opened). */}
           {!newOfCall(s) && <NamedCards text={s.input ?? ""} also={s.result?.text} />}

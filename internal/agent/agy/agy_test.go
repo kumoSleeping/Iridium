@@ -783,6 +783,42 @@ func TestNoEchoAnsweredAtOnce(t *testing.T) {
 	}
 }
 
+// A restart replays old calls, then takes live reads from the same process.
+// Old paths may already refer to other files. Only snapshot live results.
+func TestTakenUpReadImage(t *testing.T) {
+	r := newRig(t)
+	r.d.Attach(r.write, 3)
+	path := filepath.Join(t.TempDir(), "screen.png")
+	data := []byte("\x89PNG\r\n\x1a\nscreen")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := upd(fmt.Sprintf(`{"sessionUpdate":"tool_call","toolCallId":"p","name":"read_file","kind":"read","rawInput":{"Path":%q}}`, path))
+	done := upd(`{"sessionUpdate":"tool_call_update","toolCallId":"p","status":"completed"}`)
+	for _, replay := range []bool{true, false} {
+		r.d.Feed([]byte(start), true)
+		r.d.Feed([]byte(done), replay)
+		got := records(r.take())
+		if len(got) != 2 || got[1].Kind != "result" {
+			t.Fatalf("read records: %+v", got)
+		}
+		if replay {
+			if len(got[1].Content) != 0 {
+				t.Fatal("history picked up today's file")
+			}
+			continue
+		}
+		raw, err := json.Marshal(got[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := transcript.Own(0, raw, -1, nil)
+		if len(b) != 1 || len(b[0].Images) != 1 || b[0].Images[0].Data != base64.StdEncoding.EncodeToString(data) {
+			t.Fatalf("missing picture after takeover: %+v", b)
+		}
+	}
+}
+
 // A picture agy read: its ACP says the path only, so the file is read where agy runs and kept
 // with the result, as pictures does for the page (otae, 2026-11-23); not a text file, a
 // failed read, nor one too big.
@@ -791,10 +827,10 @@ func TestPictureOfRead(t *testing.T) {
 	png := filepath.Join(dir, "a.PNG")
 	os.WriteFile(png, []byte("\x89PNG\r\n\x1a\nfake"), 0o600)
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hi"), 0o600)
-	d := &Driver{readFile: os.ReadFile}
 	read := func(status, kind, path string) json.RawMessage {
 		u := &update{Status: status, ToolKind: kind, RawInput: json.RawMessage(`{"Path":"` + path + `"}`)}
-		return d.pictureOf(u)
+		_, pic := readResult(u, tool{}, "")
+		return pic
 	}
 	got := read("completed", "read", png)
 	var blocks []map[string]string
@@ -811,7 +847,7 @@ func TestPictureOfRead(t *testing.T) {
 	u.Locations = append(u.Locations, struct {
 		Path string `json:"path"`
 	}{png})
-	if d.pictureOf(u) == nil {
+	if _, pic := readResult(u, tool{}, ""); pic == nil {
 		t.Errorf("by its location: none")
 	}
 }
@@ -822,14 +858,13 @@ func TestReadTextOf(t *testing.T) {
 	os.WriteFile(src, []byte("package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"), 0o600)
 	bin := filepath.Join(dir, "bin.dat")
 	os.WriteFile(bin, []byte{0x00, 0x01, 0x02}, 0o600)
-	d := &Driver{readFile: os.ReadFile}
 
 	// Sliced read with StartLine/EndLine (as agy read_file passes).
 	u := &update{Status: "completed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + src + `","StartLine":3,"EndLine":4}`)}
-	got := d.readTextOf(u, tool{name: "read"})
+	got, _ := readResult(u, tool{name: "read"}, "")
 	want := "3: func main() {\n4: \tprintln(\"hi\")"
 	if got != want {
-		t.Fatalf("readTextOf slice = %q, want %q", got, want)
+		t.Fatalf("read slice = %q, want %q", got, want)
 	}
 
 	// Whole read using location fallback when RawInput omits Path.
@@ -837,15 +872,15 @@ func TestReadTextOf(t *testing.T) {
 	u2.Locations = append(u2.Locations, struct {
 		Path string `json:"path"`
 	}{src})
-	if full := d.readTextOf(u2, tool{name: "read"}); !strings.HasPrefix(full, "1: package main\n") || !strings.HasSuffix(full, "5: }") {
-		t.Fatalf("readTextOf full = %q", full)
+	if full, _ := readResult(u2, tool{name: "read"}, ""); !strings.HasPrefix(full, "1: package main\n") || !strings.HasSuffix(full, "5: }") {
+		t.Fatalf("full read = %q", full)
 	}
 
 	// Binary or failed read returns empty.
-	if b := d.readTextOf(&update{Status: "completed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + bin + `"}`)}, tool{name: "read"}); b != "" {
+	if b, _ := readResult(&update{Status: "completed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + bin + `"}`)}, tool{name: "read"}, ""); b != "" {
 		t.Fatalf("binary file should return empty, got %q", b)
 	}
-	if f := d.readTextOf(&update{Status: "failed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + src + `"}`)}, tool{name: "read"}); f != "" {
+	if f, _ := readResult(&update{Status: "failed", ToolKind: "read", RawInput: json.RawMessage(`{"Path":"` + src + `"}`)}, tool{name: "read"}, ""); f != "" {
 		t.Fatalf("failed read should return empty, got %q", f)
 	}
 }

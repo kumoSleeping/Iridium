@@ -8,8 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { queryClient, knowMe } from "../src/api/client";
 import { t } from "../src/i18n";
 import { isOpen, WorkLine } from "../src/chat/work";
-import { recordChat, workDetails } from "../src/chat/recordopen";
-import { allStepsOf, readSteps, collectSpans, resetSpans, restoreSpans } from "../src/chat/spans";
+import { recordChat, readStep } from "../src/chat/recordopen";
+import { allStepsOf, readSteps, collectSpans, resetSpans, restoreSpans, seedSpans } from "../src/chat/spans";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
 const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
@@ -99,7 +99,7 @@ test("step spans persist via collectSpans/restoreSpans and draw without refetchi
   expect(el.textContent).toContain("Read");
 });
 
-test("folded work requests summaries only; focus, hover and press share details and wait for the last block", async () => {
+test("folded work opens and filters synchronously without fetching details; a row prefetches only itself", async () => {
   knowMe({ id: "home/a", app: "home", login: "a" });
   const reads: string[] = [];
   let release!: () => void;
@@ -114,31 +114,79 @@ test("folded work requests summaries only; focus, hover and press share details 
       ] } });
     }
     reads.push(req.message_id);
-    if (req.message_id === "10.0") await slow;
-    const content = req.message_id === "10.0" ? "<iridium:thinking>whole thought</iridium:thinking>"
-      : '<iridium:tool name="Bash" id="tool"><iridium:input>{"command":"long command"}</iridium:input><iridium:result at="13.0">output</iridium:result></iridium:tool>';
-    return Response.json({ id: req.message_id, content });
+    await slow;
+    return Response.json({ id: req.message_id, content: "<iridium:thinking>whole thought</iridium:thinking>" });
   });
   const host = draw(<WorkLine channel="work" n={1} session="s-brief" work={{ steps: 1, running: false, from: 10, to: 20 }} may />);
   await act(async () => {});
-  expect(reads).toEqual(["brief"]);
   const key = host.querySelector("button")!;
-  await act(async () => key.focus());
-  expect(reads).toEqual(["brief", "10.0", "12.0"]);
-  await act(async () => {
-    key.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-    key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    key.click();
-  });
-  expect(key.getAttribute("aria-expanded")).toBe("false");
-  await act(async () => release());
+  const press = (button: HTMLButtonElement) => {
+    button.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    button.focus();
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    button.click();
+  };
+  const rows = () => host.querySelectorAll<HTMLButtonElement>("[aria-haspopup=dialog]");
+  act(() => press(key));
   expect(key.getAttribute("aria-expanded")).toBe("true");
-  expect(host.textContent).toContain("whole thought");
-  expect(host.textContent).toContain("long command");
-  expect(reads).toEqual(["brief", "10.0", "12.0"]);
+  expect(rows()).toHaveLength(2);
+  expect(rows()[1]!.textContent).toContain("short");
+  const filter = host.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+  act(() => press(filter));
+  expect(rows()).toHaveLength(1);
+  act(() => press(filter));
+  expect(key.getAttribute("aria-expanded")).toBe("false");
+  expect(rows()).toHaveLength(1); // Preserve the filtered rows throughout the closing animation.
+  act(() => press(key));
+  expect(rows()).toHaveLength(2);
+  // Let any requests scheduled by the group controls start before touching a row.
+  await act(async () => {});
+  expect(reads).toEqual(["brief"]);
+  const row = rows()[0]!;
+  await act(async () => row.focus());
+  expect(reads).toEqual(["brief", "10.0"]);
+  act(() => press(row));
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => release());
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("whole thought");
+  expect(reads).toEqual(["brief", "10.0"]);
   const kept = collectSpans([{ author: { kind: "agent", session: "s-brief" }, work: { from: 10 } }]);
   expect(kept[0]!.blocks[0]!.text).toBe("…");
   expect(kept[0]!.blocks[1]!.result!.text).toBe("");
+});
+
+test("a restored linked read shows the result image inline and in its card", async () => {
+  knowMe({ id: "home/a", app: "home", login: "a" });
+  const session = "east/agent";
+  const images = [{ mime: "image/png", w: 2, h: 1, unsent: true }];
+  seedSpans([{ session, from: 10, to: 14, brief: true, blocks: [
+    { at: "10.0", kind: "thinking", text: "…" },
+    { at: "11.0", kind: "tool", name: "Read", id: "r", input: '{"file_path":"tiny.png"}' },
+    { at: "12.0", kind: "result", id: "r", images },
+  ] }]);
+  const kept = collectSpans([{ author: { kind: "agent", node: "east", session: "agent" }, work: { from: 10 } }]);
+  resetSpans();
+  restoreSpans(kept);
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    const { channel_id, message_id } = JSON.parse(String(init.body));
+    reads.push(channel_id + "/" + message_id);
+    return Response.json({ id: message_id, content: '<iridium:tool name="Read" id="r"><iridium:input>{"file_path":"tiny.png"}</iridium:input><iridium:result at="12.0"><iridium:image mime="image/png" width="2" height="1" unsent/></iridium:result></iridium:tool>' });
+  });
+  const host = draw(<WorkLine channel="pics" n={2} session={session} work={{ steps: 1, running: false, from: 10, to: 14 }} may />);
+  act(() => host.querySelector("button")!.click());
+  expect(host.querySelector("img")).toBeNull();
+  const show = host.querySelector<HTMLButtonElement>('button[aria-label="' + t("msg.showPictures") + '"]');
+  expect(show).not.toBeNull();
+  act(() => show!.click());
+  const url = "/v1/internal/sessions/east%2Fagent/image?at=12.0&n=0";
+  expect(host.querySelector("img")?.getAttribute("src")).toBe(url);
+  expect(host.textContent).toContain(t("msg.unsent"));
+  expect(reads).toEqual([]);
+  await act(async () => host.querySelectorAll<HTMLButtonElement>("[aria-haspopup=dialog]")[1]!.click());
+  expect(document.querySelector("[role=dialog] img")?.getAttribute("src")).toBe(url);
+  expect(reads).toEqual(["east/agent/11.0"]);
 });
 
 test("a live call gets its late result by position without fetching its input again", async () => {
@@ -159,11 +207,11 @@ test("a live call gets its late result by position without fetching its input ag
   });
   const session = "live";
   const live = await readSteps(session, 10, undefined, 1);
-  const first = await workDetails(session, allStepsOf(live.blocks, true), live.brief);
-  expect(first[0]!.result).toBeUndefined();
+  const first = await readStep(session, allStepsOf(live.blocks, true)[0]!, live.brief);
+  expect(first.result).toBeUndefined();
   const done = await readSteps(session, 10, 30);
-  const steps = await workDetails(session, allStepsOf(done.blocks, false), done.brief);
-  expect(steps[0]!.result).toMatchObject({ at: "20.0", error: true, text: "not found" });
+  const step = await readStep(session, allStepsOf(done.blocks, false)[0]!, done.brief);
+  expect(step.result).toMatchObject({ at: "20.0", error: true, text: "not found" });
   expect(reads).toEqual(["after 10", "10.0", "after 20", "20.0"]);
 });
 
@@ -180,8 +228,8 @@ test("a clipped result and a cached record share positions only within their own
       : '<iridium:tool name="Read"><iridium:input>{}</iridium:input><iridium:result at="6.0">another node</iridium:result></iridium:tool>';
     return Response.json({ id: message_id, content });
   });
-  const [east] = await workDetails(session, [row], true);
-  const [west] = await workDetails("west/steps", [row], true);
+  const east = await readStep(session, row, true);
+  const west = await readStep("west/steps", row, true);
   expect(east.result?.text).toBe("complete result");
   expect(west.result?.text).toBe("another node");
   expect(reads).toEqual(["east/steps/6.0", "west/steps/4.0"]);

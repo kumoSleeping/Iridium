@@ -33,6 +33,7 @@ export const spanSub = (f: () => void) => (spanSubs.add(f), () => void spanSubs.
 export const onSpans = (f: () => void) => (savedSubs.add(f), () => void savedSubs.delete(f));
 export const spanKey = (session: string, from: number) => `${session} ${from}`;
 export const spanBlocks = (session: string, from: number): Block[] | undefined => spans.get(spanKey(session, from))?.blocks;
+export const spanBrief = (session: string, from: number) => !!spans.get(spanKey(session, from))?.brief;
 export const spansVersion = () => spanVer;
 
 // Read only summaries as the work grows. A concurrent update may raise
@@ -130,7 +131,7 @@ export function briefBlocks(blocks: readonly Block[]): Block[] {
       ...(b.name ? { name: b.name } : {}),
       ...(b.time ? { time: b.time } : {}),
       ...(b.input ? { input: briefInputClient(b) } : {}),
-      ...(r ? { result: { at: r.at, ...(r.time ? { time: r.time } : {}), text: "", ...(r.error ? { error: true } : {}) } } : {}),
+      ...(r ? { result: { at: r.at, ...(r.time ? { time: r.time } : {}), text: "", ...(r.error ? { error: true } : {}), ...(r.images?.length ? { images: r.images } : {}) } } : {}),
     });
   }
   return out;
@@ -145,7 +146,9 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
     const k = spanKey(item.session, item.from);
     const cur = spans.get(k);
     const isBrief = item.brief ?? false;
-    if (cur && (!cur.brief || cur.blocks.length >= item.blocks.length)) continue;
+    // The first screen can fill in a result (including its pictures) without
+    // adding a step. Keep a complete span over an unfinished one.
+    if (cur && (!cur.brief || cur.blocks.length > item.blocks.length || (cur.whole && !item.to))) continue;
     const last = item.blocks.at(-1);
     const next = Math.max(item.to ?? 0, last ? lineOf(last) + 1 : item.from);
     spans.set(k, {

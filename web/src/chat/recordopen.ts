@@ -53,31 +53,20 @@ export function wholeBlock(id: string, at: string): Promise<Block> {
 
 // Most results arrive on their tool. Only read one separately when it
 // was clipped or arrived on a later page, possibly after we cached its call.
-async function readStep(id: string, step: Step, brief: boolean): Promise<Step> {
+export async function readStep(id: string, step: Step, brief = false): Promise<Step> {
   const b = brief || step.length ? await wholeBlock(id, step.at) : step;
   if (b.at !== step.at || b.kind !== step.kind) throw new Error("record changed");
   const full = { ...b, kind: step.kind, length: undefined };
   const at = step.result?.at || b.result?.at;
   if (at && (b.result?.at !== at || b.result.length)) {
     const r = await wholeBlock(id, at);
+    if (r.at !== at || r.kind !== "result") throw new Error("record changed");
     full.result = { at, text: r.text ?? "", time: r.time, error: r.error, images: r.images };
   }
+  if (full.result && !full.result.images?.length && step.result?.images?.length) {
+    full.result = { ...full.result, images: step.result.images };
+  }
   return full;
-}
-
-/** Complete the requested steps in order, without starting a whole long
- *  transcript's worth of simultaneous requests or mutating the summaries. */
-export async function workDetails(id: string, steps: Step[], brief = false): Promise<Step[]> {
-  const out = steps.slice();
-  let next = 0;
-  const read = async () => {
-    while (next < steps.length) {
-      const i = next++;
-      out[i] = await readStep(id, steps[i], brief);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(4, steps.length) }, read));
-  return out;
 }
 
 /** Session id's record and what it was given, fetched ahead: its newest page (none read in the

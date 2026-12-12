@@ -23,14 +23,14 @@ func BriefPage(p api.MessagePage, mask func(string) string) api.MessagePage {
 			// Mask before clipping: a truncated credential cannot be matched later.
 			x.Input = briefInput(b.Name, mask(b.Input))
 			if r := b.Result; r != nil {
-				x.Result = &api.Result{At: r.At, Time: r.Time, Error: r.Error}
+				x.Result = &api.Result{At: r.At, Time: r.Time, Error: r.Error, Images: briefImages(r.Images)}
 			}
 		case api.BlockKindSystem:
 			if b.Event == api.SystemEventCompact {
 				x.Event, x.Compact = b.Event, b.Compact
 			}
 		case api.BlockKindResult:
-			x.ID, x.Error = b.ID, b.Error
+			x.ID, x.Error, x.Images = b.ID, b.Error, briefImages(b.Images)
 		case api.BlockKindThinking, api.BlockKindAssistant:
 			if strings.TrimSpace(b.Text) != "" {
 				x.Text = "…"
@@ -40,6 +40,16 @@ func BriefPage(p api.MessagePage, mask func(string) string) api.MessagePage {
 	}
 	p.Blocks, p.Brief = out, true
 	return p
+}
+
+// Keep the layout and image indices without retaining pixels or private
+// storage handles in the summary, even on the node holding the record.
+func briefImages(images []api.Image) []api.Image {
+	var out []api.Image
+	for _, im := range images {
+		out = append(out, api.Image{Mime: im.Mime, W: im.W, H: im.H, Unsent: im.Unsent})
+	}
+	return out
 }
 
 // clipRunes truncates s to at most n runes.

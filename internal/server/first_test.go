@@ -192,26 +192,29 @@ func TestFirstWorkRanges(t *testing.T) {
 		if q.Next == "0" {
 			return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":20,"blocks":[{"kind":"thinking","at":"0.0","text":"…"},{"kind":"tool","at":"10.0","id":"edit"}]}}`), 200
 		}
-		return json.RawMessage(`{"_data":{"brief":true,"start":20,"end":60,"blocks":[{"kind":"result","at":"20.0","id":"edit","error":true},{"kind":"tool","at":"30.0","id":"test"},{"kind":"tool","at":"50.0","id":"later"}]}}`), 200
+		return json.RawMessage(`{"_data":{"brief":true,"start":20,"end":60,"blocks":[{"kind":"result","at":"20.0","id":"edit","error":true,"images":[{"mime":"image/png"}]},{"kind":"tool","at":"30.0","id":"test"},{"kind":"tool","at":"50.0","id":"later"}]}}`), 200
 	}
 	work := firstWorks(ask, log, "", 0)
 	if !slices.Equal(reads, []string{"0", "20"}) || len(work) != 2 {
 		t.Fatalf("ranges %v: %+v", reads, work)
 	}
 	newer, older := work[0].Blocks, work[1].Blocks
-	if len(newer) != 2 || newer[0].ID != "edit" || newer[0].Result == nil || !newer[0].Result.Error || newer[1].ID != "test" ||
+	if len(newer) != 2 || newer[0].ID != "edit" || newer[0].Result == nil || !newer[0].Result.Error || len(newer[0].Result.Images) != 1 || newer[1].ID != "test" ||
 		len(older) != 2 || older[0].Text != "…" || older[1].ID != "edit" {
 		t.Fatalf("newer: %+v; older: %+v", newer, older)
 	}
 }
 
 func TestBriefWork(t *testing.T) {
+	want := api.Image{Mime: "image/png", W: 20, H: 10, Unsent: true}
+	raw := want
+	raw.Data, raw.Handle, raw.Later = "private pixels", "private handle", true
 	blocks := []api.Block{
 		{At: "1.0", Kind: api.BlockKindThinking, Text: "   "},
 		{At: "2.0", Kind: api.BlockKindThinking, Text: "private thought"},
 		{At: "3.0", Kind: api.BlockKindTool, ID: "t1", Name: "Edit",
 			Input:  `{"file_path":"/a/b.go","old_string":"line1\nline2","new_string":"line1\nline2b\nline3"}`,
-			Result: &api.Result{At: "4.0", Time: 200, Text: "private output", Images: []api.Image{{Mime: "image/png"}}}},
+			Result: &api.Result{At: "4.0", Time: 200, Text: "private output", Images: []api.Image{raw}}},
 	}
 	blocks = append(blocks, api.Block{At: "4.1", Kind: api.BlockKindSystem, Event: api.SystemEventCompact, Compact: &api.Compaction{Before: 50, After: 12}, Text: "private context"})
 	p := satori.BriefPage(api.MessagePage{Blocks: blocks}, strings.TrimSpace)
@@ -220,8 +223,8 @@ func TestBriefWork(t *testing.T) {
 		t.Fatalf("brief thinking: %+v", work)
 	}
 	eb := work[1]
-	if eb.Result == nil || eb.Result.Text != "" || len(eb.Result.Images) != 0 || eb.Result.Time != 200 {
-		t.Fatalf("brief result not stripped: %+v", eb.Result)
+	if eb.Result == nil || eb.Result.Text != "" || !slices.Equal(eb.Result.Images, []api.Image{want}) || eb.Result.Time != 200 {
+		t.Fatalf("brief result: %+v", eb.Result)
 	}
 	var in map[string]any
 	if err := json.Unmarshal([]byte(eb.Input), &in); err != nil {

@@ -349,7 +349,7 @@ func briefSpan(blocks []api.Block, block string, from *int64, to int64, steps in
 				calls++
 				if b.Result == nil && b.ID != "" {
 					if r, ok := res[b.ID]; ok {
-						b.Result = &api.Result{At: r.At, Time: r.Time, Error: r.Error}
+						b.Result = &api.Result{At: r.At, Time: r.Time, Error: r.Error, Images: r.Images}
 					}
 				}
 			default:

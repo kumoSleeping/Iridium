@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -29,6 +30,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/testagent"
 )
 
 // pairBoth pairs a to b both ways (docs/link.md "双向"): a's link to b, and b's back to a, both
@@ -789,6 +791,52 @@ func TestLinkRemoteRecord(t *testing.T) {
 	}
 	// Its outline as here.
 	b.wantSat(200, "web", "internal/block.outline", map[string]any{"channel_id": rec}, nil)
+	a.send("web", room, api.Send{Text: "@Mio PICTURE"})
+	a.waitSaid("web", room, "ok:", "PICTURE")
+	checkReadImage(t, b, rec)
+}
+
+// A work summary, its full step and its picture use the same result
+// position, both for a linked agent here and a channel read over a Link.
+func TestLinkedReadImage(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	r.b.send("web", r.ch, api.Send{Text: "@" + r.nick + " PICTURE"})
+	r.b.waitSaid("web", r.ch, "ok:", "PICTURE")
+	checkReadImage(t, r.b, r.far)
+}
+
+func checkReadImage(t *testing.T, viewer *live, id string) {
+	t.Helper()
+	var page satori.BidiList[satori.Message]
+	viewer.wantSat(200, "web", "internal/block.list", map[string]any{"channel_id": id, "_data": map[string]bool{"brief": true}}, &page)
+	if page.XData == nil || !page.XData.Brief {
+		t.Fatalf("no work summary for %s", id)
+	}
+	for _, b := range page.XData.Blocks {
+		if b.ID != "toolu_pic" || b.Kind != api.BlockKindTool {
+			continue
+		}
+		if b.Result == nil || len(b.Result.Images) != 2 || b.Result.Images[0].Mime != "image/png" || b.Result.Images[1].W != 2 || b.Result.Images[1].H != 1 {
+			t.Fatalf("%s: missing picture metadata: %+v", id, b.Result)
+		}
+		var m satori.Message
+		viewer.wantSat(200, "web", "internal/block.get", map[string]any{"channel_id": id, "message_id": b.At}, &m)
+		if strings.Count(m.Content, "<iridium:image") != 2 {
+			t.Fatalf("read details: %s", m.Content)
+		}
+		path := "/v1/internal/sessions/" + url.PathEscape(id) + "/image?at=" + url.QueryEscape(b.Result.At) + "&n=0"
+		var got string
+		if status := viewer.do("web", "GET", path, nil, &got); status != 200 || base64.StdEncoding.EncodeToString([]byte(got)) != testagent.TinyPNG {
+			t.Fatalf("wrong picture from %s: HTTP %d, %d bytes", id, status, len(got))
+		}
+		code := viewer.doWith("web", "GET", path, nil, &got, http.Header{"Range": {"bytes=1-3"}})
+		if code != http.StatusPartialContent || got != "PNG" {
+			t.Fatalf("image range %s: HTTP %d, %d bytes", id, code, len(got))
+		}
+		return
+	}
+	t.Fatalf("read missing from %s: %+v", id, page.XData.Blocks)
 }
 
 // An agent of a channel another Iridium shares, read here as one of this one's is (docs/link.md

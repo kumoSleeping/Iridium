@@ -170,7 +170,8 @@ var nodeRefOK = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // names, ir:<node>/<link>, or a file a message of it carries, uploaded there) of channel {id}
 // ("<node>/<channel>") as that Iridium gives it
 // (sub: "", the file; "thumb"; "info"): read there by this one's link, to one who reads what it
-// shares. False: {id} is no other Iridium's channel.
+// shares. A tool image is the same file transfer, identified by the result's
+// position and image index instead of a file ref.
 func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bool {
 	app, ch, ok := s.remoteID(r.PathValue("id"))
 	if !ok {
@@ -180,20 +181,23 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 		forbid(w, err)
 		return true
 	}
+	path := "/v1/internal/sessions/" + url.PathEscape(ch)
 	ref := r.PathValue("ref")
 	at, link, cut := strings.Cut(ref, "/")
-	if !cut || at != app || !nodeRefOK.MatchString(link) {
-		s.fileError(w, files.ErrNoRef)
-		return true
+	if sub != "image" {
+		if !cut || at != app || !nodeRefOK.MatchString(link) {
+			s.fileError(w, files.ErrNoRef)
+			return true
+		}
+		path += "/files/" + link
+	}
+	if sub != "" {
+		path += "/" + sub
 	}
 	id, linked := s.linkc.Of(app)
 	if !linked {
 		placeError(w, errNoNode)
 		return true
-	}
-	path := "/v1/internal/sessions/" + url.PathEscape(ch) + "/files/" + link
-	if sub != "" {
-		path += "/" + sub
 	}
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
@@ -209,6 +213,9 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 		return true
 	}
 	defer resp.Body.Close()
+	if sub == "image" && resp.StatusCode == http.StatusUnauthorized {
+		resp.StatusCode = http.StatusForbidden
+	}
 	if sub == "info" && resp.StatusCode == http.StatusOK {
 		var f api.FileRef
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&f); err != nil {
@@ -226,7 +233,7 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 	}
 	h := w.Header()
 	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Content-Disposition", "Content-Security-Policy",
-		"Accept-Ranges", "Last-Modified", "ETag", "Cache-Control", "X-Content-Type-Options"} {
+		"Accept-Ranges", "Last-Modified", "ETag", "Cache-Control", "X-Content-Type-Options", "Retry-After"} {
 		if v := resp.Header.Values(k); len(v) > 0 {
 			h[k] = v
 		}
@@ -502,12 +509,12 @@ func nodeJSON(n nodeIDs, raw []byte) []byte {
 
 // nodeSessionAct: method sub (internal/sessions/{id}/<sub>) of an agent of another Iridium's
 // channel is done there (nodeSend), whatever it is, that Iridium's to allow: but its state and
-// quota (nodeSession), its files (nodeFile) and uploads (linkuploads.go), read there their own
+// quota (nodeSession), its files and images (nodeFile) and uploads (linkuploads.go), read there their own
 // way.
 func nodeSessionAct(method, sub string) bool {
 	first, _, _ := strings.Cut(sub, "/")
 	read := method == http.MethodGet || method == http.MethodHead
-	return !(read && (sub == "" || sub == "quota")) && first != "files" && sub != "uploads"
+	return !(read && (sub == "" || sub == "quota" || sub == "image")) && first != "files" && sub != "uploads"
 }
 
 // nodeSessionSend is internal/sessions/{id}/<sub> (escaped: rest) of {id}, "<node>/<session>",
