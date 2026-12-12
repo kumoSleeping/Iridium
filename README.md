@@ -78,9 +78,9 @@ ir run --secret GITHUB_TOKEN -- gh release list                      # 把凭据
 ## 文档
 
 - **概念与设计**：[术语表](GLOSSARY.md) · [设计计划](docs/plan.md) · [数据库结构与升级约定](docs/schema.md) · [前端设计规范](docs/前端设计规范.md)
-- **功能细节**：[客户端与桌面窗口](docs/app.md) · [频道、角色与记忆](docs/channels.md) · [接入别的电脑](docs/exec.md) · [语音房间](docs/voice.md)
-- **接口与安全**：[内部接口](docs/api.md) · [应用接口 (Satori)](docs/satori.md) · [网页层与 Passkey](docs/web.md) · [TOKEN 门与权限](docs/gate.md) · [旧接口变更](docs/legacy.md)
-- **运维**：[部署指南](docs/deploy.md)
+- **上手与运维**：[新用户上手与 0.3.0 配对指南](docs/getting-started.md) · [部署指南](docs/deploy.md)
+- **功能细节**：[客户端与桌面窗口](docs/app.md) · [频道与角色](docs/channels.md) · [接入别的电脑](docs/exec.md) · [语音房间](docs/voice.md)
+- **接口与安全**：[权限与单向 Link](docs/access.md) · [内部接口](docs/api.md) · [应用接口 (Satori)](docs/satori.md) · [网页层与 Passkey](docs/web.md) · [TOKEN 门与权限](docs/gate.md) · [旧接口变更](docs/legacy.md)
 
 ## 开发
 
