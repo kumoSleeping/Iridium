@@ -80,7 +80,8 @@ func (n nodeIDs) faces(v any) {
 // channel here lists for it: nodeAsk); faces alone (nodeFacePath).
 func (s *Server) nodeAvatarGet(w http.ResponseWriter, r *http.Request) {
 	app, err := s.nodeRef(r.PathValue("node"))
-	if err := s.readsShared(callerOf(r), app); err != nil && !s.isLinkCaller(callerOf(r)) {
+	c := callerOf(r)
+	if err := s.readsShared(c, app); err != nil && !s.isLinkCaller(c) && !s.manager(c) {
 		forbid(w, err)
 		return
 	}

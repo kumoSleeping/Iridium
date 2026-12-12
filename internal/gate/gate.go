@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -436,7 +435,7 @@ func (g *Gate) commitLocked(c Change) error {
 		}
 		old, ok := g.st.endpoints[e.ID]
 		shown = shown || !ok || old.Name != e.Name || old.Kind != e.Kind || old.AvatarVersion != e.AvatarVersion
-		users = users || old.Owner != e.Owner || !slices.Equal(old.Users, e.Users)
+		users = users || old.Owner != e.Owner
 	}
 	if err := g.store.Apply(c); err != nil {
 		g.log.Error("gate: store", "err", err)

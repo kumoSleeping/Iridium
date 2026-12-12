@@ -59,6 +59,7 @@ func TestIssueOwnLink(t *testing.T) {
 	tab := enter(l, inv.URL)
 	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
 	kumo := enter(l, inv.URL)
+	l.grantAdmin(kumo)
 
 	own := func(b *browser, login string) {
 		t.Helper()
@@ -80,14 +81,14 @@ func TestIssueOwnLink(t *testing.T) {
 	own(pad, "pad")
 	own(kumo, "kumo")
 
-	// For another: a guest not, for a guest or one not a guest; one not a guest as before.
+	// For another: an admin only.
 	for _, who := range []string{"tab", "kumo"} {
 		if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Login: who}, nil); code != 403 {
 			t.Fatalf("a guest issues for %s: %d", who, code)
 		}
 	}
 	if code := kumo.do("POST", "/v1/internal/invites", api.NewInvite{Login: "pad"}, nil); code != 200 {
-		t.Fatalf("one not a guest issues for a guest: %d", code)
+		t.Fatalf("an admin issues for a group member: %d", code)
 	}
 	// A guest makes no new login, and names none that is not there.
 	if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Name: "new"}, nil); code != 403 {

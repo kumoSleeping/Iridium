@@ -33,8 +33,8 @@ func (s *Server) discoverRoutes(mux *http.ServeMux) {
 	// session's place (Satori's channel.update), a folder's marks (channel.update of
 	// folder:<path>) are Satori's.
 	mux.HandleFunc("POST /v1/internal/guilds", s.createGuild)
-	mux.HandleFunc("PATCH /v1/internal/guilds/{id}", s.manages(s.patchGuild))
-	mux.HandleFunc("PUT /v1/internal/guilds/order", s.manages(s.putGuildOrder))
+	mux.HandleFunc("PATCH /v1/internal/guilds/{id}", s.nonGuestOnly(s.patchGuild))
+	mux.HandleFunc("PUT /v1/internal/guilds/order", s.nonGuestOnly(s.putGuildOrder))
 }
 
 // createGuild is POST /v1/internal/guilds {path, name?}: the folder group of a folder there now;
@@ -107,7 +107,7 @@ func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
 // groupsAt: c may make a folder group at computer ("" here) (createGuild).
 func (s *Server) groupsAt(c caller, computer string) error {
 	if computer == "" {
-		if !s.manager(c) {
+		if !s.nonGuest(c) {
 			return access.ErrManage
 		}
 		return nil
@@ -116,7 +116,7 @@ func (s *Server) groupsAt(c caller, computer string) error {
 	if !ok {
 		return s.needNonGuest(c)
 	}
-	if c.Web() && c.Login == info.Owner {
+	if webPerson(c) && c.Login == info.Owner {
 		return nil
 	}
 	return &access.Denied{Reason: "a folder group at a computer is made by its owner"}

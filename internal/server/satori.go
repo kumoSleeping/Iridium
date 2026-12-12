@@ -348,7 +348,7 @@ func (b satoriBackend) Peer(app string) bool {
 func (b satoriBackend) Sees(c satori.Caller, id string) bool {
 	// Another Iridium's channel (linkremote.go): one who reads what it shares.
 	if _, _, ok := b.s.remoteID(id); ok {
-		return b.s.manager(b.s.callerAs(c))
+		return b.s.nonGuest(b.s.callerAs(c))
 	}
 	// Where it is alone, not its whole state: asked for every event of every connection.
 	at, ok := b.s.ss.Where(id)
@@ -624,7 +624,7 @@ func (b satoriBackend) Marks() []api.FolderMark {
 
 // MarkFolder: the panels' and the host's, as a group's name.
 func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatch) error {
-	if !b.s.manager(b.s.callerAs(c)) {
+	if !b.s.nonGuest(b.s.callerAs(c)) {
 		return access.ErrManage
 	}
 	if b.s.Discover == nil {

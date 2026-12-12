@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -80,6 +83,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-active-names", (*Server).upgradeActiveNames},
 	{"0.3.0-held-sessions", (*Server).upgradeHeldSessions},
 	{"0.3.0-drop-memories", (*Server).upgradeDropMemories},
+	{"0.3.0-access", (*Server).upgradeAccess},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -1059,4 +1063,48 @@ func (s *Server) upgradeDropMemories() error {
 	}
 	s.logf("server: upgrade: memories table dropped")
 	return nil
+}
+
+// Host logins and explicit channel memberships move in schema 85, before
+// the old columns go. Computer app types are known after the gated upgrades.
+func (s *Server) upgradeAccess() error {
+	if err := s.st.UpgradeComputerAccess(); err != nil {
+		return err
+	}
+	host, err := s.st.AccessList(store.Host)
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for _, e := range s.gate().Access().Endpoints {
+		switch {
+		case e.Kind == gate.KindPanel:
+			who := s.personID(e.ID)
+			a := host.Users[who]
+			lines = append(lines, fmt.Sprintf("host %s %q admin=%t bash=%t guilds=%v", who, e.Name, a.Admin, a.Bash, a.Guilds))
+		case e.Type == api.TypeComputer:
+			m, err := s.st.AccessList(e.ID)
+			if err != nil {
+				return err
+			}
+			var shared []string
+			for who, a := range m.Users {
+				if a.Bash {
+					shared = append(shared, who)
+				}
+			}
+			slices.Sort(shared)
+			lines = append(lines, fmt.Sprintf("Computer %s %q Master=%q bash=%v", e.ID, e.Name, m.Master, shared))
+		}
+	}
+	if s.links != nil {
+		for _, l := range s.links.List() {
+			lines = append(lines, fmt.Sprintf("link:%s %q app=%s groups=%v", l.ID, l.Name, l.App, l.Groups))
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	slices.Sort(lines)
+	return os.WriteFile(filepath.Join(s.cfg.StatePath(), "iridium.access.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }

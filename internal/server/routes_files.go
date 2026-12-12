@@ -98,8 +98,8 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 	mux.HandleFunc("GET /v1/internal/files/read", wire)
 	mux.HandleFunc("PUT /v1/internal/files/write", wire)
 	mux.HandleFunc("POST /v1/internal/files/mkdir", wire)
-	mux.HandleFunc("GET /v1/internal/web/files", s.panelOnly(s.browseFiles))
-	mux.HandleFunc("GET /v1/internal/web/files/content", s.panelOnly(s.browseFile))
+	mux.HandleFunc("GET /v1/internal/web/files", s.browseFiles)
+	mux.HandleFunc("GET /v1/internal/web/files/content", s.browseFile)
 }
 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (string, bool) {

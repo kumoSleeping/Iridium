@@ -358,7 +358,7 @@ func (s *Server) remoteID(id string) (app, rest string, ok bool) {
 // of their turns (errSharedGuest).
 func (s *Server) readsShared(c caller, app string) error {
 	switch {
-	case s.manager(c) || c.session != "" && app != "" && c.App == app:
+	case s.nonGuest(c) || c.session != "" && app != "" && c.App == app:
 		return nil
 	case s.isLinkCaller(c) || s.calledAt(c) != "":
 		return errThirdHop
@@ -881,7 +881,7 @@ func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []sato
 // remoteLists is what of returns of each Iridium linked here, asked at once, in their order: for
 // one who reads what they share (manager) alone.
 func remoteLists[T any](s *Server, ctx context.Context, c satori.Caller, of func(app string, online bool) []T) []T {
-	if s.linkc == nil || !s.manager(s.callerAs(c)) {
+	if s.linkc == nil || !s.nonGuest(s.callerAs(c)) {
 		return nil
 	}
 	apps := s.nodeApps()
@@ -1127,7 +1127,7 @@ func (s *Server) remoteAts(ch string, seq int64, m *satori.Message) {
 	had := false
 	for _, p := range s.persons() {
 		c := caller{Identity: s.identity(p.app, p.login, p.name)}
-		if !s.manager(c) || m.User != nil && (m.User.ID == p.login || m.User.ID == p.id) {
+		if !s.nonGuest(c) || m.User != nil && (m.User.ID == p.login || m.User.ID == p.id) {
 			continue
 		}
 		if all || strings.Contains(m.Content, `<at id="`+satori.Escape(p.id)+`"`) {
@@ -1163,7 +1163,7 @@ func (s *Server) remoteUnread(app, ch string, read int64, mine []string) (api.Ch
 // here, id): the caller, a person here not a guest, has read it up to req.Seq.
 func (s *Server) remoteReadPost(w http.ResponseWriter, r *http.Request, app, id string) {
 	c := callerOf(r)
-	if c.byAgent() || !s.manager(c) {
+	if c.byAgent() || !s.nonGuest(c) {
 		forbid(w, errSharedGuest)
 		return
 	}

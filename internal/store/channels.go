@@ -1179,12 +1179,18 @@ func (s *Store) ForgetKeptUnder(prefix string) (int, error) {
 
 // ForgetKept deletes key from meta.
 func (s *Store) ForgetKept(key string) error {
+	if key == "master" {
+		defer s.accessChanged()
+	}
 	_, err := s.db.Exec(`DELETE FROM meta WHERE key = ?`, key)
 	return err
 }
 
 // Keep keeps value under key, in place of what was there.
 func (s *Store) Keep(key, value string) error {
+	if key == "master" {
+		defer s.accessChanged()
+	}
 	_, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }

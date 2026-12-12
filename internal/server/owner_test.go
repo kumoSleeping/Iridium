@@ -174,13 +174,17 @@ func TestDesktopComputerOwner(t *testing.T) {
 	}
 
 	path := "/v1/internal/apps/" + pc.App.ID
-	l.want(200, "socket", "PUT", path+"/owner", api.SetOwner{Login: padMe.Login}, nil)
-	l.want(200, "socket", "PUT", path+"/users", api.SetComputerUsers{Users: []string{me.Login}}, nil)
+	if code := kumo.do("PUT", path+"/owner", api.SetOwner{Login: padMe.Login}, nil); code != 200 {
+		t.Fatalf("owner transfer: %d", code)
+	}
+	if code := pad.do("PUT", path+"/users", api.SetComputerUsers{Users: []string{me.Login}}, nil); code != 200 {
+		t.Fatalf("owner sharing: %d", code)
+	}
 	checkTransfer := func() {
 		t.Helper()
 		info, ok := l.s.gate().Endpoint(pc.App.ID)
-		if !ok || info.Owner != padMe.Login || !slices.Equal(info.Users, []string{me.Login}) {
-			t.Fatalf("after manual transfer: owner %q, users %v", info.Owner, info.Users)
+		if !ok || info.Owner != padMe.Login || !l.s.can(l.s.webWho(me.Login, ""), pc.App.ID).Bash {
+			t.Fatalf("after manual transfer: owner %q, missing access", info.Owner)
 		}
 	}
 	reconnect()
@@ -188,7 +192,9 @@ func TestDesktopComputerOwner(t *testing.T) {
 	login(kumo, "pc-hash")
 	checkTransfer()
 
-	l.want(200, "socket", "PUT", path+"/owner", api.SetOwner{Clear: true}, nil)
+	if code := pad.do("PUT", path+"/owner", api.SetOwner{Clear: true}, nil); code != 200 {
+		t.Fatalf("owner transfer: %d", code)
+	}
 	reconnect()
 	if o := owner(pc.App.ID, true); o != "" {
 		t.Fatalf("after manual clear and reconnect: %q", o)
@@ -409,7 +415,9 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	if code := l.do("socket", "POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 403 {
 		t.Fatalf("a command line at another's by this machine's ir logged in: %d, want 403", code)
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: l.s.meID()}, nil)
+	if code := kumo.do("PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: l.s.meID()}, nil); code != 200 {
+		t.Fatalf("owner transfer: %d", code)
+	}
 	if code := l.do("socket", "POST", run, api.TermRun{Computer: mac, Line: "true"}, nil); code != 200 {
 		t.Fatalf("a command line at its own by this machine's ir logged in: %d", code)
 	}
@@ -479,7 +487,9 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	}
 
 	// A guest's own: the guest in person, and an agent of its turn (kumo, 2026-12-07).
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: guest.Login}, nil)
+	if code := kumo.do("PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Login: guest.Login}, nil); code != 200 {
+		t.Fatalf("owner transfer: %d", code)
+	}
 	if code := pad.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 200 {
 		t.Fatalf("a guest's own, by the guest: %d", code)
 	}
@@ -498,7 +508,9 @@ func TestComputerUsedByItsOwnerAlone(t *testing.T) {
 	}
 
 	// Nobody's: nobody's to use till one claims it (kumo #4755).
-	l.want(200, "socket", "PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Clear: true}, nil)
+	if code := pad.do("PUT", "/v1/internal/apps/"+mac+"/owner", api.SetOwner{Clear: true}, nil); code != 200 {
+		t.Fatalf("owner transfer: %d", code)
+	}
 	if code := otae.do("GET", "/v1/internal/folders?path="+url.QueryEscape(atRef(mac)+":~"), nil, nil); code != 403 {
 		t.Fatalf("nobody's, by one not a guest: %d", code)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Session ids as the caller writes them (docs/api.md "会话 ID"): whole, or a unique start of
@@ -36,7 +37,7 @@ func (s *Server) publishedSessions(ctx context.Context) ([]api.Session, error) {
 // sessionRows returns read-only rows. For group grants the workspace in each
 // row participates in access control; read those assignments with the list.
 func (s *Server) sessionRows(ctx context.Context, c caller) ([]api.Session, error) {
-	if s.isLinkCaller(c) || c.Web() && len(s.loginAccessOf(c.Login).guilds) != 0 {
+	if s.isLinkCaller(c) || c.Web() && len(s.can(c.Identity, store.Host).Guilds) != 0 {
 		return s.m.List(ctx)
 	}
 	return s.publishedSessions(ctx)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // A channel whose unread answers me is in my 已完成, one I favoured in my 收藏, and both are
@@ -116,12 +117,10 @@ func TestSideLocalGuest(t *testing.T) {
 	l.want(200, "socket", "PUT", "/v1/internal/favorites", api.Favorites{Channels: []string{ch}}, nil)
 	var me api.Me
 	l.want(200, "socket", "GET", "/v1/internal/me", nil, &me)
-	if _, err := l.s.st.SetLoginGuest(me.Login, true); err != nil {
+	if err := l.s.setHostAccess(me.Login, store.Access{}); err != nil {
 		t.Fatal(err)
 	}
-	l.s.guests.mu.Lock()
-	delete(l.s.guests.logins, me.Login)
-	l.s.guests.mu.Unlock()
+
 	has := func(s api.Side) bool { return len(s.Favs) == 1 && s.Favs[0].ID == ch }
 	var side api.Side
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {

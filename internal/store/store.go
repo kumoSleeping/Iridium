@@ -612,13 +612,16 @@ var schema = []string{
 	// 84: who an agent's tool approvals go to (docs/channels.md "审批转发"): JSON list of full
 	// member IDs (people and other agents of the channel), '' default (turn origin / people).
 	`ALTER TABLE channel_members ADD COLUMN approvers TEXT NOT NULL DEFAULT '';`,
+	// 85: per-machine grants and explicit channel membership.
+	accessSchema,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.
 var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow, 65: callsOfMeta, 69: ledgersOfBefore, 73: onTrimmed}
 
 type Store struct {
-	db *sql.DB
+	access accessLists
+	db     *sql.DB
 	// node is this Iridium's node ID, read as it opens (Node).
 	node string
 	// path is the database's file (MoveOwn copies it beside itself).

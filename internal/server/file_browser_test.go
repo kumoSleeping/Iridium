@@ -14,9 +14,9 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Web file browsing: list a folder, read a Range slice, honor the host guard, refuse app tokens.
@@ -112,15 +112,10 @@ func TestFileBrowserScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Guest, with no channels: the files are not for it.
-	guest := caller{Identity: l.s.webWho(login.ID, "")}
-	if _, err := l.s.browserScope(guest, gate.HostID); err == nil {
-		t.Fatal("a guest browses the files")
-	}
-	if _, err := l.s.st.SetLoginGuest(login.ID, false); err != nil {
+	if err := l.s.setHostAccess(login.ID, store.Access{Admin: true, Bash: true}); err != nil {
 		t.Fatal(err)
 	}
-	l.s.guestChanged(login.ID)
+
 	// pc is its to use (computerUsers).
 	if _, err := l.s.gate().SetOwner(tok.App.ID, login.ID); err != nil {
 		t.Fatal(err)

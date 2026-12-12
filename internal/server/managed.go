@@ -42,7 +42,7 @@ func (s *Server) agentList(ctx context.Context, c caller) (agentList, error) {
 	}
 	a.rows = rows
 	a.allowed = make(map[string]bool, len(rows))
-	manager, who := s.manager(c), c.ID()
+	manager, who := s.nonGuest(c), c.ID()
 	for _, row := range rows {
 		if manager || who != "" && openers[row.ID] == who {
 			a.allowed[row.ID] = true
@@ -132,10 +132,10 @@ func (s *Server) archiveAgents(w http.ResponseWriter, r *http.Request) {
 	ids := session.ArchiveIDs(a.rows, req.Sessions, *req.Archived)
 	for _, id := range ids {
 		if !a.allowed[id] {
-			if s.manager(c) {
+			if s.nonGuest(c) {
 				refuse(w, http.StatusNotFound, "no_such_session", session.ErrNotFound.Error())
 			} else {
-				forbid(w, &access.Denied{Reason: "only a manager or the session's opener may archive it"})
+				forbid(w, &access.Denied{Reason: "only a login with bash or the session's opener may archive it"})
 			}
 			return
 		}

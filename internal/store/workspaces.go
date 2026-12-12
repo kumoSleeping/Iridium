@@ -112,6 +112,7 @@ func (s *Store) RenameWorkspace(id int64, name string) error {
 // so discovery leaves them there, and its folder is marked ungrouped (only: that folder alone, not
 // those below it), so discovery makes no group there again.
 func (s *Store) DeleteWorkspace(id int64, only bool) error {
+	defer s.accessChanged()
 	return s.Tx(func(tx *sql.Tx) error {
 		var path string
 		err := tx.QueryRow(`SELECT path FROM workspaces WHERE id = ?`, id).Scan(&path)
@@ -125,7 +126,7 @@ func (s *Store) DeleteWorkspace(id int64, only bool) error {
 			return err
 		}
 		// A basic login given it is given it no more (docs/api.md "身份").
-		if _, err := tx.Exec(`DELETE FROM login_guilds WHERE guild = ?`, id); err != nil {
+		if err := removeGuild(tx, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM workspaces WHERE id = ?`, id); err != nil {
@@ -141,6 +142,7 @@ func (s *Store) DeleteWorkspace(id int64, only bool) error {
 // 0.2.121-computer-groups): its sessions to none as discovery's, so a group made there by hand
 // later takes them; its folder not marked. ErrNoWorkspace if there is none.
 func (s *Store) DropWorkspace(id int64) error {
+	defer s.accessChanged()
 	return s.Tx(func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM workspaces WHERE id = ?`, id).Scan(&n); err != nil {
@@ -153,7 +155,7 @@ func (s *Store) DropWorkspace(id int64) error {
 		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL, manual = 0, at = ? WHERE workspace = ?`, now(), id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM login_guilds WHERE guild = ?`, id); err != nil {
+		if err := removeGuild(tx, id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`DELETE FROM workspaces WHERE id = ?`, id)

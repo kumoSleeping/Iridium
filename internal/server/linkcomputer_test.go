@@ -81,9 +81,7 @@ func newFarRigAt(t *testing.T, a *live) *farRig {
 	}
 	r := &farRig{t: t, a: a, b: b, g: g, far: ms.Members[i].Session, nick: ms.Members[i].Shown, ch: ch, secret: secret}
 	r.kumo, r.other, r.guest = b.addPanel("kumo"), b.addPanel("other"), b.addGuest("visitor")
-	if err := b.s.st.SetLoginChannels(r.guest, []string{ch}); err != nil {
-		t.Fatal(err)
-	}
+	b.nameLogin(ch, r.guest)
 	if _, err := b.s.gate().SetOwner(g.id, r.kumo); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +361,8 @@ func TestFarAgentCallersFiles(t *testing.T) {
 		r.call(who)
 		code, raw := r.ir("GET", "/v1/internal/apps", nil)
 		pc, pids := asPerson(who)
-		if ids := computers(raw); code != pc || !slices.Equal(ids, pids) {
+		// Only the admin in person may see the connection. The agent sees usable computers.
+		if ids := computers(raw); code != 200 || pc != 200 || slices.Contains(ids, r.g.id) || !slices.Contains(ids, api.HostID) || slices.Contains(pids, r.g.id) != (who == r.other) {
 			t.Fatalf("%s's turn, its computers: %d %v; theirs: %d %v", who, code, ids, pc, pids)
 		}
 		ts = nil
@@ -399,6 +398,7 @@ func TestFarTurnBothSides(t *testing.T) {
 	otherID, _ := ga.join("theirs")
 	on := true
 	for id, who := range map[string]string{ga.id: a.addPanel("xa"), otherID: a.addPanel("ya")} {
+		a.mine(id)
 		a.want(200, "socket", "POST", "/v1/internal/computers/"+id+"/grant", api.ComputerGrant{Shell: &on}, nil)
 		if _, err := a.s.gate().SetOwner(id, who); err != nil {
 			t.Fatal(err)
@@ -1929,10 +1929,9 @@ func TestRemoteSessionsListAndDirectAttach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.want(200, "socket", "PUT", "/v1/internal/apps/"+b.s.self+"/logins/"+guest.ID+"/guest", api.SetGuest{
-		Guest:  true,
-		Guilds: []int64{bGuild},
-	}, nil)
+	if err := b.s.setHostAccess(guest.ID, store.Access{Guilds: []int64{bGuild}}); err != nil {
+		t.Fatal(err)
+	}
 	guestHdr := http.Header{HeaderLogin: {guest.ID}, satori.HeaderPlatform: {b.s.self}}
 	if code := b.doWith(b.s.webToken, "GET", "/v1/internal/sessions?node=east", nil, nil, guestHdr); code != 403 {
 		t.Fatalf("guest GET ?node=east = %d, want 403", code)

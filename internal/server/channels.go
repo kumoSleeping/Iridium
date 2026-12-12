@@ -1349,15 +1349,16 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 			people = append(people, me)
 		}
 	}
-	before := s.ch.People(ch)
-	if err := s.ch.SetPeople(ch, people); err != nil {
-		return err
+	return s.ch.SetPeople(ch, people)
+}
+
+func (s *Server) peopleChanged(ch string, before, after []string) {
+	s.sat.PeopleChanged(ch, before, after)
+	for _, p := range slices.Concat(before, after) {
+		if node, login, ok := ident.Login(p); ok && node == s.self && slices.Contains(before, p) != slices.Contains(after, p) {
+			s.watching.again(login)
+		}
 	}
-	// Set by one not a guest in person: the guests named enter it (guest.go).
-	if s.panel(c) {
-		s.entriesFollow(ch, before, s.ch.People(ch))
-	}
-	return nil
 }
 
 // setNewPeople makes the people of channel ch, just made by c, people; none named, the

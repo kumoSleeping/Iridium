@@ -153,7 +153,7 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	s.prunePairsLocked(now)
 	pending, mine := 0, 0
 	for _, q := range ps.reqs {
-		if _, ok := s.asks.peek(q.need); ok {
+		if _, ok := s.asks.lookup(q.need, true); ok {
 			pending++
 			if q.source == source {
 				mine++

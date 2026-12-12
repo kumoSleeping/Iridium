@@ -76,8 +76,24 @@ func (s *Server) mayUse(c caller, st api.Session) bool {
 	return c.Host() || s.seenBy(c, st)
 }
 
-// needsFor is what of l caller c sees: applications for a person or the host, asks of
-// the sessions it may use, what a computer turned down for its owner.
+// Use the same audience for the list, events, status and decisions.
+// Session questions and tools go through the session's own answer checks.
+func (s *Server) mayHandleNeed(c caller, n api.Need) bool {
+	switch n.Kind {
+	case api.NeedComputerGrant:
+		return s.seesGrant(c, n)
+	case api.NeedAppJoin:
+		return s.panel(c) || webPerson(c) && computerJoin(n)
+	case api.NeedInvite, api.NeedLoginJoin:
+		return s.panel(c)
+	case api.NeedSecretSet, api.NeedSecretUse, api.NeedAppMake, api.NeedAppToken, api.NeedComputerJoin, api.NeedComputerLeave:
+		return s.bashUser(c)
+	case "":
+		return s.panel(c) || s.bashUser(c)
+	}
+	return false
+}
+
 func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 	out := make([]api.Need, 0, len(l))
 	for _, n := range l {
@@ -100,14 +116,8 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 			if st, err := s.ss.State(n.Session); err == nil && s.mayUse(c, st.Session) {
 				out = append(out, n)
 			}
-		case api.NeedComputerGrant:
-			// What a computer turned down: its owner's alone (seesGrant).
-			if s.seesGrant(c, n) {
-				out = append(out, n)
-			}
 		default:
-			// A new computer's pairing: any person's, its own once allowed (owncomputer.go).
-			if s.panel(c) || webPerson(c) && computerJoin(n) {
+			if s.mayHandleNeed(c, n) {
 				out = append(out, n)
 			}
 		}

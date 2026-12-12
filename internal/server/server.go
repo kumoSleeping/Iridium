@@ -83,8 +83,8 @@ type Server struct {
 	remotes remotes
 	hub     *hub.Hub
 
-	turns  origins    // whose turn each session runs (origin.go)
-	guests guestCache // who is not a guest, as read from the store (perms.go)
+	turns origins // whose turn each session runs (origin.go)
+
 	// watching: the open streams' WATCH by whose trust filters them, begun again as it changes.
 	watching     watching
 	handed       handed       // the input each agent was last handed, its turn going on (guest.go)
@@ -278,7 +278,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
 	s.sat = satori.New(satoriBackend{s}, logf)
-	s.ch.OnPeople = s.sat.PeopleChanged
+	s.ch.OnPeople = s.peopleChanged
 	s.sat.Channels(s.ch)
 	// The middle layer (docs/route.md "三层"): whom a channel's message wakes, what it is given,
 	// and on the way back what an agent writes, written where its turn was called.

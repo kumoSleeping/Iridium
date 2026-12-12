@@ -134,7 +134,7 @@ func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if member != githubMember(c) && !s.panel(c) {
+	if member != githubMember(c) && !s.bashUser(c) {
 		forbid(w, errors.New("only one not a guest unbinds another's GitHub"))
 		return
 	}

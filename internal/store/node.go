@@ -73,6 +73,7 @@ func (s *Store) RewriteMemberID(old, next string) (map[string]int64, error) {
 }
 
 func (s *Store) rewriteID(old, next string, skip map[string]bool) (map[string]int64, error) {
+	defer s.accessChanged()
 	defer s.facesChanged()
 	rows := map[string]int64{}
 	if err := s.Tx(func(tx *sql.Tx) error { return renameID(tx, old, next, skip, rows) }); err != nil {
@@ -215,6 +216,7 @@ var idCols = []struct {
 // apps as such (usage's via) stay; memories are not read. The database is copied beside itself first (<file>.v0.2.126.bak) when anything is to
 // change; all of it is one transaction. Run again, it changes nothing.
 func (s *Store) NodeIDs() (*NodeIDsReport, error) {
+	defer s.accessChanged()
 	defer s.facesChanged()
 	self := s.Node()
 	rep := &NodeIDsReport{Node: self, Changed: map[string]int64{}}
@@ -827,6 +829,7 @@ var leftID = regexp.MustCompile(`^([a-z2-7]{16})/(.+)$|"([a-z2-7]{16})/([^"]+)"`
 // it), one only; that rename is run again. What was said under an app removed before (an author)
 // wakes no one, and stays. It answers the renames, old ID to new.
 func (s *Store) RenameLeftovers() (map[string]string, error) {
+	defer s.accessChanged()
 	out := map[string]string{}
 	err := s.Tx(func(tx *sql.Tx) error {
 		apps, err := strs(tx, `SELECT id FROM apps`)

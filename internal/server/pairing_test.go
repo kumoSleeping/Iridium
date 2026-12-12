@@ -199,10 +199,10 @@ func TestExecPair(t *testing.T) {
 	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 0 || c.Home == "" || c.SeenAt == 0 {
 		t.Fatalf("the machine: %+v %+v", m, c)
 	}
-	// An app sees it in the list too, whole (kumo #4726: a computer is never hidden).
+	// A Bot cannot see the private Computer.
 	var pub api.Apps
 	if l.public("GET", "/v1/internal/apps", old.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
-		!slices.ContainsFunc(pub.Apps, func(a api.App) bool { return a.ID == m.ID && a.Computer != nil }) {
+		slices.ContainsFunc(pub.Apps, func(a api.App) bool { return a.ID == m.ID }) {
 		t.Fatalf("the list to an app: %+v", pub)
 	}
 	// Its folders, for the picker; one made there.

@@ -481,8 +481,20 @@ func (l *live) addPanel(name string) string {
 		l.t.Fatal(err)
 	}
 	// Not a guest, as one by an invite is (joined).
-	if _, err := l.s.st.SetLoginGuest(info.ID, false); err != nil {
+	if err := l.s.setHostAccess(info.ID, store.Access{Admin: true, Bash: true}); err != nil {
 		l.t.Fatal(err)
 	}
 	return info.ID
+}
+
+// grantAdmin gives this browser's login administration without host use.
+func (l *live) grantAdmin(b *browser) {
+	l.t.Helper()
+	var who api.Me
+	if code := b.do("GET", "/v1/internal/me", nil, &who); code != 200 {
+		l.t.Fatalf("me: %d", code)
+	}
+	if err := l.s.setHostAccess(who.Login, store.Access{Admin: true}); err != nil {
+		l.t.Fatal(err)
+	}
 }

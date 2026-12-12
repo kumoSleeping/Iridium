@@ -60,7 +60,7 @@ var errNoTerm = errors.New("no terminals at that computer")
 // computers its agent is told list this host for it, #1164).
 func (s *Server) termsAt(c caller, computer string) error {
 	if computer == "" {
-		if s.manager(c) || s.isLinkCaller(c) || s.hostAgent(c, nil) || c.agent && s.isLinkCaller(caller{Identity: c.Identity}) {
+		if s.nonGuest(c) || s.isLinkCaller(c) || s.hostAgent(c, nil) || c.agent && s.isLinkCaller(caller{Identity: c.Identity}) {
 			return nil
 		}
 		return access.ErrManage
@@ -698,7 +698,7 @@ func (s *Server) localPlaces(c caller) []string {
 	var names []string
 	for id, m := range s.computers() {
 		info, ok := s.gate().Endpoint(id)
-		if !ok || !s.isComputer(info) || !mayUseComputer(c, info) {
+		if !ok || !s.isComputer(info) || !s.can(c.Identity, info.ID).Bash {
 			continue
 		}
 		names = append(names, farLabel(place.At(cmp.Or(info.Name, id), s.ownName()), m.OS, !m.Online))
@@ -1056,7 +1056,7 @@ func (s *Server) dropTermSockets() {
 	s.termSocks.mu.Lock()
 	defer s.termSocks.mu.Unlock()
 	for k := range s.termSocks.open {
-		if info, ok := s.gate().Endpoint(k.computer); !ok || !mayUseComputer(k.c, info) {
+		if info, ok := s.gate().Endpoint(k.computer); !ok || !s.can(k.c.Identity, info.ID).Bash {
 			k.end()
 		}
 	}

@@ -139,9 +139,7 @@ func TestOriginAcrossRestarts(t *testing.T) {
 	}
 	l.s.joined(webapp.Joined{Endpoint: info})
 	guest := info.ID
-	if _, err := l.s.setGuest(guest, true, nil, []string{a}, true); err != nil {
-		t.Fatal(err)
-	}
+	l.nameLogin(a, guest)
 	nick := "@" + l.s.ch.Name(agent)
 	asked := func(l *live) api.Ask {
 		t.Helper()

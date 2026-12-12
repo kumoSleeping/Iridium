@@ -269,9 +269,7 @@ func TestAgentManagesWhatItSees(t *testing.T) {
 	}
 
 	// The guest given B as well: its agent (of A) sees B, and neither joins it nor manages it.
-	if _, err := l.s.setGuest(w.guest, true, nil, []string{w.a, w.b}, true); err != nil {
-		t.Fatal(err)
-	}
+	l.nameLogin(w.b, w.guest)
 	asA := "agent-in:" + w.helperA
 	var got api.SessionState
 	l.want(200, asA, "GET", "/v1/internal/sessions/"+w.b, nil, &got)

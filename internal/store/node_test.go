@@ -293,3 +293,31 @@ func TestRenameLeftovers(t *testing.T) {
 		t.Fatalf("run again: %v, %v", again, err)
 	}
 }
+
+// A warm list must reflect identity changes and removal of a designated Master.
+func TestAccessIdentityChanges(t *testing.T) {
+	s, _ := open(t)
+	const machine = "link:desk"
+	must(t, s.SetAccess(machine, "old/person", Access{Bash: true}))
+	must(t, s.Keep("master", s.Node()+"/owner"))
+	if !grantsOf(t, s, machine).Users["old/person"].Bash || grantsOf(t, s, Host).Master == "" {
+		t.Fatal("missing initial rights")
+	}
+	_, err := s.RenameApp("old", "new")
+	must(t, err)
+	if m := grantsOf(t, s, machine); m.Users["old/person"].Bash || !m.Users["new/person"].Bash {
+		t.Error("rename left stale grants")
+	}
+	if m := grantsOf(t, s, Host); m.Master != s.Node()+"/owner" {
+		t.Error("unrelated rename changed Master")
+	}
+	must(t, s.ForgetKept("master"))
+	if grantsOf(t, s, Host).Master != "" {
+		t.Error("removed Master still has access")
+	}
+	_, err = s.db.Exec(`INSERT INTO apps(id,name,type,created_at,owner) VALUES('bot','bot','bot',1,'owner')`)
+	must(t, err)
+	if grantsOf(t, s, "bot").Master != "" {
+		t.Error("a Bot owner became a machine Master")
+	}
+}

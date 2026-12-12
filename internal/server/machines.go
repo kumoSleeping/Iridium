@@ -289,12 +289,12 @@ func (s *Server) isComputer(info gate.EndpointInfo) bool {
 }
 
 func (s *Server) machineRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/users", s.approverOr(s.owns("id"), s.putComputerUsers))
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/users", s.ownerOnly(s.putComputerUsers))
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
-	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
-	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.approver(s.putAgentConfig)) // local: api.HostID
-	mux.HandleFunc("GET /v1/internal/external/sessions", s.panelOnly(s.searchExternal))
-	mux.HandleFunc("POST /v1/internal/external/adopt", s.panelOnly(s.adoptExternal))
+	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.ownerOnly(s.postGrant))
+	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.bashPerson(s.putAgentConfig)) // local: api.HostID
+	mux.HandleFunc("GET /v1/internal/external/sessions", s.bashPerson(s.searchExternal))
+	mux.HandleFunc("POST /v1/internal/external/adopt", s.bashPerson(s.adoptExternal))
 }
 
 // putOwner is PUT /v1/internal/apps/{id}/owner: whose computer app {id} is (api.SetOwner).
@@ -322,28 +322,33 @@ func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person: "+req.Login)
 			return
 		}
-		// One who keeps its own computer only (ownComputer) gives it to nobody else.
-		if !s.mayApprove(c) && login != c.Login {
-			forbid(w, errApprove)
-			return
-		}
 	case c.Web():
 		login = c.Login
 	default:
 		refuse(w, http.StatusUnprocessableEntity, "no_login", "name the login it is (login), or clear")
 		return
 	}
-	if _, err := s.gate().SetManualOwner(info.ID, login); err != nil {
+	s.assignComputer(w, callerOf(r), info, login)
+}
+
+// Recheck the same owner under the gate lock when writing, so two
+// simultaneous claims cannot turn the second one into a transfer.
+func (s *Server) assignComputer(w http.ResponseWriter, c caller, info gate.EndpointInfo, login string) {
+	if info.Owner != "" && !s.ownComputer(c, info.ID) || info.Owner == "" && !s.panel(c) {
+		forbid(w, errNotOwner)
+		return
+	}
+	if _, err := s.gate().SetManualOwner(info.ID, info.Owner, login); err != nil {
 		s.gateDone(w, err)
 		return
 	}
-	s.logf("server: %s made %s's owner %q", callerOf(r).Name, info.Name, login)
+	s.logf("server: %s made %s's owner %q", c.Name, info.ID, login)
 	s.terminalsChanged()
-	reply(w, http.StatusOK, map[string]bool{"ok": true})
+	reply(w, 200, map[string]bool{"ok": true})
 }
 
 // putComputerUsers is PUT /v1/internal/apps/{id}/users: whom computer app {id} is shared with
-// (api.SetComputerUsers), by its owner or one who manages.
+// (api.SetComputerUsers), by its owner.
 func (s *Server) putComputerUsers(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.computerInfo(r.PathValue("id"))
 	if !ok {
@@ -354,8 +359,9 @@ func (s *Server) putComputerUsers(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	err := s.gate().SetComputerUsers(info.ID, info.Owner, req.Users)
+	err := s.st.SetComputerUsers(info.ID, callerOf(r).Login, req.Users)
 	if err == nil {
+		s.dropTermSockets()
 		s.terminalsChanged()
 	}
 	s.gateDone(w, err)

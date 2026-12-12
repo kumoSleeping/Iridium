@@ -34,7 +34,7 @@ func (s *Server) madeBy(w http.ResponseWriter, c caller) (agent, ok bool) {
 	switch {
 	case c.agent:
 		return true, true
-	case s.mayApprove(c):
+	case s.bashUser(c):
 		return false, true
 	}
 	forbid(w, errApprove)

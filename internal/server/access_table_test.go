@@ -2,7 +2,7 @@ package server
 
 import (
 	"bytes"
-	"database/sql"
+
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,7 +40,12 @@ import (
 //
 // TestAPICoversRoutes compares irhelp to the server. TestAccessRouteCoverage checks
 // the table against that same inventory, including the passkey routes.
-const accessCallers = "HMDSGNAPCLKR"
+const (
+	hostCallers   = "HMDSGNAPC"
+	linkCallers   = "LK"
+	returnCaller  = "R"
+	accessCallers = hostCallers + linkCallers + returnCaller
+)
 
 type accessRow struct {
 	who  string
@@ -228,19 +233,19 @@ var accessTable = map[string]accessRow{
 	"GET internal/github/pull/{owner}/{repo}/{number}": {who: "HMDSGN", skip: true},
 
 	// Apps, logins, needs.
-	"GET internal/me":                                 {who: "HMDSGNAPLKR"},
-	"POST internal/local/login":                       {who: "H", body: `{"login":"nobody"}`}, // this machine's own way in, in person
-	"GET internal/local/login":                        {who: "H"},
-	"DELETE internal/local/login":                     {who: "H", skip: true}, // it would log the socket out
-	"PUT internal/me/profile":                         {who: "HMDSGNAPLKR", body: `{"name":""}`},
-	"PUT internal/me/device":                          {who: "HMDSGNAPLKR", body: `{"device":"phone"}`}, // an app: a 422 of its own
-	"PUT internal/apps/{id}/profile":                  {who: "HMD", body: `{"name":""}`, id: "$KUMO"},
-	"PUT internal/apps/{id}/device":                   {who: "HMD", body: `{"device":"phone"}`, id: "$KUMO"},
-	"PUT internal/apps/{id}/users":                    {id: "$PC", body: `{"users":[]}`},
-	"PUT internal/apps/{id}/owner":                    {who: "HMD", body: `{"clear":true}`},
-	"PUT internal/apps/{id}/sync":                     {who: "HMS", body: `{"on":false}`, id: "$PEER"}, // Sync updates are managed with the connection.
-	"PUT internal/apps/{app}/logins/{login}/guest":    {who: "", body: `{"guest":false}`},              // Removed when the host list replaces guest mode.
-	"POST internal/apps":                              {who: "HMSA", body: `{"name":""}`},              // an agent: a need
+	"GET internal/me":                {who: "HMDSGNAPLKR"},
+	"POST internal/local/login":      {who: "H", body: `{"login":"nobody"}`}, // this machine's own way in, in person
+	"GET internal/local/login":       {who: "H"},
+	"DELETE internal/local/login":    {who: "H", skip: true}, // it would log the socket out
+	"PUT internal/me/profile":        {who: "HMDSGNAPLKR", body: `{"name":""}`},
+	"PUT internal/me/device":         {who: "HMDSGNAPLKR", body: `{"device":"phone"}`}, // an app: a 422 of its own
+	"PUT internal/apps/{id}/profile": {who: "HMD", body: `{"name":""}`, id: "$KUMO"},
+	"PUT internal/apps/{id}/device":  {who: "HMD", body: `{"device":"phone"}`, id: "$KUMO"},
+	"PUT internal/apps/{id}/users":   {id: "$PC", body: `{"users":[]}`},
+	"PUT internal/apps/{id}/owner":   {who: "HMD", body: `{"clear":true}`},
+	"PUT internal/apps/{id}/sync":    {who: "HMS", body: `{"on":false}`, id: "$PEER"}, // Sync updates are managed with the connection.
+
+	"POST internal/apps":                              {who: "HMSA", body: `{"name":""}`}, // an agent: a need
 	"POST internal/apps/{id}/token":                   {who: "HMSA"},
 	"DELETE internal/apps/{id}":                       {who: "HMD"},
 	"DELETE internal/apps/{id}/logins/{login}":        {who: "HMD"},
@@ -397,7 +402,10 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	}
 	l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.self + "/*", w.l.s.appMember(w.bot.App.ID)}}, nil)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
-	w.kumo = l.addPanel("kumo")
+	w.kumo = l.addGuest("kumo")
+	if err := l.s.st.Keep("master", l.s.personID(w.kumo)); err != nil {
+		t.Fatal(err)
+	}
 	info, err := l.s.gate().CreateWebLogin("guest")
 	if err != nil {
 		t.Fatal(err)
@@ -422,17 +430,11 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 			}
 		}
 		l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{w.l.s.personID(w.kumo), w.l.s.appMember(w.bot.App.ID)}}, nil)
-		var cs api.GuestState
-		l.want(200, "socket", "PUT", "/v1/internal/apps/"+w.l.s.self+"/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Guilds: []int64{w.groupA}}, &cs)
-		if len(cs.Guilds) != 1 || len(cs.Channels) != 0 {
-			t.Fatalf("its folder groups: %+v", cs)
+		if err := l.s.setHostAccess(w.guest, store.Access{Guilds: []int64{w.groupA}}); err != nil {
+			t.Fatal(err)
 		}
 	} else {
-		// A given by itself, as a channel was before folder groups were given (kumo, 2026-12-02).
-		cs, err := l.s.setGuest(w.guest, true, nil, []string{w.a}, true)
-		if err != nil || len(cs.Channels) != 1 {
-			t.Fatalf("its channels: %+v %v", cs, err)
-		}
+		l.nameLogin(w.a, w.guest)
 	}
 	w.webTok = l.s.webToken
 	// Another Iridium linked here, its link sharing A's folder group (a group of A alone where the
@@ -462,6 +464,13 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	// The agent of A works for the guest.
 	l.s.noteOrigin(caller{Identity: l.s.webWho(w.guest, "guest")}, w.helperA, "")
 	return w
+}
+
+func (l *live) nameLogin(ch, login string) {
+	l.t.Helper()
+	if err := l.s.ch.SetPeople(ch, append(l.s.ch.People(ch), l.s.personID(login))); err != nil {
+		l.t.Fatal(err)
+	}
 }
 
 // T and B are the non-guest and guest used by the other accessWorld tests.
@@ -744,10 +753,6 @@ func (w *accessWorld) roles() string {
 		t.Fatalf("expected a running background task: %v", err)
 	}
 	w.task = st.Tasks[0].ID
-	if err := s.st.Keep("master", s.personID(w.kumo)); err != nil {
-		t.Fatal(err)
-	}
-
 	// A separate peer has no shared group here. Only its agent's presence
 	// in A can give its login the return path.
 	peer, token, err := s.gate().CreateApp("west", linkAppType)
@@ -768,31 +773,16 @@ func (w *accessWorld) roles() string {
 		t.Fatal(err)
 	}
 
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(w.l.cfg.StateDir, "iridium.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	// The route matrix exercises an already provisioned machine. The separate
-	// upgrade cases start with legacy records and never provision access here.
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS access (
-        machine TEXT NOT NULL, who TEXT NOT NULL, admin INTEGER NOT NULL,
-        bash INTEGER NOT NULL, guilds TEXT NOT NULL, PRIMARY KEY(machine,who))`); err != nil {
-		t.Fatal(err)
-	}
-	guild := fmt.Sprintf("[%d]", w.groupA)
 	for _, row := range []struct {
 		machine, who string
-		admin, bash  bool
-		groups       string
+		grant        store.Access
 	}{
-		{"host", s.personID(w.login('D')), true, false, "[]"},
-		{"host", s.personID(w.login('S')), false, true, "[]"},
-		{"host", s.personID(w.login('G')), false, false, guild},
-		{"link:peerlink", s.loginID(w.peer.App.ID, "mio"), false, true, "[]"},
-		{"link:peerlink", s.loginID(w.peer.App.ID, "reader"), false, false, guild},
+		{store.Host, s.personID(w.login('D')), store.Access{Admin: true}},
+		{store.Host, s.personID(w.login('S')), store.Access{Bash: true}},
+		{"link:peerlink", s.loginID(w.peer.App.ID, "mio"), store.Access{Bash: true}},
+		{"link:peerlink", s.loginID(w.peer.App.ID, "reader"), store.Access{Guilds: []int64{w.groupA}}},
 	} {
-		if _, err := db.Exec(`INSERT OR REPLACE INTO access(machine,who,admin,bash,guilds) VALUES(?,?,?,?,?)`, row.machine, row.who, row.admin, row.bash, row.groups); err != nil {
+		if err := s.st.SetAccess(row.machine, row.who, row.grant); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -814,21 +804,27 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 	ch := l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work)})
 	previous := l.agentOf(ch)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
-	owner := l.addPanel("owner")
+	owner := l.addGuest("owner")
+	if err := s.st.Keep("master", s.personID(owner)); err != nil {
+		t.Fatal(err)
+	}
 	w := &accessWorld{
 		l: l, webTok: s.webToken, kumo: owner, guest: l.addGuest("shared"), helperA: previous,
-		local: map[byte]string{'N': l.addGuest("other"), 'D': l.addPanel("admin")},
+		local: map[byte]string{'N': l.addGuest("other"), 'D': l.addGuest("admin")},
 		pc:    api.Token{Token: b.token},
+	}
+	if err := s.setHostAccess(w.login('D'), store.Access{Admin: true}); err != nil {
+		t.Fatal(err)
 	}
 	master := owner
 	if tc.unowned {
 		master = ""
 	}
-	if _, err := s.gate().SetManualOwner(b.id, master); err != nil {
+	if _, err := s.gate().SetManualOwner(b.id, s.meID(), master); err != nil {
 		t.Fatal(err)
 	}
 	if tc.shared {
-		if err := s.gate().SetComputerUsers(b.id, owner, []string{w.guest}); err != nil {
+		if err := s.st.Keep("computerUsers:"+b.id, fmt.Sprintf(`[%q]`, w.guest)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -863,6 +859,13 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 	s.upgrade(gatedUpgrades)
 	if s.st.Kept(upgradePrefix+"0.3.0-access") == "" {
 		t.Error("host and Computer access upgrade did not complete")
+	}
+	report, err := os.ReadFile(filepath.Join(s.cfg.StatePath(), "iridium.access.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(report, []byte(b.id)) || !bytes.Contains(report, []byte(who)) || tc.withLink && !bytes.Contains(report, []byte("desk-link")) || bytes.Contains(report, []byte(b.token)) {
+		t.Error("access report must identify the original login and connections without credentials")
 	}
 	if old := s.st.Kept("computerUsers:" + b.id); old != "" {
 		t.Error("legacy Computer shares still present after upgrade")
@@ -903,6 +906,12 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 		if i >= 0 && (apps.Apps[i].Computer == nil || len(apps.Apps[i].Computer.Agents) != 0) {
 			t.Errorf("%s: expected a Computer with no agents", name)
 		}
+		if i >= 0 && !allow && apps.Apps[i].Computer != nil {
+			pc := apps.Apps[i].Computer
+			if pc.Home != "" || len(pc.Roots) != 0 {
+				t.Errorf("%s: private folders in connection details", name)
+			}
+		}
 		want := 403
 		if allow {
 			want = 200
@@ -928,8 +937,16 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 		}
 		probe(k, name)
 		if login := w.login(k); login != "" {
-			s.noteOrigin(caller{Identity: s.webWho(login, name)}, w.helperA, "")
+			if code, _ := w.do(k, "GET", "/v1/internal/web/files?path="+url.QueryEscape(root), nil, ""); code != want {
+				t.Errorf("%s: browse files %d, want %d", name, code, want)
+			}
+			id := s.webWho(login, name)
+			s.noteOrigin(caller{Identity: id}, w.helperA, "")
 			probe('A', name+"-agent")
+			available := s.usable(caller{Identity: id, agent: true, session: w.helperA})
+			if got := slices.ContainsFunc(available, func(pc api.CallComputer) bool { return pc.Name == "desk" }); got != allow {
+				t.Errorf("%s: Computer available to agent=%v, want %v", name, got, allow)
+			}
 		}
 	}
 	check('M', "owner", !tc.unowned)
@@ -967,19 +984,26 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 }
 
 func TestAccessTable(t *testing.T) {
-	t.Run("routes", func(t *testing.T) {
-		w := newAccessWorldAs(t, true)
-		member := w.roles()
-		accessTableOf(t, w)
-		if err := w.l.s.ch.Leave(w.a, member); err != nil {
-			t.Fatal(err)
-		}
-		body := []byte(fmt.Sprintf(`{"channel_id":%q}`, w.a))
-		code, raw := w.do('R', "POST", "/v1/message.list", body, "")
-		if outcome(code, raw, false) != "no" {
-			t.Errorf("return access after the last peer agent left: %d", code)
-		}
-	})
+	for _, scope := range []struct{ name, callers string }{
+		{"Host", hostCallers}, {"Link", linkCallers}, {"Return", returnCaller},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			w := newAccessWorldAs(t, true)
+			member := w.roles()
+			accessTableOf(t, w, scope.callers)
+			if scope.callers != returnCaller {
+				return
+			}
+			if err := w.l.s.ch.Leave(w.a, member); err != nil {
+				t.Fatal(err)
+			}
+			body := []byte(fmt.Sprintf(`{"channel_id":%q}`, w.a))
+			code, raw := w.do('R', "POST", "/v1/message.list", body, "")
+			if outcome(code, raw, false) != "no" {
+				t.Errorf("return access after the last peer agent left: %d", code)
+			}
+		})
+	}
 	for _, tc := range []computerCase{
 		{name: "PrivateComputer"},
 		{name: "SharedComputer", shared: true},
@@ -1028,7 +1052,7 @@ func (w *accessWorld) checkVisible(k byte, raw string) {
 	}
 }
 
-func accessTableOf(t *testing.T, w *accessWorld) {
+func accessTableOf(t *testing.T, w *accessWorld, callers string) {
 	routes := routesOf()
 	print := os.Getenv("TRUST_TABLE") != ""
 	var lines []string
@@ -1038,8 +1062,8 @@ func accessTableOf(t *testing.T, w *accessWorld) {
 		r := accessTable[route]
 		method, p, _ := strings.Cut(route, " ")
 		var got []string
-		for i := range len(accessCallers) {
-			k := accessCallers[i]
+		for i := range len(callers) {
+			k := callers[i]
 			allowed := strings.IndexByte(r.who, k) >= 0
 			if allowed && r.skip {
 				got = append(got, string(k)+"=skip")

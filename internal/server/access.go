@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 	"github.com/kumoSleeping/iridium/internal/webui"
 )
@@ -231,7 +232,7 @@ func (s *Server) terminalsChanged() {
 // revoked forgets a revoked app's or login's web sessions and its machine. An executor's
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
-	s.guestChanged(id)
+	s.watching.again(id)
 	// A person of this node's ("<self>/<id>"), an app's logins all together and each of them.
 	logins := strings.TrimSuffix(s.appMember(id), "*")
 	s.leaveAll(func(m string) bool { return m == s.personID(id) || m == id || strings.HasPrefix(m, logins) })
@@ -360,17 +361,6 @@ func (s *Server) stopping(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// manages lets h through for those who manage only (manager).
-func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.manager(callerOf(r)) {
-			s.error(w, access.ErrManage)
-			return
-		}
-		h(w, r)
-	}
-}
-
 // checkCreate checks a new session: made by one not a guest, or by an agent of a turn of a guest
 // into the channel it works for (launches).
 func (s *Server) checkCreate(c caller, req *api.NewSession) error {
@@ -435,12 +425,13 @@ func (s *Server) appOf(info gate.EndpointInfo) api.App {
 
 // loginOf is a login of this node as the API lists it.
 func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
+	a := s.can(s.webWho(info.ID, info.Name), store.Host)
 	passkeys, sessions := s.web().Counts(info.ID)
 	l := api.Login{
 		App: s.self, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(s.personID(info.ID)), Device: s.deviceOf(info.ID),
-		Guest: s.guestLogin(info.ID), Guilds: s.loginAccessOf(info.ID).guilds, Channels: s.loginAccessOf(info.ID).channels,
+		Guest: !a.Bash, Guilds: a.Guilds,
 		RenewLocked: s.web().RenewLocked(info.ID),
 	}
 	l.Authenticator, _ = s.web().Authenticator(info.ID)

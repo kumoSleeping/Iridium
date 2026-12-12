@@ -460,9 +460,7 @@ func (s *Service) SetPeople(channel string, people []string) error {
 		}
 	}
 	for _, p := range people {
-		if slices.Contains(people, Everyone) && p != Everyone {
-			continue // everyone: the rest says nothing more
-		}
+		// An explicit login grants entry even alongside Everyone.
 		if err := s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: p, Triggers: PersonRow}); err != nil {
 			return err
 		}

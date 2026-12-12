@@ -10,8 +10,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
-// An app made by hand (kumo, 2026-12-02: Koishi connects the standard Satori way): a non-guest
-// person or the host makes it and its TOKEN, once, with its login bot approved; the TOKEN speaks
+// An app made by hand (kumo, 2026-12-02: Koishi connects the standard Satori way): an admin
+// or the host makes it and its TOKEN, once, with its login bot approved; the TOKEN speaks
 // Satori (its platform, as bot) and opens the event stream; a new one voids the old at once and
 // closes the stream it had open. An app and a guest may do neither (an agent asks: TestAgentMakesApp);
 // a bad name 422, a taken one 409; a computer's TOKEN is not renewed here.

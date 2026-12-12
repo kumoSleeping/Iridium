@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Inside the channels and folder groups given to it, a guest acts as a member (kumo,
@@ -293,7 +294,7 @@ func (s *Server) nonGuestsIn(ch string) bool {
 			return true
 		}
 		info, ok := s.gate().Endpoint(id)
-		return ok && (info.Host() || info.Kind == gate.KindPanel && s.loginAccessOf(info.ID).nonGuest)
+		return ok && (info.Host() || info.Kind == gate.KindPanel && !s.guestLogin(info.ID))
 	}
 	if c, ok := s.ch.Channel(ch); ok && c.Creator != "" && nonGuest(c.Creator) {
 		return true
@@ -323,7 +324,7 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 		if linked {
 			return l.Shares(g)
 		}
-		return c.Web() && slices.Contains(s.loginAccessOf(c.Login).guilds, g)
+		return c.Web() && s.can(c.Identity, store.Host).Allows(g)
 	}
 	if req.Workspace == 0 || !given(req.Workspace) {
 		return &access.Denied{Reason: "a guest makes a channel in a folder group given to it (guild_id)"}
