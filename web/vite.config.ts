@@ -1,30 +1,31 @@
 /// <reference types="vitest/config" />
 // The web app (docs/plan.md "网页", "弱网"). `npm run build` writes it to internal/webui/dist, which
 // the Go binary embeds (internal/webui): hashed files under assets/ kept for good, the HTML asked
-// afresh, a brotli and a gzip beside each script and style.
+// afresh, each script, style and WebAssembly module stored only as its brotli (x.br).
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { brotliCompressSync, constants } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 
 /** A package's module, or a bundler's helper: what goes in the libraries' files, apart from ours. Not
  *  the icons: which of them a part uses changes with our code, and would rename the libraries' files. */
 const LIB = /node_modules(?!\/lucide-react\/)|^\0/;
 
-/** Each script, style, WebAssembly file and the HTML get a brotli (x.br) and a gzip (x.gz) beside them, at the highest
- *  levels, as they are built once; internal/webui sends whichever the browser takes. */
+/** Each script, style and WebAssembly file (apart from index.html, which internal/webui writes ir-node
+ *  into) is replaced by its brotli (x.br) at the highest level; internal/webui serves it straight to
+ *  browsers and transcodes on demand for plain-HTTP clients that do not take br. */
 function precompress(): Plugin {
   return {
     name: "iridium-precompress",
     apply: "build",
     writeBundle({ dir }, bundle) {
-      for (const name of Object.keys(bundle).filter((f) => /\.(js|css|html|svg|webmanifest|wasm)$/.test(f))) {
+      for (const name of Object.keys(bundle).filter((f) => f !== "index.html" && /\.(js|css|html|svg|webmanifest|wasm)$/.test(f))) {
         const file = join(dir!, name);
         const raw = readFileSync(file);
         writeFileSync(`${file}.br`, brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
-        writeFileSync(`${file}.gz`, gzipSync(raw, { level: 9 }));
+        unlinkSync(file);
       }
     },
   };
@@ -95,7 +96,7 @@ export default defineConfig({
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
     manifest: true,
-    chunkSizeWarningLimit: 1024, // test/build.test.ts guards what is sent
+    chunkSizeWarningLimit: 1024, // scripts/sizes.mjs guards what is sent
     rolldownOptions: {
       input: { index: `${import.meta.dirname}/index.html` },
       output: {
