@@ -19,6 +19,7 @@ import { t, useLang } from "../i18n";
 import { cn, keep, kept, PHONE, PopSurface, useEver } from "../ui";
 import { moveDown } from "./stick";
 import { useAway, Where } from "./away";
+import type { AwayPlace } from "./awayof";
 import type { Did, Work } from "./channel/lib";
 import { cmdOfCall, isShell, type Cmd } from "./cmd";
 import { bgLaunch, diffSum, foldLine, kindOf, runCmds, type Step } from "./fold";
@@ -188,11 +189,12 @@ function overRow(el: HTMLElement): Over | undefined {
  *  off: an agent's words carried as a login's before 0.2.108, lib.ts far): its line what its
  *  message says alone (writing: its words still being written), nothing opened, nothing asked here
  *  by its session, its turn stopped by stop where can says (session: what tells its keys apart). */
-export function WorkLine({ channel, n, session, work, did, span, may, esc, writing, can = CAN_ALL, stop }: { channel: string; n: number; session: string; work?: Work; did?: Did; span?: { from: number; to: number }; may: boolean; esc?: boolean; writing?: boolean; can?: Can; stop?: () => Promise<unknown> }) {
+export function WorkLine({ channel, n, session, work, did, span, may, esc, writing, can = CAN_ALL, stop, away: givenAway }: { channel: string; n: number; session: string; work?: Work; did?: Did; span?: { from: number; to: number }; may: boolean; esc?: boolean; writing?: boolean; can?: Can; stop?: () => Promise<unknown>; away?: AwayPlace }) {
   useLang();
   // Its session where its record is here; none else (nothing read or kept by it).
   const rec = can.open ? session : null;
-  const away = useAway(channel, rec);
+  const listedAway = useAway(channel, rec);
+  const away = givenAway ?? listedAway;
   const from = work ? work.from : span?.from;
   const to = work ? work.to : span?.to;
   const running = !!work?.running;
@@ -341,7 +343,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
   const compacting = running && since >= 0;
   const compacted = useMemo(() => (recorded ?? []).filter((b) => b.kind === "system" && b.event === "compact"), [recorded]);
   const parts = did && !work ? didParts(did) : [];
-  if (!rec || (unread && !running && !blocks?.length)) return <Told work={work} parts={parts} did={!!did} writing={writing} reached={reached} stopKey={may && can.stop && <StopKey session={session} esc={esc} stop={stop} />} />;
+  if (!rec || (unread && !running && !blocks?.length)) return <Told away={away} work={work} parts={parts} did={!!did} writing={writing} reached={reached} stopKey={may && can.stop && <StopKey session={session} esc={esc} stop={stop} />} />;
   // An older message's span read and nothing in it: no line.
   if (!work && !parts.length && !runs.length) return null;
   /** Opened or put away; to: narrowed to that sort (pressed again while it is: put away; another
@@ -484,11 +486,12 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc, writi
  *  work: what it is at now, as WorkLine says it; done, its last call's icon, how many steps and how
  *  long. did (parts): what an older message (or one told whole) says was done before it, as
  *  WorkLine says that. Being written with no work yet: the line is only where its stop key is. */
-function Told({ work: given, parts, did, writing, reached, stopKey }: { work?: Work; parts: string[]; did: boolean; writing?: boolean; reached: boolean; stopKey: ReactNode }) {
+function Told({ away, work: given, parts, did, writing, reached, stopKey }: { away?: AwayPlace; work?: Work; parts: string[]; did: boolean; writing?: boolean; reached: boolean; stopKey: ReactNode }) {
   if (!given && did) {
     if (!parts.length) return null;
     return (
       <div className="flex h-7 min-w-0 items-center gap-2 overflow-hidden text-sm whitespace-nowrap text-ink-3 tabular-nums select-none pointer-coarse:h-9">
+        {away && <Where place={away} short />}
         {parts.map((p, i) => (
           <span key={i} className={cn(i === parts.length - 1 ? "min-w-0 truncate" : "shrink-0")}>
             {p}
@@ -504,6 +507,7 @@ function Told({ work: given, parts, did, writing, reached, stopKey }: { work?: W
   const thinking = work.running && !work.steps ? (work.thinking ?? 0) : 0;
   return (
     <div data-copy className={cn("flex min-w-0 items-center gap-1.5 text-sm text-ink-3 select-none", idle ? "h-(--body-line)" : "h-7 pointer-coarse:h-9")}>
+      {away && <Where place={away} short />}
       {!!thinking && <Thinking since={thinking} thought={work.thought} />}
       {work.running && !work.steps && !thinking && (
         <span key={reached ? "r" : "c"} className="g-fade flex shrink-0 items-center gap-1.5">

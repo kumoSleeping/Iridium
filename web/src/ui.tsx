@@ -598,7 +598,7 @@ export function IrMark({ size = 16, className, ground = "currentColor", round }:
  *  answer comes back (kumo, 2026-11-27). */
 const serverFaces = new Map<string, boolean>();
 
-export function ServerFace({ size = 32, over }: { size?: number; over?: ReactNode }) {
+export function ServerFace({ size = 32, over, script }: { size?: number; over?: ReactNode; script?: boolean }) {
   const v = useCarried<number>("avatars") ?? 0;
   const src = `/v1/internal/face?v=${v}`;
   const [, seen] = useState(0);
@@ -613,10 +613,14 @@ export function ServerFace({ size = 32, over }: { size?: number; over?: ReactNod
         <img src={src} alt="" draggable={false} onLoad={() => known || tell(true)} onError={() => tell(false)} className={cn("size-full rounded-full object-cover", known ? "" : "absolute inset-0 opacity-0")} style={{ boxShadow: "inset 0 0 0 0.5px var(--edge)" }} />
       )}
       {over}
-      {known === true && (
-        <span className="absolute -right-0.5 -bottom-0.5 grid rounded-[30%] bg-paper p-px">
-          <IrMark size={mark} className="text-ink" />
-        </span>
+      {script ? (
+        <Badge icon={ScrollText} size={Math.max(12, Math.round(size * 0.45))} label={t("apps.type.script")} />
+      ) : (
+        known === true && (
+          <span className="absolute -right-0.5 -bottom-0.5 grid rounded-[30%] bg-paper p-px">
+            <IrMark size={mark} className="text-ink" />
+          </span>
+        )
       )}
     </span>
   );
@@ -728,7 +732,7 @@ export function Badge({ icon: Icon, size, label }: { icon: LucideIcon; size: num
       className="absolute grid place-items-center rounded-full bg-disc text-ink-2"
       style={{ width: size, height: size, right: -3, bottom: -3, boxShadow: "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))" }}
     >
-      <Icon strokeWidth={2.5} style={{ width: size * 0.66, height: size * 0.66 }} />
+      <Icon aria-hidden="true" strokeWidth={2.5} style={{ width: size * 0.66, height: size * 0.66 }} />
     </span>
   );
 }

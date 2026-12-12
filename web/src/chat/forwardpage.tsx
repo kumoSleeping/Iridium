@@ -92,7 +92,7 @@ function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: F
           {listed && session ? <ChannelFace id={session} agent={listed.agent} size={size} logo={chatLogoSize(size)} /> : <MemberFace member={m.user} name={m.who} size={size} />}
         </span>
       ) : (
-        <ServerFace size={size} />
+        <ServerFace size={size} script />
       )}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex min-h-(--text-xs--line-height) min-w-0 items-center">

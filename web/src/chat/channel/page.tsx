@@ -74,7 +74,7 @@ import { lendWork, unlendWork } from "./workkey";
 import { useOver } from "../../keepover";
 import { runsAhead, ScriptMenu, ScriptPop, useScripts, type ScriptPage } from "./script";
 import { useFacePop } from "../facepop";
-import { isFar } from "../../node";
+import { farNode, isFar } from "../../node";
 import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, recordID, who as whoIs, type Can } from "../../who";
 import { nodeRowOf, nodeRowsRead, useNodeRow } from "../../noderows";
 import { WithNode } from "../../nodebadge";
@@ -1087,7 +1087,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
   // Its ask, carried here: its card while open, a line once over, as an agent's own here.
   const asks = far && !!(m.ask || m.asked);
   const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
-  const foot = far && (m.work || m.writing) ? <WorkLine channel={channel} n={m.n} session={`far:${channel}:${m.n}`} work={m.work} writing={m.writing} may={may} can={FAR_LINE} stop={() => api.button(`far:${channel}:${m.n}:stop`)} /> : undefined;
+  const foot = far && (m.work || m.writing) ? <WorkLine channel={channel} n={m.n} session={`far:${channel}:${m.n}`} work={m.work} writing={m.writing} may={may} can={FAR_LINE} away={node && node !== farNode(channel) ? { node, path: "" } : undefined} stop={() => api.button(`far:${channel}:${m.n}:stop`)} /> : undefined;
   return (
     <div data-seq={m.n}>
       <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
@@ -1170,13 +1170,13 @@ function ScriptGroup({ msgs, bare, channel, quote, quoted, old, jump }: { msgs: 
       ) : known ? (
         <>
           <button type="button" aria-label={name} {...pop.keys} className="g-press shrink-0 cursor-pointer rounded-full select-none [-webkit-touch-callout:none]">
-            <ServerFace size={size} />
+            <ServerFace size={size} script />
           </button>
           {pop.cardEver && <ScriptPop channel={channel} anchor={pop.face} page={pop.card} done={() => pop.cardChange(false)} still />}
           {pop.menuEver && <ScriptMenu channel={channel} name={name} at={pop.menuAt} close={pop.closeMenu} open={pop.setCard} />}
         </>
       ) : (
-        <ServerFace size={size} />
+        <ServerFace size={size} script />
       )}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div data-lead="" className={cn("relative flex min-h-(--text-xs--line-height) min-w-0 items-center gap-1.5", bare && "hidden")}>
