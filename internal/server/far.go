@@ -43,8 +43,9 @@ type farRow struct {
 
 // farSaved: when each one's state was last kept (farKeepEvery apart at most).
 type farSaved struct {
-	mu sync.Mutex
-	at map[string]time.Time
+	updates sync.RWMutex // drain in-flight snapshots before releasing the last reference
+	mu      sync.Mutex
+	at      map[string]time.Time
 }
 
 const farKeepEvery = 10 * time.Second
@@ -166,17 +167,12 @@ func (s *Server) farRenamed(app, old, next string) error {
 	if err != nil {
 		return err
 	}
-	s.far.Drop(old)
+	s.dropFar(old)
 	s.far.Put(next, app)
-	s.farSaved.mu.Lock()
-	delete(s.farSaved.at, old)
-	s.farSaved.mu.Unlock()
 	var st api.SessionState
 	if b := s.st.Kept(farStatePrefix + next); b != "" && json.Unmarshal([]byte(b), &st) == nil && st.ID == next {
 		s.far.Remote(app).Seed(st)
 	}
-	s.hub.Delete("session:" + old)
-	s.hub.Delete("context:" + old)
 	if st, err := s.ss.State(next); err == nil {
 		s.hub.Set("session:"+next, st)
 	}
@@ -410,9 +406,28 @@ func (s *Server) farLeft(ctx context.Context, id string) {
 	if st, err := s.ss.State(id); err == nil && st.Archived {
 		return
 	}
+	s.dropFar(id)
+}
+
+// dropFar releases the router and both copies of its last state. A late
+// snapshot must not repopulate them after the session has left.
+func (s *Server) dropFar(id string) {
 	s.far.Drop(id)
+	s.farSaved.updates.Lock()
+	defer s.farSaved.updates.Unlock()
+	if s.far.Far(id) != "" {
+		return
+	}
+	s.farSaved.mu.Lock()
+	delete(s.farSaved.at, id)
+	s.farSaved.mu.Unlock()
+	s.farListed.Delete(id)
+	s.farNamed.Delete(id)
+	s.farFaced.Delete(id)
+	s.hub.Delete("session:" + id)
+	s.hub.Delete("context:" + id)
 	for _, k := range []string{farPrefix + id, farStatePrefix + id} {
-		if err := s.st.Keep(k, ""); err != nil {
+		if err := s.st.ForgetKept(k); err != nil {
 			s.logf("server: session %s elsewhere: forgetting it: %v", id, err)
 		}
 	}

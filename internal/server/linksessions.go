@@ -63,9 +63,15 @@ func (s *Server) wireSessions() {
 		}
 		rm.OnConnect = func() { s.openPending(rm) }
 		rm.OnState = func(key string, v json.RawMessage) {
+			kind, id, _ := strings.Cut(key, ":")
+			s.farSaved.updates.RLock()
+			defer s.farSaved.updates.RUnlock()
+			if (kind == "session" || kind == "context") && s.far.Far(id) != rm.App {
+				return
+			}
 			s.hub.Set(key, v)
 			var st api.SessionState
-			if strings.HasPrefix(key, "session:") && json.Unmarshal(v, &st) == nil && st.ID != "" {
+			if kind == "session" && json.Unmarshal(v, &st) == nil && st.ID == id && id != "" {
 				s.farState(st)
 			}
 		}

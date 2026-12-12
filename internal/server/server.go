@@ -48,6 +48,9 @@ import (
 )
 
 type Server struct {
+	loginMu  sync.Mutex // serialize login profile changes and their events
+	botFaces sync.Map   // botFaceKey to the current botFaceData
+
 	linkFeed       *hub.Hub
 	receivedAccess sync.Map   // app ID to api.LinkAccess
 	accessMu       sync.Mutex // serialize roster authorization and writes on this node

@@ -236,6 +236,7 @@ func (s *Server) terminalsChanged() {
 // revoked forgets a revoked app's or login's web sessions and its machine. An executor's
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
+	s.forgetBotFaces(id)
 	s.enforce(accessChange{machine: store.Host, who: s.personID(id)})
 	s.watching.again(id)
 	// A person of this node's ("<self>/<id>"), an app's logins all together and each of them.

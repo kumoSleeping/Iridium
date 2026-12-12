@@ -269,6 +269,13 @@ func TestFarMember(t *testing.T) {
 	if b.s.far.Far(far) != "" {
 		t.Fatal("still routed there")
 	}
+	// A late snapshot from the old stream cannot restore detached state.
+	rm.OnState("context:"+far, []byte(`{"used":17}`))
+	for _, key := range []string{"session:" + far, "context:" + far} {
+		if got := b.s.hub.Get(key); string(got) != "null" {
+			t.Fatalf("still carrying %s", key)
+		}
+	}
 	if a.s.heldBy(b.s.self, far) {
 		t.Fatal("A still runs it for B")
 	}

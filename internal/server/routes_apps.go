@@ -525,6 +525,7 @@ func (s *Server) dropLogin(w http.ResponseWriter, appRef, login string) {
 	if err := s.st.DeleteAvatar(s.loginAvatarKey(info.ID, login)); err != nil {
 		s.logf("server: the face of login %s of %s: %v", login, info.Name, err)
 	}
+	s.botFaces.Delete(botFaceKey{info.ID, login})
 	s.logf("server: login %s of %s removed", login, info.Name)
 	s.sat.LoginEvent(info.ID, "login-removed", satori.LoginInfo{ID: login, Name: login})
 	s.terminalsChanged()
@@ -996,12 +997,10 @@ func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
-	if err := s.st.PutAvatar(s.loginAvatarKey(c.App, login), img, v); err != nil {
+	if err := s.changeLogin(c.App, login, loginChange{avatar: img, version: v}); err != nil {
 		s.fault(w, err)
 		return
 	}
-	s.terminalsChanged()
-	go s.botChanged(c.App)
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1012,21 +1011,17 @@ func (s *Server) loginAvatarPut(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var err error
-	if r.Method == http.MethodDelete {
-		err = s.st.DeleteAvatar(s.loginAvatarKey(app, login))
-	} else {
-		img, v, good := avatarBody(w, r)
+	change := loginChange{removeAvatar: r.Method == http.MethodDelete}
+	if !change.removeAvatar {
+		var good bool
+		change.avatar, change.version, good = avatarBody(w, r)
 		if !good {
 			return
 		}
-		err = s.st.PutAvatar(s.loginAvatarKey(app, login), img, v)
 	}
-	if err != nil {
+	if err := s.changeLogin(app, login, change); err != nil {
 		s.fault(w, err)
 		return
 	}
-	s.terminalsChanged()
-	go s.botChanged(app)
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -296,22 +296,13 @@ func (s *Server) ownLoginProfilePut(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	name := oneLine(req.Name, 64)
-	if name != "" {
-		if _, err := s.st.RenameLogin(c.App, login, name); err != nil {
-			s.error(w, err)
-			return
-		}
-	}
+	change := loginChange{name: oneLine(req.Name, 64), avatar: req.Avatar}
 	if isNode(info) && strings.HasPrefix(login, "agent:") {
-		kind := req.Agent
-		if !kind.Known() {
-			kind = ""
+		change.setAgent = true
+		if req.Agent.Known() {
+			change.agent = string(req.Agent)
 		}
-		if _, err := s.st.SetLoginAgent(c.App, login, string(kind), oneLine(req.Runs, 64)); err != nil {
-			s.error(w, err)
-			return
-		}
+		change.runs = oneLine(req.Runs, 64)
 	}
 	if len(req.Avatar) > 0 {
 		if len(req.Avatar) > 4<<20 {
@@ -319,13 +310,12 @@ func (s *Server) ownLoginProfilePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sum := sha256.Sum256(req.Avatar)
-		if err := s.st.PutAvatar(s.loginAvatarKey(c.App, login), req.Avatar, hex.EncodeToString(sum[:6])); err != nil {
-			s.fault(w, err)
-			return
-		}
+		change.version = hex.EncodeToString(sum[:6])
 	}
-	s.terminalsChanged()
-	go s.botChanged(c.App)
+	if err := s.changeLogin(c.App, login, change); err != nil {
+		s.error(w, err)
+		return
+	}
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 

@@ -204,20 +204,29 @@ func (b satoriBackend) Logins(app string) []satori.LoginInfo {
 		}
 		return out
 	}
+	return b.appLogins(app, "")
+}
+
+func (b satoriBackend) appLogins(app, only string) []satori.LoginInfo {
 	l, err := b.s.st.Logins()
 	if err != nil {
 		b.s.logf("server: logins: %v", err)
 		return nil
 	}
 	var out []satori.LoginInfo
+	approved := 0
 	for _, x := range l {
 		if x.App == app && !x.ApprovedAt.IsZero() {
+			approved++
+			if only != "" && x.ID != only {
+				continue
+			}
 			out = append(out, satori.LoginInfo{ID: x.ID, Name: x.Name, Avatar: b.s.botFace(app, x.ID)})
 		}
 	}
 	// A bot's name is Iridium's to say, as a platform's (kumo, 2026-12-02): the app's for its one
 	// login (an app made by hand is one bot), the login's own among several.
-	if len(out) == 1 {
+	if approved == 1 && len(out) == 1 {
 		if info, ok := b.s.gate().Endpoint(app); ok {
 			out[0].Shown, out[0].Name = info.Name, info.Name
 		}
