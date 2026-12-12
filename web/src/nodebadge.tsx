@@ -90,8 +90,12 @@ export function NodeGroupMark({ node, children }: { node?: NodeInfo; children: R
   );
 }
 
-/** After a group's name: 已断开 while its node is not connected, or its computer (off). */
-export function NodeGroupState({ node, off }: { node?: NodeInfo; off?: boolean }) {
-  if (!off && (!node || node.online)) return null;
-  return <span className="g-fade ml-2 shrink-0 text-xs font-normal text-ink-3">{t("status.offline")}</span>;
+/** After a group's name: 已断开 while its node is not connected, or its computer (off); 同步中
+ *  while its node is connected and cached offline rows are being refreshed. */
+export function NodeGroupState({ node, off, syncing }: { node?: NodeInfo; off?: boolean; syncing?: boolean }) {
+  if (off || (node && !node.online)) {
+    return <span className="g-fade ml-2 shrink-0 text-xs font-normal text-ink-3">{t("status.offline")}</span>;
+  }
+  if (!syncing) return null;
+  return <span className="g-fade ml-2 shrink-0 text-xs font-normal text-ink-3">{t("status.syncing")}</span>;
 }

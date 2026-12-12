@@ -206,7 +206,8 @@ type Server struct {
 	// favoritesSeq: the state "favorites", up by one when anyone's favorites change; each page
 	// asks again for its own (favorites.go).
 	favoritesSeq atomic.Int64
-	// stopList stops giving Satori the session list (its channel events).
+	// lctx is cancelled by stopList in Close, bounding server-lifetime background loops.
+	lctx     context.Context
 	stopList func()
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
 	links *serverlink.Manager
@@ -328,6 +329,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		}
 	})
 	lctx, lstop := context.WithCancel(context.Background())
+	s.lctx = lctx
 	s.stopList = lstop
 	go s.watchList(lctx)
 	go s.watchSide(lctx)
@@ -374,6 +376,7 @@ func (s *Server) Close() {
 	if s.stopList != nil {
 		s.stopList()
 	}
+	s.remotes.close()
 	s.links.Close()
 	s.relay.Close()
 	s.sat.Close()

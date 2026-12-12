@@ -57,8 +57,8 @@ export function useNodeRows(): NodeRows {
   // Read by nodeRowsAhead and readSoon alone, not as the page first draws: kept from before till then.
   const q = useQuery({ ...nodeRowsQ, enabled: false });
   const apps = useApps().data?.apps;
-  // A node gone or back: its rows read again at once (offline, as last known, or as they are now;
-  // #953: 已断开 stayed a while after it was back).
+  // A node gone or back, or server-side refresh advancing the carried "channels" state: read again
+  // at once (#953: 已断开 stayed a while after it was back).
   const channels = useCarried<number>("channels");
   const nodes = (apps ?? [])
     .filter((a) => a.type === NODE_TYPE)
@@ -99,23 +99,41 @@ export const nodeRowsRead = () => (queryClient.getQueryState(nodeRowsQ.queryKey)
  *  come many a second. */
 export const READ_EVERY = 2_000;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let reading = false;
+let inFlight: Promise<void> | undefined;
 let again = false;
+
+function fetchNodeRows(): Promise<void> {
+  if (inFlight) return inFlight;
+  if (timer) {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  inFlight = queryClient
+    .fetchQuery({ ...nodeRowsQ, staleTime: 0 })
+    .then(
+      () => {},
+      () => {},
+    )
+    .finally(() => {
+      inFlight = undefined;
+      if (again) {
+        again = false;
+        readSoon();
+      }
+    });
+  return inFlight;
+}
 
 /** The rows read again soon: one read at a time, those asked meanwhile one more after it. */
 export function readSoon(wait = READ_EVERY) {
-  if (reading) return void (again = true);
-  if (timer) return;
+  if (inFlight) return void (again = true);
+  if (timer) {
+    if (wait > 0) return;
+    clearTimeout(timer);
+  }
   timer = setTimeout(() => {
     timer = undefined;
-    reading = true;
-    void queryClient
-      .fetchQuery({ ...nodeRowsQ, staleTime: 0 })
-      .catch(() => {})
-      .finally(() => {
-        reading = false;
-        if (again) (again = false), readSoon();
-      });
+    void fetchNodeRows();
   }, wait);
 }
 
@@ -127,4 +145,4 @@ export function heard(e: SatoriEvent) {
 }
 
 /** Read once the page is idle (useNodeRows), a non-guest's. */
-export const nodeRowsAhead = () => void settled().then(() => queryClient.prefetchQuery(nodeRowsQ).catch(() => {}));
+export const nodeRowsAhead = () => void settled().then(() => { if (!nodeRowsRead()) void fetchNodeRows(); });

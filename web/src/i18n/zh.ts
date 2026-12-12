@@ -57,6 +57,7 @@ export const zh = {
   "status.needsElsewhere": "在别处等你",
   "status.idle": "空闲",
   "status.offline": "已断开",
+  "status.syncing": "同步中",
   "machine.latency": "延迟 {ms} ms",
   "machine.reconnecting": "重新连接中",
   "status.unreadCount": "{n} 条新消息",

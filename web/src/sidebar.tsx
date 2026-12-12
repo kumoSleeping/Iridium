@@ -636,6 +636,8 @@ export function Sidebar(p: Props) {
       );
     };
     const wKeys = groupKeysOf(w);
+    const wSessions = w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
+    const syncing = !!node?.online && (!!w.offline || wSessions.some((s) => !!s.offline));
     return (
       <>
         <WsRow
@@ -644,13 +646,14 @@ export function Sidebar(p: Props) {
           remote={!!w.machine}
           node={node}
           away={away}
+          syncing={syncing}
           scratch={!!w.scratch}
           folderGone={!!w.gone}
           makes={makes(w)}
           id={w.id}
           name={w.name}
-          sessions={w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)))}
-          hung={hungOf(w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))))}
+          sessions={wSessions}
+          hung={hungOf(wSessions)}
           root={w.root}
           open={open}
           prepare={() => prepare(nextRow(w))}
@@ -1275,7 +1278,7 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
  *  folder's (the user, 2026-11-08: a group is a folder now), rename, its path copied, open or
  *  folded. No 显示方式 and no 按子文件夹拆开 (kumo, 2026-12-01): groups are one level, the
  *  folders in one drawn in it. 未归类 itself (id 0): its sessions archived. */
-function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, away, scratch, folderGone, makes, open, prepare, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; node?: NodeInfo; away?: boolean; scratch?: boolean; folderGone?: boolean; makes: boolean; open: boolean; prepare: () => void; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, away, syncing, scratch, folderGone, makes, open, prepare, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; node?: NodeInfo; away?: boolean; syncing?: boolean; scratch?: boolean; folderGone?: boolean; makes: boolean; open: boolean; prepare: () => void; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
   // Dragged among all the groups' rows.
   const lane = "";
   const machines = useMachines();
@@ -1381,7 +1384,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, node, aw
           ) : (
             <span className="flex min-w-0 items-center">
               <span className={cn("truncate font-medium", jeb(name))}>{name}</span>
-              <NodeGroupState node={node} off={away} />
+              <NodeGroupState node={node} off={away} syncing={syncing} />
               {/* Its folder gone (docs/channels.md "路径不存在"): kept, said after its name. */}
               {folderGone && <span className="ml-2 shrink-0 text-xs font-normal text-ink-4">{t("row.gone")}</span>}
               {/* At another machine: its Bot's face after the name, its link said at the head. */}

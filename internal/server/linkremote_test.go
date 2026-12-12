@@ -15,7 +15,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/testagent"
@@ -954,5 +957,201 @@ func TestLinkRemoteAgentStatePreservesRunningNode(t *testing.T) {
 	b.want(200, "web", "GET", "/v1/internal/sessions/"+url.PathEscape(rec), nil, &st)
 	if st.ID != rec || st.Node != b.s.self {
 		t.Fatalf("remote session state running on B: got id=%q node=%q, want id=%q node=%q", st.ID, st.Node, rec, b.s.self)
+	}
+}
+
+type slowPagesLinkClient struct {
+	serverlink.Client
+	mu      sync.Mutex
+	delay   time.Duration
+	failErr error
+	pages   int
+	rows    []satori.Channel
+}
+
+func (c *slowPagesLinkClient) configure(delay time.Duration) {
+	c.mu.Lock()
+	c.delay = delay
+	c.failErr = nil
+	c.pages = 0
+	c.rows = nil
+	c.mu.Unlock()
+}
+
+func (c *slowPagesLinkClient) failWith(err error) {
+	c.mu.Lock()
+	c.delay = 0
+	c.failErr = err
+	c.pages = 0
+	c.rows = nil
+	c.mu.Unlock()
+}
+
+func (c *slowPagesLinkClient) stats() (pages, rows int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pages, len(c.rows)
+}
+
+func (c *slowPagesLinkClient) Call(ctx context.Context, id string, as serverlink.Login, method string, body []byte) (json.RawMessage, error) {
+	c.mu.Lock()
+	delay := c.delay
+	failErr := c.failErr
+	c.mu.Unlock()
+	if method == "channel.list" && failErr != nil {
+		c.mu.Lock()
+		c.pages++
+		c.mu.Unlock()
+		return nil, failErr
+	}
+	if method != "channel.list" || delay <= 0 {
+		return c.Client.Call(ctx, id, as, method, body)
+	}
+	var req struct {
+		Next string `json:"next"`
+	}
+	_ = json.Unmarshal(body, &req)
+	idx := 0
+	if req.Next != "" {
+		n, err := strconv.Atoi(req.Next)
+		if err != nil {
+			return nil, fmt.Errorf("bad next cursor %q: %w", req.Next, err)
+		}
+		idx = n
+	}
+	c.mu.Lock()
+	c.pages++
+	rows := c.rows
+	c.mu.Unlock()
+	if idx == 0 || rows == nil {
+		raw, err := c.Client.Call(ctx, id, as, method, body)
+		if err != nil {
+			return nil, err
+		}
+		var full satori.List[satori.Channel]
+		if err := json.Unmarshal(raw, &full); err != nil {
+			return nil, err
+		}
+		rows = full.Data
+		c.mu.Lock()
+		c.rows = rows
+		c.mu.Unlock()
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(delay):
+	}
+	page := satori.List[satori.Channel]{}
+	if idx < len(rows) {
+		page.Data = rows[idx : idx+1]
+		if idx+1 < len(rows) {
+			page.Next = strconv.Itoa(idx + 1)
+		}
+	}
+	out, err := json.Marshal(page)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Each page of a linked node's channel.list gets its own remoteWait budget so multi-page lists
+// whose sum exceeds remoteWait still return online, while a single stalled page still degrades to
+// cached offline rows.
+func TestLinkRemoteChannelsPerPageTimeout(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), startWith(t, withDiscover(t))
+	slow := &slowPagesLinkClient{Client: b.s.linkc}
+	b.s.linkc = slow
+	_, node := pairBoth(t, a, b)
+
+	g, err := a.s.st.CreateWorkspace("g", a.work+"/g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wantIDs []string
+	for _, name := range []string{"p1", "p2", "p3"} {
+		var made satori.Channel
+		a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": name}, "_data": map[string]any{"cwd": atHost(a.work)}}, &made)
+		a.s.st.Assign(made.ID, g, true)
+		wantIDs = append(wantIDs, node+"/"+made.ID)
+	}
+	link := a.s.links.List()[0]
+	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link.ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+
+	// Warm B's remote channel cache first so any timeout fallback is visibly offline.
+	var warm satori.List[satori.Channel]
+	b.wantSat(200, "web", "channel.list", nil, &warm)
+	for _, id := range wantIDs {
+		i := slices.IndexFunc(warm.Data, func(c satori.Channel) bool { return c.ID == id })
+		if i < 0 || warm.Data[i].Data == nil || warm.Data[i].Data.Offline {
+			t.Fatalf("warmup missing online %s: %+v", id, warm.Data)
+		}
+	}
+
+	// 3 pages * (remoteWait/2) > remoteWait total, but every page finishes within remoteWait.
+	slow.configure(remoteWait / 2)
+	var cl satori.List[satori.Channel]
+	b.wantSat(200, "web", "channel.list", nil, &cl)
+	if got, total := slow.stats(); total < len(wantIDs) || got != total {
+		t.Fatalf("paged channel.list calls = %d, total rows = %d (want >= %d and equal)", got, total, len(wantIDs))
+	}
+	for _, id := range wantIDs {
+		i := slices.IndexFunc(cl.Data, func(c satori.Channel) bool { return c.ID == id })
+		if i < 0 || cl.Data[i].Data == nil || cl.Data[i].Data.Offline {
+			t.Fatalf("multi-page channel %s should be online, got: %+v", id, cl.Data)
+		}
+	}
+
+	// A single page exceeding remoteWait still falls back cleanly to cached offline rows,
+	// and schedules a server-side background refresh that advances the "channels" carried state.
+	seqBefore := b.s.channelsSeq.Load()
+	slow.configure(remoteWait + 200*time.Millisecond)
+	var stalled satori.List[satori.Channel]
+	b.wantSat(200, "web", "channel.list", nil, &stalled)
+	for _, id := range wantIDs {
+		i := slices.IndexFunc(stalled.Data, func(c satori.Channel) bool { return c.ID == id })
+		if i < 0 || stalled.Data[i].Data == nil || !stalled.Data[i].Data.Offline {
+			t.Fatalf("single-page timeout for %s should degrade to offline cache, got: %+v", id, stalled.Data)
+		}
+	}
+
+	// Once the online peer answers again, the server background refresh succeeds on its own and
+	// bumps the hub's "channels" carried state so connected pages re-read the online rows.
+	slow.configure(0)
+	deadline := time.Now().Add(4 * time.Second)
+	for b.s.channelsSeq.Load() <= seqBefore {
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not refresh online peer and advance channels state after timeout fallback (seq=%d)", seqBefore)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	seqAfter := b.s.channelsSeq.Load()
+	if got := string(b.s.hub.Get("channels")); got != strconv.FormatInt(seqAfter, 10) {
+		t.Fatalf("hub channels state = %q, want %d", got, seqAfter)
+	}
+	var healed satori.List[satori.Channel]
+	b.wantSat(200, "web", "channel.list", nil, &healed)
+	for _, id := range wantIDs {
+		i := slices.IndexFunc(healed.Data, func(c satori.Channel) bool { return c.ID == id })
+		if i < 0 || healed.Data[i].Data == nil || healed.Data[i].Data.Offline {
+			t.Fatalf("channel %s should be online after background refresh, got: %+v", id, healed.Data)
+		}
+	}
+
+	// A peer 403 refusal is not retryable: it must not schedule a background refresh loop.
+	slow.failWith(&satori.Error{Status: 403, Code: "forbidden", Message: "denied"})
+	var refused satori.List[satori.Channel]
+	b.wantSat(200, "web", "channel.list", nil, &refused)
+	b.s.remotes.mu.Lock()
+	_, active := b.s.remotes.refreshing[node]
+	b.s.remotes.mu.Unlock()
+	if active {
+		t.Fatalf("403 refusal must not schedule background refresh for %s", node)
+	}
+	time.Sleep(remoteRetryBase + 200*time.Millisecond)
+	if got, _ := slow.stats(); got != 1 {
+		t.Fatalf("403 refusal triggered %d channel.list calls, want 1 (no background retry)", got)
 	}
 }

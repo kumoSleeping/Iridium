@@ -844,29 +844,137 @@ func (s *Server) nodeOnline(app string) bool {
 	return ok && s.linkc.Online(id)
 }
 
+const (
+	remoteRetryBase = time.Second
+	remoteRetryMax  = 30 * time.Second
+)
+
+func retryableRemoteErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errNoNode) || errors.Is(err, serverlink.ErrNoLink) || access.IsDenied(err) {
+		return false
+	}
+	var se *satori.Error
+	if errors.As(err, &se) && se.Status >= 400 && se.Status < 500 {
+		return false
+	}
+	return true
+}
+
+func (s *Server) fetchRemoteChannels(ctx context.Context, cl caller, app string, all bool) ([]satori.Channel, error) {
+	var rows []satori.Channel
+	for next := ""; ; {
+		pctx, cancel := context.WithTimeout(ctx, remoteWait)
+		body, _ := json.Marshal(map[string]any{"next": next, "_data": map[string]any{"all": all}})
+		raw, err := s.forwardTo(pctx, cl, app, "channel.list", body)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		var page satori.List[satori.Channel]
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return nil, err
+		}
+		rows = append(rows, page.Data...)
+		if page.Next == "" {
+			s.acceptChannels(app, rows, !all, !all && s.nonGuest(cl) && s.offersTo(app))
+			return rows, nil
+		}
+		next = page.Next
+	}
+}
+
+func (s *Server) fetchRemoteGuilds(ctx context.Context, cl caller, app string) ([]satori.Guild, error) {
+	cctx, cancel := context.WithTimeout(ctx, remoteWait)
+	defer cancel()
+	raw, err := s.forwardTo(cctx, cl, app, "guild.list", nil)
+	if err != nil {
+		return nil, err
+	}
+	var l satori.List[satori.Guild]
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return nil, err
+	}
+	s.remotes.update(s, app, func(n *remoteNode) {
+		n.Guilds = mergeRemote(n.Guilds, l.Data, func(g satori.Guild) string { return g.ID })
+	})
+	return l.Data, nil
+}
+
+// refreshRemoteSoon retries guild.list and channel.list for an online node whose live read fell
+// back to cached offline rows, advancing the "channels" carried state once it recovers so open
+// pages re-read the fresh rows without client-side polling.
+func (s *Server) refreshRemoteSoon(app string, cl caller) {
+	s.remotes.mu.Lock()
+	if s.remotes.closed || s.lctx == nil {
+		s.remotes.mu.Unlock()
+		return
+	}
+	if s.remotes.refreshing == nil {
+		s.remotes.refreshing = map[string]struct{}{}
+	}
+	if _, ok := s.remotes.refreshing[app]; ok {
+		s.remotes.mu.Unlock()
+		return
+	}
+	s.remotes.refreshing[app] = struct{}{}
+	s.remotes.wg.Add(1)
+	s.remotes.mu.Unlock()
+
+	go func() {
+		defer func() {
+			s.remotes.mu.Lock()
+			delete(s.remotes.refreshing, app)
+			s.remotes.mu.Unlock()
+			s.remotes.wg.Done()
+		}()
+		delay := remoteRetryBase
+		for {
+			t := time.NewTimer(delay)
+			select {
+			case <-s.lctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			if !s.nodeOnline(app) || s.readsShared(cl, app) != nil {
+				return
+			}
+			if _, err := s.fetchRemoteGuilds(s.lctx, cl, app); err != nil {
+				if !retryableRemoteErr(err) {
+					return
+				}
+				delay = min(delay*2, remoteRetryMax)
+				continue
+			}
+			if _, err := s.fetchRemoteChannels(s.lctx, cl, app, false); err != nil {
+				if !retryableRemoteErr(err) {
+					return
+				}
+				delay = min(delay*2, remoteRetryMax)
+				continue
+			}
+			s.hub.Set("channels", s.channelsSeq.Add(1))
+			return
+		}
+	}()
+}
+
 // RemoteChannels are the channels the Iridiums linked here share, for c (satori.Remotes): each
-// asked now, at most remoteWait; one not connected or not answering, as last known, offline.
+// page asked now, at most remoteWait; one not connected or not answering, as last known, offline.
 func (b satoriBackend) RemoteChannels(ctx context.Context, c satori.Caller, all bool) []satori.Channel {
 	s := b.s
 	cl := s.callerAs(c)
 	return remoteLists(s, ctx, c, func(app string, online bool) []satori.Channel {
 		if online {
-			cctx, cancel := context.WithTimeout(ctx, remoteWait)
-			defer cancel()
-			var rows []satori.Channel
-			for next := ""; ; {
-				body, _ := json.Marshal(map[string]any{"next": next, "_data": map[string]any{"all": all}})
-				raw, err := s.forwardTo(cctx, cl, app, "channel.list", body)
-				var page satori.List[satori.Channel]
-				if err != nil || json.Unmarshal(raw, &page) != nil {
-					break
-				}
-				rows = append(rows, page.Data...)
-				if page.Next == "" {
-					s.acceptChannels(app, rows, !all, !all && s.nonGuest(cl) && s.offersTo(app))
-					return rows
-				}
-				next = page.Next
+			rows, err := s.fetchRemoteChannels(ctx, cl, app, all)
+			if err == nil {
+				return rows
+			}
+			if !all && ctx.Err() == nil && retryableRemoteErr(err) {
+				s.refreshRemoteSoon(app, cl)
 			}
 		}
 		// Copy before checking visibility: remoteVisible consults the same cache.
@@ -889,23 +997,21 @@ func (b satoriBackend) RemoteChannels(ctx context.Context, c satori.Caller, all 
 // RemoteChannels.
 func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []satori.Guild {
 	s := b.s
+	cl := s.callerAs(c)
 	return remoteLists(s, ctx, c, func(app string, online bool) []satori.Guild {
 		if online {
-			cctx, cancel := context.WithTimeout(ctx, remoteWait)
-			defer cancel()
-			raw, err := s.forwardTo(cctx, s.callerAs(c), app, "guild.list", nil)
-			var l satori.List[satori.Guild]
-			if err == nil && json.Unmarshal(raw, &l) == nil {
-				s.remotes.update(s, app, func(n *remoteNode) {
-					n.Guilds = mergeRemote(n.Guilds, l.Data, func(g satori.Guild) string { return g.ID })
-				})
-				return l.Data
+			rows, err := s.fetchRemoteGuilds(ctx, cl, app)
+			if err == nil {
+				return rows
+			}
+			if ctx.Err() == nil && retryableRemoteErr(err) {
+				s.refreshRemoteSoon(app, cl)
 			}
 		}
 		var out []satori.Guild
 		s.remotes.update(s, app, func(n *remoteNode) {
 			for _, g := range n.Guilds {
-				if g.Data != nil && s.seesRemote(s.callerAs(c), app, satori.Audience{Guild: s.cachedGuild(app, g.Data.ID)}) {
+				if g.Data != nil && s.seesRemote(cl, app, satori.Audience{Guild: s.cachedGuild(app, g.Data.ID)}) {
 					out = append(out, g)
 				}
 			}
@@ -947,8 +1053,18 @@ func remoteLists[T any](s *Server, ctx context.Context, c satori.Caller, of func
 // remotes are what each Iridium linked here shares with this one, as last known (remoteNode),
 // by its app's ID; kept across a restart ("remote:<app>").
 type remotes struct {
-	mu    sync.Mutex
-	nodes map[string]*remoteNode
+	mu         sync.Mutex
+	nodes      map[string]*remoteNode
+	refreshing map[string]struct{}
+	closed     bool
+	wg         sync.WaitGroup
+}
+
+func (r *remotes) close() {
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.wg.Wait()
 }
 
 // remoteNode is what one Iridium linked here shares, as last known: its channels and groups as
