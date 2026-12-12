@@ -158,8 +158,8 @@ func SplitLevel(s string) (model, level string) {
 	return s, ""
 }
 
-// Spawn gives the holder's spec. --session-id opens the session if this directory has it and
-// starts it if not, so a new session and a resumed one launch alike. pi never sees Claude's keys
+// --session finds the existing ID even after a directory change. Only
+// --session-id creates a new session with that ID. pi never sees Claude's keys
 // (its bundled Anthropic SDK reads them) nor a parent session's variables. Model is pi's
 // "provider/id", maybe with ":level".
 func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
@@ -176,7 +176,11 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if !slices.Contains(Modes, mode) {
 		return hold.Spec{}, fmt.Errorf("pi: no approval mode %q (%s)", mode, strings.Join(Modes, ", "))
 	}
-	argv = append(argv, "--mode", "rpc", "--session-id", o.Session)
+	flag := "--session-id"
+	if o.Resume {
+		flag = "--session"
+	}
+	argv = append(argv, "--mode", "rpc", flag, o.Session)
 	if prompt != "" {
 		argv = append(argv, "--append-system-prompt", prompt)
 	}

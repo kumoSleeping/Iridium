@@ -94,6 +94,9 @@ func patchBody(id string, p api.SessionPatch) map[string]any {
 		b["data"] = map[string]any{"name": *p.Name}
 	}
 	x := map[string]any{}
+	if p.Cwd != nil {
+		x["cwd"] = *p.Cwd
+	}
 	for k, v := range map[string]any{"archived": p.Archived, "pinned": p.Pinned, "color": p.Color, "order": p.Order, "workspace": p.Workspace} {
 		if !isNilPtr(v) {
 			x[k] = v

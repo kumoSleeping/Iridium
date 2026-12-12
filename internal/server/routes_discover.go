@@ -3,8 +3,11 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/transcript"
@@ -228,6 +232,16 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	if err := s.managesChannel(cl, id); err != nil {
 		return err
 	}
+	if p.Cwd != nil {
+		if err := s.needNonGuest(cl); err != nil {
+			return err
+		}
+		cwd, err := s.localDir(ctx, cl, *p.Cwd)
+		if err != nil {
+			return err
+		}
+		p.Cwd = &cwd
+	}
 	// An agent's name: cleaned as a title line is. A channel takes it whoever named it before
 	// (kumo, 2026-12-06), and keeps who did (Channel.NamedBy); a session's name a person gave stays.
 	if p.Name != nil && (cl.agent || cl.session != "") {
@@ -251,6 +265,23 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	return err
 }
 
+// localDir resolves a local directory for a working session. Clearing the
+// override selects this node's scratch folder, regardless of the caller's cwd.
+func (s *Server) localDir(ctx context.Context, c caller, path string) (string, error) {
+	if path == "" {
+		return s.scratchAt(ctx, "")
+	}
+	dir, err := s.hostPath(c, path)
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Clean(dir)
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() || !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%w: not a directory: %q", session.ErrBadRequest, path)
+	}
+	return dir, nil
+}
+
 // patch changes session or channel id as req says (patchAs).
 func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) error {
 	// Archiving is the shown marker's, and stops a hosted agent: the sessions' (Archive, of
@@ -267,16 +298,39 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 		}
 	}
 	req.Detach = nil
-	// A channel is named in its row (the channels table).
-	if _, is := s.ch.Channel(id); is && req.Name != nil {
+	if ch, is := s.ch.Channel(id); is && (req.Name != nil || req.Cwd != nil) {
 		// An agent's title for it, as a session's is taken: one line, without the quotes around it.
-		if req.ByAgent {
+		if req.ByAgent && req.Name != nil {
 			*req.Name = transcript.CleanName(*req.Name)
 		}
-		if err := s.ch.Rename(id, *req.Name, req.By); err != nil {
+		ids := []string{id}
+		if req.Cwd != nil {
+			// Only agents started here that still follow this channel's directory
+			// move with it. Attached sessions and explicit overrides stay put.
+			for _, sid := range s.ch.Agents(id) {
+				if sp := s.spawnedOf(sid); sp == nil || sp.Channel != id {
+					continue
+				}
+				st, ok := s.m.Where(sid)
+				if !ok || st.Computer != "" || ch.Machine != "" || st.Cwd != ch.Cwd {
+					continue
+				}
+				if err := s.m.SetCwd(ctx, sid, *req.Cwd); err != nil {
+					return managerErr{err}
+				}
+				ids = append(ids, sid)
+			}
+		}
+		if err := s.ch.Update(id, req.Name, req.By, req.Cwd); err != nil {
 			return managerErr{err}
 		}
-		req.Name = nil
+		req.Name, req.Cwd = nil, nil
+		s.m.Refresh(ids)
+	} else if req.Cwd != nil {
+		if err := s.m.SetCwd(ctx, id, *req.Cwd); err != nil {
+			return managerErr{err}
+		}
+		req.Cwd = nil
 		s.m.Refresh([]string{id})
 	}
 	if req == (api.SessionPatch{ByAgent: req.ByAgent, By: req.By}) {

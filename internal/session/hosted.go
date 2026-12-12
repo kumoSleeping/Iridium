@@ -39,6 +39,8 @@ const (
 )
 
 type meta struct {
+	// Pi writes records under the directory where the conversation began.
+	PiDir   string    `json:"piDir,omitempty"`
 	ID      string    `json:"id"`
 	Agent   api.Agent `json:"agent"`
 	Cwd     string    `json:"cwd"`
@@ -70,7 +72,7 @@ func (h *Hosted) findTranscript() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("no agent %s", mt.Agent)
 	}
-	where := agents.Where{ID: mt.agentID(), Cwd: mt.Cwd, Env: h.m.agentEnv(), ClaudeHome: h.m.o.Config.ClaudeDir(), Record: filepath.Join(h.dir, transcript.OwnFile)}
+	where := agents.Where{ID: mt.agentID(), Cwd: cmp.Or(mt.PiDir, mt.Cwd), Env: h.m.agentEnv(), ClaudeHome: h.m.o.Config.ClaudeDir(), Record: filepath.Join(h.dir, transcript.OwnFile)}
 	if info.OwnRecord {
 		return info.Find(where) // here, wherever the agent runs
 	}
@@ -304,6 +306,41 @@ func (h *Hosted) isLive() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.live
+}
+
+// SetCwd changes the next launch and the session facts used by the next input.
+// Serialize with launch so its prompt and process always use the same directory.
+func (m *Manager) SetCwd(ctx context.Context, id, cwd string) error {
+	h, err := m.settable(ctx, id)
+	if err != nil {
+		return err
+	}
+	h.startMu.Lock()
+	defer h.startMu.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	mt := h.meta
+	if mt.Machine != "" {
+		return ErrOtherComputer
+	}
+	if mt.Cwd == cwd {
+		return nil
+	}
+	if mt.Agent == api.AgentPi && mt.PiDir == "" {
+		file, err := transcript.FindPi(transcript.PiSessions(m.agentEnv(), mt.Cwd), mt.ID)
+		if err != nil {
+			return err
+		}
+		if file != "" || h.live {
+			mt.PiDir = mt.Cwd
+		}
+	}
+	mt.Cwd = cwd
+	if err := writeJSON(filepath.Join(h.dir, fileMeta), mt); err != nil {
+		return err
+	}
+	h.meta.Cwd, h.meta.PiDir = cwd, mt.PiDir
+	return nil
 }
 
 // start starts the session's agent unless it runs: through a holder in its own unit, resuming

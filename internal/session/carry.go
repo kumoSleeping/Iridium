@@ -55,7 +55,10 @@ func (h *Hosted) readTail(f *transcript.File, from, size int64) *api.BlockTail {
 			t.Blocks = p.Blocks
 			// The files they name, as a page of messages has them (Manager.SetAnnotate).
 			if a := h.m.annotate.Load(); a != nil {
-				(*a)(h.id, h.meta.Cwd, t.Blocks)
+				h.mu.Lock()
+				cwd := h.meta.Cwd
+				h.mu.Unlock()
+				(*a)(h.id, cwd, t.Blocks)
 			}
 		}
 	}

@@ -331,13 +331,18 @@ func (s *Service) Create(c store.Channel) error {
 	return s.st.PutChannel(c)
 }
 
-// Rename names a channel.
-func (s *Service) Rename(id, name, by string) error {
+// Update changes a channel's name and working directory together.
+func (s *Service) Update(id string, name *string, by string, cwd *string) error {
 	c, ok := s.Channel(id)
 	if !ok {
 		return ErrChannel
 	}
-	c.Name, c.NamedBy = name, by
+	if name != nil {
+		c.Name, c.NamedBy = *name, by
+	}
+	if cwd != nil {
+		c.Cwd, c.Machine = *cwd, ""
+	}
 	defer s.changed()
 	return s.st.PutChannel(c)
 }

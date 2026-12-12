@@ -554,6 +554,31 @@ func TestFarFiles(t *testing.T) {
 	}
 }
 
+// A running session whose ledger predates cwd tracking learns its baseline
+// silently. Only a subsequent move belongs in the input.
+func TestCwdFromOldLedger(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 0, "a")
+	f := g.withFacts("a")
+	g.call("c1", "a", "before upgrade")
+	call := func(dir, words string) string {
+		g.r.Lock("a")() // wait for the preceding input's ledger
+		s := f.self["a"]
+		s.Self.Dir = dir
+		f.self["a"] = s
+		return g.call("c1", "a", words)
+	}
+	if got := call("/project", "first after upgrade"); strings.Contains(got, `<changed cwd=`) {
+		t.Fatalf("unexpected cwd notice on upgrade: %s", got)
+	}
+	if got := call("/next", "after move"); strings.Count(got, `<changed cwd="/next"/>`) != 1 {
+		t.Fatalf("expected one cwd notice after move: %s", got)
+	}
+	if got := call("/next", "same directory"); strings.Contains(got, `<changed cwd=`) {
+		t.Fatalf("repeated cwd notice: %s", got)
+	}
+}
+
 // A release changed the system prompt (docs/inputs.md "账"): an agent whose process holds the
 // older one (running on, or resumed by a driver that keeps its first: Kept) is told why in one
 // line and given the sections as they are now, marked reference; one whose process started since

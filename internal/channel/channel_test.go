@@ -346,7 +346,7 @@ func TestSubscriptions(t *testing.T) {
 	if _, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "web", Kind: KindUser, Text: "hi"}}); err != nil || s.End("room") != 1 {
 		t.Errorf("say: %v", err)
 	}
-	if err := s.Rename("a", "A", ""); !errors.Is(err, ErrChannel) {
+	if err := s.Update("a", new("A"), "", nil); !errors.Is(err, ErrChannel) {
 		t.Errorf("renaming a session: %v", err)
 	}
 	if err := s.Remove("room"); err != nil || fmt.Sprint(s.Of("a")) != "[x y]" {

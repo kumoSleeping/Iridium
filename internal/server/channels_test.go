@@ -1284,3 +1284,44 @@ func TestNoNameTillChosen(t *testing.T) {
 		t.Errorf("a command by its id: %q", to)
 	}
 }
+
+func TestChangeWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "initial"})
+	l.waitReply("web", ch, "ok: initial")
+	id := l.agentOf(ch)
+	first, err := l.s.m.State(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := func(target, dir string) {
+		t.Helper()
+		if code := l.patch("web", target, api.SessionPatch{Cwd: new(atHost(dir))}); code != 200 {
+			t.Fatalf("move %s: %d", target, code)
+		}
+	}
+	next, other := t.TempDir(), t.TempDir()
+	move(ch, next)
+	if row, ok := l.s.ch.Channel(ch); !ok || row.Cwd != next {
+		t.Fatalf("channel directory %q", row.Cwd)
+	}
+	check := func(words, dir string, changed bool) {
+		t.Helper()
+		l.wantSat(200, "web", "message.create", map[string]any{"channel_id": ch, "content": words}, nil)
+		l.waitReply("web", ch, "ok: "+words)
+		st, err := l.s.m.State(id)
+		if err != nil || st.Cwd != dir || !st.Live || st.Proc != first.Proc {
+			t.Fatalf("session after move: %+v %v", st, err)
+		}
+		got := l.givenWith(id, words)
+		if got == "" || strings.Contains(got, `<changed cwd="`+dir+`"/>`) != changed {
+			t.Fatalf("cwd notice on %s: %q", words, got)
+		}
+	}
+	check("following", next, true)
+	check("unchanged", next, false)
+	move(id, other)
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch, api.ChannelPatch{Cwd: new(atHost(l.work))}, nil)
+	check("override", other, true)
+}

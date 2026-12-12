@@ -433,6 +433,13 @@ func TestSpawn(t *testing.T) {
 	if got := strings.Join(spec.Argv, " "); got != want {
 		t.Errorf("argv\n  %s\nwant\n  %s", got, want)
 	}
+	resumed, err := d.Spawn(agent.SpawnOptions{Session: "s1", Resume: true, Cwd: "/next", Env: env, Program: "pi", SystemPromptFile: pf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Cwd != "/next" || !strings.Contains(strings.Join(resumed.Argv, " ")+" ", " --session s1 ") {
+		t.Fatalf("resume in %q: %v", resumed.Cwd, resumed.Argv)
+	}
 	slices.Sort(spec.Env)
 	if w := []string{"DEEPSEEK_API_KEY=d", "IRIDIUM_SESSION=s1", "PATH=" + bin}; !reflect.DeepEqual(spec.Env, w) {
 		t.Errorf("env %v", spec.Env)

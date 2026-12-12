@@ -222,7 +222,11 @@ func (s *Server) selfText(id string) assemble.Self {
 	p := s.st.Profile(store.ChannelProfileKey(id))
 	out := assemble.Self{Session: id, ID: ident.AgentOf(s.self, id), Name: s.ch.Name(id), Ir: s.ownName(),
 		Machine: hostName, Persona: p.Persona, IR: s.m.HasIR(id)}
-	if st, err := s.m.State(id); err == nil && st.Computer != "" {
+	if st, err := s.m.State(id); err == nil {
+		out.Dir = st.Cwd
+		if st.Computer == "" {
+			return out
+		}
 		out.Remote = true
 		out.Machine = cmp.Or(relayHost{s}.EndpointName(st.Computer), st.Computer)
 		out.OS = ""

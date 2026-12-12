@@ -1,8 +1,8 @@
 {{- /* <iridium>: Iridium's words on the session itself (docs/inputs.md): what changed, what is to do, events. */ -}}
 {{define "changed" -}}
-<changed reason="{{attr .Reason}}">{{if .Text}}
+{{if .Cwd}}<changed cwd="{{attr .Cwd}}"/>{{else}}<changed reason="{{attr .Reason}}">{{if .Text}}
 {{.Text}}
-{{end}}</changed>
+{{end}}</changed>{{end}}
 {{- end}}
 
 {{- /* The system prompt's changed sections as they are now, for an agent whose process holds an

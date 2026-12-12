@@ -32,6 +32,7 @@ type Todo struct {
 
 // Changed is a change told: why (one formal line), and what it is now ("" none).
 type Changed struct {
+	Cwd    string
 	Reason string
 	Text   string
 }

@@ -2514,6 +2514,7 @@ export interface GuildOrder {
  * launcher: it goes in its own folder's group, put there by hand, so it is Own from now on.
  */
 export interface SessionPatch {
+  cwd?: string;
   name?: string;
   byAgent?: boolean;
   pinned?: boolean;
@@ -2969,6 +2970,12 @@ export interface ProfilePatch {
   persona?: string;
   avatar?: string;
   color?: Color;
+}
+/**
+ * ChannelPatch changes the channel card or its working directory.
+ */
+export interface ChannelPatch extends ProfilePatch {
+  cwd?: string;
 }
 /**
  * PersonaMax is how many characters a persona may have.

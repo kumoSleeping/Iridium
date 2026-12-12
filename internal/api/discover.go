@@ -92,6 +92,7 @@ type GuildOrder struct {
 // back) the sessions hung under it too, all the way down. Detach takes it out from under its
 // launcher: it goes in its own folder's group, put there by hand, so it is Own from now on.
 type SessionPatch struct {
+	Cwd     *string `json:"cwd,omitempty"`
 	Name    *string `json:"name,omitempty"`
 	ByAgent bool    `json:"byAgent,omitempty"`
 	// By: who asks it (agent:<session>, or a person's ID), set by the server, never read from a

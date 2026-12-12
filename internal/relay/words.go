@@ -566,7 +566,7 @@ func hashMembers(rows []assemble.Member) string {
 
 // snapshot is what a session's ledger holds of f: what the agent was last told of itself.
 func snapshot(f SessionFacts, l ledger.Session) ledger.Session {
-	l.Name, l.Model, l.Mode = f.Self.Name, f.Model, f.Mode
+	l.Dir, l.Name, l.Model, l.Mode = f.Self.Dir, f.Self.Name, f.Model, f.Mode
 	l.Persona = assemble.Hash(f.Self.Persona)
 	return l
 }
@@ -614,6 +614,9 @@ func (r *Relay) ownWords(to string, call bool, work workAt, evs ...string) (w as
 	}
 	if had && !fresh {
 		s := f.Self
+		if s.Dir != "" && l.Dir != "" && s.Dir != l.Dir {
+			w.Changed = append(w.Changed, assemble.Changed{Cwd: s.Dir})
+		}
 		if s.Name != l.Name {
 			w.Changed = append(w.Changed, assemble.ChangedName(s.Name))
 		}

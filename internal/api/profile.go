@@ -47,6 +47,12 @@ type ProfilePatch struct {
 	Color   *Color  `json:"color,omitempty"`
 }
 
+// ChannelPatch changes the channel card or its working directory.
+type ChannelPatch struct {
+	ProfilePatch `tstype:",extends"`
+	Cwd          *string `json:"cwd,omitempty"`
+}
+
 // PersonaMax is how many characters a persona may have.
 const (
 	PersonaMax = 5000

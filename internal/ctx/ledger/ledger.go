@@ -9,7 +9,8 @@ package ledger
 // prompts/changes.json in it), what it was last told of itself, how often it was asked for a name
 // and a colour.
 type Session struct {
-	Prompt int `json:"prompt"`
+	Dir    string `json:"cwd,omitempty"`
+	Prompt int    `json:"prompt"`
 	// What it knows of itself: its name, model, mode; the hash of its persona as given.
 	// (A role's name was kept as "role" before 0.2.113: a session is no role's now.)
 	Name    string `json:"name,omitempty"`

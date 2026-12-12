@@ -598,17 +598,20 @@ func (s *Server) noteChannels(c caller, id, in string) []string {
 }
 
 // patchChannel changes the card of channel ch as p says, for c.
-func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.ProfilePatch) error {
+func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.ChannelPatch) error {
 	if err := s.inChannel(c, ch); err != nil {
 		return err
 	}
 	var what []string
+	change := api.SessionPatch{Cwd: p.Cwd}
 	if name := p.Name; name != nil && strings.TrimSpace(*name) != "" && *name != s.channelName(ch) {
-		n := strings.TrimSpace(*name)
-		if err := s.patch(ctx, ch, api.SessionPatch{Name: &n}); err != nil {
+		change.Name = new(strings.TrimSpace(*name))
+		what = append(what, "name")
+	}
+	if change.Cwd != nil || change.Name != nil {
+		if err := s.patchAs(ctx, c, ch, change); err != nil {
 			return err
 		}
-		what = append(what, "name")
 	}
 	key := store.ChannelProfileKey(ch)
 	prof := s.st.Profile(key)
@@ -797,7 +800,7 @@ func (s *Server) channelProfilePatch(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	var p api.ProfilePatch
+	var p api.ChannelPatch
 	if !readJSON(w, r, &p) {
 		return
 	}

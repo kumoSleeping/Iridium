@@ -290,6 +290,7 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 		// Ext: Iridium's own: archived, pinned, color, order (the key it was dragged to),
 		// workspace (a folder group by hand, 0 none); a folder's color, pinned, order.
 		Ext struct {
+			Cwd       *string    `json:"cwd"`
 			Archived  *bool      `json:"archived"`
 			Pinned    *bool      `json:"pinned"`
 			Color     *api.Color `json:"color"`
@@ -302,7 +303,7 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 	}
 	x := req.Ext
 	if path, ok := strings.CutPrefix(req.ChannelID, FolderPrefix); ok {
-		if req.Data.Name != nil || x.Archived != nil || x.Workspace != nil {
+		if x.Cwd != nil || req.Data.Name != nil || x.Archived != nil || x.Workspace != nil {
 			return nil, bad("a folder takes _data.color, pinned, order")
 		}
 		if _, err := s.folder(ctx, c, req.ChannelID); err != nil {
@@ -317,7 +318,7 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 	if x.Workspace != nil && *x.Workspace < 0 {
 		return nil, bad("_data.workspace")
 	}
-	p := api.SessionPatch{Name: req.Data.Name, Archived: x.Archived, Pinned: x.Pinned, Color: x.Color, Order: x.Order, Workspace: x.Workspace}
+	p := api.SessionPatch{Name: req.Data.Name, Cwd: x.Cwd, Archived: x.Archived, Pinned: x.Pinned, Color: x.Color, Order: x.Order, Workspace: x.Workspace}
 	if p == (api.SessionPatch{}) {
 		return struct{}{}, nil
 	}

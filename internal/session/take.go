@@ -101,6 +101,8 @@ func (m *Manager) Told(id string) (title, cwd, machine string) {
 	if f := h.transcript(); f != nil {
 		title, _ = f.Title()
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return title, h.meta.Cwd, h.meta.Machine
 }
 
