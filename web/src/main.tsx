@@ -10,6 +10,7 @@ import { applyChatSizes } from "./chat/size";
 import { restore, watch } from "./device/first";
 import { restoreFaceShapes } from "./faceshape";
 import { restoreFun } from "./fun";
+import { langNow } from "./i18n";
 import { watchInstall } from "./install";
 import "./styles.css";
 
@@ -18,6 +19,7 @@ const ApprovePage = lazy(() => import("./approve").then((m) => ({ default: m.App
 import { watchUpgrade } from "./upgrade";
 import { watchOver } from "./keepover";
 
+langNow();
 watchUpgrade();
 // What the page had before a load for a new build, put back as it is drawn (keepover.ts).
 watchOver();

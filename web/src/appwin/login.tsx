@@ -31,9 +31,9 @@ import {
 } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Crop } from "../profile";
+import { Crop } from "../crop";
 import { cn, MENU_ITEM, FaceChangeOver, IconKey, IrMark, SureKey, Switch, Tip, useMedia, usePointAnchor, MenuPortal } from "../ui";
-import { Segmented } from "../me";
+import { Segmented } from "../segmented";
 import { ask, clipboardKeys, followTheme, onAnswer, whenReady } from "./bridge";
 import { useWords, w } from "./words";
 import { Fold, useFolding } from "./fold";
@@ -267,6 +267,14 @@ export function Login() {
           mac={st?.os === "darwin"}
           full={full}
           ask={(v) => ask("ir:win:" + v)}
+          labels={{
+            min: w("最小化"),
+            max: w("最大化"),
+            restore: w("还原"),
+            full: w("全屏"),
+            unfull: w("退出全屏"),
+            close: w("关闭"),
+          }}
         />
       </header>
       <main
@@ -447,6 +455,7 @@ function Who({
             <Crop
               src={picture}
               onCancel={drop}
+              labels={{ zoom: w("缩放"), cancel: w("取消"), done: w("完成") }}
               onDone={(blob) => {
                 const r = new FileReader();
                 r.onload = () => (

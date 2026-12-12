@@ -8,7 +8,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Bot, Camera, Check, Copy, Monitor, Puzzle, ScrollText, UsersRound, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { InPopup } from "./api/query";
+import { InPopup } from "./api/inpopup";
 import type { Agent, Status } from "./api/types.gen";
 import { t } from "./i18n";
 import { useCarried } from "./store";
@@ -67,7 +67,7 @@ export function ago(ms: number | undefined, now = Date.now(), short = false): st
 
 /** The time now, again each minute: for what says how long ago. */
 let minute = Date.now();
-const minuteSubs = new Set<() => void>();
+const minuteSubs = /* @__PURE__ */ new Set<() => void>();
 export function useMinute(): number {
   return useSyncExternalStore(
     (f) => {
@@ -596,7 +596,7 @@ export function IrMark({ size = 16, className, ground = "currentColor", round }:
 /** Whether the host's face at an address loaded: known for the page's life, so a face drawn again
  *  (a window resized, a pane mounted anew) starts as it was, not as an empty circle till the
  *  answer comes back (kumo, 2026-11-27). */
-const serverFaces = new Map<string, boolean>();
+const serverFaces = /* @__PURE__ */ new Map<string, boolean>();
 
 export function ServerFace({ size = 32, over, script }: { size?: number; over?: ReactNode; script?: boolean }) {
   const v = useCarried<number>("avatars") ?? 0;

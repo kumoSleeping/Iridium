@@ -93,6 +93,9 @@ const EN: Record<string, string> = {
   最大化: "Maximize",
   全屏: "Full screen",
   还原: "Restore",
+  退出全屏: "Exit full screen",
+  取消: "Cancel",
+  完成: "Done",
 };
 
 type Lang = "zh" | "en";
