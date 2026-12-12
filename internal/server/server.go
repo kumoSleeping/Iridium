@@ -306,6 +306,11 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetSelf(s.selfText)
 	m.SetMember(func(id, ch string) bool { return s.ch.In(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
+	// Watchers resolve identities through the gate from their first snapshot.
+	if err := s.openGate(); err != nil {
+		s.initErr = err
+		return s
+	}
 	// The calls, what the agents write, their turns' ends (internal/relay).
 	s.ss.Watch(s.relay.Notice)
 	s.ss.Watch(s.faceFollows)
@@ -327,10 +332,6 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	go s.relay.Missed(lctx)
 	go s.loadLoop(lctx)
 	s.wireNeeds()
-	if err := s.openGate(); err != nil {
-		s.initErr = err
-		return s
-	}
 	s.upgrade(gatedUpgrades)
 	web, err := s.newWeb(cfg.Public.Origin)
 	if err != nil {
