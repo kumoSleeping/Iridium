@@ -793,7 +793,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             else return;
             e.preventDefault();
           }}
-          className={cn("no-ring relative block max-h-55 min-h-7.25 w-full resize-none bg-transparent placeholder:text-ink-3", BOX, marked && "text-transparent [caret-color:var(--ink)]")}
+          className={cn("no-ring no-bar relative block max-h-55 min-h-7.25 w-full resize-none bg-transparent placeholder:text-ink-3", BOX, marked && "text-transparent [caret-color:var(--ink)]")}
         />
         </div>
         </div>
