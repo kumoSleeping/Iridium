@@ -10,7 +10,7 @@
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { Archive, ArchiveRestore, RotateCw, Bookmark, BookmarkMinus, BookmarkX, Bot, CheckCheck, Inbox, ChevronRight, Contact, Copy, Ellipsis, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
+import { Archive, ArchiveRestore, RotateCw, Bookmark, BookmarkMinus, BookmarkX, Bot, CheckCheck, Inbox, ChevronRight, Contact, Copy, Ellipsis, FolderOpen, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, SquareTerminal, FolderPlus } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { tellSidebarW } from "./irapp";
@@ -18,7 +18,7 @@ import { api } from "./api/client";
 import { openChat } from "./route";
 import { newChannelThere } from "./create";
 import { recordAhead, showRecord } from "./chat/recordopen";
-import type { Agent, ChannelAgent, Color, Guilds, Need, Session, Side } from "./api/types.gen";
+import type { Agent, App, ChannelAgent, Color, Guilds, Me, Need, Session, Side } from "./api/types.gen";
 import { freshTaken, NO_GUILDS, placesOf, useFresh, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, Marked, sessionTags, TagDots, useFolderColors, type Tags } from "./colors";
 import { ahead, behind, mayWarm } from "./chats";
@@ -29,7 +29,8 @@ import { t, useLang } from "./i18n";
 import { motion, useMoves } from "./motion";
 import { allFolders, folderSessions, foldersHolding, FOLD_SHOW, FOLD_STEP, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, type Place } from "./places";
-import { FileBrowserTrigger } from "./filebrowser-trigger";
+import { FileBrowserTrigger, warmFileBrowser } from "./filebrowser-trigger";
+import { mayShell, openTermAt, termAhead } from "./tty/open";
 import { listKept } from "./chat/channel/adding";
 import { Paged } from "./chat/channel/pages";
 import { LinkDot } from "./link";
@@ -81,7 +82,7 @@ type Props = {
   /** What agents' ir asked this panel for (invites, tokens): under 需要你 too. */
   confirms: Need[];
   onConfirm: (c: Need) => void;
-  filesKey?: ReactNode;
+  files?: { machine: string; path: string; open: () => void };
   wsPlus: (ws: WsNode, trigger: ReactElement, open: boolean, setOpen: (o: boolean) => void) => ReactNode;
   me: ReactNode;
   /** The chat's code, fetched as a row is pressed. */
@@ -727,34 +728,37 @@ export function Sidebar(p: Props) {
     ) : "r" in x && x.r ? (
       <CrossRow key={x.k} row={x.r} srv={x.x} lane={`fav:${x.x.url}`} place={placeCross(x.x)} />
     ) : null;
+  const favMoreShown = favOpen && (favFold.rest > 0 || favFold.less);
   // 收藏's part: over the list, or (unpinned, otae-c #882) the list's first, scrolling with it.
   const favPart = (favs.length > 0 || otherFavs) && (
       <div ref={favBlock} data-held={(favPinned && favFits) || undefined} className={cn("-mx-2 flex flex-col px-2", favPinned && favFits && "sticky top-0 z-[5] bg-[var(--row-bg,var(--paper))]")}>
         <div className="shrink-0 pt-1">
           <FavHead open={favOpen} prepare={nextFav} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} pinned={favPinned} onPin={pinFavs} />
         </div>
-        <div role="group" aria-label={t("nav.favorites")} className="pb-1.5">
-          {shownFavs.map(favRow)}
-          {favOpen && (favFold.rest > 0 || favFold.less) && (
-            <Row
-              key={`more:${FAV}`}
-              depth={0}
-              flip={`more:${FAV}`}
-              expanded={!favFold.rest}
-              prepare={nextFav}
-              onClick={() => (favFold.rest ? p.showMore(FAV) : p.foldBack([FAV]))}
-              icon={<Ellipsis size={15} className="text-ink-3" />}
-              label={<span className="text-ink-3">{favFold.rest ? t("nav.more", { n: favFold.rest }) : t("nav.less")}</span>}
-              end={
-                favFold.rest > 0 && favMore > 0 ? (
-                  <button type="button" onClick={(e) => (e.stopPropagation(), p.foldBack([FAV]))} onKeyDown={(e) => e.stopPropagation()} className="g-press -mr-1 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:text-ink">
-                    {t("nav.less")}
-                  </button>
-                ) : undefined
-              }
-            />
-          )}
-        </div>
+        {(shownFavs.length > 0 || favMoreShown) && (
+          <div role="group" aria-label={t("nav.favorites")} className="pb-1.5">
+            {shownFavs.map(favRow)}
+            {favMoreShown && (
+              <Row
+                key={`more:${FAV}`}
+                depth={0}
+                flip={`more:${FAV}`}
+                expanded={!favFold.rest}
+                prepare={nextFav}
+                onClick={() => (favFold.rest ? p.showMore(FAV) : p.foldBack([FAV]))}
+                icon={<Ellipsis size={15} className="text-ink-3" />}
+                label={<span className="text-ink-3">{favFold.rest ? t("nav.more", { n: favFold.rest }) : t("nav.less")}</span>}
+                end={
+                  favFold.rest > 0 && favMore > 0 ? (
+                    <button type="button" onClick={(e) => (e.stopPropagation(), p.foldBack([FAV]))} onKeyDown={(e) => e.stopPropagation()} className="g-press -mr-1 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:text-ink">
+                      {t("nav.less")}
+                    </button>
+                  ) : undefined
+                }
+              />
+            )}
+          </div>
+        )}
         <div aria-hidden className="mx-2 mb-1 h-px shrink-0 bg-edge opacity-70" />
       </div>
   );
@@ -863,17 +867,79 @@ function SearchBox({ open, children }: { open: boolean; children: ReactNode }) {
   );
 }
 
-/** The search (jump.tsx; ⌘K / Ctrl+K) and the file browser, at the right of the list's head; on
- *  a phone, of the sheet's (app.tsx), the settings and the usage at its left. */
-export function HeadKeys(p: Pick<Props, "filesKey" | "searching" | "onSearch" | "panelsCode" | "selected" | "onSelect" | "onConfirm" | "chatCode">) {
+/** Computer ID ("": host) for the sidebar + menu's terminal entry, or null if none may open a shell. */
+export function sidebarTermTarget(apps: readonly App[] | undefined, computer: string | undefined, me: Me | null | undefined): string | null {
+  if (computer) {
+    const m = apps?.find((a) => a.id === computer);
+    if (m && mayShell(m, me)) return m.id;
+  }
+  const host = apps?.find((a) => a.host);
+  if (host ? mayShell(host, me) : !!me?.shell) return "";
+  return null;
+}
+
+/** Inbox and the consolidated + menu (Jump to / Files / Terminal) at the right of the list's head;
+ *  on a phone, of the sheet's (app.tsx), the settings and the usage at its left. */
+export function HeadKeys(p: Pick<Props, "files" | "searching" | "onSearch" | "panelsCode" | "selected" | "onSelect" | "onConfirm" | "chatCode">) {
+  const apps = useApps().data?.apps;
+  const me = useMe().data;
+  const everyone = useList();
+  const activeComputer = p.selected ? everyone?.find((s) => s.id === p.selected)?.computer : undefined;
+  const termTarget = sidebarTermTarget(apps, activeComputer, me);
+  const warm = () => {
+    p.panelsCode();
+    if (p.files) warmFileBrowser({ machine: p.files.machine, path: p.files.path });
+    if (termTarget !== null) termAhead();
+  };
   return (
     <span className="flex shrink-0 items-center gap-0.5">
       <InboxKey selected={p.selected} onSelect={p.onSelect} onConfirm={p.onConfirm} chatCode={p.chatCode} />
-      {/* data-search-key: a press on it is not one outside the search, which would close it first. */}
-      <IconKey label={`${t("nav.search")} ${t("nav.searchKey")}`} aria-label={t("nav.search")} aria-pressed={p.searching} data-search-key="" onPointerEnter={p.panelsCode} onClick={p.onSearch} className={cn("text-ink-3", p.searching && "g-picked text-ink")}>
-        <Search size={17} />
-      </IconKey>
-      {p.filesKey}
+      <Menu.Root>
+        <Tip label={t("nav.new")}>
+          {/* data-search-key: a press on it is not one outside the search, which would close it first. */}
+          <Menu.Trigger
+            onPointerEnter={warm}
+            onPointerDown={warm}
+            onFocus={warm}
+            render={
+              <button
+                type="button"
+                aria-label={t("nav.new")}
+                data-search-key=""
+                className={cn(
+                  "g-press relative grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked hover:text-ink data-popup-open:g-picked data-popup-open:text-ink pointer-coarse:size-10",
+                  p.searching && "g-picked text-ink",
+                )}
+              />
+            }
+          >
+            <Plus size={17} aria-hidden="true" />
+          </Menu.Trigger>
+        </Tip>
+        <MenuPortal>
+          <Menu.Positioner side="bottom" align="end" sideOffset={4} collisionPadding={8} className="z-50">
+            <Menu.Popup className="g-unfold glass thick float min-w-44 rounded-lg p-1.5 text-ink outline-none">
+              <Menu.Item nativeButton render={<button type="button" data-search-key="" />} className={cn(MENU_ITEM, "w-full text-left")} onClick={p.onSearch}>
+                <Search size={15} aria-hidden="true" className="shrink-0 text-ink-3" />
+                <span>{t("nav.search")}</span>
+                <span aria-hidden="true" className="ml-auto pl-3 text-xs text-ink-3">{t("nav.searchKey")}</span>
+              </Menu.Item>
+              {p.files && (
+                <Menu.Item nativeButton render={<button type="button" />} className={cn(MENU_ITEM, "w-full text-left")} onClick={p.files.open}>
+                  <FolderOpen size={15} aria-hidden="true" className="shrink-0 text-ink-3" />
+                  <span>{t("browse.title")}</span>
+                </Menu.Item>
+              )}
+              {termTarget !== null && (
+                <Menu.Item nativeButton render={<button type="button" />} className={cn(MENU_ITEM, "w-full text-left")} onClick={() => void openTermAt(termTarget)}>
+                  <SquareTerminal size={15} aria-hidden="true" className="shrink-0 text-ink-3" />
+                  <span>{t("tty.title")}</span>
+                </Menu.Item>
+              )}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </MenuPortal>
+      </Menu.Root>
     </span>
   );
 }

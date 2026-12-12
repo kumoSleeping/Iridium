@@ -316,7 +316,7 @@ func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
 	bar := p.ink.Alpha(0.06 * o * breath)
 	col.Children(func() {
 		// The head as the page has it (web/src/sidebar.tsx head): Iridium's mark, the name the app
-		// gives the Iridium, the link's dot; search and files at the right (otae-c #660).
+		// gives the Iridium, the link's dot; inbox and + at the right.
 		mui.Row(c).Height(48).AlignItems(mui.Center).Gap(8).Margin(0, -6, 0, 2).Children(func() {
 			mui.Column(c).Size(18, 18).Shrink(0).Radius(18 * 14 / 64).Background(p.ink.Alpha(o)).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
 				mui.Icon(c, irLetters).Size(18, 18).TextColor(p.paper.Alpha(o))
@@ -324,7 +324,7 @@ func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
 			mui.Text(c, it.label).FontSize(15).Bold().TextColor(p.ink.Alpha(o)).NoWrap().Shrink(1)
 			mui.Box(c).Size(6, 6).Radius(3).Background(p.ink3.Alpha(0.6 * o)).Shrink(0)
 			mui.Box(c).Grow(1)
-			for _, ic := range []*mui.SVG{coverSearch, coverFolder} {
+			for _, ic := range []*mui.SVG{coverInbox, iconPlus} {
 				mui.Column(c).Size(32, 32).Shrink(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
 					mui.Icon(c, ic).Size(17, 17).TextColor(p.ink3.Alpha(o))
 				})
@@ -559,9 +559,8 @@ func (m *mainWin) content(u *ui) mygo.Content {
 }
 
 var (
-	// coverSearch, coverFolder: lucide's search and folder-open, the sidebar head's keys.
-	coverSearch = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
-	coverFolder = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>`))
+	// coverInbox: lucide's inbox, paired with iconPlus for the sidebar head's keys.
+	coverInbox = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`))
 	// irLetters: web/src/ui.tsx IrMark's "Ir", in the text's color, on the 64 of its square.
 	irLetters = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M20 18h6v28h-6zM32 28h5.6v3.2c1.4-2.4 3.6-3.6 6.4-3.6v5.8c-3.8 0-6.2 1.6-6.2 6V46H32z" fill="currentColor"/></svg>`))
 	iconPlus  = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))

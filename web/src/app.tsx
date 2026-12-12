@@ -15,13 +15,13 @@ import { BarChart3, Ellipsis, Gamepad2, IdCard, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { queryClient } from "./api/client";
 import type { Need, Workspace } from "./api/types.gen";
-import { firstScreen } from "./chats";
+import { firstScreen, mayPrefetch} from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
 import { listFromDevice } from "./device/first";
 import { agentsQ, manages, NO_ME, type Me, secretsQ, selfQ, useApps, useGuestFollow, useHome, useManages, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
 import { FileWindow } from "./file-window";
-import { FileBrowserHandle, loadFileBrowser } from "./filebrowser-trigger";
+import { FileBrowserHandle, loadFileBrowser, warmFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
 import { onAppTheme, painted } from "./irapp";
 import { PageMenu } from "./pagemenu";
@@ -145,7 +145,6 @@ function TermMount() {
     </Suspense>
   );
 }
-const FileBrowserKey = part(() => import("./filebrowser-key").then((m) => m.FileBrowserKey));
 const FileBrowser = part(() => loadFileBrowser().then((m) => m.default));
 /** The phone sheet's head, px: the row of the sessions' keys, all of it a handle that sizes it. */
 // Its keys' row, low, no line under it (kumo, 2026-12-02): the keys keep a finger's size, over its edges.
@@ -422,13 +421,17 @@ export function App() {
   const filesAllowed = full;
   // A place no listed group holds, pressed (places.ts): the file browser there, 在此新建 in it.
   useEffect(() => onCreateAt((p) => filesAllowed && filesHandle.openWithPayload(p)), [filesAllowed, filesHandle]);
-  const filesKey = filesAllowed ? (
-    <FileBrowserHandle.Provider value={filesHandle}>
-      <Suspense fallback={<span className="size-8 pointer-coarse:size-10" />}>
-        <FileBrowserKey path={session?.cwd ?? ""} machine={session?.computer ?? ""} />
-      </Suspense>
-    </FileBrowserHandle.Provider>
-  ) : undefined;
+  const filesMachine = session?.computer ?? "";
+  const filesPath = session?.cwd ?? "";
+  useEffect(() => {
+    if (!filesAllowed) return;
+    let current = true;
+    void settled().then(() => current && mayPrefetch() && warmFileBrowser({ machine: filesMachine, path: filesPath }));
+    return () => { current = false; };
+  }, [filesAllowed, filesMachine, filesPath]);
+  const files = filesAllowed
+    ? { machine: filesMachine, path: filesPath, open: () => filesHandle.openWithPayload({ machine: filesMachine, path: filesPath }) }
+    : undefined;
   const filesWindow = filesAllowed ? (
     <Dialog.Root handle={filesHandle} onOpenChange={(on) => { if (on) setFilesRound((round) => round + 1); }}>
       {({ payload }) => payload && (
@@ -472,7 +475,7 @@ export function App() {
       onConfirm={onConfirm}
       chatCode={chatCode}
       panelsCode={loadPanels}
-      filesKey={filesKey}
+      files={files}
       wsPlus={(w, trigger, o, setO) => <NewHere key={w.key} w={{ id: w.id, name: w.name, path: w.root }} trigger={trigger} open={o} setOpen={setO} opened={(id) => openChat(id)} sub={filesAllowed ? (at) => filesHandle.openWithPayload(at) : undefined} />}
       me={me}
       reveal={phone ? onSheet : undefined}
@@ -594,7 +597,7 @@ export function App() {
                     </IconKey>
                   </span>
                   <span className="-mr-1 -mb-1 flex">
-                    <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} selected={open ?? ""} onSelect={onSelect} onConfirm={onConfirm} chatCode={chatCode} />
+                    <HeadKeys files={files} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} selected={open ?? ""} onSelect={onSelect} onConfirm={onConfirm} chatCode={chatCode} />
                   </span>
                 </div>
                 <div className="relative min-h-0 flex-1 overflow-hidden">{sidebar}</div>
