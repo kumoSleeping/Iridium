@@ -267,7 +267,7 @@ func (r *Relay) turnError(id string) string {
 	if st, err := r.ss.State(id); err == nil && st.Status == api.StatusError && st.Error != "" {
 		return errorWords(r.host.Mask(st.Error))
 	}
-	p, err := r.ss.Messages(id, -1, -1)
+	p, err := r.ss.Messages(id, -1, -1, api.RecordView{})
 	if err != nil {
 		return ""
 	}
@@ -583,7 +583,7 @@ func (r *Relay) recoverReply(c route.Call, end int64) bool {
 func (r *Relay) lastSaid(session string, from, end int64) (text string, to int64, ok bool) {
 	off := from
 	for end < 0 || off < end {
-		p, err := r.ss.Messages(session, -1, off)
+		p, err := r.ss.Messages(session, -1, off, api.RecordView{})
 		if err != nil {
 			return "", 0, false
 		}

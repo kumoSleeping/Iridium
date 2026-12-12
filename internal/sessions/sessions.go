@@ -21,7 +21,7 @@ type Sessions interface {
 	End(id string) (int64, error)
 	// Where is its row, cheaply (no record read): whether there is one, whose, where.
 	Where(id string) (api.Session, bool)
-	Messages(id string, before, after int64) (api.MessagePage, error)
+	Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error)
 	Raw(id string, before, after int64) (api.MessagePage, error)
 	Full(id, at string) (string, error)
 	Image(ctx context.Context, id, at string, n int) (name string, data []byte, err error)

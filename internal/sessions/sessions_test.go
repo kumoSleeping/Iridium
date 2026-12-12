@@ -94,6 +94,12 @@ func (f *fake) State(id string) (*api.SessionState, error) {
 	}
 	return &api.SessionState{Session: api.Session{ID: id, Agent: api.AgentClaude}, Effort: f.effort}, nil
 }
+func (*fake) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	if id != "s1" || before != -1 || after != 10 || view != (api.RecordView{}) {
+		return api.MessagePage{}, session.ErrBadRequest
+	}
+	return api.MessagePage{Start: 10, End: 20, Blocks: []api.Block{{At: "10.0", Kind: api.BlockKindAssistant, Text: "hello"}}}, nil
+}
 func (f *fake) SetEffort(ctx context.Context, id, e string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -256,6 +262,11 @@ func TestRemote(t *testing.T) {
 	st, err := r.State(id)
 	if err != nil || st.Effort != "high" || st.Node != "appA" {
 		t.Fatalf("state: %+v %v", st, err)
+	}
+	// Three-argument calls from older peers must still return the full page.
+	var page api.MessagePage
+	if err := rm.call(ctx, "Messages", []any{&page}, id, -1, 10); err != nil || page.Brief || len(page.Blocks) != 1 || page.Blocks[0].Text != "hello" {
+		t.Fatalf("legacy Messages: %+v %v", page, err)
 	}
 	// Its account's quota is where it runs.
 	if q, err := r.Quota(ctx, id, true); err != nil || q == nil || q.Account != "a" || !q.Live {

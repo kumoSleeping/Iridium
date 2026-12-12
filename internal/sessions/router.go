@@ -182,8 +182,8 @@ func (r *Router) Watch(f func(session.Notice)) {
 func (r *Router) State(id string) (*api.SessionState, error) { return r.at(id).State(id) }
 func (r *Router) End(id string) (int64, error)               { return r.at(id).End(id) }
 func (r *Router) Where(id string) (api.Session, bool)        { return r.at(id).Where(id) }
-func (r *Router) Messages(id string, before, after int64) (api.MessagePage, error) {
-	return r.at(id).Messages(id, before, after)
+func (r *Router) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	return r.at(id).Messages(id, before, after, view)
 }
 func (r *Router) Raw(id string, before, after int64) (api.MessagePage, error) {
 	return r.at(id).Raw(id, before, after)

@@ -596,12 +596,21 @@ export interface Image {
   unsent?: boolean;
 }
 /**
+ * RecordView selects a smaller reply from the owner of a transcript.
+ * The default is the regular page. At selects one block or its nested result.
+ */
+export interface RecordView {
+  brief?: boolean;
+  at?: string;
+}
+/**
  * MessagePage is up to 20 messages (things you or the agent said) with the blocks between them.
  * Start: before=<start> for the page before; End: after=<end> for what came after. More: there
  * is more before Start.
  */
 export interface MessagePage {
   blocks: Block[];
+  brief?: boolean;
   start: number /* int64 */;
   end: number /* int64 */;
   more: boolean;

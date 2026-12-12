@@ -36,7 +36,7 @@ func (r *records) State(id string) (*api.SessionState, error) {
 	return &api.SessionState{Session: api.Session{ID: id, Agent: api.AgentClaude}, Model: "Opus 5.5"}, nil
 }
 
-func (r *records) Messages(id string, before, after int64) (api.MessagePage, error) {
+func (r *records) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	bs := r.blocks[id]

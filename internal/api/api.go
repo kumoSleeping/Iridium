@@ -490,14 +490,35 @@ type Image struct {
 	Later  bool   `json:"-"`
 }
 
+// RecordView selects a smaller reply from the owner of a transcript.
+// The default is the regular page. At selects one block or its nested result.
+type RecordView struct {
+	Brief bool   `json:"brief,omitempty"`
+	At    string `json:"at,omitempty"`
+}
+
 // MessagePage is up to 20 messages (things you or the agent said) with the blocks between them.
 // Start: before=<start> for the page before; End: after=<end> for what came after. More: there
 // is more before Start.
 type MessagePage struct {
 	Blocks []Block `json:"blocks"`
+	Brief  bool    `json:"brief,omitempty"`
 	Start  int64   `json:"start"`
 	End    int64   `json:"end"`
 	More   bool    `json:"more"`
+}
+
+// BlockAt finds one block, including a result paired into its call's line.
+func (p MessagePage) BlockAt(at string) (Block, bool) {
+	for _, b := range p.Blocks {
+		if b.At == at {
+			return b, true
+		}
+		if r := b.Result; r != nil && r.At == at {
+			return Block{At: r.At, Kind: BlockKindResult, ID: b.ID, Time: r.Time, Text: r.Text, Length: r.Length, Error: r.Error, Images: r.Images}, true
+		}
+	}
+	return Block{}, false
 }
 
 // FullText is a block's whole text.

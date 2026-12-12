@@ -98,7 +98,7 @@ func (f *fakeSessions) End(id string) (int64, error) {
 	return st.End, nil
 }
 
-func (f *fakeSessions) Messages(id string, before, after int64) (api.MessagePage, error) {
+func (f *fakeSessions) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if after > 0 {

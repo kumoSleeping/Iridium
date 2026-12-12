@@ -143,6 +143,9 @@ func TestLinkSessions(t *testing.T) {
 	if _, err := b.s.ss.State(own); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("A's own session seen from B: %v", err)
 	}
+	if _, err := b.s.ss.Messages(own, -1, -1, api.RecordView{Brief: true}); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("A's own record summarized for B: %v", err)
+	}
 	// Its page's state at B is A's, as it changes there.
 	b.s.far.Drop(own)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -212,6 +215,22 @@ func TestFarMember(t *testing.T) {
 	}
 	if ls := a.s.links.List(); len(ls) != 1 || cs[0].Ir != ls[0].ID {
 		t.Fatalf("not B's link: %q", cs[0].Ir)
+	}
+	// Only summaries cross the link for folded work. A detail requested
+	// by its position must not bring the rest of the page back with it.
+	p, err := b.s.ss.Messages(far, -1, -1, api.RecordView{Brief: true})
+	if err != nil || !p.Brief || len(p.Blocks) < 2 {
+		t.Fatalf("remote brief page: %+v %v", p, err)
+	}
+	for _, x := range p.Blocks {
+		if x.Text != "" && x.Text != "…" {
+			t.Fatalf("record body crossed the link: %+v", x)
+		}
+	}
+	at := p.Blocks[0].At
+	detail, err := b.s.ss.Messages(far, -1, 0, api.RecordView{At: at})
+	if err != nil || len(detail.Blocks) != 1 || detail.Blocks[0].At != at || detail.Blocks[0].Text == "" {
+		t.Fatalf("requested %s: %+v %v", at, detail, err)
 	}
 	// A file it names is asked of A, never looked for here.
 	b.want(422, "web", "GET", "/v1/internal/sessions/"+far+"/files/nope", nil, nil)
@@ -371,7 +390,7 @@ func TestFarMemberFiles(t *testing.T) {
 	b.send("web", ch, api.Send{Text: "@" + nick + " read it", Attachments: []string{u.File.Ref}})
 	var given string
 	for deadline := time.Now().Add(10 * time.Second); given == "" && time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
-		p, _ := a.s.ss.Messages(far, 0, 0)
+		p, _ := a.s.ss.Messages(far, 0, 0, api.RecordView{})
 		for _, bl := range p.Blocks {
 			if bl.Kind == api.BlockKindUser && strings.Contains(bl.Text, "read it") {
 				given = bl.Text

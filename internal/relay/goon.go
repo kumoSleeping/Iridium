@@ -170,7 +170,7 @@ func (r *Relay) cutShort(id string, c route.Call) bool {
 	if err != nil || st.Live || busy(st.Status) || st.Status == api.StatusError {
 		return false
 	}
-	p, err := r.ss.Messages(id, -1, c.Line)
+	p, err := r.ss.Messages(id, -1, c.Line, api.RecordView{})
 	if err != nil {
 		return false
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/route"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -28,6 +29,27 @@ import (
 type localSessions struct {
 	*session.Manager
 	s *Server
+}
+
+// Messages applies the requested view before the page crosses the link.
+// Collapsed work needs no file annotations or output bodies.
+func (l localSessions) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	if view.Brief {
+		page, err := l.Raw(id, before, after)
+		if err != nil {
+			return api.MessagePage{}, err
+		}
+		return satori.BriefPage(page, l.s.MaskText), nil
+	}
+	page, err := l.Manager.Messages(id, before, after)
+	if view.At != "" {
+		b, ok := page.BlockAt(view.At)
+		page.Blocks = nil
+		if ok {
+			page.Blocks = []api.Block{b}
+		}
+	}
+	return page, err
 }
 
 // fileOf is file ref of session id's record here: what it is, its path.

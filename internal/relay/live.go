@@ -133,7 +133,7 @@ func (r *Relay) toolFrom(id, tool string) int64 {
 	if end == 0 {
 		return 0
 	}
-	p, err := r.ss.Messages(id, -1, -1)
+	p, err := r.ss.Messages(id, -1, -1, api.RecordView{})
 	if err != nil || len(p.Blocks) == 0 {
 		return end
 	}
@@ -184,7 +184,7 @@ func (r *Relay) settleAt(id, ch string, seq, to int64, origin string) {
 // how many, how many of them sent a subagent off, the last one's name. ok: the page reaches from
 // (a turn longer than that page is not counted).
 func (r *Relay) calls(id string, from, to int64) (n, agents int, last string, ok bool) {
-	p, err := r.ss.Messages(id, -1, -1)
+	p, err := r.ss.Messages(id, -1, -1, api.RecordView{})
 	if err != nil || p.Start > from {
 		return 0, 0, "", false
 	}

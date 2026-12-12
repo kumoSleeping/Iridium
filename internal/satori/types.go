@@ -230,4 +230,5 @@ type PageData struct {
 	// Blocks: the page's blocks as Iridium has them, their words masked, when asked for
 	// (_data.blocks): ir's --wait reads them.
 	Blocks []api.Block `json:"blocks,omitempty"`
+	Brief  bool        `json:"brief,omitempty"`
 }

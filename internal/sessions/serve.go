@@ -321,6 +321,10 @@ func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessa
 	if (m.M == "Answer" || m.M == "AnswerCard") && !p.Theirs(id, "", "") {
 		return nil, session.ErrNotFound // an ask of a turn not its own
 	}
+	// A peer from before record views asks for an ordinary page.
+	if m.M == "Messages" && len(m.A) == 3 {
+		m.A = append(m.A, json.RawMessage("{}"))
+	}
 	// Its usage: of the turns it called alone (localSessions.Usage).
 	if m.M == "Usage" && len(m.A) > 1 {
 		var ask UsageAsk

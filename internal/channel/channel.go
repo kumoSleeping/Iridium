@@ -215,7 +215,7 @@ const Everyone = "*"
 // Sessions is what the channels ask of the sessions (session.Manager).
 type Sessions interface {
 	State(id string) (*api.SessionState, error)
-	Messages(id string, before, after int64) (api.MessagePage, error)
+	Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error)
 	Full(id, at string) (string, error)
 }
 
@@ -668,7 +668,7 @@ func (s *Service) add(m Message) (Message, bool, error) {
 // calls after the last words it wrote (activity.Activity), the first one's time First.
 func (s *Service) Doing(session string) activity.Activity {
 	var did activity.Activity
-	p, err := s.ss.Messages(session, -1, -1)
+	p, err := s.ss.Messages(session, -1, -1, api.RecordView{})
 	if err != nil {
 		return did
 	}

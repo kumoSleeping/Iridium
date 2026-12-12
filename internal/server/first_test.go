@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,7 +161,7 @@ func TestWorkAt(t *testing.T) {
 	}
 }
 
-func TestParseWorkTagAndBriefBlock(t *testing.T) {
+func TestParseWorkTag(t *testing.T) {
 	from, to, steps, ok := parseWorkTag(`hello<iridium:work steps="4" from="12" to="25" ms="900"/>`)
 	if !ok || from != 12 || to != 25 || steps != 4 {
 		t.Fatalf("parseWorkTag: got (%d, %d, %d, %v)", from, to, steps, ok)
@@ -167,34 +169,57 @@ func TestParseWorkTagAndBriefBlock(t *testing.T) {
 	if _, _, _, ok := parseWorkTag(`<iridium:work steps="0" running="true" from="10"/>`); ok {
 		t.Fatal("parseWorkTag should skip 0-step work")
 	}
+}
 
-	// Thinking text stripped to placeholder; empty thinking dropped.
-	if _, ok := briefBlock(api.Block{At: "1.0", Kind: api.BlockKindThinking, Text: "   "}); ok {
-		t.Fatal("empty thinking should be dropped")
+// The log is processed newest first. Spans may overlap and a result can be on the
+// next page. Read the union once, then respect each message's own bounds.
+func TestFirstWorkRanges(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"0\" to=\"30\"/>"}`),
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"2\" from=\"10\" to=\"50\"/>"}`),
+	}}
+	var reads []string
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		b, _ := json.Marshal(body)
+		var q struct {
+			Next string
+			Data struct{ Brief bool } `json:"_data"`
+		}
+		if path != "/v1/internal/block.list" || json.Unmarshal(b, &q) != nil || !q.Data.Brief {
+			return nil, 400
+		}
+		reads = append(reads, q.Next)
+		if q.Next == "0" {
+			return json.RawMessage(`{"_data":{"brief":true,"start":0,"end":20,"blocks":[{"kind":"thinking","at":"0.0","text":"…"},{"kind":"tool","at":"10.0","id":"edit"}]}}`), 200
+		}
+		return json.RawMessage(`{"_data":{"brief":true,"start":20,"end":60,"blocks":[{"kind":"result","at":"20.0","id":"edit","error":true},{"kind":"tool","at":"30.0","id":"test"},{"kind":"tool","at":"50.0","id":"later"}]}}`), 200
 	}
-	tb, ok := briefBlock(api.Block{At: "2.0", Kind: api.BlockKindThinking, Text: "very long chain of thought..."})
-	if !ok || tb.Text != "…" {
-		t.Fatalf("brief thinking: %+v %v", tb, ok)
+	work := firstWorks(ask, log, "", 0)
+	if !slices.Equal(reads, []string{"0", "20"}) || len(work) != 2 {
+		t.Fatalf("ranges %v: %+v", reads, work)
 	}
+	newer, older := work[0].Blocks, work[1].Blocks
+	if len(newer) != 2 || newer[0].ID != "edit" || newer[0].Result == nil || !newer[0].Result.Error || newer[1].ID != "test" ||
+		len(older) != 2 || older[0].Text != "…" || older[1].ID != "edit" {
+		t.Fatalf("newer: %+v; older: %+v", newer, older)
+	}
+}
 
-	// Edit tool strips file bodies, precomputes _diff, and strips result text/images.
-	eb, ok := briefBlock(api.Block{
-		At:    "3.0",
-		Kind:  api.BlockKindTool,
-		ID:    "t1",
-		Name:  "Edit",
-		Input: `{"file_path":"/a/b.go","old_string":"line1\nline2","new_string":"line1\nline2b\nline3"}`,
-		Result: &api.Result{
-			At:     "4.0",
-			Time:   200,
-			Text:   "huge output text that should not be shipped in /first",
-			Error:  false,
-			Images: []api.Image{{Mime: "image/png"}},
-		},
-	})
-	if !ok {
-		t.Fatal("brief edit failed")
+func TestBriefWork(t *testing.T) {
+	blocks := []api.Block{
+		{At: "1.0", Kind: api.BlockKindThinking, Text: "   "},
+		{At: "2.0", Kind: api.BlockKindThinking, Text: "private thought"},
+		{At: "3.0", Kind: api.BlockKindTool, ID: "t1", Name: "Edit",
+			Input:  `{"file_path":"/a/b.go","old_string":"line1\nline2","new_string":"line1\nline2b\nline3"}`,
+			Result: &api.Result{At: "4.0", Time: 200, Text: "private output", Images: []api.Image{{Mime: "image/png"}}}},
 	}
+	blocks = append(blocks, api.Block{At: "4.1", Kind: api.BlockKindSystem, Event: api.SystemEventCompact, Compact: &api.Compaction{Before: 50, After: 12}, Text: "private context"})
+	p := satori.BriefPage(api.MessagePage{Blocks: blocks}, strings.TrimSpace)
+	work := briefSpan(p.Blocks, "", new(int64(0)), 5, 0)
+	if len(work) != 3 || work[0].Text != "…" || work[2].Compact == nil || work[2].Compact.After != 12 || work[2].Text != "" {
+		t.Fatalf("brief thinking: %+v", work)
+	}
+	eb := work[1]
 	if eb.Result == nil || eb.Result.Text != "" || len(eb.Result.Images) != 0 || eb.Result.Time != 200 {
 		t.Fatalf("brief result not stripped: %+v", eb.Result)
 	}

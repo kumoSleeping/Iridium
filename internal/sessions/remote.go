@@ -785,8 +785,9 @@ func (r *Remote) End(id string) (end int64, err error) {
 	return st.End, nil
 }
 
-func (r *Remote) Messages(id string, before, after int64) (p api.MessagePage, err error) {
-	err = r.call(bg, "Messages", []any{&p}, id, before, after)
+func (r *Remote) Messages(id string, before, after int64, view api.RecordView) (p api.MessagePage, err error) {
+	// Older peers ignore the view and return a page block.list can summarize.
+	err = r.call(bg, "Messages", []any{&p}, id, before, after, view)
 	return
 }
 func (r *Remote) Raw(id string, before, after int64) (p api.MessagePage, err error) {

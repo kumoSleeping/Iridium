@@ -271,7 +271,7 @@ func (f *fake) SeesListed(c Caller, ss api.Session) bool {
 
 func (f *fake) Guest(c Caller) bool { return c.Login == "u2" } // Bob, a guest
 
-func (f *fake) Messages(id string, before, after int64) (api.MessagePage, error) {
+func (f *fake) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	bs := f.blocks[id]
@@ -1190,6 +1190,30 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	}
 	if m, _ := r.s.log.Get("c", 1); m.Text != "sooner & better" {
 		t.Errorf("the channel's message: %q", m.Text)
+	}
+}
+
+// A brief page is still subject to the record's visibility and masking.
+// Older record owners can send ordinary blocks even for a brief request.
+func TestBlockListBrief(t *testing.T) {
+	r := newRig(t)
+	r.f.addSession("s1", 0)
+	r.f.addBlock("s1", api.Block{Kind: api.BlockKindThinking, Text: "private thought"})
+	r.f.addBlock("s1", api.Block{Kind: api.BlockKindTool, ID: "c", Name: "Bash", Input: `{"command":"echo SECRET"}`, Result: &api.Result{At: "20.0", Error: true, Text: "private output"}})
+	req := map[string]any{"channel_id": "s1", "_data": map[string]bool{"brief": true}}
+	var p BidiList[Message]
+	if code, _ := r.as("u1", "internal/block.list", req, &p); code != 200 || len(p.Data) != 0 || p.XData == nil || !p.XData.Brief || len(p.XData.Blocks) != 2 {
+		t.Fatalf("brief response: %d %+v", code, p)
+	}
+	x := p.XData.Blocks[1]
+	if p.XData.Blocks[0].Text != "…" || !strings.Contains(x.Input, "echo ******") || x.Result == nil || !x.Result.Error || x.Result.Text != "" {
+		t.Fatalf("brief bodies: %+v", p.XData.Blocks)
+	}
+	r.f.mu.Lock()
+	r.f.hidden["s1"] = true
+	r.f.mu.Unlock()
+	if code, _ := r.as("u1", "internal/block.list", req, nil); code != 422 {
+		t.Fatalf("hidden record: %d", code)
 	}
 }
 

@@ -363,8 +363,8 @@ func (b satoriBackend) Guest(c satori.Caller) bool {
 	return id.Web() && b.s.guestLogin(id.Login)
 }
 
-func (b satoriBackend) Messages(id string, before, after int64) (api.MessagePage, error) {
-	return b.s.ss.Messages(id, before, after)
+func (b satoriBackend) Messages(id string, before, after int64, view api.RecordView) (api.MessagePage, error) {
+	return b.s.ss.Messages(id, before, after, view)
 }
 
 func (b satoriBackend) Full(id, at string) (string, error) { return b.s.ss.Full(id, at) }
