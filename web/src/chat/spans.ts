@@ -11,7 +11,7 @@ const lineOf = (b: { at: string }) => parseInt(b.at);
 /** Lines from..to of a session's record as read so far: the blocks, where to read on from,
  *  whether it has all of it, and whether the blocks are brief summaries (collapsed rendering only;
  *  full details are fetched on demand when opened/hovered). */
-export type Span = { blocks: Block[]; next: number; to?: number; whole: boolean; brief?: boolean; coming?: Promise<void>; again: boolean };
+export type Span = { blocks: Block[]; next: number; to?: number; whole: boolean; brief?: boolean; coming?: Promise<Span>; want?: number };
 
 /** Serialized minimal span kept in this device's cache (device/chats.ts). */
 export type KeptSpan = { session: string; from: number; to?: number; next: number; whole: boolean; brief?: boolean; blocks: Block[] };
@@ -35,62 +35,39 @@ export const spanKey = (session: string, from: number) => `${session} ${from}`;
 export const spanBlocks = (session: string, from: number): Block[] | undefined => spans.get(spanKey(session, from))?.blocks;
 export const spansVersion = () => spanVer;
 
-/** Reads session's record from line from on, as far as to (none: as far as it goes now; read on
- *  each time it is asked again). Each line once; one at a time. When a span currently holds only
- *  brief summary blocks (from /first or device cache), upgrades it to full blocks seamlessly
- *  without clearing the visible summary while fetching. */
-export function readSteps(session: string, from: number, to?: number, want?: number): Promise<void> {
+// Read only summaries as the work grows. A concurrent update may raise
+// the tool count or supply the final end while a page is in flight.
+export function readSteps(session: string, from: number, to?: number, want?: number): Promise<Span> {
   const k = spanKey(session, from);
   let sp = spans.get(k);
-  if (!sp) spans.set(k, (sp = { blocks: [], next: from, whole: false, again: false }));
+  if (!sp) spans.set(k, (sp = { blocks: [], next: from, whole: false }));
   const it = sp;
-  const upgrading = !!it.brief;
-  // want: as many calls as the work says it has, from its first line on: where the work ends is
-  // not asked of the record's length (it may not have been all written when that was read).
-  if (want !== undefined) {
-    if (!upgrading && stepsOf(it.blocks, false).length >= want) return Promise.resolve();
-    to = undefined;
-  }
-  if (to !== undefined && it.to === undefined) {
+  if (to !== undefined && to !== it.to) {
     it.to = to;
-    if (!upgrading) {
-      it.blocks = it.blocks.filter((b) => lineOf(b) < to);
-      if (it.next >= to) it.whole = true;
-    }
+    it.whole = it.next >= to;
+    if (it.whole) it.blocks = it.blocks.filter((b) => lineOf(b) < to);
   }
-  if (!upgrading && it.whole) return Promise.resolve();
-  if (it.coming) {
-    it.again = true;
-    return it.coming;
-  }
+  if (want !== undefined) it.want = Math.max(want, it.want ?? 0);
+  if (it.coming) return it.coming;
+  const done = () => it.whole || (it.to === undefined && it.want !== undefined && stepsOf(it.blocks, false).length >= it.want);
+  if (done()) return Promise.resolve(it);
   let added = false;
   it.coming = (async () => {
     do {
-      it.again = false;
-      const startFrom = it.brief ? from : it.next;
-      let cursor = startFrom;
-      let fresh: Block[] | undefined = it.brief ? [] : undefined;
-      for (;;) {
-        const at = cursor;
-        const p = await api.messages(session, { after: at }, { priority: "low" } as RequestInit);
-        const got = p.blocks.filter((b) => lineOf(b) >= at && (it.to === undefined || lineOf(b) < it.to));
-        if (fresh) {
-          fresh.push(...got);
-          it.blocks = [...fresh];
-          it.brief = false;
-          added = true;
-        } else if (got.length) {
-          it.blocks = [...it.blocks, ...got];
-          added = true;
-        }
-        cursor = Math.max(at, p.end);
-        it.next = cursor;
-        if (it.to !== undefined && it.next >= it.to) it.whole = true;
+      const at = it.next;
+      const p = await api.messages(session, { after: at, brief: true }, { priority: "low" } as RequestInit);
+      if (p.end <= at) break;
+      const got = p.blocks.filter((b) => lineOf(b) >= at && (it.to === undefined || lineOf(b) < it.to));
+      it.next = p.end;
+      it.whole = it.to !== undefined && it.next >= it.to;
+      if (got.length) {
+        it.blocks = [...it.blocks, ...got];
+        it.brief ||= !!p.brief;
+        added = true;
         told();
-        if (it.whole || p.end <= at || (want !== undefined && stepsOf(it.blocks, false).length >= want)) break;
       }
-      if (it.brief) it.brief = false;
-    } while (it.again && !it.whole);
+    } while (!done());
+    return it;
   })().finally(() => {
     it.coming = undefined;
     if (added) notifySaved();
@@ -113,6 +90,7 @@ function briefInputClient(b: Block): string | undefined {
   };
   copy(240, "file_path", "notebook_path", "path");
   copy(400, "command", "cmd");
+  if (i.run_in_background === true) out.run_in_background = true;
   copy(200, "pattern", "query", "url");
   copy(160, "description", "prompt", "subject", "plan");
   if (Array.isArray(i.todos)) out.todos = new Array<number>(i.todos.length).fill(0);
@@ -174,9 +152,8 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
       blocks: item.blocks,
       next,
       ...(item.to ? { to: item.to } : {}),
-      whole: !isBrief && !!item.to,
+      whole: !!item.to,
       brief: isBrief,
-      again: false,
     });
     changed = true;
   }
@@ -222,9 +199,9 @@ export function collectSpans(msgs: readonly SpanRef[]): KeptSpan[] {
     seen.add(k);
     const sp = spans.get(k);
     if (!sp || !sp.blocks.length) continue;
-    const blocks = sp.brief ? sp.blocks : briefBlocks(sp.blocks);
+    const blocks = briefBlocks(sp.blocks);
     if (!blocks.length) continue;
-    out.push({ session, from, ...(sp.to !== undefined ? { to: sp.to } : {}), next: sp.next, whole: false, brief: true, blocks });
+    out.push({ session, from, ...(sp.to !== undefined ? { to: sp.to } : {}), next: sp.next, whole: sp.whole, brief: true, blocks });
   }
   return out;
 }
@@ -239,7 +216,7 @@ export function restoreSpans(kept: readonly KeptSpan[] | undefined): boolean {
     const cur = spans.get(k);
     const isBrief = c.brief ?? false;
     if (cur && (!cur.brief || cur.blocks.length >= c.blocks.length || cur.whole)) continue;
-    spans.set(k, { blocks: c.blocks, next: c.next, ...(c.to !== undefined ? { to: c.to } : {}), whole: !isBrief && c.whole, brief: isBrief, again: false });
+    spans.set(k, { blocks: c.blocks, next: c.next, ...(c.to !== undefined ? { to: c.to } : {}), whole: c.whole || (c.to !== undefined && c.next >= c.to), brief: isBrief });
     changed = true;
   }
   if (changed) told();

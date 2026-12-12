@@ -358,7 +358,7 @@ export const api = {
   /** A page of session id's transcript: the newest, the one before line before, or what came after
    *  line after. internal/block.list (docs/satori.md "记录"), a message per block; _data says
    *  where the page is. */
-  messages: async (id: string, q: { before?: number; after?: number } = {}, init?: RequestInit): Promise<MessagePage> => {
+  messages: async (id: string, q: { before?: number; after?: number; brief?: boolean } = {}, init?: RequestInit): Promise<MessagePage> => {
     await whoKnown();
     const next = q.before ?? q.after;
     const r = await request("/v1/internal/block.list", {
@@ -366,10 +366,11 @@ export const api = {
       cache: "no-store",
       ...init,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ channel_id: id, ...(next !== undefined && { next: String(next), direction: q.after !== undefined ? "after" : "before" }) }),
+      body: JSON.stringify({ channel_id: id, ...(next !== undefined && { next: String(next), direction: q.after !== undefined ? "after" : "before" }), ...(q.brief && { _data: { brief: true } }) }),
     });
     if (!r.ok) return fail(r);
-    const p = (await r.json()) as { data: SatoriMessage[]; _data?: { start: number; end: number; more: boolean } };
+    const p = (await r.json()) as { data: SatoriMessage[]; _data?: Partial<MessagePage> };
+    if (p._data?.brief) return { blocks: p._data.blocks ?? [], brief: true, start: p._data.start ?? 0, end: p._data.end ?? 0, more: !!p._data.more };
     for (const fn of seenBlocks) fn(id, p.data);
     return { blocks: p.data.map(blockOf), start: p._data?.start ?? 0, end: p._data?.end ?? 0, more: p._data?.more ?? false };
   },
@@ -461,8 +462,13 @@ export const api = {
    *  what is known. node: another Iridium's (agent: the login it shares), asked of it. */
   agentChoices: (agent: string, at: { channel?: string; node?: string }, probe?: boolean) =>
     get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
-  /** A block's whole text: internal/block.get, untruncated. */
-  block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),
+  /** The block at this position. A clipped tool's whole input comes back
+   *  as its text. A paired result may still need its own block.get. */
+  block: async (id: string, at: string): Promise<Block> => {
+    const b = blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at }));
+    if (b.kind === "tool" && b.length && b.text) b.input = b.text;
+    return b;
+  },
   /** A channel made (with an agent started in it, or members): Satori's channel.create, its group
    *  guild_id, its name data.name, its agent's launcher data.parent_id. */
   create: async (s: NewSession & { name?: string }): Promise<{ id: string }> => {

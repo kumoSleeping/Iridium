@@ -11,6 +11,7 @@ import { api, queryClient } from "../api/client";
 import type { Block } from "../api/types.gen";
 import { firstScreen, fresh, mayPrefetch, Messages, nodeStateAhead, type Chat } from "../chats";
 import { isFar } from "../node";
+import type { Step } from "./fold";
 
 /** What a session was given (given.ts), asked as its record's last block given to it is:
  *  again as a message comes to it. */
@@ -32,6 +33,51 @@ export function recordChat(id: string): Chat {
     kept.delete(k);
   }
   return it;
+}
+
+// A record window, a work line and the text key of a clipped step all
+// refer to the same block. Keep the node in id. Share requests and let the
+// query cache evict details instead of retaining all outputs on the page.
+const blockKey = (id: string, at: string) => ["record-block", id, at] as const;
+export const heldBlock = (id: string, at: string) => queryClient.getQueryData<Block>(blockKey(id, at));
+export const wholeText = (b: Block) => (b.kind === "tool" ? b.input : b.text) ?? "";
+
+export function wholeBlock(id: string, at: string): Promise<Block> {
+  return queryClient.fetchQuery({
+    queryKey: blockKey(id, at),
+    staleTime: Infinity,
+    initialData: () => kept.get(id)?.log.blocks.find((b) => b.at === at && !b.length),
+    queryFn: () => api.block(id, at),
+  });
+}
+
+// Most results arrive on their tool. Only read one separately when it
+// was clipped or arrived on a later page, possibly after we cached its call.
+async function readStep(id: string, step: Step, brief: boolean): Promise<Step> {
+  const b = brief || step.length ? await wholeBlock(id, step.at) : step;
+  if (b.at !== step.at || b.kind !== step.kind) throw new Error("record changed");
+  const full = { ...b, kind: step.kind, length: undefined };
+  const at = step.result?.at || b.result?.at;
+  if (at && (b.result?.at !== at || b.result.length)) {
+    const r = await wholeBlock(id, at);
+    full.result = { at, text: r.text ?? "", time: r.time, error: r.error, images: r.images };
+  }
+  return full;
+}
+
+/** Complete the requested steps in order, without starting a whole long
+ *  transcript's worth of simultaneous requests or mutating the summaries. */
+export async function workDetails(id: string, steps: Step[], brief = false): Promise<Step[]> {
+  const out = steps.slice();
+  let next = 0;
+  const read = async () => {
+    while (next < steps.length) {
+      const i = next++;
+      out[i] = await readStep(id, steps[i], brief);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, steps.length) }, read));
+  return out;
 }
 
 /** Session id's record and what it was given, fetched ahead: its newest page (none read in the
