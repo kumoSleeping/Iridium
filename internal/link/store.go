@@ -43,6 +43,7 @@ type Offer struct {
 // both sides show; State: "" a person at B has not answered yet, else how it ended: denied,
 // expired, or refused (B took no request: Error says why). Ended, it stays so till asked again.
 type Pair struct {
+	Confirm string `json:"confirm,omitempty"`
 	Request string `json:"request,omitempty"`
 	Code    string `json:"code,omitempty"`
 	State   string `json:"state,omitempty"`
@@ -54,18 +55,23 @@ type Pair struct {
 // far it has got: SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet, it asks B to
 // pair as As (this Iridium's name there), Pair how that stands.
 type Link struct {
-	On      bool    `json:"on"`
-	All     bool    `json:"all,omitempty"`
-	Master  string  `json:"master,omitempty"`
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	URL     string  `json:"url"`
-	Token   string  `json:"token"`
-	As      string  `json:"as,omitempty"`
-	Pair    *Pair   `json:"pair,omitempty"`
-	Offered []Offer `json:"offered"`
-	SN      int64   `json:"sn,omitempty"`
-	App     string  `json:"app,omitempty"`
+	By          *api.PairLogin `json:"by,omitempty"`
+	Requested   *api.LinkScope `json:"requested,omitempty"`
+	ReceiveOnly bool           `json:"receiveOnly,omitempty"`
+
+	On         bool    `json:"on"`
+	All        bool    `json:"all,omitempty"`
+	Master     string  `json:"master,omitempty"`
+	MasterName string  `json:"masterName,omitempty"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	URL        string  `json:"url"`
+	Token      string  `json:"token"`
+	As         string  `json:"as,omitempty"`
+	Pair       *Pair   `json:"pair,omitempty"`
+	Offered    []Offer `json:"offered"`
+	SN         int64   `json:"sn,omitempty"`
+	App        string  `json:"app,omitempty"`
 	// BackOwed: B links back, and is still owed its TOKEN here for it; Back: the logins B offers
 	// here in turn (none: linked all the same).
 	BackOwed bool            `json:"backOwed,omitempty"`
@@ -267,10 +273,11 @@ func save(path string, ls []Link) error {
 func (l Link) view() View {
 	// Offered is a list where nothing is offered too: never null to a page (v0.2.98: a link with
 	// none drew its page blank).
-	v := View{On: l.On, All: l.All, ID: l.ID, Master: l.Master, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
+	v := View{On: l.On, All: l.All, ID: l.ID, Master: l.Master, MasterName: l.MasterName, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...)}
 	if l.Token == "" {
 		v.Pairing = "asking"
 		if p := l.Pair; p != nil {
+			v.Confirm = l.Pair.Confirm
 			v.Pairing, v.Code = cmp.Or(p.State, "pending"), p.Code
 			if p.State != "" {
 				v.Code, v.Error, v.Refusal = "", p.Error, p.Refusal

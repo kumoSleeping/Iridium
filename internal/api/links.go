@@ -3,13 +3,15 @@ package api
 // ServerLink is a Link from this Iridium out to another one, B (docs/link.md), as listed (GET
 // /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
 type ServerLink struct {
-	On      bool              `json:"on"`
-	All     bool              `json:"all,omitempty"`
-	Master  string            `json:"master,omitempty"`
-	ID      string            `json:"id"`
-	Name    string            `json:"name"`
-	URL     string            `json:"url"`
-	Offered []ServerLinkOffer `json:"offered"`
+	Confirm    string            `json:"confirm,omitempty"`
+	On         bool              `json:"on"`
+	All        bool              `json:"all,omitempty"`
+	Master     string            `json:"master,omitempty"`
+	MasterName string            `json:"masterName,omitempty"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	URL        string            `json:"url"`
+	Offered    []ServerLinkOffer `json:"offered"`
 	// App: B as an app here (its logins: who spoke there); "" none yet.
 	App string `json:"app,omitempty"`
 	// Connected: its event stream to B is up now; Error: why the last try failed.
@@ -46,6 +48,8 @@ type ServerLinkOffer struct {
 // Token, the TOKEN of an app made at B by hand; none, it pairs at B: a person there allows it by
 // the code both sides show, named As there ("" this Iridium's own name).
 type NewServerLink struct {
+	V       int               `json:"v,omitempty"`
+	Back    *LinkScope        `json:"back,omitempty"`
 	All     bool              `json:"all,omitempty"`
 	Name    string            `json:"name,omitempty"`
 	URL     string            `json:"url"`
@@ -70,4 +74,28 @@ type LinkAccess struct {
 	Groups []int64         `json:"groups"`
 	Master string          `json:"master"`
 	Users  []MachineMember `json:"users"`
+}
+
+type LinkScope struct {
+	All     bool              `json:"all,omitempty"`
+	Groups  []int64           `json:"groups,omitempty"`
+	Offered []ServerLinkOffer `json:"offered,omitempty"`
+}
+type ConfirmLink struct {
+	Later bool       `json:"later,omitempty"`
+	Code  string     `json:"code"`
+	Back  *LinkScope `json:"back,omitempty"`
+}
+type LinkGroup struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+type LinkConfirmation struct {
+	Login  string      `json:"login"`
+	Groups []LinkGroup `json:"groups,omitempty"`
+	Agents []Agent     `json:"agents,omitempty"`
+	Name   string      `json:"name"`
+	By     PairLogin   `json:"by"`
+	Back   *LinkScope  `json:"back,omitempty"`
+	Admin  bool        `json:"admin"`
 }

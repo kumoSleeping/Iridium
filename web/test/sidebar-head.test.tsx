@@ -12,7 +12,7 @@ import * as ttyOpen from "../src/tty/open";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ME_SHELL: Me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, shell: true, usedToday: 0 };
+const ME_SHELL: Me = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, admin: true, bash: true, public: false, shell: true, usedToday: 0 };
 const HOST_APP: App = { id: "host", name: "host", host: true, online: true, usedToday: 0 };
 const BOX_APP: App = { id: "box-1", name: "box", online: true, usedToday: 0, computer: { os: "linux", home: "/home/u", sep: "/", agents: [], shell: true, seenAt: 1 } };
 const WIN_APP: App = { id: "win-1", name: "win", online: true, usedToday: 0, computer: { os: "windows", home: "C:\\Users\\u", sep: "\\", agents: [], shell: true, seenAt: 1 } };

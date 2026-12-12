@@ -28,7 +28,7 @@ import (
 func (s *Server) linkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/link/access", s.getLinkAccess)
 	mux.HandleFunc("GET /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, http.StatusOK, s.linkViews())
+		reply(w, http.StatusOK, s.linkViews(callerOf(r)))
 	}))
 	mux.HandleFunc("POST /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		var req serverlink.NewLink
@@ -59,6 +59,18 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			// Its own: who makes the link (kumo, 2026-12-05: an Iridium is named as a person is,
 			// never by its address); nobody named (the host's ir), its address's host.
 			l.As = appName(cmp.Or(l.As, s.ownName()))
+		}
+		if req.V == 2 {
+			c := callerOf(r)
+			if !webPerson(c) || req.Token != "" {
+				forbid(w, errApprove)
+				return
+			}
+			l.By = &api.PairLogin{ID: c.ID(), Name: c.Name}
+			l.Requested = req.Back
+		} else if req.V > 1 || req.Back != nil {
+			fail(w, 400, "unsupported pairing version")
+			return
 		}
 		v, err := s.links.Add(l)
 		if err != nil {
@@ -95,6 +107,10 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			req.Groups = &gs
 		}
 		if req.Groups != nil || req.All != nil || req.On != nil {
+			if _, ok := s.links.Outgoing(id); !ok {
+				refuse(w, 422, "no_such_link", serverlink.ErrNoLink.Error())
+				return
+			}
 			if err := s.links.SetScope(id, req); err != nil {
 				if errors.Is(err, serverlink.ErrNoLink) {
 					refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
@@ -106,12 +122,13 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 
 			s.publishLinkAccess(id)
 		}
-		i := slices.IndexFunc(s.linkViews(), func(v serverlink.View) bool { return v.ID == id })
+		vs := s.linkViews(callerOf(r))
+		i := slices.IndexFunc(vs, func(v serverlink.View) bool { return v.ID == id })
 		if i < 0 {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_link", serverlink.ErrNoLink.Error())
 			return
 		}
-		reply(w, http.StatusOK, s.linkViews()[i])
+		reply(w, http.StatusOK, vs[i])
 	}))
 	// A pairing that ended (denied, expired, refused) asked of B again: by the name given (as),
 	// else the one it asked by.
@@ -177,10 +194,15 @@ func (s *Server) removeLink(id string) error {
 
 // linkViews are the links as listed: each by the name of its Iridium's app here, once it is one
 // (renamed here, docs/link.md "名字").
-func (s *Server) linkViews() []serverlink.View {
-	vs := s.links.List()
+func (s *Server) linkViews(c caller) []serverlink.View {
+	vs := slices.DeleteFunc(s.links.List(), func(v serverlink.View) bool { _, ok := s.links.Outgoing(v.ID); return !ok })
 	g := s.gate()
 	for i, v := range vs {
+		if v.Pairing != "" {
+			if l, ok := s.links.Get(v.ID); ok && l.By != nil && l.By.ID != c.ID() {
+				vs[i].Code, vs[i].Confirm = "", ""
+			}
+		}
 		if info, ok := g.Endpoint(v.App); v.App != "" && ok {
 			vs[i].Name = info.Name
 		}

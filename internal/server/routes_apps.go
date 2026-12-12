@@ -305,7 +305,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		if s.links != nil {
-			out.Links = s.linkViews()
+			out.Links = s.linkViews(c)
 		}
 	}
 	if s.bashUser(c) && s.Joins != nil {
@@ -736,6 +736,8 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		err = s.tokenAllowed(cf, c, &st)
 	case cf.Kind == api.NeedSecretUse:
 		s.allowSecretUse(cf, a.ForSession)
+	case cf.Kind == api.NeedAppJoin && cf.ReturnLink != "":
+		err = s.allowReturn(cf, a)
 	case cf.Kind == api.NeedAppJoin:
 		// The TOKEN goes to the asker alone, by its request; the person never sees it.
 		var tok *api.Token

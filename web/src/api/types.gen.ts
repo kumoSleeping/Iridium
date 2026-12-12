@@ -1405,6 +1405,9 @@ export const NeedAsk: NeedKind = "ask";
  * "needs" till the host or a login of this node not a guest answers it. No secrets.
  */
 export interface Need {
+  returnLink?: string;
+  returnScope?: LinkScope;
+  returnMaster?: string;
   id: string;
   kind: NeedKind;
   /**
@@ -1489,6 +1492,7 @@ export interface ComputerGrant {
  * NeedAnswer is a person's answer to a Need (POST /v1/internal/needs/{id}).
  */
 export interface NeedAnswer {
+  all?: boolean;
   allow: boolean;
   /**
    * Value: secret_set's value, typed by the person; stored, never given back.
@@ -1613,6 +1617,7 @@ export interface ExternalSession {
  * Pairing answers a pairing request: the code to show, and the request to ask after.
  */
 export interface Pairing {
+  confirm?: string;
   code: string;
   request: string;
 }
@@ -1646,6 +1651,7 @@ export interface JoinCode {
  * TOKEN, given once), denied or expired.
  */
 export interface PairState {
+  master?: PairLogin;
   status: string;
   token?: string;
   /**
@@ -2792,9 +2798,11 @@ export interface GitHubPull {
  * /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
  */
 export interface ServerLink {
+  confirm?: string;
   on: boolean;
   all?: boolean;
   master?: string;
+  masterName?: string;
   id: string;
   name: string;
   url: string;
@@ -2851,6 +2859,8 @@ export interface ServerLinkOffer {
  * the code both sides show, named As there ("" this Iridium's own name).
  */
 export interface NewServerLink {
+  v?: number /* int */;
+  back?: LinkScope;
   all?: boolean;
   name?: string;
   url: string;
@@ -2877,6 +2887,29 @@ export interface LinkAccess {
   groups: number /* int64 */[];
   master: string;
   users: MachineMember[];
+}
+export interface LinkScope {
+  all?: boolean;
+  groups?: number /* int64 */[];
+  offered?: ServerLinkOffer[];
+}
+export interface ConfirmLink {
+  later?: boolean;
+  code: string;
+  back?: LinkScope;
+}
+export interface LinkGroup {
+  id: number /* int64 */;
+  name: string;
+}
+export interface LinkConfirmation {
+  login: string;
+  groups?: LinkGroup[];
+  agents?: Agent[];
+  name: string;
+  by: PairLogin;
+  back?: LinkScope;
+  admin: boolean;
 }
 
 //////////

@@ -453,8 +453,11 @@ const (
 // or what an agent's ir asked for that only a person may give. It waits in the carried state
 // "needs" till the host or a login of this node not a guest answers it. No secrets.
 type Need struct {
-	ID   string   `json:"id"`
-	Kind NeedKind `json:"kind"`
+	ReturnLink   string     `json:"returnLink,omitempty"`
+	ReturnScope  *LinkScope `json:"returnScope,omitempty"`
+	ReturnMaster string     `json:"returnMaster,omitempty"`
+	ID           string     `json:"id"`
+	Kind         NeedKind   `json:"kind"`
 	// Name: the invite's name; secret_set: the secret's; app_join: the name the app asks for;
 	// login_join: the login's.
 	Name      string `json:"name,omitempty"`
@@ -514,6 +517,7 @@ type ComputerGrant struct {
 
 // NeedAnswer is a person's answer to a Need (POST /v1/internal/needs/{id}).
 type NeedAnswer struct {
+	All   bool `json:"all,omitempty"`
 	Allow bool `json:"allow"`
 	// Value: secret_set's value, typed by the person; stored, never given back.
 	Value string `json:"value,omitempty"`
@@ -611,6 +615,7 @@ type ExternalSession struct {
 
 // Pairing answers a pairing request: the code to show, and the request to ask after.
 type Pairing struct {
+	Confirm string `json:"confirm,omitempty"`
 	Code    string `json:"code"`
 	Request string `json:"request"`
 }
@@ -640,8 +645,9 @@ type JoinCode struct {
 // PairState is how a pairing request stands (GET /v1/internal/pair/{request}): pending, allowed (with the
 // TOKEN, given once), denied or expired.
 type PairState struct {
-	Status string `json:"status"`
-	Token  string `json:"token,omitempty"`
+	Master *PairLogin `json:"master,omitempty"`
+	Status string     `json:"status"`
+	Token  string     `json:"token,omitempty"`
 	// Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
 	Login string `json:"login,omitempty"`
 	// LinkBack: allowed, the Iridium that allowed it links back (docs/link.md "双向"): it is

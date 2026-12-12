@@ -5,7 +5,7 @@
 // (manage.tsx PairDetail, confirms.tsx PairCard), and with them the folder groups shared (the
 // guest's picker, none at first; docs/link.md "共享"). The other Iridium's name there too (useLinkName).
 import { useState } from "react";
-import type { Agent, ServerLinkOffer } from "./api/types.gen";
+import type { Agent, LinkScope, ServerLinkOffer } from "./api/types.gen";
 import { useAgents } from "./data";
 import { t } from "./i18n";
 import { Unfold } from "./rows";
@@ -52,10 +52,10 @@ export function useLinkName(hint: string, box: string) {
 
 /** The kinds of agent here that may be offered, those chosen as a Link's offers, and their rows;
  *  the folder groups chosen to share, and their picker (a field's line of its own). */
-export function useOffers() {
-  const [groups, setGroups] = useState<number[]>([]);
+export function useOffers(scope?: LinkScope) {
+  const [groups, setGroups] = useState<number[]>(scope?.groups ?? []);
   const kinds = (useAgents().data ?? []).filter((x) => !x.missing).map((x) => x.agent);
-  const [on, setOn] = useState<Agent[]>([]);
+  const [on, setOn] = useState<Agent[]>(() => scope?.offered?.flatMap(o => o.agent ? [o.agent] : []) ?? []);
   const flip = (a: Agent) => setOn((v) => (v.includes(a) ? v.filter((x) => x !== a) : [...v, a]));
   const chosen: ServerLinkOffer[] = kinds.filter((k) => on.includes(k)).map((a) => ({ login: a, agent: a }));
   const rows = (

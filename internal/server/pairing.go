@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -51,13 +52,18 @@ type pairs struct {
 
 // pairBack is what an allowed Iridium is owed a link back by: its address, what is offered there.
 type pairBack struct {
-	url     string
-	offered []api.ServerLinkOffer
-	groups  []int64
-	at      time.Time
+	master       string
+	receive, all bool
+	pending      *api.LinkScope
+	url          string
+	offered      []api.ServerLinkOffer
+	groups       []int64
+	at           time.Time
 }
 
 type pairReq struct {
+	v2     *linkRequest
+	master *api.PairLogin
 	need   string
 	source string
 	at     time.Time
@@ -96,6 +102,8 @@ func openPath(r *http.Request) bool {
 }
 
 func (s *Server) pairRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/internal/link/confirm", s.confirmLink)
+	mux.HandleFunc("POST /v1/internal/link/confirm", s.confirmLink)
 	mux.HandleFunc("POST /v1/internal/pair", s.pairAsk)
 	mux.HandleFunc("POST /v1/internal/pair/back", s.pairBack)
 	mux.HandleFunc("GET /v1/internal/pair/{request}", s.pairState)
@@ -118,9 +126,39 @@ func requestOrigin(r *http.Request) string {
 
 // pairAsk takes an app's request to pair: a code to show, and the request to ask after.
 func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
-	var m api.PairRequest
+	var request struct {
+		api.PairRequest
+		V      int             `json:"v"`
+		By     api.PairLogin   `json:"by"`
+		Origin string          `json:"origin"`
+		Back   json.RawMessage `json:"back"`
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, pairBody)
-	if !readJSON(w, r, &m) {
+	if !readJSON(w, r, &request) {
+		return
+	}
+	m := request.PairRequest
+	var v2 *linkRequest
+	switch request.V {
+	case 0, 1:
+		if request.Back != nil && json.Unmarshal(request.Back, &m.Back) != nil {
+			fail(w, 400, "invalid return address")
+			return
+		}
+	case 2:
+		node, _, ok := ident.Login(request.By.ID)
+		if !ok || m.Type != linkAppType || m.OS != "" || !ident.ValidNode(m.Node) || node != m.Node || node == s.self || m.JoinCode != "" {
+			fail(w, 400, "invalid Link initiator")
+			return
+		}
+		v2 = &linkRequest{by: request.By, code: randHex(16)}
+		if request.Back != nil && json.Unmarshal(request.Back, &v2.back) != nil {
+			fail(w, 400, "invalid return scope")
+			return
+		}
+		m.Back = request.Origin
+	default:
+		fail(w, 400, "unknown pairing version")
 		return
 	}
 	now := time.Now()
@@ -153,7 +191,7 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	s.prunePairsLocked(now)
 	pending, mine := 0, 0
 	for _, q := range ps.reqs {
-		if _, ok := s.asks.lookup(q.need, true); ok {
+		if _, ok := s.asks.lookup(q.need, true); ok || q.v2 != nil {
 			pending++
 			if q.source == source {
 				mine++
@@ -163,6 +201,14 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	if mine >= pairPendingSource || pending >= pairPending {
 		ps.mu.Unlock()
 		refuse(w, http.StatusForbidden, "too_many_pending", "too many pairing requests waiting: try again later")
+		return
+	}
+	if v2 != nil {
+		v2.pair = m
+		key := randHex(16)
+		ps.reqs[key] = &pairReq{v2: v2, source: source, at: now}
+		ps.mu.Unlock()
+		reply(w, 200, api.Pairing{Request: key, Code: v2.code, Confirm: requestOrigin(r) + "/_ir/link?code=" + v2.code})
 		return
 	}
 	code := pairCode()
@@ -207,6 +253,15 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_request", "no such pairing request")
 		return
 	}
+	if q.v2 != nil {
+		reply(w, 200, api.PairState{Status: "pending"})
+		return
+	}
+	if q.master != nil {
+		reply(w, 200, api.PairState{Status: "allowed", Token: q.token, Node: s.self, Name: q.name, Back: q.back, LinkBack: q.linked, Master: q.master})
+		q.token, q.taken = "", true
+		return
+	}
 	if q.direct {
 		out := api.PairState{Status: "allowed", Token: q.token, Login: q.login}
 		q.token, q.taken = "", true
@@ -233,7 +288,7 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 // prunePairsLocked forgets requests past their need's life and the answer's keeping.
 func (s *Server) prunePairsLocked(now time.Time) {
 	for id, q := range s.pairs.reqs {
-		if now.Sub(q.at) > NeedTTL+KeepAnswered {
+		if now.Sub(q.at) > NeedTTL+KeepAnswered || q.v2 != nil && !q.v2.busy && now.Sub(q.at) > NeedTTL {
 			delete(s.pairs.reqs, id)
 		}
 	}
@@ -253,7 +308,7 @@ func (s *Server) backOffer(nd api.Need, a api.NeedAnswer) (serverlink.Link, bool
 	if nd.Pair == nil || nd.Pair.Type != linkAppType {
 		return serverlink.Link{}, false, nil
 	}
-	l, err := serverlink.CheckBack(serverlink.NewLink{Name: nd.Pair.Name, URL: nd.Pair.Back, Token: "-", Offered: a.Offered, Groups: a.Groups})
+	l, err := serverlink.CheckBack(serverlink.NewLink{Name: nd.Pair.Name, URL: nd.Pair.Back, Token: "-", Offered: a.Offered, Groups: a.Groups, All: a.All})
 	if err == nil {
 		err = s.checkOffers(l.Offered)
 	}
@@ -313,25 +368,36 @@ func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_link_back", "no link back is owed this Iridium (or not any more)")
 		return
 	}
-	l, err := serverlink.CheckBack(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered, Groups: b.groups})
+	l, err := serverlink.CheckBack(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered, Groups: b.groups, All: b.all})
 	if err != nil {
 		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	l.App = info.ID
+	l.ReceiveOnly = b.receive
+	if !b.receive {
+		l.Master = b.master
+	}
 	// One to the same address is replaced as it is added (its mirrors kept); one to another
 	// address for the same app (that Iridium moved) goes.
 	for _, old := range s.links.List() {
-		if old.App == info.ID && old.URL != l.URL {
+		if old.App == info.ID && old.URL != l.URL && !b.receive {
+			if transport, ok := s.links.Get(old.ID); ok && transport.ReceiveOnly {
+				continue
+			}
 			if err := s.removeLink(old.ID); err != nil {
 				s.error(w, err)
 				return
 			}
 		}
 	}
-	if _, err := s.links.Add(l); err != nil {
+	added, err := s.links.Add(l)
+	if err != nil {
 		s.error(w, err)
 		return
+	}
+	if b.pending != nil && !added.On {
+		s.asks.addNeed(api.Need{Kind: api.NeedAppJoin, Name: info.Name, Asker: info.Name, ReturnLink: added.ID, ReturnScope: b.pending, ReturnMaster: b.master, Pair: &api.PairRequest{Name: info.Name, Node: info.ID, Type: linkAppType, Back: b.url}})
 	}
 	s.logf("server: linked back to %s (%s) as %d logins", info.Name, l.URL, len(l.Offered))
 	reply(w, http.StatusOK, map[string]any{"ok": true})

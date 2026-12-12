@@ -19,6 +19,8 @@ import (
 var webFS embed.FS
 
 var pages = map[string][2]string{ // path → file, content type
+	"/_ir/link.js":  {"web/link.js", "application/javascript"},
+	"/_ir/link.css": {"web/link.css", "text/css; charset=utf-8"},
 	"/_ir/login":    {"web/gate.html", "text/html; charset=utf-8"},
 	"/_ir/app":      {"web/gate.html", "text/html; charset=utf-8"}, // the desktop app's login, allowed here
 	"/_ir/join":     {"web/gate.html", "text/html; charset=utf-8"},

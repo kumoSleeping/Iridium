@@ -89,7 +89,7 @@ function bufToB64u(buf) {
 
 function nextUrl() {
   const n = new URLSearchParams(location.search).get('next') || '/';
-  const ok = n.startsWith('/') && !n.startsWith('//') && !/[\\\x00-\x1f\x7f]/.test(n) && !/^\/_ir(\/|\?|$)/.test(n) ? n : '/';
+  const ok = n.startsWith('/') && !n.startsWith('//') && !/[\\\x00-\x1f\x7f]/.test(n) && (!/^\/_ir(\/|\?|$)/.test(n) || /^\/_ir\/link\?code=[a-f0-9]{32}$/.test(n)) ? n : '/';
   // The page's own place (#/s/…) is not sent to the server: a redirect here keeps it in the hash.
   return location.pathname === '/_ir/login' && location.hash && !ok.includes('#') ? ok + location.hash : ok;
 }

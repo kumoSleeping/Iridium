@@ -100,6 +100,8 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/channels/{id}/members/{member}": {who: "HMSGAL"},                                // none there: a 422 of its own
 	"POST internal/channels/{id}/archived/{member}":  {who: "HMSGL"},                                 // none archived: a 422 of its own; an agent's ir brings none back
 	"PUT internal/channels/{id}/people":              {who: "HMSL", body: `{"people":["*","$BOT"]}`}, // The Bot stays in A.
+	"GET internal/link/confirm":                      {who: "HMDSGN"},
+	"POST internal/link/confirm":                     {who: "HMDSGN"},
 	"GET internal/link/access":                       {},
 	"GET internal/link/sessions":                     {who: "LKR"},                                  // another Iridium's own TOKEN only
 	"GET internal/link/peer":                         {who: "LKR"},                                  // another Iridium's own TOKEN only

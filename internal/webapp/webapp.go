@@ -395,6 +395,13 @@ func toCore(p string) bool {
 // package doc for who goes where.
 func (w *Web) Handler(core, app http.Handler) http.Handler {
 	site := func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_ir/link" && r.Method == http.MethodGet {
+			w.gateHeaders(rw.Header())
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			data, _ := webFS.ReadFile("web/link.html")
+			_, _ = rw.Write(data)
+			return
+		}
 		if toCore(r.URL.Path) {
 			core.ServeHTTP(rw, r)
 		} else {
@@ -433,7 +440,7 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 			writeJSON(rw, http.StatusMisdirectedRequest, apiError{"bad_host"})
 			return
 		}
-		if (r.URL.Path == "/_ir" || strings.HasPrefix(r.URL.Path, Prefix)) && !strings.HasPrefix(r.URL.Path, gate.AvatarPrefix) {
+		if (r.URL.Path == "/_ir" || strings.HasPrefix(r.URL.Path, Prefix)) && !strings.HasPrefix(r.URL.Path, gate.AvatarPrefix) && r.URL.Path != "/_ir/link" {
 			w.serveGate(rw, r)
 			return
 		}
@@ -530,7 +537,7 @@ func localWindow(r *http.Request) bool {
 // as the local-only mode does: the host's page and API; of /_ir, only what that mode answers.
 func (w *Web) serveLocal(rw http.ResponseWriter, r *http.Request, site http.HandlerFunc) {
 	p := r.URL.Path
-	if (p == "/_ir" || strings.HasPrefix(p, Prefix)) && !strings.HasPrefix(p, gate.AvatarPrefix) {
+	if (p == "/_ir" || strings.HasPrefix(p, Prefix)) && !strings.HasPrefix(p, gate.AvatarPrefix) && p != "/_ir/link" {
 		get := r.Method == http.MethodGet || r.Method == http.MethodHead
 		w.gateHeaders(rw.Header())
 		switch {
@@ -693,7 +700,7 @@ func (w *Web) unauthenticated(rw http.ResponseWriter, r *http.Request) {
 // safeNext keeps a post-login redirect on this site and outside /_ir.
 func safeNext(p string) string {
 	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || len(p) > 2048 ||
-		p == "/_ir" || strings.HasPrefix(p, "/_ir/") || strings.HasPrefix(p, "/_ir?") {
+		p == "/_ir" || strings.HasPrefix(p, "/_ir/") && !strings.HasPrefix(p, "/_ir/link?code=") || strings.HasPrefix(p, "/_ir?") {
 		return "/"
 	}
 	for i := 0; i < len(p); i++ {

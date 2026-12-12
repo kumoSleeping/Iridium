@@ -400,6 +400,12 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 对方共享的频道就是 Satori 里 `channel_id` 为 `<node>/<id>` 的频道（`docs/link.md`“重新设计”）：读、说、表情、成员都用 Satori；消息里的文件 `ir:<node>/<id>` 在 `GET /v1/internal/sessions/{<node>/<频道>}/files/{<node>/<id>}`（`/` 写 `%2F`）。主机、非访客的网页登录，和它们回合里的 agent 能用；访客、应用、访客回合里的 agent 403。对方的人和 agent 同对方的非访客成员（见 `docs/link.md`“Link 互信”）：别人的话也能撤回、别人的表情也能删、`reaction.clear` 都行；改话同本地，只改自己的。
 
+## 单向配对
+
+- 登录后执行 `ir api POST internal/serverlinks url=https://B`，在 B 打开返回的确认地址。只有发起人能看到地址，确认时使用的 B 登录成为 Master。
+- 接口使用 `v: 2`。B 接收 `POST internal/pair` 后，用 `GET internal/link/confirm?code=…` 查看，登录后用 `POST internal/link/confirm {code}` 确认一次。旧版沿用请求审批。
+- 需要回程时带 `back {all | groups, offered}`。B 的管理员可在确认时调整，其他人确认后由管理员另批。替换已有节点凭据需要管理员权限。
+
 ## Link 范围
 
 - 用 `PATCH internal/serverlinks/{id}` 改 `on`、`all` 或 `groups`。关闭保留配对和名单，重新开启后恢复。选整台时清空组，包含以后新建的组。

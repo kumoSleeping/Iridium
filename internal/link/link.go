@@ -188,7 +188,7 @@ func (m *Manager) List() []View {
 // by it: B as an app here stays the new link's (linked again, B is the same Iridium: not a second
 // app of its name).
 func (m *Manager) Add(l Link) (View, error) {
-	l.On = true
+	l.On = !l.ReceiveOnly
 	if l.All {
 		l.Groups = nil
 	}
@@ -198,13 +198,22 @@ func (m *Manager) Add(l Link) (View, error) {
 	m.mu.Lock()
 	was := slices.Clone(m.links)
 	// The same address; for one with none (it dials in), the same Iridium.
-	if i := slices.IndexFunc(m.links, func(o Link) bool { return o.URL == l.URL && (l.URL != "" || o.App == l.App) }); i >= 0 {
+	if i := slices.IndexFunc(m.links, func(o Link) bool {
+		return o.URL == l.URL && (l.URL != "" || o.App == l.App) || l.App != "" && o.App == l.App && (l.ReceiveOnly || o.ReceiveOnly)
+	}); i >= 0 {
 		old := m.links[i]
 		if l.App == "" {
 			l.App = old.App
 		}
 		if l.App == old.App {
 			l.SN = old.SN
+			if old.ReceiveOnly {
+				l.ID = old.ID
+			} else if l.ReceiveOnly {
+				// A new incoming pairing renews the transport, not our independent offer.
+				old.Token, old.URL = l.Token, l.URL
+				l = old
+			}
 		}
 		if stop := m.run[old.ID]; stop != nil {
 			stop()
@@ -341,7 +350,7 @@ func (m *Manager) SetGroups(id string, gs []int64) error {
 }
 
 func (m *Manager) initialize(l Link) error {
-	if l.App == "" || l.Token == "" || l.Master != "" || m.InitAccess == nil {
+	if l.ReceiveOnly || l.App == "" || l.Token == "" || l.Master != "" || m.InitAccess == nil {
 		return nil
 	}
 	return m.InitAccess(l)
@@ -352,12 +361,21 @@ func (m *Manager) UpgradeAccess() error {
 	defer m.mu.Unlock()
 	for i := range m.links {
 		l := &m.links[i]
+		if l.ReceiveOnly {
+			continue
+		}
 		l.On = true
 		if err := m.initialize(*l); err != nil {
 			return err
 		}
 	}
 	return save(m.path, m.links)
+}
+
+// Outgoing excludes transports used only to reach an incoming Link.
+func (m *Manager) Outgoing(id string) (Link, bool) {
+	l, ok := m.get(id)
+	return l, ok && !l.ReceiveOnly
 }
 
 func (m *Manager) SetScope(id string, p api.ServerLinkPatch) error {
@@ -378,8 +396,15 @@ func (m *Manager) SetScope(id string, p api.ServerLinkPatch) error {
 	})
 }
 
+func (m *Manager) AllowReturn(id, master string, scope Link) error {
+	return m.edit(id, func(l *Link) {
+		l.ReceiveOnly = false
+		l.Master, l.On, l.All, l.Groups, l.Offered = master, true, scope.All, scope.Groups, scope.Offered
+	})
+}
+
 func (m *Manager) SetMaster(id, who string) error {
-	return m.edit(id, func(l *Link) { l.Master = who })
+	return m.edit(id, func(l *Link) { l.Master, l.MasterName = who, "" })
 }
 
 func (m *Manager) edit(id string, change func(*Link)) error {
@@ -513,6 +538,9 @@ func (m *Manager) Pair(id, as string) error {
 		return ErrNoLink
 	}
 	l := &m.links[i]
+	if l.ReceiveOnly {
+		return ErrNoLink
+	}
 	if l.Token != "" || l.Pair == nil || l.Pair.State == "" {
 		return bad("link %s is paired, or its pairing waits", id)
 	}
@@ -583,7 +611,24 @@ func (m *Manager) pairAsk(ctx context.Context, l Link) error {
 		req.Logins = append(req.Logins, api.PairLogin{ID: o.Login, Name: o.Login})
 	}
 	var got api.Pairing
-	err := m.open(ctx, http.MethodPost, l.URL+"/v1/internal/pair", req, &got)
+	var payload any = req
+	if l.By != nil {
+		origin := req.Back
+		req.Back = ""
+		payload = struct {
+			api.PairRequest
+			V      int            `json:"v"`
+			By     *api.PairLogin `json:"by"`
+			Origin string         `json:"origin,omitempty"`
+			Back   *api.LinkScope `json:"back,omitempty"`
+		}{req, 2, l.By, origin, l.Requested}
+	}
+	err := m.open(ctx, http.MethodPost, l.URL+"/v1/internal/pair", payload, &got)
+	var old *apiError
+	if l.By != nil && errors.As(err, &old) && old.Status == 400 && strings.Contains(old.Msg, "unknown field") {
+		req.Back = m.local.Origin()
+		err = m.open(ctx, http.MethodPost, l.URL+"/v1/internal/pair", req, &got)
+	}
 	var e *apiError
 	switch {
 	case errors.As(err, &e) && e.Code != "too_many_pending" && e.Status >= 400 && e.Status < 500:
@@ -595,7 +640,10 @@ func (m *Manager) pairAsk(ctx context.Context, l Link) error {
 	case got.Request == "":
 		return errors.New("B gave no pairing request: not an Iridium at " + l.URL + "?")
 	}
-	m.change(l.ID, true, func(l *Link) { l.Pair = &Pair{Request: got.Request, Code: got.Code} })
+	if got.Confirm != "" {
+		got.Confirm = l.URL + "/_ir/link?code=" + url.QueryEscape(got.Code)
+	}
+	m.change(l.ID, true, func(l *Link) { l.Pair = &Pair{Request: got.Request, Code: got.Code, Confirm: got.Confirm} })
 	m.changed()
 	return nil
 }
@@ -618,6 +666,10 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 		}
 		m.change(l.ID, true, func(l *Link) {
 			l.Token, l.Pair, l.Back = st.Token, nil, st.Back
+			if st.Master != nil {
+				l.Master, l.MasterName = st.Master.ID, st.Master.Name
+			}
+			l.Requested = nil
 			// B's own name, not its address's host; one named here as it was made, or B an app
 			// here already, keeps the name it has.
 			if n := strings.TrimSpace(st.Name); n != "" && l.App == "" && !l.Named {

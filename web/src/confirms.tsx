@@ -434,12 +434,13 @@ function PairCard({ c }: { c: Need }) {
   const [leaving, setLeaving] = useState(false);
   // Another Iridium that said where it is: allowed, this one links back to it, offering what is
   // chosen here (docs/link.md "双向"); nothing chosen, linked all the same.
-  const back = c.pair?.type === "iridium" && !!c.pair.back;
-  const { chosen, groups, rows: offerRows, picker } = useOffers();
+  const back = !!c.returnLink || (c.pair?.type === "iridium" && !!c.pair.back);
+  const { chosen, groups, rows: offerRows, picker } = useOffers(c.returnScope);
+ const [all,setAll] = useState(!!c.returnScope?.all);
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen, groups } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen, all, groups: all ? [] : groups } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
@@ -456,7 +457,7 @@ function PairCard({ c }: { c: Need }) {
         icon={<ConfirmIcon c={c} size={16} />}
         title={confirmTitle(c)}
         tag={computer ? machineLine(c) : m?.program || m?.type || t("term.channel")}
-        summary={t("confirm.pairCode", { code: c.code ?? "" })}
+        summary={c.returnLink ? `${t("link.back")} · ${c.returnMaster}` : t("confirm.pairCode", { code: c.code ?? "" })}
         open={open}
         setOpen={setOpen}
         keys={
@@ -476,7 +477,8 @@ function PairCard({ c }: { c: Need }) {
               <>
                 <span className="text-[length:calc(11px*var(--s))] leading-4 text-ink-4">{t("manage.shared")}</span>
                 {offerRows}
-                <div className="-mx-2">{picker}</div>
+                {c.returnLink && <label className="flex min-h-12 items-center justify-between">{t("link.all")}<Switch label={t("link.all")} on={all} onChange={setAll} /></label>}
+ {!all && <div className="-mx-2">{picker}</div>}
               </>
             )}
           </>

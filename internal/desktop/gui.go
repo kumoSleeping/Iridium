@@ -455,6 +455,8 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		return
 	}
 	switch verb {
+	case "confirm-link":
+		go confirmDesktopLink(c, server, arg, u.cookies)
 	case "cancel-download":
 		// Stop an active download started from this page (bridge.go cancelDownload).
 		cancelDownload(p, arg)

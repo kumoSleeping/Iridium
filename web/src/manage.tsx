@@ -11,6 +11,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bot, ChevronLeft, Crown, Cpu, HardDrive, IdCard, Inbox, KeyRound, Link2, Monitor, MonitorDown, Network, Palette, PencilLine, Plus, RefreshCw, Server, Share2, SquarePlus, Trash2, Users, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { ask } from "./irapp";
 import { useWindowBack } from "./file-window";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
@@ -1271,6 +1272,7 @@ function NewLink({ done }: { done: (row?: string) => void }) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const { chosen, groups, rows: offerRows, picker } = useOffers();
+  const [back, setBack] = useState(false);
   // What that Iridium is called here; none, its own name once paired.
   const named = useLinkName(t("link.ownName"), FIELD_BOX);
   // What this one asks by there; none, its own name (taken there: changed on its page, 重试).
@@ -1281,7 +1283,7 @@ function NewLink({ done }: { done: (row?: string) => void }) {
     if (!ready) return;
     setBusy(true);
     try {
-      const l = await api.newLink({ url: address(url), offered: chosen, groups, ...(named.name ? { name: named.name } : {}), ...(as.trim() ? { as: as.trim() } : {}) });
+      const l = await api.newLink({ v: 2, url: address(url), offered: chosen, groups, ...(back ? { back: {} } : {}), ...(named.name ? { name: named.name } : {}), ...(as.trim() ? { as: as.trim() } : {}) });
       await qc.invalidateQueries({ queryKey: ["apps"] });
       done(`k:${l.id}`);
     } catch (e) {
@@ -1304,6 +1306,9 @@ function NewLink({ done }: { done: (row?: string) => void }) {
         </Field>
         <Field label={t("term.name")}>{named.input}</Field>
         <div className="px-2">{named.said}</div>
+        <Field label={t("link.back")}>
+          <Switch label={t("link.back")} on={back} onChange={setBack} />
+        </Field>
         <Field label={t("link.as")}>
           <AsBox value={as} set={setAs} hint={own} />
         </Field>
@@ -1344,6 +1349,7 @@ const peerOf = (l: ServerLink, apps?: App[]) => (l.app ? apps?.find((a) => a.id 
  *  there is to allow it), refused as of another version (its app's old: docs/link.md "版本"), or
  *  cut off. */
 function LinkState({ l, peer }: { l: ServerLink; peer?: App }) {
+  if (l.pairing === "pending" && (l.confirm || !l.code)) return <>{t("apps.pending")}</>;
   if (l.pairing === "pending") return <>{t("confirm.pairCode", { code: l.code ?? "" })}</>;
   // Its name refused there, or the other's here another app's: said as it is, never taken over.
   if (l.pairing === "refused" && l.refusal === "name_taken") return <span className="truncate text-err">{t("link.takenThere", { name: l.as ?? "" })}</span>;
@@ -1401,9 +1407,9 @@ export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; the
     const a = (o.agent || "claude") as Agent;
     kinds.set(a, [...(kinds.get(a) ?? []), o]);
   }
-  // The code last shown, drawn still while its line folds away.
-  const [code, setCode] = useState(l.code ?? "");
-  if (l.code && l.code !== code) setCode(l.code);
+  useEffect(() => {
+    if (l.confirm) ask("confirm-link", l.id);
+  }, [l.confirm, l.id]);
   return (
     <div className="flex flex-1 flex-col">
       {/* Its name here is its app's, this side's to choose (docs/link.md "名字"): renamed as any
@@ -1423,11 +1429,13 @@ export function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; the
         </Field>
         {peer?.version && <PeerVersion a={peer} />}
         {bash && peer && <SyncSwitch app={peer.id} />}
-        <Unfold open={l.pairing === "pending"}>
-          <Field label={t("manage.pairCode")}>
-            <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{code}</span>
+        {l.confirm ? (
+          <Field label={t("link.confirm")}>
+            <a href={l.confirm} target="_blank" rel="noopener noreferrer" className="truncate text-sm underline">{hostOf(l.confirm)}</a>
+            <CopyKey text={l.confirm} />
           </Field>
-        </Unfold>
+        ) : l.code && <Field label={t("manage.pairCode")}><span className="font-mono text-xl">{l.code}</span></Field>}
+        {l.master && <Field label="Master"><span className="truncate">{l.masterName || l.master}</span></Field>}
         <Unfold open={ended}>
           <Field label={t("manage.pairing")}>
             <LinkState l={l} peer={peer} />

@@ -67,7 +67,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case m == "link":
 		l, ok := s.linkOf(c)
-		if !ok || !ident.IsPerson(c.ID()) || c.Login == "" {
+		if !ok || l.ReceiveOnly || !ident.IsPerson(c.ID()) || c.Login == "" {
 			forbid(w, access.ErrManage)
 			return
 		}
@@ -77,7 +77,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 			forbid(w, access.ErrManage)
 			return
 		}
-		l, ok := s.links.Get(strings.TrimPrefix(m, "link:"))
+		l, ok := s.links.Outgoing(strings.TrimPrefix(m, "link:"))
 		if !ok || l.App == "" {
 			refuse(w, 422, "no_such_link", "no paired Link")
 			return
