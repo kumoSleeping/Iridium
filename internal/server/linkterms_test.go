@@ -14,7 +14,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/term"
 )
 
@@ -174,7 +176,17 @@ func TestNodeHostTerm(t *testing.T) {
 // is): sent on as the agent's login there, run at A.
 func TestNodeHostTermTheirTurn(t *testing.T) {
 	t.Parallel()
-	a, b := start(t), start(t)
+	a := start(t)
+	var pc, mio string
+	tok := session.IRTokenPrefix + randHex(16)
+	b := startWith(t, func(s *Server, _ config.Config, _ string) {
+		s.tokenFor = func(got string) (string, string, bool) { return pc, mio, got == tok && mio != "" }
+	})
+	machine, _, err := b.s.gate().CreateApp("pc", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc = machine.ID
 	node, room, whose := remoteRoom(t, b, a) // B's room, shared with A: node B at A, whose A at B
 	var ms api.ChannelMembers
 	b.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "Mio"}, &ms)
@@ -182,7 +194,7 @@ func TestNodeHostTermTheirTurn(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("members: %+v", ms.Members)
 	}
-	mio := ms.Members[i].Session
+	mio = ms.Members[i].Session
 	// A's person speaks in B's room through the link: the agent's turn is theirs.
 	a.wantSat(200, "web", "message.create", map[string]any{"channel_id": node + "/" + room, "content": "@Mio HOLD"}, nil)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -202,6 +214,12 @@ func TestNodeHostTermTheirTurn(t *testing.T) {
 	}
 	if at := a.s.terms.Get(there); at == nil || at.Opener != node+"/agent:"+mio {
 		t.Fatalf("at A: %+v", at)
+	}
+	// The same turn through B's Computer session credential can reach
+	// the visitor's terminal too, with the same agent identity.
+	var screen api.TermScreen
+	if code := b.doWith("", "GET", "/v1/internal/terms/"+url.PathEscape(sc.Term)+"/screen?now", nil, &screen, http.Header{"Authorization": {"Bearer " + tok}}); code != 200 || screen.Term != sc.Term {
+		t.Fatalf("Computer session returning to visitor: %d, terminal %q", code, screen.Term)
 	}
 	// A shell: none for an agent, as here.
 	var raw string

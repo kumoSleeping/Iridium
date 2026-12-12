@@ -359,11 +359,22 @@ func (s *Server) readsShared(c caller, app string) error {
 			return errSharedGuest
 		}
 	}
-	switch {
-	case s.nonGuest(c) || c.session != "" && app != "" && c.App == app:
+	if s.nonGuest(c) {
 		return nil
-	case s.isLinkCaller(c) || s.calledAt(c) != "":
+	}
+	if ir := s.calledAt(c); ir != "" {
+		if app != "" && app == s.callerApp(ir) {
+			return nil
+		}
 		return errThirdHop
+	}
+	if s.isLinkCaller(c) || s.viaLink(c) {
+		return errThirdHop
+	}
+	// A session on this host or its Computer may reply to the visiting
+	// login's own node. Forwarded Link requests were handled above.
+	if c.session != "" && app != "" && app == c.App {
+		return nil
 	}
 	return errSharedGuest
 }

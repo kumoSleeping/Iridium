@@ -715,10 +715,8 @@ func TestFarChannelMemberLamp(t *testing.T) {
 	check(false)
 }
 
-// In a turn B called, A's agent names a channel of C, an Iridium A links (not B): "<C>/<channel>"
-// stays at A (pathIDAt), never sent on to B as one of B's. B holds the session (A runs it for B):
-// it may put it in C's channel, C letting it in as it shares that channel with A (holdsItself,
-// joinsItself there), and take it out again; nothing else of B's call goes on to C (errThirdHop).
+// A runs B's agent and links to C. B has no link to C, so the agent can
+// move itself into and out of C's shared room but cannot read it for B.
 func TestFarAgentThirdHop(t *testing.T) {
 	t.Parallel()
 	r := newFarRig(t)
@@ -735,6 +733,14 @@ func TestFarAgentThirdHop(t *testing.T) {
 	room := "/v1/internal/channels/" + url.PathEscape(c.s.self+"/"+made.ID) + "/members"
 	r.call(r.kumo)
 	defer r.done(r.kumo)
+	if code, raw := r.a.irSatori("agent-in:"+r.far, "", "channel.list", map[string]any{"guild_id": c.s.self + "/loose"}, nil); code != 403 || !strings.Contains(raw, errThirdHop.Reason) {
+		t.Fatalf("no B to C link: %d %s", code, raw)
+	}
+	// Even a readable channel at B cannot mask an unlinked guild in the same request.
+	mixed := map[string]any{"channel_id": r.ch, "guild_id": c.s.self + "/loose"}
+	if code, raw := r.a.irSatori("agent-in:"+r.far, "", "message.list", mixed, nil); code != 403 || !strings.Contains(raw, errThirdHop.Reason) {
+		t.Fatalf("unlinked guild with B's channel: %d %s", code, raw)
+	}
 	if code, raw := r.ir("GET", room, nil); code != 403 || !strings.Contains(raw, errThirdHop.Reason) {
 		t.Fatalf("C's members read in B's turn: %d %s", code, raw)
 	}
@@ -1003,7 +1009,8 @@ func TestFarTurnSatoriHere(t *testing.T) {
 		{shared, "bare local words"},
 		{r.a.s.self + "/" + shared, "prefixed local words"},
 	} {
-		r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": tc.id, "content": tc.text}, nil)
+		// A bare guild must not divert the request away from A's channel.
+		r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": tc.id, "guild_id": fmt.Sprint(g), "content": tc.text}, nil)
 	}
 	var list struct {
 		Data []satori.Message `json:"data"`
@@ -1062,6 +1069,50 @@ func TestFarTurnSatoriHere(t *testing.T) {
 	}
 }
 
+func (r *farRig) upload(lg satori.Login, queryCh, formCh, data string) (int, map[string]string, string) {
+	t := r.t
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("channel_id", formCh); err != nil {
+		t.Fatal(err)
+	}
+	// "id" is a form field here, never an internal upload task ID.
+	fw, err := mw.CreateFormFile("id", "note.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/upload.create"
+	if queryCh != "" {
+		path += "?channel_id=" + url.QueryEscape(queryCh)
+	}
+	req, err := http.NewRequest("POST", "http://ir"+path, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set(HeaderAgent, "1")
+	req.Header.Set(HeaderSession, r.far)
+	req.Header.Set(satori.HeaderPlatform, lg.Platform)
+	req.Header.Set(satori.HeaderUser, lg.User.ID)
+	resp, err := r.a.sock.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var raw bytes.Buffer
+	_, _ = raw.ReadFrom(resp.Body)
+	var out map[string]string
+	_ = json.Unmarshal(raw.Bytes(), &out)
+	return resp.StatusCode, out, raw.String()
+}
+
 // In a turn another Iridium (B) called, upload.create with channel_id in query uses idAtOf:
 // uploads for A's channel (bare or "<A>/<id>") land at A and messages citing them carry
 // <A>/agent:<session>, while B's channel (with or without query channel_id) still goes to B.
@@ -1091,54 +1142,13 @@ func TestFarTurnUploadCreateHere(t *testing.T) {
 		t.Fatalf("meta: %+v", m)
 	}
 	lg := m.Logins[0]
-	upload := func(queryCh, formCh, data string) (int, map[string]string, string) {
-		var body bytes.Buffer
-		mw := multipart.NewWriter(&body)
-		if err := mw.WriteField("channel_id", formCh); err != nil {
-			t.Fatal(err)
-		}
-		fw, err := mw.CreateFormFile("note", "note.txt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := fw.Write([]byte(data)); err != nil {
-			t.Fatal(err)
-		}
-		if err := mw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		path := "/v1/upload.create"
-		if queryCh != "" {
-			path += "?channel_id=" + url.QueryEscape(queryCh)
-		}
-		req, err := http.NewRequest("POST", "http://ir"+path, &body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.Header.Set(HeaderAgent, "1")
-		req.Header.Set(HeaderSession, r.far)
-		req.Header.Set(satori.HeaderPlatform, lg.Platform)
-		req.Header.Set(satori.HeaderUser, lg.User.ID)
-		resp, err := r.a.sock.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		var raw bytes.Buffer
-		_, _ = raw.ReadFrom(resp.Body)
-		var out map[string]string
-		_ = json.Unmarshal(raw.Bytes(), &out)
-		return resp.StatusCode, out, raw.String()
-	}
-
 	wantAuthor := ident.AgentOf(r.a.s.self, r.far)
 	for _, ch := range []string{shared, r.a.s.self + "/" + shared} {
-		code, out, raw := upload(ch, ch, "hello A "+ch)
-		if code != 200 || out["note"] == "" || !strings.Contains(out["note"], "/files/"+shared+"/") {
+		code, out, raw := r.upload(lg, ch, ch, "hello A "+ch)
+		if code != 200 || out["id"] == "" || !strings.Contains(out["id"], "/files/"+shared+"/") {
 			t.Fatalf("upload.create %s: %d %s", ch, code, raw)
 		}
-		r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": shared, "content": `<file src="` + out["note"] + `"/> ` + ch}, nil)
+		r.a.wantSat(200, as, "message.create", map[string]any{"channel_id": shared, "content": `<file src="` + out["id"] + `"/> ` + ch}, nil)
 	}
 	var list struct {
 		Data []satori.Message `json:"data"`
@@ -1153,8 +1163,8 @@ func TestFarTurnUploadCreateHere(t *testing.T) {
 
 	// Legacy upload without query channel_id (and B's channel in query) still goes to B.
 	for _, queryCh := range []string{"", r.ch} {
-		code, out, raw := upload(queryCh, r.ch, "hello B")
-		if code != 200 || out["note"] == "" || !strings.Contains(out["note"], "/files/"+r.ch+"/") {
+		code, out, raw := r.upload(lg, queryCh, r.ch, "hello B")
+		if code != 200 || out["id"] == "" || !strings.Contains(out["id"], "/files/"+r.ch+"/") {
 			t.Fatalf("upload.create to B (query=%q): %d %s", queryCh, code, raw)
 		}
 	}
@@ -1359,12 +1369,136 @@ func TestUpgradeOwnAgentLogins(t *testing.T) {
 	}
 }
 
-// Socket and session callers resolve their speaker directly from Who(r) without reading Satori
-// headers (even when ir fetched B's /v1/meta in a linked turn woken by C's person), while HTTP
-// callers still require matching Satori headers; "%2F"-escaped own-node "<self>/<id>" strips the
-// own prefix via sessionArg.
-func TestFarTurnDirectSpeakerAndOwnNodeArg(t *testing.T) {
+// A and B both see C. Only the login at B that called this turn may be
+// used. Change A's grant in the opposite direction to make substitution visible.
+func TestLinkedChannelAccess(t *testing.T) {
 	t.Parallel()
+	r, c, _, target, group := linkedTriangle(t)
+	ch := target.ID
+	// With no B to C offer, access can only come from C's roster for B.
+	toC, ok := r.b.s.links.Of(c.s.self)
+	if !ok {
+		t.Fatal("missing B to C link")
+	}
+	offer := "/v1/internal/serverlinks/" + toC
+	r.b.want(200, "socket", "PATCH", offer, api.ServerLinkPatch{On: ptr(false)}, nil)
+	toA, ok := c.s.links.Of(r.a.s.self)
+	if !ok {
+		t.Fatal("missing C to A link")
+	}
+	toB, ok := c.s.links.Of(r.b.s.self)
+	if !ok {
+		t.Fatal("missing C to B link")
+	}
+	c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+toB, api.ServerLinkPatch{Groups: &[]int64{group}}, nil)
+	if err := c.s.st.DropAccess("link:" + toB); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.s.st.ChangeAccess("link:"+toB, r.b.s.personID(r.kumo), "", &store.Access{Guilds: []int64{group}}); err != nil {
+		t.Fatal(err)
+	}
+	c.s.publishLinkAccess(toB)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		if g, ok := r.b.s.receivedGrant(caller{Identity: r.b.s.webWho(r.kumo, "")}, c.s.self); ok && !g.Bash && g.Allows(group) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("missing group grant")
+		}
+	}
+	room := c.s.self + "/" + ch
+	for _, tc := range []struct {
+		login string
+		want  int
+	}{{r.other, 403}, {r.kumo, 200}} {
+		if tc.want == 200 {
+			if err := c.s.st.DropAccess("link:" + toA); err != nil {
+				t.Fatal(err)
+			}
+			c.s.publishLinkAccess(toA)
+		}
+		r.call(tc.login)
+		check := func(method string, code int, raw string) {
+			t.Helper()
+			if code != tc.want || strings.Contains(raw, errThirdHop.Reason) {
+				t.Errorf("direct %s: %d, want %d (third hop=%t)", method, code, tc.want, strings.Contains(raw, errThirdHop.Reason))
+			}
+		}
+		as := "agent-in:" + r.far
+		var page satori.List[satori.Channel]
+		code, raw := r.a.irSatori(as, "", "channel.list", map[string]any{"guild_id": fmt.Sprint(c.s.self, "/", group)}, &page)
+		check("channel.list", code, raw)
+		if code == 200 && !slices.ContainsFunc(page.Data, func(x satori.Channel) bool { return x.ID == room }) {
+			t.Error("missing channel from C")
+		}
+		for _, m := range []struct {
+			method string
+			body   map[string]any
+		}{
+			{"channel.list", map[string]any{"guild_id": c.s.self + "/loose"}},
+			{"message.list", map[string]any{"channel_id": room}},
+			{"message.list", map[string]any{"channel_id": room, "guild_id": fmt.Sprint(group)}},
+			{"guild.member.list", map[string]any{"_data": map[string]any{"channel_id": room}}},
+		} {
+			code, raw := r.a.irSatori(as, "", m.method, m.body, nil)
+			check(m.method, code, raw)
+		}
+		code, raw = r.ir("GET", "/v1/internal/channels/"+url.PathEscape(room)+"/members", nil)
+		check("members", code, raw)
+		code, raw = r.ir("GET", "/v1/internal/sessions/"+url.PathEscape(room), nil)
+		check("session", code, raw)
+		var meta satori.Meta
+		r.a.want(200, as, "POST", "/v1/meta", map[string]any{}, &meta)
+		if len(meta.Logins) == 0 || meta.Logins[0].User == nil {
+			t.Fatal("missing agent login")
+		}
+		code, out, raw := r.upload(meta.Logins[0], room, room, "hello C")
+		check("upload.create", code, raw)
+		if code == 200 && (len(out) != 1 || !strings.Contains(out["id"], "/files/"+ch+"/")) {
+			t.Error("upload missing at C")
+		}
+		r.done(tc.login)
+	}
+
+	// r.other still has no grant from C. Both a local and a hosted agent
+	// may now visit only the channel with B's agent in it.
+	r.b.want(200, "socket", "PATCH", offer, api.ServerLinkPatch{On: ptr(true), Offered: &[]api.ServerLinkOffer{{Agent: api.AgentClaude}}}, nil)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if v, ok := c.s.receivedAccess.Load(r.b.s.self); ok && v.(api.LinkAccess).On && slices.Contains(v.(api.LinkAccess).Offered, "claude") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("missing offer from B")
+		}
+	}
+	c.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Node: r.b.s.self, Agent: api.AgentClaude}, nil)
+	r.call(r.other)
+	defer r.done(r.other)
+	as := "agent-in:" + r.far
+	body := map[string]any{"channel_id": room}
+	local := slices.DeleteFunc(r.b.s.ch.Agents(r.ch), func(id string) bool { return id == r.far })
+	if len(local) != 1 {
+		t.Fatalf("expected a local agent at B, got %v", local)
+	}
+	r.b.s.noteOrigin(caller{Identity: r.b.s.webWho(r.other, "other")}, local[0], "")
+	if code, _ := r.b.irSatori("agent-in:"+local[0], "", "message.list", body, nil); code != 200 {
+		t.Fatalf("local return read: %d", code)
+	}
+	if code, _ := r.a.irSatori(as, "", "message.list", body, nil); code != 200 {
+		t.Fatalf("hosted return read: %d", code)
+	}
+	if code, _ := r.a.irSatori(as, "", "message.create", map[string]any{"channel_id": room, "content": "return visit"}, nil); code != 200 {
+		t.Fatalf("hosted return post: %d", code)
+	}
+	other := c.create(200, "web", api.NewSession{Cwd: atHost(c.work)})
+	if code, _ := r.a.irSatori(as, "", "message.list", map[string]any{"channel_id": c.s.self + "/" + other}, nil); code != 422 && code != 403 {
+		t.Fatalf("unrelated channel: %d", code)
+	}
+}
+
+// A runs B's agent. All three nodes have direct links.
+func linkedTriangle(t *testing.T) (*farRig, *live, satori.Channel, satori.Channel, int64) {
+	t.Helper()
 	a := start(t)
 	a.s.linkOrigin = a.base
 	r := newFarRigAt(t, a)
@@ -1448,6 +1582,16 @@ func TestFarTurnDirectSpeakerAndOwnNodeArg(t *testing.T) {
 		}
 	}
 
+	return r, c, aCh, cCh, gc
+}
+
+// Socket and session callers resolve their speaker directly from Who(r) without reading Satori
+// headers (even when ir fetched B's /v1/meta in a linked turn woken by C's person), while HTTP
+// callers still require matching Satori headers; "%2F"-escaped own-node "<self>/<id>" strips the
+// own prefix via sessionArg.
+func TestFarTurnDirectSpeakerAndOwnNodeArg(t *testing.T) {
+	t.Parallel()
+	r, c, aCh, cCh, _ := linkedTriangle(t)
 	// C's person wakes r.far in B's channel over Link C -> B.
 	cPerson := c.addPanel("iori")
 	if code := c.satAs(cPerson, "message.create", map[string]any{"channel_id": r.b.s.self + "/" + r.ch, "content": "@" + r.nick + " HOLD"}, nil); code != 200 {

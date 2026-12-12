@@ -248,7 +248,8 @@ func (s *Server) farRoute(w http.ResponseWriter, r *http.Request) (*http.Request
 		setJSON(r, req)
 		return r, s.farRun(w, r, c, ir)
 	case strings.HasPrefix(p, "/v1/internal/terms/"):
-		if s.pathIDAt(r, "/v1/internal/terms/", func(id string) bool { return s.terms != nil && s.terms.Get(id) != nil }) != idCaller {
+		arg, _ := pathArg(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/internal/terms/"))
+		if at, _ := s.idAtOf(arg, func(id string) bool { return s.terms != nil && s.terms.Get(id) != nil }); at != idCaller {
 			return r, false // here, or at an Iridium linked here (nodeTerm)
 		}
 		return r, s.toCaller(w, r)

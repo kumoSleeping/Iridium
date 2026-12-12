@@ -62,7 +62,7 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		}
 		// A resolved local prefix, name or explicit self ID stays here,
 		// even when the caller has a session of the same name.
-		if resolved.URL.Path == r.URL.Path && s.callerTarget(r) && s.toCaller(w, r) {
+		if resolved.URL.Path == r.URL.Path && s.callerTarget(w, r) {
 			return
 		}
 		r = resolved
@@ -84,9 +84,8 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			return
 		}
 		if s.sat != nil && (r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")) {
-			// An agent's ir in a turn another Iridium called: answered there unless it names an id here
-			// or at a node linked here (agentir.go).
-			if s.routeSatori(r) && s.toCaller(w, r) {
+			// The node that owns the turn resolves its links (agentir.go).
+			if s.routeSatori(w, r) {
 				return
 			}
 			// Another Iridium's login: the methods it may call, whom it calls for (linkremote.go).

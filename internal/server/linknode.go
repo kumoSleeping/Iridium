@@ -618,6 +618,11 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 	if sid == "" {
 		_, allowHop = s.leavesThere(r, c, app, sub)
 	}
+	if !allowHop {
+		if ir := s.calledAt(c); ir != "" && app != s.callerApp(ir) {
+			return s.serveTarget(w, r, idViaCaller)
+		}
+	}
 	had := sid == "" || s.heldBy(app, sid)
 	if !had {
 		if err := s.st.Keep(heldKey(sid, app), s.joinHeldValue(sid)); err != nil {
