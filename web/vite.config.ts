@@ -5,7 +5,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 
@@ -16,6 +16,22 @@ const LIB = /node_modules(?!\/lucide-react\/)|^\0/;
 /** Each script, style and WebAssembly file (apart from index.html, which internal/webui writes ir-node
  *  into) is replaced by its brotli (x.br) at the highest level; internal/webui serves it straight to
  *  browsers and transcodes on demand for plain-HTTP clients that do not take br. */
+/** @jsquash/webp checks wasm-feature-detect simd() and falls back to ./codec/enc/webp_enc.js;
+ *  fixed-width WebAssembly SIMD is Baseline across all engines Iridium runs on, so point that
+ *  branch to webp_enc_simd.js and omit the unreachable non-SIMD JS + WASM copy. */
+function simdOnlyWebp(): Plugin {
+  return {
+    name: "iridium-simd-only-webp",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (importer?.replaceAll("\\", "/").includes("/node_modules/@jsquash/webp/") && source === "./codec/enc/webp_enc.js") {
+        return join(dirname(importer), "codec/enc/webp_enc_simd.js");
+      }
+      return null;
+    },
+  };
+}
+
 function precompress(): Plugin {
   return {
     name: "iridium-precompress",
@@ -89,9 +105,9 @@ function irNode(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress(), later(), irNode()],
+  plugins: [simdOnlyWebp(), react(), tailwindcss(), precompress(), later(), irNode()],
   // A module worker (chat/squeeze.worker.ts): it loads its encoder as it is first asked.
-  worker: { format: "es" },
+  worker: { format: "es", plugins: () => [simdOnlyWebp()] },
   build: {
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
@@ -108,6 +124,8 @@ export default defineConfig({
             { name: "lib", test: LIB, tags: ["$initial"], priority: 2 },
             // Many Mermaid diagram types share large dependencies, but only with other diagrams.
             { name: "lib-diagram", test: /node_modules\/mermaid\//, entriesAware: true, priority: 2 },
+            // Temml is shared only between math-render.ts and Mermaid's katex-temml shim, never chat.
+            { name: "lib-math", test: /node_modules\/temml\//, entriesAware: true, priority: 2 },
             { name: "lib-shared", test: LIB, minShareCount: 2, priority: 1 },
             { name: "lib", test: LIB, entriesAware: true },
           ],
@@ -123,6 +141,8 @@ export default defineConfig({
       // Streamdown imports rehype-raw for its default plugins, which src/chat/markdown.tsx turns off:
       // a big part of the chat's libraries, never run (Rhodium #356).
       "rehype-raw": `${import.meta.dirname}/src/chat/no-raw.ts`,
+      // Mermaid imports katex only for MathML node labels; reuse Temml instead of bundling KaTeX.
+      katex: `${import.meta.dirname}/src/chat/katex-temml.ts`,
     },
   },
   server: {
@@ -137,6 +157,7 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    server: { deps: { inline: ["mermaid"] } },
     include: ["test/**/*.test.{ts,tsx}"],
     // This Iridium is the node "home" (setup.ts: the page's <meta name="ir-node">).
     setupFiles: ["test/setup.ts"],
