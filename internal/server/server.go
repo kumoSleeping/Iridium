@@ -209,6 +209,7 @@ type Server struct {
 	// lctx is cancelled by stopList in Close, bounding server-lifetime background loops.
 	lctx     context.Context
 	stopList func()
+	listWG   sync.WaitGroup // list and side subscriptions, including an in-flight side refresh
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
 	links *serverlink.Manager
 	// peerCore: the core as webHandler made it, which serves another Iridium's requests on its
@@ -331,8 +332,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	lctx, lstop := context.WithCancel(context.Background())
 	s.lctx = lctx
 	s.stopList = lstop
-	go s.watchList(lctx)
-	go s.watchSide(lctx)
+	s.listWG.Go(func() { s.watchList(lctx) })
+	s.listWG.Go(func() { s.watchSide(lctx) })
 	go s.cronLoop(lctx)
 	go s.relay.Missed(lctx)
 	go s.loadLoop(lctx)
@@ -358,6 +359,12 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 // Close closes the web layer and the gate and stops Satori's events.
 func (s *Server) Close() {
 	s.closed.Store(true)
+	// A side refresh already reading the store can finish after cancellation.
+	// Join the watchers before closing the gate or returning to the store owner.
+	if s.stopList != nil {
+		s.stopList()
+		s.listWG.Wait()
+	}
 	if a := s.localExec.Swap(nil); a != nil {
 		_ = a.Close()
 	}
@@ -373,9 +380,6 @@ func (s *Server) Close() {
 		s.listTimer = nil
 	}
 	s.listMu.Unlock()
-	if s.stopList != nil {
-		s.stopList()
-	}
 	s.remotes.close()
 	s.links.Close()
 	s.relay.Close()
@@ -469,12 +473,20 @@ func (s *Server) noteUse(next http.Handler) http.Handler {
 // the daemon started, if none has).
 func (s *Server) SinceUse() time.Duration { return time.Since(time.UnixMilli(s.used.Load())) }
 
+// The handlers can already be serving settings changes during startup.
+// Even StatePath copies the whole Config because it has a value receiver.
+func (s *Server) listenConfig() config.Config {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	return s.cfg
+}
+
 // Listen opens the TCP address and the unix socket, or takes those handed over (package Listen).
 func (s *Server) Listen() (tcp, unix net.Listener, err error) {
 	if s.initErr != nil {
 		return nil, nil, s.initErr
 	}
-	return Listen(s.cfg)
+	return Listen(s.listenConfig())
 }
 
 // Serve serves both until ctx ends (ServeOn), the API from the first request: none answered as
@@ -492,8 +504,9 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 	if s.initErr != nil {
 		return s.initErr
 	}
-	if ws := remote.LocalExecWSURL(f.Addr().String()); ws != "" && s.cfg.StatePath() != "" {
-		if a, lerr := remote.WriteLocalExec(s.cfg.StatePath(), ws); lerr == nil {
+	state := s.listenConfig().StatePath()
+	if ws := remote.LocalExecWSURL(f.Addr().String()); ws != "" && state != "" {
+		if a, lerr := remote.WriteLocalExec(state, ws); lerr == nil {
 			s.localExec.Store(a)
 		} else {
 			s.logf("server: local-exec credential file: %v", lerr)

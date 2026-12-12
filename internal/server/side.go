@@ -31,9 +31,9 @@ var sideOf = []string{"list", "unread", "ats", "needs", "favorites", facesKey}
 // watchSide works "side" out as long as ctx lasts, as its states move.
 func (s *Server) watchSide(ctx context.Context) {
 	sub := s.hub.Subscribe(sideOf)
-	defer sub.Close()
 	moved := make(chan struct{}, 1)
-	go func() {
+	s.listWG.Go(func() {
+		defer sub.Close()
 		_ = sub.Run(ctx, func(string, []byte) error {
 			select {
 			case moved <- struct{}{}:
@@ -41,7 +41,7 @@ func (s *Server) watchSide(ctx context.Context) {
 			}
 			return nil
 		}, func() error { return nil }, func() {})
-	}()
+	})
 	for {
 		select {
 		case <-ctx.Done():

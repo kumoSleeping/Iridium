@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -268,4 +270,48 @@ func TestSideWaitingOwners(t *testing.T) {
 	l.s.noteOrigin(host, asker, "")
 	check(host, false)
 	check(other, true)
+}
+
+// After Close the owner can close the store and the logger. Hold a refresh
+// in a session lookup for a channel whose row isn't in the list yet.
+type sideLookup struct {
+	sessions.Sessions
+	reading, resume chan struct{}
+}
+
+func (q sideLookup) Where(id string) (api.Session, bool) {
+	if id == "unlisted" {
+		close(q.reading)
+		<-q.resume
+	}
+	return q.Sessions.Where(id)
+}
+
+func TestCloseWaitsForSide(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _ := setup(t)
+		synctest.Wait()
+		q := sideLookup{s.ss, make(chan struct{}), make(chan struct{})}
+		s.ss = q
+		host := s.readerOf(caller{Identity: gate.HostIdentity})
+		if _, err := s.st.SetChannelRead("unlisted", host, "", 1); err != nil {
+			t.Fatal(err)
+		}
+		s.hub.Set("favorites", 1)
+		select {
+		case <-q.reading:
+		case <-time.After(5 * time.Second):
+			t.Fatal("side refresh did not look up the channel")
+		}
+		closed := make(chan struct{})
+		go func() { s.Close(); close(closed) }()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("Close returned during a side refresh")
+		default:
+		}
+		close(q.resume)
+		<-closed
+	})
 }

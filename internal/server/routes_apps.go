@@ -881,7 +881,11 @@ func (s *Server) SetPublicOrigin(origin string) error {
 func (s *Server) setPublicOrigin(origin string) error {
 	s.gmu.Lock()
 	defer s.gmu.Unlock()
+	// newWeb reads cfg.StatePath while other settings can change. SaveConfig
+	// takes cmu itself, after the new web layer has opened successfully.
+	s.cmu.Lock()
 	web, err := s.newWeb(origin)
+	s.cmu.Unlock()
 	if err != nil {
 		return err
 	}
