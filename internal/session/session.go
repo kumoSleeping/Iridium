@@ -1155,7 +1155,12 @@ func (m *Manager) reapOnce() {
 		hosted = append(hosted, h)
 	}
 	m.mu.Unlock()
+	now := time.Now()
 	for _, h := range hosted {
+		if !h.isLive() {
+			h.trimRecord(now)
+			continue
+		}
 		after := m.tuned().IdleReap
 		if st, err := m.o.Store.Settings(h.id); err == nil && st.IdleReap != nil {
 			after = *st.IdleReap

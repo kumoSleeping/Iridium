@@ -184,6 +184,7 @@ type Hosted struct {
 	ready      chan struct{} // closed once the process said its use so far (attached)
 	base       *agent.Usage  // the session's use as of the last result, for each turn's share
 	file       *transcript.File
+	recordUsed time.Time // last transcript access, independent of sidebar and agent activity
 	end        int64
 	hasUserAt  bool
 	lastUserAt int64
@@ -1241,6 +1242,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 func (h *Hosted) transcript() *transcript.File {
 	h.mu.Lock()
 	f := h.file
+	h.recordUsed = time.Now()
 	h.mu.Unlock()
 	if f != nil {
 		return f
@@ -1252,11 +1254,28 @@ func (h *Hosted) transcript() *transcript.File {
 	info, _ := agents.Get(h.meta.Agent)
 	f = transcript.OpenAs(path, info.Format, h.m.o.Store.Sender)
 	h.mu.Lock()
-	if h.file == nil {
-		h.file = f
+	if h.file != nil {
+		f = h.file
+		h.mu.Unlock()
+		return f
 	}
-	f = h.file
+	h.file = f
+	from, end := h.tailFrom, h.end
 	h.mu.Unlock()
+	// A cold record still knows its end. Rebuild the carried blocks only when
+	// the record itself is read, never just to list the session.
+	if end > 0 {
+		tail := h.readTail(f, from, end)
+		h.mu.Lock()
+		restored := h.file == f && h.end == end && h.tail == nil
+		if restored {
+			h.tail = tail
+		}
+		h.mu.Unlock()
+		if restored {
+			h.publish()
+		}
+	}
 	return f
 }
 

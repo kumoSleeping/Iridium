@@ -42,6 +42,13 @@ func (h *Hosted) updateTail(f *transcript.File, old, size int64) {
 	}
 	from := h.tailFrom
 	h.mu.Unlock()
+	t := h.readTail(f, from, size)
+	h.mu.Lock()
+	h.tail = t
+	h.mu.Unlock()
+}
+
+func (h *Hosted) readTail(f *transcript.File, from, size int64) *api.BlockTail {
 	t := &api.BlockTail{Start: from, End: size}
 	if size-from <= TailBytes {
 		if p, err := f.After(from); err == nil && p.End == size && small(p.Blocks) {
@@ -52,9 +59,7 @@ func (h *Hosted) updateTail(f *transcript.File, old, size int64) {
 			}
 		}
 	}
-	h.mu.Lock()
-	h.tail = t
-	h.mu.Unlock()
+	return t
 }
 
 // Annotate fills in blocks' Files (files.Service.AnnotateBlocks): what they name that exists.

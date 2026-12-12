@@ -189,6 +189,10 @@ func (h *Hosted) hide(quietUntil int64) error {
 			return err
 		}
 	}
+	// An archived record is eligible at the next sweep unless read again.
+	h.mu.Lock()
+	h.recordUsed = time.Time{}
+	h.mu.Unlock()
 	return nil
 }
 
