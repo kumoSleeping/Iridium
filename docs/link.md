@@ -235,7 +235,7 @@ Link 共享的除了 agent 种类，还有文件夹组（kumo，2026-12-06，`do
 
 ### 加入（kumo #168，2026-12-11）
 
-A 上已有的会话（A 自己的 agent）把自己加进 B 共享给 A 的频道，同本机的 agent 加入：`POST internal/channels/<B>/<频道>/members session=<自己>`，A 照常转给 B。
+A 上已有的会话可通过两种方式加入 B 的频道：一是由 A 上的会话自己加入 B 共享给 A 的频道（`POST internal/channels/<B>/<频道>/members session=<自己>`，A 照常转给 B）；二是在 B 上直接按 `GET internal/sessions?node=<A>` 列出 A 已开放种类的既有会话，再用 `POST internal/channels/<频道>/members` 传 `{node, session}` 或 `session=<A>/<会话>` 直接拉入。
 
 - B：认出是 Link 上的 agent 把自己或同运行节点且同属当前频道的队友加进来（频道在共享的组里），记成 `far:<会话>`（同 B 让 A 开的会话），成员 `<B>/agent:<会话>`，之后照本地成员叫醒、拼上下文，经会话接口驱动，回写同 B 让 A 开的 agent。不另加路由、参数。
 - A：按会话记下各远端节点的持有关系（`held:<会话>/<B>`，并在值里记明是替远端新建还是 A 本机自有会话）。多个节点可平等持有同一会话；仅替远端新建且不在 A 本机频道里的会话不进 A 自己的侧栏列表，A 本机自有会话（含侧栏独立会话）照常显示。

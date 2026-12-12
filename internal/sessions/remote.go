@@ -848,6 +848,12 @@ func (r *Remote) Usage(ctx context.Context, id string, ask UsageAsk) (u api.Usag
 	return
 }
 
+// PeerSessions lists the agent sessions that Iridium runs and offers on this Link.
+func (r *Remote) PeerSessions(ctx context.Context) (out []api.Session, err error) {
+	err = r.call(ctx, "PeerSessions", []any{&out})
+	return out, err
+}
+
 // PeerUsage is the usage of this Iridium's own at that one (Peer.PeerUsage), made this one's to
 // show as Usage's is (UsageHere).
 func (r *Remote) PeerUsage(ctx context.Context, ask UsageAsk) (u api.Usage, err error) {

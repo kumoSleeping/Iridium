@@ -1724,3 +1724,269 @@ func TestOwnStandaloneSessionJoinKeepsSidebarAndLiveTurn(t *testing.T) {
 		t.Fatalf("remoteHolder with multiple holders and no input history = %q, want empty", got)
 	}
 }
+
+// C3 (#102, #142, #421): GET /v1/internal/sessions?node=<A> lists the agent sessions offered on
+// A's Link (including peer-started sessions run for another node C and A's own standalone
+// sessions, excluding A's channels and unshared agent kinds), and POST /v1/internal/channels/{id}/members
+// attaches an existing remote session via either {node, session} or {session: "<node>/<sid>"}
+// while preserving HeldOwn vs HeldPeer and blocking guests, 3rd-hop callers, and channel IDs.
+func TestRemoteSessionsListAndDirectAttach(t *testing.T) {
+	t.Parallel()
+	a, b, c, d := start(t), start(t), start(t), start(t)
+
+	pairLinkNamed := func(from, to *live, linkName, asName string) string {
+		var made serverlink.View
+		from.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
+			Name:    linkName,
+			URL:     to.base,
+			As:      asName,
+			Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}},
+		}, &made)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var ns api.Needs
+			to.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+			i := slices.IndexFunc(ns.Pending, func(n api.Need) bool { return n.Kind == api.NeedAppJoin && n.Name == asName })
+			if i >= 0 {
+				to.want(200, "socket", "POST", "/v1/internal/needs/"+ns.Pending[i].ID, api.NeedAnswer{Allow: true}, nil)
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no pairing need %s", asName)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		for {
+			var apps api.Apps
+			to.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
+			for _, x := range apps.Apps {
+				if x.Type == "iridium" && x.Name == asName && to.s.far.Remote(x.ID).Online() {
+					return x.ID
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("sessions never online for %s", asName)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	// Pair B <-> D first (pairBoth expects B to have 1 link), then one-way Links A -> B ("east") and A -> C ("alpha").
+	_, bAtD := pairBoth(t, b, d)
+	aAtB := pairLinkNamed(a, b, "Bee", "east")
+	aAtC := pairLinkNamed(a, c, "Cee", "alpha")
+
+	// Share a workspace on B with D so D's person can act in bSharedCh (testing 3rd-hop block D -> B -> A).
+	bSharedDir := filepath.Join(b.work, "shared-d")
+	if err := os.MkdirAll(bSharedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bGuild, err := b.s.st.CreateWorkspace("b-shared", bSharedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lk := range b.s.links.List() {
+		if lk.App == d.s.self {
+			b.want(200, "web", "PATCH", "/v1/internal/serverlinks/"+lk.ID, map[string]any{"groups": []int64{bGuild}}, nil)
+		}
+	}
+	bSharedCh := b.create(200, "web", api.NewSession{Cwd: atHost(bSharedDir), Name: "b-shared-room"})
+	if err := b.s.st.Assign(bSharedCh, bGuild, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// On A: create (1) a local channel aCh with claude agent ownChAgent, (2) a 0-channel standalone
+	// claude session ownStandalone, (3) an unshared codex session codexOnA, and (4) a peer-started
+	// claude session peerForC created by C.
+	aCh := a.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(a.work), Text: "hello-a"})
+	a.waitReply("web", aCh, "ok: hello-a")
+	ownChAgent := a.agentOf(aCh)
+
+	ownStandalone, err := a.s.m.Create(t.Context(), api.NewSession{
+		Agent: api.AgentClaude,
+		Cwd:   a.work,
+	}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexOnA, err := a.s.m.Create(t.Context(), api.NewSession{
+		Agent: api.AgentCodex,
+		Cwd:   a.work,
+	}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cCh := c.create(200, "web", api.NewSession{Cwd: atHost(c.work), Name: "c-room"})
+	var cMembers api.ChannelMembers
+	c.want(200, "web", "POST", "/v1/internal/channels/"+cCh+"/members", api.NewMember{
+		Agent: api.AgentClaude,
+		Node:  aAtC,
+		Nick:  "fromc",
+	}, &cMembers)
+	idx := slices.IndexFunc(cMembers.Members, func(m api.ChannelMember) bool { return m.Shown == "fromc" })
+	if idx < 0 {
+		t.Fatalf("fromc not in C's channel: %+v", cMembers.Members)
+	}
+	peerForC := cMembers.Members[idx].Session
+
+	// Unknown node returns 422 no_such_node.
+	b.want(422, "web", "GET", "/v1/internal/sessions?node=no-such-node", nil, nil)
+
+	// GET /v1/internal/sessions?node=east (by name and by ID) on B lists A's offered agent sessions
+	// (ownChAgent, ownStandalone, peerForC) with Node == aAtB, and excludes A's channel aCh and unshared codexOnA.
+	for _, ref := range []string{"east", aAtB} {
+		var remoteRows []api.Session
+		b.want(200, "web", "GET", "/v1/internal/sessions?node="+url.QueryEscape(ref), nil, &remoteRows)
+		gotIDs := make([]string, 0, len(remoteRows))
+		for _, r := range remoteRows {
+			if r.Node != aAtB || r.Channel {
+				t.Fatalf("unexpected row from ?node=%s: %+v", ref, r)
+			}
+			gotIDs = append(gotIDs, r.ID)
+		}
+		for _, want := range []string{ownChAgent, ownStandalone, peerForC} {
+			if !slices.Contains(gotIDs, want) {
+				t.Fatalf("?node=%s missing %s in %v", ref, want, gotIDs)
+			}
+		}
+		for _, bad := range []string{aCh, codexOnA} {
+			if slices.Contains(gotIDs, bad) {
+				t.Fatalf("?node=%s leaked excluded row %s in %v", ref, bad, gotIDs)
+			}
+		}
+	}
+
+	// Local guest on B cannot list ?node=east or attach remote sessions (403).
+	guest, err := b.s.gate().CreateWebLogin("visitor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.want(200, "socket", "PUT", "/v1/internal/apps/"+b.s.self+"/logins/"+guest.ID+"/guest", api.SetGuest{
+		Guest:  true,
+		Guilds: []int64{bGuild},
+	}, nil)
+	guestHdr := http.Header{HeaderLogin: {guest.ID}, satori.HeaderPlatform: {b.s.self}}
+	if code := b.doWith(b.s.webToken, "GET", "/v1/internal/sessions?node=east", nil, nil, guestHdr); code != 403 {
+		t.Fatalf("guest GET ?node=east = %d, want 403", code)
+	}
+	if code := b.doWith(b.s.webToken, "POST", "/v1/internal/channels/"+bSharedCh+"/members", api.NewMember{Node: "east", Session: ownStandalone}, nil, guestHdr); code != 403 {
+		t.Fatalf("guest POST remote session = %d, want 403", code)
+	}
+
+	// 3rd-hop caller from D acting in B's shared channel cannot pull A's session through B (403).
+	d.want(403, "web", "POST", "/v1/internal/channels/"+url.PathEscape(bAtD+"/"+bSharedCh)+"/members", api.NewMember{
+		Node:    aAtB,
+		Session: ownStandalone,
+	}, nil)
+
+	// Prepare B's target channel and verify local {node: "host", session} and {session: "host/<id>"} normalization.
+	bCh := b.create(200, "web", api.NewSession{Cwd: atHost(b.work), Name: "b-room"})
+	bCh2 := b.create(200, "web", api.NewSession{Cwd: atHost(b.work), Name: "b-room-2"})
+	bLocalCh := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "local-b"})
+	b.waitReply("web", bLocalCh, "ok: local-b")
+	bLocalAgent := b.agentOf(bLocalCh)
+	b.want(200, "web", "POST", "/v1/internal/channels/"+bCh2+"/members", api.NewMember{Node: "host", Session: bLocalAgent}, nil)
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+bCh2+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, bLocalAgent)), nil, nil)
+	b.want(200, "web", "POST", "/v1/internal/channels/"+bCh2+"/members", api.NewMember{Session: "host/" + bLocalAgent}, nil)
+
+	// Reject remote channel ID (400), unshared agent kind codexOnA (400), mismatched node/session (400), and unknown session (422).
+	b.want(400, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: aCh}, nil)
+	if a.s.heldBy(b.s.self, aCh) {
+		t.Fatal("channel aCh must never be recorded in held:")
+	}
+	b.want(400, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: codexOnA}, nil)
+	b.want(400, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "host", Session: "east/" + ownStandalone}, nil)
+	b.want(422, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: "00000000-0000-0000-0000-000000000000"}, nil)
+
+	// 1) Direct-attach peer-started session peerForC into B's channel using {node: "east", session: <prefix>}.
+	var bMembers api.ChannelMembers
+	b.want(200, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{
+		Node:    "east",
+		Session: peerForC[:8],
+	}, &bMembers)
+	if !b.s.ch.In(bCh, peerForC) {
+		t.Fatalf("peerForC should be mounted in B's channel: %+v", bMembers.Members)
+	}
+	if forPeer, ok := a.s.heldValue(b.s.self, peerForC); !ok || !forPeer {
+		t.Fatalf("peerForC heldValue for B: ok=%v forPeer=%v, want true/true", ok, forPeer)
+	}
+	b.send("web", bCh, api.Send{Text: "@fromc ping-from-b"})
+	b.waitSaid("web", bCh, "ok: #", `<at name="fromc" platform="east"/> ping-from-b`)
+
+	// Removing peerForC from C keeps it live for B and hidden from A's local sidebar; removing from B stops it.
+	c.want(200, "web", "DELETE", "/v1/internal/channels/"+cCh+"/members/"+url.PathEscape(ident.AgentOf(c.s.self, peerForC)), nil, nil)
+	if st, err := a.s.m.State(peerForC); err != nil || !st.Live {
+		t.Fatalf("peerForC stopped while B still holds it: %+v %v", st, err)
+	}
+	aList, err := a.s.m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(aList, func(s api.Session) bool { return s.ID == peerForC }) {
+		t.Fatal("peerForC should stay hidden from A's local sidebar")
+	}
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+bCh+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, peerForC)), nil, nil)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := a.s.m.State(peerForC)
+		if err == nil && !st.Live {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("peerForC still live after last remote holder left: %+v %v", st, err)
+		}
+	}
+
+	// 2) Direct-attach A's 0-channel standalone session ownStandalone using {session: "<node>/<sid>"}.
+	// Must record HeldOwn (never HeldPeer!), keep ownStandalone visible in A's sidebar, and never kill A's live turn on Close!
+	b.want(200, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{
+		Session: aAtB + "/" + ownStandalone,
+		Nick:    "solo",
+	}, &bMembers)
+	if !b.s.ch.In(bCh, ownStandalone) {
+		t.Fatalf("ownStandalone should be mounted in B's channel: %+v", bMembers.Members)
+	}
+	if forPeer, ok := a.s.heldValue(b.s.self, ownStandalone); !ok || forPeer {
+		t.Fatalf("ownStandalone heldValue for B: ok=%v forPeer=%v, want ok=true forPeer=false", ok, forPeer)
+	}
+	aList, err = a.s.m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(aList, func(s api.Session) bool { return s.ID == ownStandalone }) {
+		t.Fatal("ownStandalone disappeared from A's local sidebar after B attached it")
+	}
+
+	gate := filepath.Join(t.TempDir(), "release-c3")
+	if _, err := a.s.m.Send(t.Context(), ownStandalone, "c3-local "+gate+" UNTIL", "网页"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := a.s.m.State(ownStandalone)
+		if err == nil && st.Live && st.Status == api.StatusRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ownStandalone never entered running state on A: %+v %v", st, err)
+		}
+	}
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+bCh+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, ownStandalone)), nil, nil)
+	if a.s.heldBy(b.s.self, ownStandalone) {
+		t.Fatal("B should no longer hold ownStandalone after DELETE")
+	}
+	if st, err := a.s.m.State(ownStandalone); err != nil || !st.Live || st.Status != api.StatusRunning {
+		t.Fatalf("B's Close stopped A's standalone own session: %+v %v", st, err)
+	}
+	if err := os.WriteFile(gate, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := a.s.m.State(ownStandalone)
+		if err == nil && st.Live && st.Status == api.StatusIdle && st.Last != nil && strings.Contains(st.Last.Text, "c3-local") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ownStandalone turn on A did not complete cleanly: %+v %v", st, err)
+		}
+	}
+}

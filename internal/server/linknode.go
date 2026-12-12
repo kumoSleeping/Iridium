@@ -725,7 +725,7 @@ func (s *Server) leavesThere(r *http.Request, c caller, app, sub string) (string
 // a session that peer already holds in another channel).
 func (s *Server) joinsThere(r *http.Request, c caller, sub string) (string, bool, error) {
 	var req api.NewMember
-	if r.Method != http.MethodPost || sub != "members" || r.PathValue("member") != "" || c.session == "" || !peekJSON(r, &req) || req.Session == "" {
+	if r.Method != http.MethodPost || sub != "members" || r.PathValue("member") != "" || c.session == "" || !peekJSON(r, &req) || req.Session == "" || req.Node != "" {
 		return "", false, nil
 	}
 	ok, hop := s.canBringThere(r.Context(), c, req.Session)

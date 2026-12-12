@@ -691,6 +691,19 @@ func (s *Server) sessionsGet(w http.ResponseWriter, r *http.Request) {
 			s.error(w, err)
 			return
 		}
+		if node != "" {
+			if err := s.readsShared(c, node); err != nil {
+				forbid(w, err)
+				return
+			}
+			out, err := s.farSessions(r.Context(), node)
+			if err != nil {
+				s.error(w, err)
+				return
+			}
+			reply(w, http.StatusOK, out)
+			return
+		}
 	}
 	l, err := s.sessionRows(r.Context(), c)
 	if err != nil {

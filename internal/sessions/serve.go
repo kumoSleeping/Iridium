@@ -66,6 +66,8 @@ type Peer interface {
 	// Choices: what a session of the login shared with it may be started with (its models,
 	// efforts), asked before it is opened.
 	Choices(ctx context.Context, login string) (api.AgentChoices, error)
+	// PeerSessions lists the agent sessions this Iridium runs and offers on this Link.
+	PeerSessions(ctx context.Context) ([]api.Session, error)
 	// PeerUsage is the usage here of that Iridium's own (its people, agents and bots' logins,
 	// and it as no one: GET internal/usage?app=<it>), as ask says; docs/link.md "用量".
 	PeerUsage(ctx context.Context, ask UsageAsk) (api.Usage, error)
@@ -92,7 +94,7 @@ type Peer interface {
 // it is of: a session, run for that Iridium; a folder's file, in a shared group's folder
 // (PeerFolders).
 var PeerCalls = map[string]bool{
-	"Open": true, "Close": true, "Choices": true, "PeerUsage": true,
+	"Open": true, "Close": true, "Choices": true, "PeerSessions": true, "PeerUsage": true,
 	"Folders": true, "FolderList": true, "FolderStat": true, "FolderRead": true, "FolderWritePart": true, "FolderMkdir": true,
 }
 

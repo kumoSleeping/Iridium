@@ -480,25 +480,42 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		return "", err
 	}
 	id := req.Session
-	var started, restored bool
+	var started, restored, attachedFar bool
 	if id != "" {
+		if req.App != "" {
+			var err error
+			id, attachedFar, err = s.farAttach(ctx, c, req.App, id)
+			if err != nil {
+				return "", err
+			}
+		}
+		rollbackFar := func() {
+			if attachedFar {
+				s.farLeft(ctx, id)
+			}
+		}
 		full, err := s.sessionArg(ctx, c, id)
 		if err != nil {
+			rollbackFar()
 			return "", err
 		}
 		id = full
 		agent, err := s.usesAgent(c, ch, id)
 		if err != nil {
+			rollbackFar()
 			return "", err
 		}
 		if s.ch.In(ch, id) {
+			rollbackFar()
 			return "", channel.ErrMember
 		}
 		if _, is := s.ch.Channel(id); is {
+			rollbackFar()
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
 		if agent.Archived {
 			if err := s.ss.Archive(ctx, id, false); err != nil {
+				rollbackFar()
 				return "", err
 			}
 			restored = true
@@ -560,7 +577,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 				s.logf("server: archiving %s after failed join: %v", id, rollback)
 			}
 		}
-		if far && (started || restored) {
+		if far && (started || restored || attachedFar) {
 			s.farLeft(ctx, id)
 		}
 		return "", err

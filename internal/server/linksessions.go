@@ -234,10 +234,18 @@ func (s *Server) heldBy(whose, id string) bool {
 	return ok
 }
 
-// joinHeldValue is the held value for session id when it joins another linked Iridium's channel:
-// peer-started if id is already held as peer-started, else HeldOwn.
+func (s *Server) wasPeerDriven(id string) bool {
+	if s.st == nil || id == "" {
+		return false
+	}
+	rows, _ := s.st.KeptUnder("drove:" + id + "/")
+	return len(rows) > 0
+}
+
+// joinHeldValue is the held value for session id when it joins or is attached to another linked
+// Iridium's channel: peer-started if id is (or was) peer-started, else HeldOwn.
 func (s *Server) joinHeldValue(id string) string {
-	if _, forPeer := s.holdersOf(id); forPeer {
+	if _, forPeer := s.holdersOf(id); forPeer || s.wasPeerDriven(id) {
 		return session.HeldPeer
 	}
 	return session.HeldOwn
@@ -334,16 +342,54 @@ func (p linkPeer) AskFor(id, request string) string {
 // Ir: B as a call's Ir here (session.Call): the link's ID.
 func (p linkPeer) Ir() string { return p.l.ID }
 
+func (p linkPeer) offerFor(kind api.Agent, login string) (serverlink.Offer, bool) {
+	if login != "" {
+		return p.l.Offer(login)
+	}
+	for _, o := range p.l.Offered {
+		if api.Agent(o.Agent) == kind {
+			return o, true
+		}
+	}
+	return serverlink.Offer{}, false
+}
+
+func (p linkPeer) canAttach(row api.Session, login string) bool {
+	if row.Channel || row.Subagent || row.Node != "" || row.Computer != "" {
+		return false
+	}
+	_, ok := p.offerFor(row.Agent, login)
+	return ok
+}
+
+func (p linkPeer) resolveResume(ctx context.Context, arg, login string) (string, error) {
+	if arg == "" || len(arg) >= fullID || p.s.m == nil {
+		return arg, nil
+	}
+	rows, err := p.s.m.AgentRows(ctx)
+	if err != nil {
+		return arg, nil
+	}
+	got, _, err := matchSessionPrefix(arg, rows, func(row api.Session) bool {
+		return p.canAttach(row, login)
+	})
+	return got, err
+}
+
 // Open makes a session of what B is shared as o.Login, in no channel here, in the folder o.New.Cwd
-// (within one shared with B: linkCwd) or the one the login was shared with, or finds again the
-// one it asks to carry on: one driven for it before, or one that ran at this computer's executor
-// for it (revive). Its ID here is what B is answered: one B named by an ID of its own before
-// 0.2.108 (drivesKey) B knows by this one's from then on (B renames its records, openPending).
+// (within one shared with B: linkCwd) or the one the login was shared with, or attaches an
+// existing session on this node (o.Resume): one held or previously driven for B, one revived from
+// an executor, or (when o.Only) any agent session hosted here of a kind offered on this Link,
+// recording HeldOwn for this node's own sessions and HeldPeer for peer-started ones.
 func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 	s, app := p.s, p.whose()
-	off, ok := p.l.Offer(o.Login)
-	if !ok {
-		return "", fmt.Errorf("%w: %s is not shared", session.ErrBadRequest, o.Login)
+	var off serverlink.Offer
+	if !o.Only {
+		var ok bool
+		off, ok = p.l.Offer(o.Login)
+		if !ok {
+			return "", fmt.Errorf("%w: %s is not shared", session.ErrBadRequest, o.Login)
+		}
 	}
 	here := ""
 	if o.Resume != "" {
@@ -351,8 +397,9 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		case p.Drives(o.Resume):
 			here = o.Resume
 		case s.st.Kept(droveKey(o.Resume, app)) != "":
-			// One B was done with (Close), back: B's again, if it is still here.
-			if _, err := s.ss.State(o.Resume); err != nil {
+			// One B was done with (Close), back: B's again, if it is still here and shared.
+			st, err := s.m.State(o.Resume)
+			if err != nil || !p.canAttach(st.Session, o.Login) {
 				break
 			}
 			here = o.Resume
@@ -366,23 +413,57 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 			s.logf("server: session %s here runs for app %s again", here, app)
 		case h != "" && h != o.Resume && p.Drives(h):
 			here = h
-			if err := s.st.Keep(heldKey(here, app), session.HeldPeer); err != nil {
-				return "", err
-			}
 			s.logf("server: session %s here, run for app %s as %s there: that one is told its ID here", here, app, o.Resume)
-		case revive.RanFor(p.l.URL, o.Resume):
-			if h, ok := s.reviveDrive(app, o.Resume, off, o.Resume); ok {
-				here = h
+		case o.Login != "" && revive.RanFor(p.l.URL, o.Resume):
+			if roff, ok := p.l.Offer(o.Login); ok {
+				if h, ok := s.reviveDrive(app, o.Resume, roff, o.Resume); ok {
+					here = h
+				}
 			}
 		}
 		if here != "" {
-			if _, err := s.ss.State(here); err != nil {
+			if st, err := s.m.State(here); err != nil || st.Channel {
 				here = ""
 			}
 		}
 	}
 	if here == "" && o.Only {
-		return "", fmt.Errorf("%w: %s is no session run for it here", session.ErrNotFound, o.Resume)
+		resume, err := p.resolveResume(ctx, o.Resume, o.Login)
+		if err != nil {
+			return "", err
+		}
+		if s.ch != nil {
+			if _, isCh := s.ch.Channel(resume); isCh {
+				return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, resume)
+			}
+		}
+		if s.m == nil {
+			return "", fmt.Errorf("%w: %s is no session here", session.ErrNotFound, resume)
+		}
+		st, err := s.m.State(resume)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s is no session here", session.ErrNotFound, resume)
+		}
+		if !p.canAttach(st.Session, o.Login) {
+			if st.Subagent || st.Node != "" || st.Computer != "" {
+				return "", fmt.Errorf("%w: %s cannot be attached across nodes", session.ErrBadRequest, resume)
+			}
+			return "", fmt.Errorf("%w: %s is not shared", session.ErrBadRequest, cmp.Or(o.Login, string(st.Agent)))
+		}
+		if st.Archived {
+			if err := s.m.ArchiveTree(ctx, resume, false); err != nil {
+				return "", err
+			}
+		}
+		if err := s.st.Keep(heldKey(resume, app), s.joinHeldValue(resume)); err != nil {
+			return "", err
+		}
+		if err := s.st.ForgetKept(droveKey(resume, app)); err != nil {
+			return "", err
+		}
+		s.m.Refresh([]string{resume})
+		s.logf("server: existing session %s attached for app %s", resume, app)
+		return resume, nil
 	}
 	if here == "" {
 		var start api.NewSession
@@ -456,6 +537,34 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 // droveKey keeps that linked Iridium whose held peer-started session id before releasing it
 // (Close), so whose may carry it on again (Open with it as Resume).
 func droveKey(id, whose string) string { return "drove:" + id + "/" + whose }
+
+// PeerSessions lists the agent sessions running on this node of the kinds offered on p.l.
+func (p linkPeer) PeerSessions(ctx context.Context) ([]api.Session, error) {
+	if p.s.m == nil {
+		return []api.Session{}, nil
+	}
+	rows, err := p.s.m.AgentRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Session, 0, len(rows))
+	for _, row := range rows {
+		if !p.canAttach(row, "") {
+			continue
+		}
+		if row.Title == "" && p.s.ch != nil {
+			row.Title = p.s.ch.Name(row.ID)
+		}
+		row.Workspace, row.Pinned, row.Order = 0, false, 0
+		row.Launcher, row.Opener, row.WorkChannel = "", "", ""
+		row.Agents, row.In, row.Spawned = nil, nil, nil
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b api.Session) int {
+		return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
 
 // Choices: what a session of the login shared with B may be started with here, as this
 // Iridium's own add menu has it for that kind.
