@@ -6,7 +6,6 @@ import type { Agent } from "../../api/types.gen";
 import { useApps } from "../../data";
 import { useCarried } from "../../store";
 import { opened } from "../../stream";
-import { WithNode } from "../../nodebadge";
 import { appPrefix, loginID, who } from "../../who";
 import { Avatar, cn, Logo } from "../../ui";
 
@@ -214,11 +213,7 @@ export function Face({ id, agent, size, logo, className, none: instead, low, cha
  *  words): who it is (who.ts) as its face says it; one of another Iridium with its node's badge
  *  (nodebadge.tsx). node, avatar, agent: as its row says them (a node's channel's members). */
 export function MemberFace({ size, ...m }: MemberOf & { size: number }) {
-  return (
-    <WithNode of={{ member: m.member, node: m.node }} size={size}>
-      <MemberPic {...m} size={size} />
-    </WithNode>
-  );
+  return <MemberPic {...m} size={size} />;
 }
 
 type MemberOf = { member: string; name?: string; agent?: Agent; node?: string; avatar?: string };

@@ -44,16 +44,17 @@ export function NodeBadge({ node, size }: { node: NodeInfo; size: number }) {
   );
 }
 
-/** face, size across, with the badge of the node of is on; as it is for this Iridium's. */
-export function WithNode({ of, size, className, children }: { of: Placed; size: number; className?: string; children: ReactNode }) {
-  const node = useNode(of);
-  if (!node) return <>{children}</>;
-  return (
-    <span className={cn("relative inline-grid shrink-0", className)}>
-      {children}
-      <NodeBadge node={node} size={badgeSize(size)} />
-    </span>
-  );
+/** Formats a non-local member's display name as "<node>/<name>" (e.g. "otae/kumo") without
+ *  duplicating the prefix if already present; local members (no node) stay unchanged. */
+export function nodeName(name: string, node?: Pick<NodeInfo, "name">): string {
+  if (!node?.name || !name) return name;
+  const prefix = `${node.name}/`;
+  return name.startsWith(prefix) ? name : `${prefix}${name}`;
+}
+
+/** Formats name as "<node>/<name>" when of belongs to another linked node. */
+export function useNodeName(of: Placed, name: string): string {
+  return nodeName(name, useNode(of));
 }
 
 /** The badge alone, of the node of is on, for a face's own positioned box (size: the face's);

@@ -39,8 +39,8 @@ import { triggerWords, useRecvName } from "./recv";
 import { WorkKey } from "./workkey";
 import { actsOf } from "./menu";
 import { appAll, hasApp, hasLogin, isSeat, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
-import { farNode, isFar, NODE_TYPE } from "../../node";
-import { WithNode } from "../../nodebadge";
+import { farNode, isFar, NODE_TYPE, type Placed } from "../../node";
+import { useNodeName } from "../../nodebadge";
 import { PersonItems, usePersonActs } from "./person";
 
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
@@ -71,17 +71,18 @@ function Sub({ icon, label, name, lead, now, i, bare, children }: { icon: ReactN
 /** A person in the members' list (a login brought in, one looking): pressed or pointed at, what
  *  may be done to them (person.tsx PersonItems), as an agent's row opens its own. Nothing to do
  *  (oneself with no @): a plain row. */
-function PersonSub({ name, face, call }: { name: string; face: ReactNode; call?: (name: string) => void }) {
+function PersonSub({ of, name, face, call }: { of?: Placed; name: string; face: ReactNode; call?: (name: string) => void }) {
+  const label = useNodeName(of, name);
   const acts = usePersonActs(name, call);
   if (!acts.length)
     return (
       <div className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
         <span className="grid">{face}</span>
-        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
       </div>
     );
   return (
-    <Sub icon={face} label={name} i={0}>
+    <Sub icon={face} label={label} i={0}>
       <PersonItems name={name} call={call} />
     </Sub>
   );
@@ -338,12 +339,9 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
           {g.rows.map((r) => (
             <PersonSub
               key={r.member}
+              of={r.member}
               name={r.name}
-              face={
-                <WithNode of={r.member} size={16}>
-                  <Avatar src={r.avatar} name={r.name} size={16} />
-                </WithNode>
-              }
+              face={<Avatar src={r.avatar} name={r.name} size={16} />}
               call={speaks ? lent.call : undefined}
             />
           ))}
@@ -355,7 +353,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         <>
           {head(t("channel.viewing"))}
           {viewers.map((v) => (
-            <PersonSub key={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={speaks ? lent.call : undefined} />
+            <PersonSub key={v.member} of={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} size={16} />} call={speaks ? lent.call : undefined} />
           ))}
         </>
       )}
@@ -394,9 +392,9 @@ function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; 
   const st = useSession(rec);
   // A node's agent: its state asked again once the list is drawn (idle), its menu whole as it opens.
   useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
-  const icon = <WithNode of={a} size={16}>{here ? <Face id={a.session} agent={a.agent} size={16} /> : <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} node={a.node} size={16} />}</WithNode>;
+  const icon = here ? <Face id={a.session} agent={a.agent} size={16} /> : <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} node={a.node} size={16} />;
   const lead = <ContextMark session={st?.id ?? a.session} summary={st?.context} />;
-  const label = a.nick || agentName(a.agent);
+  const label = useNodeName(a, a.nick || agentName(a.agent));
   // Its colour, a stroke over its name (colors.tsx).
   const color = useAgentColor(a);
   const name = <Marked color={color}>{label}</Marked>;
@@ -434,12 +432,9 @@ function FarMembers({ id, members, may, call, record, ask, head }: { id: string;
       {people.map((m) => (
         <PersonSub
           key={m.member}
+          of={m}
           name={m.name || m.member}
-          face={
-            <WithNode of={m} size={16}>
-              <MemberPic member={m.member} name={m.name || m.member} avatar={m.avatar} agent={m.agent} node={m.node} size={16} />
-            </WithNode>
-          }
+          face={<MemberPic member={m.member} name={m.name || m.member} avatar={m.avatar} agent={m.agent} node={m.node} size={16} />}
           call={call}
         />
       ))}

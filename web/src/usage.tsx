@@ -34,11 +34,10 @@ import { keptQuery, manages, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
 import { useList } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
-import { byVia, grouped, groupOf, IRIDIUM, VIA } from "./usagevia";
+import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
 import { quotaQ, quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { UsageQuota } from "./usagequota";
-import { WithNode } from "./nodebadge";
 import { farNode, NODE_TYPE, nodeIn } from "./node";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
@@ -275,11 +274,7 @@ function who(u: Usage | undefined, id: string): { name: string; mark: (size: num
   if (x)
     return {
       name: x.name,
-      mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={id} name={x.name} /> : (
-          <WithNode of={id.slice(id.indexOf(VIA) + 1)} size={n}>
-            <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />
-          </WithNode>
-        )),
+      mark: (n, tint) => (x.app === SystemID ? <SystemMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} id={id} name={x.name} /> : <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />),
     };
   const Icon = id ? UserX : CircleHelp;
   return {

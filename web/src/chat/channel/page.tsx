@@ -77,7 +77,7 @@ import { useFacePop } from "../facepop";
 import { farNode, isFar } from "../../node";
 import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, recordID, who as whoIs, type Can } from "../../who";
 import { nodeRowOf, nodeRowsRead, useNodeRow } from "../../noderows";
-import { WithNode } from "../../nodebadge";
+import { useNodeName } from "../../nodebadge";
 
 // At work: in a turn. Not "starting" (its harness coming up, no turn yet: an invited agent's face
 // flashed up as if to speak and went; kumo, 2026-11-16).
@@ -978,6 +978,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   // Where its words' files and its record are: its session's, here; another Iridium's, the
   // channel's (its files by the channel, through its node; its record not here).
   const own = far ? channel : a.session;
+  const senderNick = useNodeName(row ?? listed ?? { member: agentID(a), node: a.node }, now?.nick || a.nick);
   return (
     <MsgRow className="flex min-w-0 items-start gap-2.5">
       {g.bare ? (
@@ -986,16 +987,14 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
       ) : row ? (
         <AgentFace channel={channel} a={row} can={can} call={may ? call : undefined} record={record} may={may} size={size} />
       ) : (
-        <WithNode of={listed} size={size}>
-          <span className="grid shrink-0 place-items-center rounded-face g-disc" style={{ width: size, height: size }}>
-            {agent ? <ChannelFace id={a.session} agent={agent} size={size} logo={chatLogoSize(size)} /> : <ChannelFace id={a.session} agent={"claude"} size={size} none={<span />} />}
-          </span>
-        </WithNode>
+        <span className="grid shrink-0 place-items-center rounded-face g-disc" style={{ width: size, height: size }}>
+          {agent ? <ChannelFace id={a.session} agent={agent} size={size} logo={chatLogoSize(size)} /> : <ChannelFace id={a.session} agent={"claude"} size={size} none={<span />} />}
+        </span>
       )}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div data-lead="" className={cn("relative flex min-h-(--text-xs--line-height) min-w-0 items-center gap-1.5", g.bare && "hidden")}>
           {/* Its colour, its session's tag, a stroke over its name (colors.tsx Marked): agents of one model told apart (kumo, 2026-12-08). */}
-          <Marked color={color} className="chat-sender-name max-w-[40%] shrink-0 font-medium text-ink-2">{now?.nick || a.nick}</Marked>
+          <Marked color={color} className="chat-sender-name max-w-[40%] shrink-0 font-medium text-ink-2">{senderNick}</Marked>
           <span className="min-w-0 truncate text-xs text-ink-4">{/* What it runs as now; that not known just now (its kind's name alone: its state between
               two turns, a limit hit), what its message says it ran as, not the bare kind: the
               line shortened and the row jumped (kumo, 2026-11-25). */}

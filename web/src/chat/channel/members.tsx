@@ -25,8 +25,8 @@ import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, usePointAnc
 import { levelName } from "../effort";
 import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
 import { EditBody } from "./edit";
-import { badgeSize, isFar } from "../../node";
-import { NodeBadge, NodeLine, useNode } from "../../nodebadge";
+import { isFar } from "../../node";
+import { NodeLine, nodeName, useNode } from "../../nodebadge";
 import { AgentPic, Face } from "./face";
 import { useFacePop } from "../facepop";
 import { prefetchEdit, useMembers } from "./gate";
@@ -94,7 +94,8 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
   const seen = useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
   // Its card and its menu, one open at a time (facepop.ts).
   const pop = useFacePop({ ahead: seen });
-  const label = [a.nick, a.name, status !== "idle" && sessionStatusText({ status })].filter(Boolean).join(" · ");
+  const shownNick = nodeName(a.nick, node);
+  const label = [shownNick, a.name, status !== "idle" && sessionStatusText({ status })].filter(Boolean).join(" · ");
   return (
     <>
       <button
@@ -108,13 +109,10 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
             smaller than the face); compacting, face and lamp dance together (g-wine). */}
         <span className={cn("relative grid size-full place-items-center", status === "compacting" && "g-wine")}>
           <Pic a={a} size={size} logo={Math.round(size * 0.57)} />
-          {/* Of another Iridium: its node's badge on the lower right (kumo, 2026-12-08). */}
-          {node && <NodeBadge node={node} size={badgeSize(size)} />}
           {/* At work or waiting only: no red for a process that ended badly (its message says so,
-              and the next one starts it again; kumo, 2026-12-03). The node's badge there: at the
-              upper right. */}
+              and the next one starts it again; kumo, 2026-12-03). */}
           {can.lamp && status !== "idle" && status !== "error" && (
-            <span className={cn("absolute right-0 grid rounded-full bg-paper p-px", node ? "top-0" : "bottom-0")}>
+            <span className="absolute right-0 bottom-0 grid rounded-full bg-paper p-px">
               <Lamp status={status} />
             </span>
           )}
@@ -170,7 +168,8 @@ function CardOf({ channel, a, can, call, record, may, done, edit }: Parameters<t
   const stated = here || !!useSession(nodeRec(a));
   // A node's agent: what it runs as there where it has no nick; under it, that where it is not its
   // nick, else its kind. Its colour a stroke over it (colors.tsx).
-  const name = a.nick || (here ? agentName(a.agent) : a.name || kind || a.member);
+  const rawName = a.nick || (here ? agentName(a.agent) : a.name || kind || a.member);
+  const name = nodeName(rawName, node);
   const color = useAgentColor(a);
   return (
     <ProfileCard

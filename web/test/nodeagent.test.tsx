@@ -299,7 +299,7 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
 
   test("each done there, by otae/k1, otae/agent:k1, otae/c1; nothing asked by k1 as this one's", async () => {
     const box = await draw(<AgentFace channel="otae/c1" a={kaede} call={() => {}} record={() => {}} may size={28} />);
-    const face = box.querySelector<HTMLButtonElement>("button[aria-label^='Kaede']")!;
+    const face = box.querySelector<HTMLButtonElement>("button[aria-label^='otae/Kaede']")!;
     const open = async () => {
       await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
       await act(async () => new Promise((r) => setTimeout(r, 30)));

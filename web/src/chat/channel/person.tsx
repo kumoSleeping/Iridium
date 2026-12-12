@@ -19,7 +19,7 @@ import { namesOf, type Named } from "./nick";
 import { ProfileCard, useCard, type CardKey } from "./profilecard";
 import { hasApp, hasLogin, peopleOf } from "./setup";
 import { isFar } from "../../node";
-import { NodeLine, useNode } from "../../nodebadge";
+import { NodeLine, nodeName, useNode } from "../../nodebadge";
 
 /** user: their Satori user id (a login's, an app's login's); app: the app they came by. The one card (profilecard.tsx): their
  *  background, face, name, signature; 编辑资料 on one's own, this panel's profile in place
@@ -34,7 +34,8 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
   if (card?.mine) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: () => setEdit(true), ahead: () => void qc.prefetchQuery({ ...selfQ, staleTime: 30_000 }) });
   const node = useNode(user);
   if (edit) return <SelfEdit back={() => setEdit(false)} />;
-  return <ProfileCard face={<Avatar src={avatar ?? card?.avatar} name={name} size={56} />} name={name} sub={node ? undefined : app} more={<NodeLine node={node} />} keys={keys} />;
+  const shown = nodeName(name, node);
+  return <ProfileCard face={<Avatar src={avatar ?? card?.avatar} name={name} size={56} />} name={shown} sub={node ? undefined : app} more={<NodeLine node={node} />} keys={keys} />;
 }
 
 /** What may be done to a person from a menu (their face's, the members' list): 提及, as their

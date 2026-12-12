@@ -146,13 +146,13 @@ describe("its turn, as this one's agents' are", () => {
       expect(box.querySelector("[data-bubble-bg]")).toBeNull();
       // One head, its name, what it runs as.
       expect(box.querySelectorAll(".chat-sender-name").length).toBe(1);
-      expect(box.querySelector(".chat-sender-name")?.textContent).toBe("Kaede");
+      expect(box.querySelector(".chat-sender-name")?.textContent).toBe("otae/Kaede");
       expect(box.textContent).toContain("Claude Opus");
       // Its face pressed opens its card: a button, its picture as otae gave it, otae's badge on it.
-      const face = box.querySelector<HTMLButtonElement>('button[aria-label^="Kaede"]');
+      const face = box.querySelector<HTMLButtonElement>('button[aria-label^="otae/Kaede"]');
       expect(face).not.toBeNull();
       expect(face!.querySelector("img")?.getAttribute("src")).toBe(kaede.avatar);
-      expect(face!.querySelector("[data-node]")?.getAttribute("data-node")).toBe("otae");
+      expect(face!.querySelector("[data-node]")).toBeNull();
       // Its three lines, each with its words; the two in between with their work's line.
       expect([...box.querySelectorAll("[data-seq]")].map((x) => x.getAttribute("data-seq"))).toEqual(["2", "3", "4"]);
       expect(box.textContent).toContain("Let me read it.");
