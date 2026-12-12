@@ -464,8 +464,8 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		// A favorite of another Iridium pressed in a page from before side.go: shown there.
 		u.oldFavAsk(arg)
 	case "side":
-		// A row of another Iridium's 收件箱 or 收藏 (side.go).
-		u.sideAsk(arg)
+		// A row of an Iridium's 收件箱, 收藏, or approval popup (side.go).
+		u.sideAsk(server, arg)
 	case "status":
 		// What the rail shows of it (web/src/railstatus.ts): running, asks, unread.
 		var l railLamps

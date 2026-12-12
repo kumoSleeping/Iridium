@@ -855,6 +855,15 @@ export interface Approval {
   name?: string;
   agent?: Agent;
   cwd?: string;
+  /**
+   * Channel, ChannelName: the channel the agent works in, for jumping straight to it.
+   */
+  channel?: string;
+  channelName?: string;
+  /**
+   * Summary: one-line reason or action summary for the notification header.
+   */
+  summary?: string;
   ask?: Ask;
   need?: Need;
 }

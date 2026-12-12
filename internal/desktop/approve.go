@@ -116,12 +116,7 @@ func (u *ui) nextApproval() {
 	localCookie(server, appLog())
 	c, _ := loadConfig()
 	x, y := approveCorner(approveW, approveH)
-	win := mygo.NewWindow(bare(mygo.WindowOptions{
-		Title: "Iridium", URL: themed(strings.TrimSuffix(server, "/") + "/#/approve"),
-		Page:  pageOptions(originOf(server), css(pageCSS)+pageJS, c.Zoom),
-		Width: approveW, Height: approveH, X: x, Y: y,
-		DisableResize: true, AlwaysOnTop: true, DisableMaximize: true, DisableMinimize: true,
-	}))
+	win := mygo.NewWindow(approveWindowOpts(server, x, y, c.Zoom))
 	guard(win.Page(), originOf(server))
 	u.named(win.Page(), approveName)
 	win.OnClose(func(*mygo.CloseEvent) {
@@ -129,7 +124,20 @@ func (u *ui) nextApproval() {
 		go u.nextApproval()
 	})
 	u.approving.setWindow(win)
+	// Show without activating so typing or pressing Enter in another window never hits Allow by mistake.
+	win.ShowInactive()
 	appLog()("approvals of %s: their window", server)
+}
+
+// approveWindowOpts builds the options for an approval notification window: hidden on creation so
+// nextApproval can display it via ShowInactive without stealing keyboard focus.
+func approveWindowOpts(server string, x, y int, zoom float64) mygo.WindowOptions {
+	return bare(mygo.WindowOptions{
+		Title: "Iridium", URL: themed(strings.TrimSuffix(server, "/") + "/#/approve"),
+		Page:  pageOptions(originOf(server), css(pageCSS)+pageJS, zoom),
+		Width: approveW, Height: approveH, X: x, Y: y,
+		Hidden: true, DisableResize: true, AlwaysOnTop: true, DisableMaximize: true, DisableMinimize: true,
+	})
 }
 
 // approveCorner is where a w by h window goes: the corner of the main screen's work area where

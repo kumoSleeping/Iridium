@@ -49,4 +49,8 @@ func TestApprovalsQueue(t *testing.T) {
 	if x, y := cornerIn(mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1040}, 380, 236, "windows"); x != 1528 || y != 792 {
 		t.Errorf("Windows': %d %d", x, y)
 	}
+	opts := approveWindowOpts("https://a.example", 10, 20, 1.1)
+	if !opts.Hidden || !opts.AlwaysOnTop || !opts.DisableResize {
+		t.Fatalf("approveWindowOpts must start hidden and stay always-on-top without resizing: %+v", opts)
+	}
 }

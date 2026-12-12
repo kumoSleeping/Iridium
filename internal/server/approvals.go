@@ -120,7 +120,23 @@ func (s *Server) approvalsOf(c caller, ss api.Session, asks []api.Ask) []api.App
 			x := esc
 			ask.Escalated = &x
 		}
-		out = append(out, api.Approval{ID: "step:" + ss.ID + ":" + a.RequestID, Kind: "step", Session: ss.ID, Name: s.askerName(ss), Agent: ss.Agent, Cwd: ss.Cwd, Ask: &ask})
+		chID, chName := "", ""
+		if chs := s.askScopeChannels(ss.ID); len(chs) > 0 {
+			chID = chs[0]
+			chName = s.channelName(chID)
+		}
+		out = append(out, api.Approval{
+			ID:          "step:" + ss.ID + ":" + a.RequestID,
+			Kind:        "step",
+			Session:     ss.ID,
+			Name:        s.askerName(ss),
+			Agent:       ss.Agent,
+			Cwd:         ss.Cwd,
+			Channel:     chID,
+			ChannelName: chName,
+			Summary:     approvalSummary(ask),
+			Ask:         &ask,
+		})
 	}
 	return out
 }
@@ -411,4 +427,64 @@ func (s *Server) approverWords(list []string) string {
 		out = append(out, s.senderWords(e, true))
 	}
 	return strings.Join(out, "、")
+}
+
+// approvalSummary returns a single-line summary for an approval popup: escalation reason first,
+// then ask description, then the primary tool target (command/path/url/query/question/plan),
+// falling back to the tool name.
+func approvalSummary(a api.Ask) string {
+	if a.Escalated != nil {
+		if s := oneLineSummary(a.Escalated.Reason); s != "" {
+			return s
+		}
+	}
+	if s := oneLineSummary(a.Description); s != "" {
+		return s
+	}
+	if target := askInputSummary(a.Input); target != "" {
+		if a.Tool != "" && !strings.EqualFold(a.Tool, target) {
+			return oneLineSummary(a.Tool + ": " + target)
+		}
+		return target
+	}
+	return oneLineSummary(a.Tool)
+}
+
+func askInputSummary(in any) string {
+	m, ok := in.(map[string]any)
+	if !ok {
+		return ""
+	}
+	for _, key := range []string{"command", "cmd", "file_path", "path", "pattern", "url", "query", "prompt", "plan"} {
+		if v, ok := m[key].(string); ok {
+			if s := oneLineSummary(v); s != "" {
+				return s
+			}
+		}
+	}
+	if qs, ok := m["questions"].([]any); ok && len(qs) > 0 {
+		if q0, ok := qs[0].(map[string]any); ok {
+			if q, ok := q0["question"].(string); ok {
+				if s := oneLineSummary(q); s != "" {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func oneLineSummary(s string) string {
+	for line := range strings.SplitSeq(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		r := []rune(line)
+		if len(r) > 120 {
+			return string(r[:120]) + "…"
+		}
+		return line
+	}
+	return ""
 }

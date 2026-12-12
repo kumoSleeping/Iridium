@@ -438,13 +438,19 @@ func withFaces(addr string, rows []api.SideRow) []api.SideRow {
 // that Iridium shown, at the row (in its page, not loaded again, when it is open); away: in its
 // window of its own; drop: off its favorites; order: its favorites in this order (ids, those
 // shown; the rest kept where they are).
-func (u *ui) sideAsk(raw string) {
+func (u *ui) sideAsk(fromServer, raw string) {
 	var a struct {
 		Op, Server, ID, View string
 		IDs                  []string
 		Press                bool
 	}
-	if json.Unmarshal([]byte(raw), &a) != nil || a.Server == "" {
+	if json.Unmarshal([]byte(raw), &a) != nil {
+		return
+	}
+	if a.Server == "" {
+		a.Server = fromServer
+	}
+	if a.Server == "" {
 		return
 	}
 	c, _ := loadConfig()
@@ -582,5 +588,5 @@ func (u *ui) oldFavAsk(raw string) {
 		return
 	}
 	b, _ := json.Marshal(map[string]string{"op": a.Op, "server": a.Server, "id": a.ID})
-	u.sideAsk(string(b))
+	u.sideAsk("", string(b))
 }

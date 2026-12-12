@@ -66,13 +66,13 @@ export function useWait(a: Ask): string | undefined {
  *  not to be answered. No toast: the line it becomes says it. */
 /** far: an ask of an agent of another Iridium (docs/link.md): a question is answered here by the
  *  one whose turn raised it (mine); the rest waits on that Iridium's own people. */
-export function AskInline({ session, ask, cwd, off, far }: { session: string; ask: Ask; cwd: string; off?: boolean; far?: { mine: boolean } }) {
+export function AskInline({ session, ask, cwd, off, far, bare }: { session: string; ask: Ask; cwd: string; off?: boolean; far?: { mine: boolean }; bare?: boolean }) {
   const { busy, answer } = useAnswer(session, false);
   const b = busy === ask.requestId;
   const own = useWait(ask);
   const wait = far ? (ask.kind !== "question" ? t("ask.waitFar") : far.mine ? undefined : t("ask.waitAsker")) : own;
   return (
-    <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
+    <div inert={off} role="alertdialog" aria-label={titleOf(ask)} className={cn("@container", !bare && "rounded-lg border border-edge p-2.5 pl-3", off && "opacity-60")}>
       {ask.kind === "question" ? <Question a={ask} busy={b} wait={wait} send={(r) => void answer(ask, r)} /> : <Decide a={ask} cwd={cwd} busy={b} wait={wait} send={(r) => void answer(ask, r)} />}
     </div>
   );
