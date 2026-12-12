@@ -143,6 +143,7 @@ func (u *ui) railRefresh() {
 			return
 		}
 		c, _ := loadConfig()
+		u.refreshTrayPanel(c)
 		u.mu.Lock()
 		shown, view := m.shown, m.view
 		var page *mygo.WebView

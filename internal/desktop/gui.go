@@ -38,10 +38,6 @@ var assets embed.FS
 type ui struct {
 	win  *mygo.Window
 	tray *mygo.Tray
-	// trayMenu: the tray's menu as drawn last; on a Mac and Windows it pops up from a click (trayClick).
-	trayMenu *mygo.Menu
-	// trayItems: the same, as the flyout draws it (trayflyout.go).
-	trayItems []*mygo.MenuItem
 	joins     *Joins
 	icon      []byte // the windows' own (Linux, Windows; a Mac's is its bundle's)
 
@@ -1273,6 +1269,10 @@ func (u *ui) drawMenu(c Config) {
 	if t == nil {
 		return // the app not ready yet: WhenReady draws it
 	}
+	if runtime.GOOS != "linux" {
+		u.refreshTrayPanel(c)
+		return
+	}
 	type item = mygo.MenuItem
 	click := func(f func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { f() }
@@ -1297,14 +1297,7 @@ func (u *ui) drawMenu(c Config) {
 		m = append(m, &item{Label: say("更新失败"), Click: click(func() { go u.upd.check(true) })})
 	}
 	m = append(m, mygo.Separator(), &item{Label: say("退出"), Click: click(mygo.App.Quit)})
-	menu := mygo.NewMenu(m)
-	if runtime.GOOS == "linux" {
-		t.SetMenu(menu)
-		return
-	}
-	u.mu.Lock()
-	u.trayMenu, u.trayItems = menu, m
-	u.mu.Unlock()
+	t.SetMenu(mygo.NewMenu(m))
 }
 
 func hostOf(address string) string {
@@ -1397,15 +1390,11 @@ func (u *ui) probe() {
 // click comes here again.
 func (u *ui) trayClick(t *mygo.Tray, right bool) {
 	u.mu.Lock()
-	items, open := u.trayItems, len(u.wins) > 0
+	open := len(u.wins) > 0
 	u.mu.Unlock()
 	if !right && !open {
 		go u.show()
 		return
 	}
-	if items == nil {
-		return
-	}
-	// Drawn as the rail's menus are, not the system's (trayflyout.go).
-	u.showTrayMenu(t, items)
+	u.showTrayPanel(t)
 }
