@@ -427,6 +427,10 @@ export interface Quota {
  */
 export interface AgentQuota {
   agent: Agent;
+  /**
+   * Node: the execution node in scope=used, empty for this Iridium.
+   */
+  node?: string;
   account?: string; // the login the agent reports (Claude: e-mail)
   plan?: string; // Claude: subscriptionType
   /**
@@ -454,6 +458,10 @@ export interface QuotaWindow {
   model?: string; // the one model it is for, if any
   percent: number /* float64 */;
   resetsAt?: number /* int64 */;
+  /**
+   * OtherTokens: tokens in this window outside the requesting node's share of the usage.
+   */
+  otherTokens?: number /* int64 */;
   /**
    * At: when this window was read (ms).
    */

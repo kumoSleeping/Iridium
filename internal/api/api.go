@@ -333,7 +333,9 @@ type Quota struct {
 // AgentQuota is one agent and account's windows. Live: a process of that agent and account runs,
 // so they are kept fresh; else they are the last read, and At says how old.
 type AgentQuota struct {
-	Agent   Agent  `json:"agent"`
+	Agent Agent `json:"agent"`
+	// Node: the execution node in scope=used, empty for this Iridium.
+	Node    string `json:"node,omitempty"`
 	Account string `json:"account,omitempty"` // the login the agent reports (Claude: e-mail)
 	Plan    string `json:"plan,omitempty"`    // Claude: subscriptionType
 	// PlanType: the plan as the quota read itself says it (Claude: get_usage's subscription_type,
@@ -359,6 +361,8 @@ type QuotaWindow struct {
 	Model    string  `json:"model,omitempty"` // the one model it is for, if any
 	Percent  float64 `json:"percent"`
 	ResetsAt int64   `json:"resetsAt,omitempty"`
+	// OtherTokens: tokens in this window outside the requesting node's share of the usage.
+	OtherTokens int64 `json:"otherTokens,omitempty"`
 	// At: when this window was read (ms).
 	At int64 `json:"at,omitempty"`
 	// Cached: not as the last read says it, which lacked it (Claude's reads now and then carry

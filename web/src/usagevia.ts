@@ -6,23 +6,22 @@
 import { SystemID, type Usage } from "./api/types.gen";
 import { selfNode } from "./who";
 
-/** Between the app a row came by and whose it was, in a source's key. */
+export type UsageScope = "agents" | "used";
+
+/** Between the app or execution node and the login, in a list key. */
 export const VIA = "\u0001";
 
 /** The group of Iridium's own. */
 export const IRIDIUM = "";
 
-/** usage with each row that came by an app (api.UsageRow.via) a source of its own, keyed
- *  "<via>\u0001<terminal>", named as whose it was: the page tells one login's own from what it
- *  did by a computer. */
-export function byVia(u: Usage): Usage;
-export function byVia(u: Usage | undefined): Usage | undefined;
-export function byVia(u: Usage | undefined): Usage | undefined {
-  if (!u || !u.rows.some((r) => r.via)) return u;
+/** Keep the original login key for local rows and the login's metadata for each prefixed key. */
+function keyedBy(u: Usage | undefined, field: "via" | "machine"): Usage | undefined {
+  if (!u || !u.rows.some((r) => r[field])) return u;
   const terminals = { ...u.terminals };
   const rows = u.rows.map((r) => {
-    if (!r.via) return r;
-    const key = r.via + VIA + r.terminal;
+    const prefix = r[field];
+    if (!prefix) return r;
+    const key = prefix + VIA + r.terminal;
     const w = u.terminals[r.terminal];
     if (w) terminals[key] = w;
     return { ...r, terminal: key };
@@ -30,27 +29,45 @@ export function byVia(u: Usage | undefined): Usage | undefined {
   return { ...u, rows, terminals };
 }
 
+/** One source per app a login came by. */
+export function byVia(u: Usage): Usage;
+export function byVia(u: Usage | undefined): Usage | undefined;
+export function byVia(u: Usage | undefined) {
+  return keyedBy(u, "via");
+}
+
+/** One entry per execution node and login, even when the same login used several nodes. */
+export function byNode(u: Usage): Usage;
+export function byNode(u: Usage | undefined): Usage | undefined;
+export function byNode(u: Usage | undefined) {
+  return keyedBy(u, "machine");
+}
+
+export const loginOf = (key: string) => key.slice(key.indexOf(VIA) + 1);
+
 /** The group source key is in: the app it came by; an app's own (its TOKEN, no login said), its
  *  own; Iridium's (IRIDIUM) for this node's people (UsageWho.app its node's ID), Iridium's own
- *  (SystemID), and one no longer known. */
-export function groupOf(u: Usage | undefined, key: string): string {
+ *  (SystemID), and one no longer known. In the used scope an unprefixed row always ran here. */
+export function groupOf(u: Usage | undefined, key: string, scope: UsageScope = "agents"): string {
   const i = key.indexOf(VIA);
   if (i >= 0) return key.slice(0, i);
+  if (scope === "used") return IRIDIUM;
   const w = u?.terminals[key];
   if (!key || !w || w.app === SystemID || w.app === selfNode()) return IRIDIUM;
   return key;
 }
 
-/** Sources (in their order) in their groups: Iridium's first, the rest as their sources come
- *  (the order is by the measure: the group of the most first). */
-export function grouped<T extends { id: string }>(u: Usage | undefined, xs: readonly T[]): { id: string; xs: T[] }[] {
-  const out = new Map<string, T[]>([[IRIDIUM, []]]);
+/** Iridium first. Source groups follow their first login; execution nodes rank by the sum of
+ *  their logins' full-range values, even while their displayed figures are for a single day. */
+export function grouped<T extends { id: string; rangeValue: number }>(u: Usage | undefined, xs: readonly T[], scope: UsageScope): { id: string; xs: T[] }[] {
+  const out = new Map<string, { id: string; xs: T[]; total: number }>();
   for (const x of xs) {
-    const g = groupOf(u, x.id);
-    const list = out.get(g) ?? [];
-    list.push(x);
-    out.set(g, list);
+    const id = groupOf(u, x.id, scope);
+    const g = out.get(id) ?? { id, xs: [], total: 0 };
+    g.xs.push(x);
+    if (scope === "used") g.total += x.rangeValue;
+    out.set(id, g);
   }
-  return [...out].filter(([, list]) => list.length > 0).map(([id, list]) => ({ id, xs: list }));
+  return [...out.values()].sort((a, b) => Number(b.id === IRIDIUM) - Number(a.id === IRIDIUM) || b.total - a.total);
 }
 

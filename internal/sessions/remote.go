@@ -122,6 +122,13 @@ func (r *Remote) Gives(what string) bool {
 	return slices.Contains(r.hello.Gives, what)
 }
 
+// Has reports whether the peer advertised method in its last hello.
+func (r *Remote) Has(method string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.hello.Methods, method)
+}
+
 // NewRemote is the sessions app's Iridium runs for this one.
 func NewRemote(app string) *Remote {
 	return &Remote{App: app, waiting: map[int64]chan Msg{}, last: map[string]*api.SessionState{}, reads: map[string]*stateRead{}, from: map[string]string{}, turnFrom: map[string]string{}}
@@ -855,6 +862,12 @@ func (r *Remote) PeerUsage(ctx context.Context, ask UsageAsk) (u api.Usage, err 
 	if err == nil && r.UsageHere != nil {
 		r.UsageHere(&u)
 	}
+	return
+}
+
+// PeerQuota reads the quota this peer shares, using the same clock as its usage buckets.
+func (r *Remote) PeerQuota(ctx context.Context, offset int) (q api.Quota, err error) {
+	err = r.call(ctx, "PeerQuota", []any{&q}, offset)
 	return
 }
 

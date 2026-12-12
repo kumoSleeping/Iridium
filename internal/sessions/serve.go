@@ -69,6 +69,8 @@ type Peer interface {
 	// PeerUsage is the usage here of that Iridium's own (its people, agents and bots' logins,
 	// and it as no one: GET internal/usage?app=<it>), as ask says; docs/link.md "用量".
 	PeerUsage(ctx context.Context, ask UsageAsk) (api.Usage, error)
+	// PeerQuota is the cached quota of the agents offered to this peer. Offset is seconds east of UTC.
+	PeerQuota(ctx context.Context, offset int) (api.Quota, error)
 	// From is where what it gives session id in call c comes from here (session.From): its
 	// words are its own, whoever said them there; whose the call is there (c.Who) the login of it
 	// they came by, its use counted to (docs/link.md "用量").
@@ -92,7 +94,7 @@ type Peer interface {
 // it is of: a session, run for that Iridium; a folder's file, in a shared group's folder
 // (PeerFolders).
 var PeerCalls = map[string]bool{
-	"Open": true, "Close": true, "Choices": true, "PeerUsage": true,
+	"Open": true, "Close": true, "Choices": true, "PeerUsage": true, "PeerQuota": true,
 	"Folders": true, "FolderList": true, "FolderStat": true, "FolderRead": true, "FolderWritePart": true, "FolderMkdir": true,
 }
 

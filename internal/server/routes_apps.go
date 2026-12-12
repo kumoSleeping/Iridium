@@ -84,7 +84,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/usage/reassign", s.usageMove)
 	// Each agent's account as last read: its quota windows, or its balance (dsh); asked for, not
 	// carried (kumo, 2026-11-24).
-	mux.HandleFunc("GET /v1/internal/quota", s.manage(func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.m.Quota()) }))
+	mux.HandleFunc("GET /v1/internal/quota", s.manage(s.quota))
 	mux.HandleFunc("POST /v1/internal/quota/refresh", s.manage(s.quotaRefresh))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/quota", s.manageOrGuest(s.sessionQuota))
 	mux.HandleFunc("GET /v1/internal/public", s.manage(s.publicState))

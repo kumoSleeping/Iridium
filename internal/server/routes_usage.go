@@ -50,17 +50,10 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 	by := r.URL.Query().Get("by")
-	// offset=<seconds east of UTC>: the days and hours by the asker's clock (otae #1260: a page in
-	// another zone than this machine read its hours as its own, hours off); this machine's by
-	// default.
-	loc, offset := time.Local, localOffset()
-	if v := r.URL.Query().Get("offset"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < -maxOffset || n > maxOffset {
-			fail(w, http.StatusBadRequest, "offset is seconds east of UTC, -50400 to 50400")
-			return
-		}
-		loc, offset = time.FixedZone("", n), n
+	loc, offset, err := usageClock(r)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	used := false
 	switch r.URL.Query().Get("scope") {
@@ -158,7 +151,6 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out api.Usage
-	var err error
 	if used {
 		out, err = s.usedUsage(r.Context(), sessions.UsageAsk{Days: days, By: by, Offset: offset, Only: only})
 	} else {
@@ -180,13 +172,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 // (nil: any); by channel, each named as here. One that does not answer by channel
 // (sessions.GivesChannelUsage) is not asked: Missing.
 func (s *Server) farChannels(ctx context.Context, out *api.Usage, ask sessions.UsageAsk, keep func(string) bool) {
-	var apps []string
-	for _, e := range s.gate().Access().Endpoints {
-		if isNode(e) && (keep == nil || keep(e.ID)) {
-			apps = append(apps, e.ID)
-		}
-	}
-	s.withFar(ctx, out, apps, ask, func(rm *sessions.Remote) bool { return rm.Gives(sessions.GivesChannelUsage) })
+	s.withFar(ctx, out, s.linkedNodes(keep), ask, func(rm *sessions.Remote) bool { return rm.Gives(sessions.GivesChannelUsage) })
 	if ask.By != "channel" {
 		return
 	}
@@ -220,6 +206,19 @@ func localOffset() int {
 	return off
 }
 
+// usageClock is the clock for usage and quota buckets, including those requested from peers.
+func usageClock(r *http.Request) (*time.Location, int, error) {
+	v := r.URL.Query().Get("offset")
+	if v == "" {
+		return time.Local, localOffset(), nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < -maxOffset || n > maxOffset {
+		return nil, 0, errors.New("offset is seconds east of UTC, -50400 to 50400")
+	}
+	return time.FixedZone("", n), n, nil
+}
+
 // usedUsage is the usage of this node's own (its people, its bots' logins, Iridium itself),
 // wherever it ran (scope=used, kumo #162): the rows here not counted to another Iridium, and
 // what each Iridium linked here answers of this one's there (Peer.PeerUsage, named as farUsage
@@ -231,22 +230,23 @@ func (s *Server) usedUsage(ctx context.Context, ask sessions.UsageAsk) (api.Usag
 	if err != nil {
 		return api.Usage{}, err
 	}
-	var apps []string
-	for _, e := range s.gate().Access().Endpoints {
-		if isNode(e) {
-			apps = append(apps, e.ID)
-		}
-	}
-	s.withFar(ctx, &out, apps, ask, nil)
+	s.withFar(ctx, &out, s.linkedNodes(nil), ask, nil)
 	return out, nil
 }
 
-// withFar adds to out what each Iridium of apps (linked here, by its app's ID) answers of ask
-// (Peer.PeerUsage), its rows' Node that Iridium where they say none. One not connected, not
-// answering in remoteWait, or not asked (may: nil, each is), is in Missing; each named in
-// Terminals.
-func (s *Server) withFar(ctx context.Context, out *api.Usage, apps []string, ask sessions.UsageAsk, may func(*sessions.Remote) bool) {
-	got := make([]*api.Usage, len(apps))
+func (s *Server) linkedNodes(keep func(string) bool) []string {
+	var apps []string
+	for _, e := range s.gate().Access().Endpoints {
+		if isNode(e) && (keep == nil || keep(e.ID)) {
+			apps = append(apps, e.ID)
+		}
+	}
+	return apps
+}
+
+// readPeers runs independent snapshot reads together, keeping the input order and a per-peer timeout.
+func readPeers[T any](ctx context.Context, s *Server, apps []string, may func(*sessions.Remote) bool, read func(context.Context, *sessions.Remote) (T, error)) []*T {
+	got := make([]*T, len(apps))
 	var wg sync.WaitGroup
 	for i, app := range apps {
 		rm := s.far.Remote(app)
@@ -256,14 +256,26 @@ func (s *Server) withFar(ctx context.Context, out *api.Usage, apps []string, ask
 		wg.Go(func() {
 			cctx, cancel := context.WithTimeout(ctx, remoteWait)
 			defer cancel()
-			if u, err := rm.PeerUsage(cctx, ask); err == nil {
-				got[i] = &u
-			} else {
-				s.logf("server: usage at %s: %v", app, err)
+			v, err := read(cctx, rm)
+			if err != nil {
+				s.logf("server: reading snapshot from %s: %v", app, err)
+				return
 			}
+			got[i] = &v
 		})
 	}
 	wg.Wait()
+	return got
+}
+
+// withFar adds to out what each Iridium of apps (linked here, by its app's ID) answers of ask
+// (Peer.PeerUsage), its rows' Node that Iridium where they say none. One not connected, not
+// answering in remoteWait, or not asked (may: nil, each is), is in Missing; each named in
+// Terminals.
+func (s *Server) withFar(ctx context.Context, out *api.Usage, apps []string, ask sessions.UsageAsk, may func(*sessions.Remote) bool) {
+	got := readPeers(ctx, s, apps, may, func(ctx context.Context, rm *sessions.Remote) (api.Usage, error) {
+		return rm.PeerUsage(ctx, ask)
+	})
 	name := func(id string, w api.UsageWho, ok bool) {
 		if _, done := out.Terminals[id]; !done && ok {
 			out.Terminals[id] = w

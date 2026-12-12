@@ -9,7 +9,7 @@ import type { Agent, AgentQuota, QuotaWindow, Usage, UsageRow } from "./api/type
 import { t, useLang } from "./i18n";
 import { windowNote } from "./chat/meters";
 import { quotaKey, windowName } from "./quota";
-import { AGENTS, cn, Logo, Tip } from "./ui";
+import { AGENTS, cn, Logo, PeerFace, ServerFace, Tip } from "./ui";
 
 /** The 其他 part's key: turns no source is known for. */
 export const OTHER = "\u0002other";
@@ -25,8 +25,11 @@ export function spanStart(w: QuotaWindow, now = Date.now()): number | undefined 
   return (w.resetsAt && w.resetsAt > now ? w.resetsAt : now) - len;
 }
 
-/** When a usage bucket began: "2006-01-02T15" an hour, "2006-01-02" a day, the computer's time. */
-const bucketStart = (key: string) => new Date(key.includes("T") ? `${key}:00` : `${key}T00:00`).getTime();
+/** Node usage and its anonymous share both use the viewer's fixed UTC offset, including across a clock change. */
+const bucketStart = (key: string, offset?: number) => {
+  const stamp = key.includes("T") ? `${key}:00` : `${key}T00:00`;
+  return offset === undefined ? Date.parse(stamp) : Date.parse(stamp + "Z") - offset;
+};
 
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Whether a row's model is the window's: a window of all models, or one whose model (any of
@@ -39,17 +42,20 @@ const rowTokens = (r: UsageRow) => r.input + r.output + r.cacheRead + r.cacheWri
  *  来源 list's), 其他 last; its parts add up to its percent. u: the hourly usage for a 5 小时 window,
  *  the daily for a 7 天 one (each bucket from its start counted whole). known: a source that has a
  *  name and colour; the rest are 其他. Nothing used in the span: all of it 其他. */
-export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now()): [string, number][] {
+export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now(), node?: string): [string, number][] {
   const pct = Math.max(0, Math.min(100, w.percent));
   if (pct <= 0) return [];
   const start = spanStart(w, now);
   if (start === undefined || !u) return [[OTHER, pct]];
   // A bucket that began before the span but ends in it counts too: a day or hour is not split.
   const step = u.days[0]?.includes("T") ? HOUR : 24 * HOUR;
+  const offset = node === undefined ? undefined : -new Date(now).getTimezoneOffset() * 60_000;
   const by = new Map<string, number>();
-  let all = 0;
+  let all = Math.max(0, w.otherTokens ?? 0);
+  if (all) by.set(OTHER, all);
   for (const r of u.rows) {
-    if (r.agent !== agent || !ofModel(w, r.model) || bucketStart(r.day) + step <= start) continue;
+    if (node !== undefined && (r.machine ?? "") !== node) continue;
+    if (r.agent !== agent || !ofModel(w, r.model) || bucketStart(r.day, offset) + step <= start) continue;
     const n = rowTokens(r);
     if (n <= 0) continue;
     const id = known(r.terminal) ? r.terminal : OTHER;
@@ -91,36 +97,54 @@ function ShareRow({ agent, w, label, parts, color, name }: { agent: Agent; w: Qu
   );
 }
 
-/** Every agent's quota windows under the 模型 table, named without the account: the server gives
- *  each agent's the account it is logged in to alone (kumo, 2026-12-09). qs: the accounts read
- *  (quotaRead); hour, week:
- *  the usage of the last 24 hours by hour and of the last 7 days by day (byVia's); hidden: the
- *  harnesses taken out of the page. Nothing read: nothing drawn. */
-export function UsageQuota({ qs, hour, week, hidden, order, color, name }: { qs: AgentQuota[]; hour: Usage | undefined; week: Usage | undefined; hidden: ReadonlySet<Agent>; order: readonly string[]; color: (id: string) => string | undefined; name: (id: string) => string }) {
+type QuotaNodes = { order: readonly string[]; name: (id: string) => string; avatar: (id: string) => string | undefined };
+
+/** Quota windows for the visible harnesses. The used scope groups them by execution node;
+ *  hour and week carry the matching scope's login keys. */
+export function UsageQuota({ qs, hour, week, hidden, order, color, name, nodes }: { qs: AgentQuota[]; hour: Usage | undefined; week: Usage | undefined; hidden: ReadonlySet<Agent>; order: readonly string[]; color: (id: string) => string | undefined; name: (id: string) => string; nodes?: QuotaNodes }) {
   useLang();
   const shown = AGENTS.flatMap((a) => (hidden.has(a) ? [] : qs.filter((q) => q.agent === a && q.windows.length > 0)));
   if (!shown.length) return null;
   const known = (id: string) => !!color(id);
   const paint = (id: string) => (id === OTHER ? "var(--ink-4)" : (color(id) ?? "var(--ink-4)"));
   const named = (id: string) => (id === OTHER ? t("usage.other") : name(id));
+  const groups = new Map<string, AgentQuota[]>();
+  for (const q of shown) {
+    const id = q.node ?? "";
+    const group = groups.get(id) ?? [];
+    group.push(q);
+    groups.set(id, group);
+  }
+  const ids = [...groups.keys()];
+  if (nodes) {
+    const rank = new Map(nodes.order.map((id, i) => [id, i]));
+    rank.set("", -1);
+    ids.sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size) || nodes.name(a).localeCompare(nodes.name(b)) || a.localeCompare(b));
+  }
+  const now = Date.now();
   return (
     <section aria-label={t("quota.title")} className="g-fade flex flex-col gap-2">
       <span className="text-[length:calc(11px*var(--s))] leading-6 text-ink-4">{t("quota.title")}</span>
-      <ul className="m-0 flex list-none flex-col gap-3 p-0">
-        {shown.flatMap((q) =>
-          q.windows.map((w) => (
-            <ShareRow
-              key={quotaKey(q, w)}
-              agent={q.agent}
-              w={w}
-              label={windowName(q.agent, w)}
-              parts={shares(q.agent, w, w.group === "session" ? hour : week, known, order)}
-              color={paint}
-              name={named}
-            />
-          )),
-        )}
-      </ul>
+      {ids.map((id) => {
+        const title = nodes && (ids.length > 1 || id !== "") ? nodes.name(id) : undefined;
+        return (
+          <div key={id} role={title ? "group" : undefined} aria-label={title} className="flex flex-col gap-2">
+            {title && (
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
+                {id ? <PeerFace id={id} src={nodes?.avatar(id)} name={title} size={14} /> : <ServerFace size={14} />}
+                <span className="truncate">{title}</span>
+              </span>
+            )}
+            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+              {groups.get(id)!.flatMap((q) => q.windows.map((w) => (
+                <ShareRow key={`${id}\u0000${quotaKey(q, w)}`} agent={q.agent} w={w} label={windowName(q.agent, w)}
+                  parts={shares(q.agent, w, w.group === "session" ? hour : week, known, order, now, nodes ? id : undefined)}
+                  color={paint} name={named} />
+              )))}
+            </ul>
+          </div>
+        );
+      })}
     </section>
   );
 }
