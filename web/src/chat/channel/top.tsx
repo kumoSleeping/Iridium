@@ -369,7 +369,7 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
         <Sub icon={<Archive size={15} />} label={t("channel.archived")} now={String(members!.archived!.length)} i={0}>
           {members!.archived!.map((m) => (
             <Menu.Item key={m.member} onClick={() => void bringBack(m)} className={ITEM}>
-              {far ? <MemberPic member={m.member} name={m.shown || m.nick || m.name || ""} avatar={m.avatar} agent={m.agent} node={m.node} size={16} /> : <Face id={m.session!} agent={m.agent ?? "claude"} size={16} />}
+              {far ? <MemberPic member={m.member} name={m.shown || m.nick || m.name || ""} avatar={m.avatar} agent={m.agent} node={m.node} size={16} /> : <Face id={m.session!} agent={m.agent ?? "claude"} src={m.avatar} size={16} />}
               <span className="min-w-0 flex-1 truncate">{m.shown || m.nick || agentName(m.agent ?? "claude")}</span>
               <span className="shrink-0 text-xs text-ink-3">{t("channel.bringBack")}</span>
             </Menu.Item>
@@ -388,12 +388,12 @@ function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { i
 function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void }) {
   const here = localSession(a) !== undefined;
   // Its record here by its ID (who.ts recordOf): a node's "<node>/<session>".
-  const rec = here ? null : recordOf(a) || null;
+  const rec = recordOf(a);
   const st = useSession(rec);
   // A node's agent: its state asked again once the list is drawn (idle), its menu whole as it opens.
-  useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
-  const icon = here ? <Face id={a.session} agent={a.agent} size={16} /> : <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} node={a.node} size={16} />;
-  const lead = <ContextMark session={st?.id ?? a.session} summary={st?.context} />;
+  useAhead(!here && rec ? () => void nodeStateAhead(rec) : undefined, [here, rec]);
+  const icon = <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} size={16} />;
+  const lead = <ContextMark session={rec} summary={st?.context} />;
   const label = useNodeName(a, a.nick || agentName(a.agent));
   // Its colour, a stroke over its name (colors.tsx).
   const color = useAgentColor(a);

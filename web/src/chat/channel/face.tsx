@@ -233,7 +233,7 @@ export function MemberPic({ member, name, agent, avatar, size }: MemberOf & { si
   if (w.kind === "agent" && agent)
     return (
       <span className="g-disc grid shrink-0 place-items-center rounded-face" style={{ width: size, height: size }}>
-        <Face id={w.session!} agent={agent} size={size} logo={Math.round(size * 0.64)} />
+        <Face id={w.session!} agent={agent} src={avatar} size={size} logo={Math.round(size * 0.64)} />
       </span>
     );
   const login = d?.logins.find((l) => loginID(l, d.apps) === member);

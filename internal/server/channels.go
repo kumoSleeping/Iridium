@@ -91,9 +91,7 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 				// One another Iridium runs (no row in the list): its lamp and face as it last said.
 				if st, _ := s.far.FarLast(m.Session); st != nil {
 					a.ShowSession(st.Session, id)
-					if st.Face != "" {
-						a.Avatar = agentFaceURL(m.Session, st.Face)
-					}
+					a.Avatar = sessionFaceURL(st)
 				}
 				agents = append(agents, a)
 			}
@@ -277,9 +275,9 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 				am.Agent, am.Status, am.Cwd, am.Computer, am.Node = st.Agent, st.Status, st.Cwd, st.Computer, st.Node
 				s.keepChoices(st)
 				am.Name = s.sessionName(st)
+				am.Avatar = sessionFaceURL(st)
 				am.Model, am.Effort = satori.ModelID(*st), cmp.Or(st.Effort, st.EffortNow)
 			}
-			am.Avatar = s.AgentAvatar(m.Session)
 		}
 		out.Members = append(out.Members, am)
 	}
@@ -1527,10 +1525,19 @@ func (s *Server) channelFaceIn(src faceSrc, ch string) (image []byte, version st
 // (its state's Face); "" if it has none.
 func (s *Server) AgentAvatar(id string) string {
 	st, err := s.ss.State(id)
-	if err != nil || st.Face == "" {
+	if err != nil {
 		return ""
 	}
-	return agentFaceURL(id, st.Face)
+	return sessionFaceURL(st)
+}
+
+// sessionFaceURL uses the version in the same snapshot as the member's
+// node and status. No second lookup on the link is needed.
+func sessionFaceURL(st *api.SessionState) string {
+	if st.Face == "" {
+		return ""
+	}
+	return agentFaceURL(st.ID, st.Face)
 }
 
 // agentFaceURL is where the face of session id's agent is fetched here, at its version ("" none
@@ -2053,7 +2060,7 @@ func (s *Server) archivedOf(ch string) []api.ChannelMember {
 			continue
 		}
 		am := api.ChannelMember{Member: member, Session: id, Nick: a.Nick, On: a.On, Agent: st.Agent, Status: st.Status, Cwd: st.Cwd, Computer: st.Computer, Node: st.Node, Name: s.sessionName(st)}
-		am.Avatar = s.AgentAvatar(id)
+		am.Avatar = sessionFaceURL(st)
 		all = append(all, one{a.At, am})
 	}
 	slices.SortFunc(all, func(a, b one) int { return cmp.Compare(b.at, a.at) })

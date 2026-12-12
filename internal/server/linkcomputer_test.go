@@ -686,6 +686,9 @@ func TestFarChannelMemberLamp(t *testing.T) {
 				}
 				for _, a := range row.Agents {
 					if a.Session == r.far && a.Agent == api.AgentClaude {
+						if a.Node != r.b.s.far.Far(r.far) {
+							t.Fatalf("running node missing from channel %s: %q", row.ID, a.Node)
+						}
 						lamps[row.ID] = a.Status
 					}
 				}

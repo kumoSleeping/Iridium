@@ -73,11 +73,12 @@ function Pic({ a, size, logo }: { a: AgentRow; size: number; logo: number }) {
  *  "<node>/<session>" (recordOf); none for one of this Iridium's. */
 const nodeRec = (a: AgentRow) => (who(a.member).node && isAgent(a.member) ? recordOf(a) : null);
 
-/** What an agent's lamp says: its row's; a node's agent's, its state as its node gave it (its row
- *  says what its message said), till then its row's. */
-function useStatus(a: AgentRow): AgentRow["status"] {
-  const st = useSession(nodeRec(a));
-  return st ? lampOf(st) : a.status;
+/** A local member's lamp comes with its row. For another node's member
+ *  the card waits for its state. The face can use the row meanwhile. */
+function useStatus(a: AgentRow): AgentRow["status"] | undefined {
+  const rec = nodeRec(a);
+  const st = useSession(rec);
+  return st ? lampOf(st) : rec ? undefined : a.status;
 }
 
 /** An agent's face beside what it said (the user, 2026-11-13): its harness's logo on a disc, its
@@ -89,7 +90,7 @@ function useStatus(a: AgentRow): AgentRow["status"] {
 export function AgentFace({ channel, a, can = canOf(a), call, record, may, size = 28 }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; size?: number }) {
   const [asked, setAsked] = useState<Ask | null>(null);
   const node = useNode(a);
-  const status = useStatus(a);
+  const status = useStatus(a) ?? a.status;
   const rec = nodeRec(a);
   const seen = useAhead(rec ? () => void nodeStateAhead(rec) : undefined, [rec]);
   // Its card and its menu, one open at a time (facepop.ts).
@@ -165,7 +166,6 @@ function CardOf({ channel, a, can, call, record, may, done, edit }: Parameters<t
   // A node's agent's: as its state there says, once it came (asked with its channel, as its face
   // is pointed at); else not said.
   const status = useStatus(a);
-  const stated = here || !!useSession(nodeRec(a));
   // A node's agent: what it runs as there where it has no nick; under it, that where it is not its
   // nick, else its kind. Its colour a stroke over it (colors.tsx).
   const rawName = a.nick || (here ? agentName(a.agent) : a.name || kind || a.member);
@@ -187,7 +187,7 @@ function CardOf({ channel, a, can, call, record, may, done, edit }: Parameters<t
       }
       sub={here ? a.name || agentName(a.agent) : a.name && a.name !== a.nick ? a.name : kind}
       state={
-        can.lamp && stated ? (
+        can.lamp && status ? (
           <>
             <Lamp status={status} />
             {sessionStatusText({ status })}
@@ -375,9 +375,8 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
   // Its session's state: this Iridium's, or a node's agent's as its node gave it (nodeRec: asked
   // with its channel's first screen and as its face or row is pointed at, chats.ts nodeStateAhead),
   // its menu the same (docs/link.md "谁"; kumo, 2026-12-08: 远端和本地一样).
-  const id = localSession(a);
-  const real = useSession(id ?? nodeRec(a));
-  const row = useList()?.find((x) => id !== undefined && x.id === id);
+  const real = useSession(recordOf(a));
+  const row = useListRow(localSession(a));
   const s = real ?? (row && ghostOf(row));
   // A guest of the channel: what its agents are set to as a member has it, from what it is shown
   // of each (docs/api.md "身份"); before that is there, 提及 alone.
@@ -404,7 +403,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   // A node's agent (who.ts): its session there by "<node>/<session>" (nodeRec), what is done to it
   // done there; what may be done, what its node gives (canOf, CAN_NODE).
   const far = nodeRec(a);
-  const sid = far ?? a.session;
+  const sid = recordOf(a);
   const can = canOf(a);
   // What its items open in the popover at its face, asked as the menu opens: 编辑资料.
   useAhead(() => full && can.edit && prefetchEdit(qc, channel, sid, true), [sid, channel, full, can.edit]);
@@ -519,7 +518,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     // The session the channel is stays in it: shown, not offered.
     remove: (i) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), { tone: "text-err" }),
   };
-  const list = memberMenu({ may, full, call: !!call && !!a.nick, models: can.model ? m.models.length : 0, modes: far ? 0 : mode.modes.length, busy: can.stop && BUSY.has(s.status), session: !!view, keep: (!s.node || !!far) && !a.person, edit: can.edit, approve: (s.agent || a.agent) === "claude" });
+  const list = memberMenu({ may, full, call: !!call && !!a.nick, models: can.model ? m.models.length : 0, modes: far ? 0 : mode.modes.length, busy: can.stop && BUSY.has(s.status), session: !!view, keep: !a.person, edit: can.edit, approve: (s.agent || a.agent) === "claude" });
   // Its colour at the foot (kumo, 2026-12-08): its session's tag, the dots of its row's menu
   // (colors.tsx), for one of the channel's people, a guest too (guestPatch); a node's agent's set
   // there, its node deciding (agentTags). One run elsewhere for this one: kept there, set through

@@ -197,8 +197,8 @@ func TestFarMember(t *testing.T) {
 	if _, _, ok, _ := b.s.st.Avatar(face); ok {
 		t.Fatal("its face kept at B")
 	}
-	if st, err := b.s.ss.State(far); err != nil || st.Face == "" {
-		t.Fatalf("its face's version at B: %+v %v", st, err)
+	if st, err := b.s.ss.State(far); err != nil || st.Face == "" || ms.Members[i].Avatar != agentFaceURL(far, st.Face) {
+		t.Fatalf("its face's version at B: member=%q state=%+v %v", ms.Members[i].Avatar, st, err)
 	}
 	// A keeps B's call as its own too: the turn that took it is B's (route.Call.Ir).
 	turns := make(chan string, 4)

@@ -4,7 +4,7 @@
 // (internal/deliver Mentions) and put into the composer; the agents listed under a channel's row;
 // a channel's lamp.
 import type { Asked, AskAnswer, ChannelMessage } from "../../api/client";
-import { type Agent, type ChannelMember, type Device, type FileRef, type Queued as QueuedInput, type Session, type Status, SystemID, type Trigger, type Ask } from "../../api/types.gen";
+import { type Agent, type ChannelAgent, type ChannelMember, type Device, type FileRef, type Queued as QueuedInput, type Session, type Status, SystemID, type Trigger, type Ask } from "../../api/types.gen";
 import { blockOf } from "../../satori";
 import { fencedAt } from "../codeparts";
 import { seeMath } from "../mathload";
@@ -514,16 +514,17 @@ export function quoteAt(m: Pick<Msg, "author">, mine: boolean, agents: Pick<Agen
 export type AgentRow = { session: string; member: string; agent: Agent; nick: string; call?: string; name: string; status: Status; on: Trigger[]; approvers?: string[]; avatar?: string; person?: boolean; node?: string };
 
 /** A channel's agent as every place that lists it draws it (the page's agents and header, the
- *  members' list): one row, one light. m: its member row (none yet: the list row's seed, its kind
- *  and nick); live: its carried state, else row, its list row. Its kind and node as it runs
+ *  members' list): one row, one light. m: its member row. Before it arrives
+ *  the channel's list row supplies the picture, node and lamp. Its kind and node as it runs
  *  (live, else row) first, then as the member says; its lamp as it runs (ui.tsx lampOf: elsewhere
  *  and waiting there, amber), the member's status only when neither is known. */
-export function agentRow(session: string, m: ChannelMember | undefined, live?: Lit, row?: Lit, seed?: { agent?: string; nick?: string }): AgentRow {
+export function agentRow(session: string, m: ChannelMember | undefined, live?: Lit, row?: Lit, seed?: Partial<ChannelAgent>): AgentRow {
   const of = live ?? row;
   const agent = (of?.agent || m?.agent || seed?.agent || "claude") as Agent;
-  const node = nodeOf(m) || nodeOf(of);
+  const node = nodeOf(m) || nodeOf(of) || seed?.node;
+  const avatar = m ? m.avatar : seed?.avatar;
   const member = m?.member ?? agentID({ session });
-  return { session, member, agent, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on), ...(m?.approvers?.length ? { approvers: m.approvers } : {}), ...(node ? { node } : {}) };
+  return { session, member, agent, nick: m?.shown || m?.nick || seed?.nick || "", call: m ? m.nick || member : undefined, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? seed?.status ?? "idle"), on: onOf(m?.on), ...(avatar ? { avatar } : {}), ...(m?.approvers?.length ? { approvers: m.approvers } : {}), ...(node ? { node } : {}) };
 }
 /** What agentRow reads of a session's state or list row. */
 type Lit = { agent?: string; status: Status; needs?: string; node?: string | null };

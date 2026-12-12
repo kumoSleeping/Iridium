@@ -2031,6 +2031,7 @@ export interface Injection {
 export interface ChannelAgent {
   session: string;
   agent?: Agent;
+  node?: string; // where the session runs, as on Session
   nick?: string;
   status?: Status; // empty at rest
   avatar?: string;

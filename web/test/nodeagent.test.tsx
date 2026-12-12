@@ -12,13 +12,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { knowMe } from "../src/api/client";
 import type { App, ChannelMembers, Login } from "../src/api/types.gen";
-import { msgOf, type AgentRow } from "../src/chat/channel/lib";
+import { agentRow, msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { AgentBars, GroupView, personWho } from "../src/chat/channel/page";
 import { sessionQuotaQ } from "../src/chats";
 import { forgetRefreshes } from "../src/quota";
 import { go, route, useUsageAt } from "../src/route";
 import { usePlaceName } from "../src/usage";
 import { grouped, ordered } from "../src/chat/channel/rows";
+import { MemberPic } from "../src/chat/channel/face";
 import { AgentFace } from "../src/chat/channel/members";
 import { usePeople } from "../src/chat/channel/person";
 import { useRecvGroups, type RecvGroups } from "../src/chat/channel/recv";
@@ -299,6 +300,18 @@ describe("a node's agent's menu (docs/link.md \"谁\"; kumo, 2026-12-08: 远端�
   });
   const item = (items: HTMLElement[], label: string) => items.find((i) => (i.textContent ?? "").startsWith(label))!;
 
+  test("a Link agent in this channel saves a role here by its local session ID", async () => {
+    const row = { ...kaede, session: "s1", member: "home/agent:s1", nick: "Mio" };
+    setCarried("session:s1", state("s1", { node: "otae" }));
+    const host = await draw(<AgentFace channel="c1" a={row} may />);
+    const face = host.querySelector("button")!;
+    await act(async () => face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+    const save = item([...document.querySelectorAll<HTMLElement>("[role=menuitem]")], t("profile.roleSave"));
+    expect(save).toBeDefined();
+    await act(async () => save.click());
+    expect(sent.find((x) => x.method === "POST" && x.url.endsWith("/v1/internal/roles"))?.body).toEqual({ session: "s1" });
+  });
+
   test("each done there, by otae/k1, otae/agent:k1, otae/c1; nothing asked by k1 as this one's", async () => {
     const box = await draw(<AgentFace channel="otae/c1" a={kaede} call={() => {}} record={() => {}} may size={28} />);
     const face = box.querySelector<HTMLButtonElement>("button[aria-label^='otae/Kaede']")!;
@@ -530,4 +543,14 @@ test("a guest cannot see cached session quota", async () => {
   const host = await draw(<AgentBars a={held} />);
   expect(host.querySelector("button[aria-label^=\"" + t("quota.title") + "\"]")).toBeNull();
   expect(asked.filter((x) => x.includes("/quota"))).toEqual([]);
+});
+
+test("a Link agent keeps its face, node and lamp from the channel row through membership", async () => {
+  const seed = { ...held, status: "running" as const };
+  const early = agentRow(held.session, undefined, undefined, undefined, seed);
+  expect(early).toMatchObject({ member: held.member, node: held.node, status: "running", avatar: held.avatar });
+  const row = agentRow(held.session, held);
+  const face = await draw(<AgentFace a={row} channel="localRoom" may />);
+  const member = await draw(<MemberPic {...row} size={16} />);
+  for (const host of [face, member]) expect(host.querySelector("img")?.getAttribute("src")).toBe(held.avatar);
 });
