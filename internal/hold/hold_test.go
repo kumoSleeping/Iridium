@@ -60,8 +60,23 @@ func fakeAgent(mode string) int {
 	}
 }
 
+// fakeAgentEnv disables the Go race detector's 1s atexit sleep so a -race test binary spawned as
+// fake-agent exits promptly within StopGraceMS (300ms) after stdin closes.
+func fakeAgentEnv() []string {
+	env := os.Environ()
+	for i, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GORACE="); ok {
+			if !strings.Contains(v, "atexit_sleep_ms=") {
+				env[i] = "GORACE=" + strings.TrimSpace(v+" atexit_sleep_ms=0")
+			}
+			return env
+		}
+	}
+	return append(env, "GORACE=atexit_sleep_ms=0")
+}
+
 func spec(mode string) hold.Spec {
-	return hold.Spec{Argv: []string{os.Args[0], "fake-agent", mode}, Env: os.Environ(), Cwd: os.TempDir(), StopGraceMS: 300}
+	return hold.Spec{Argv: []string{os.Args[0], "fake-agent", mode}, Env: fakeAgentEnv(), Cwd: os.TempDir(), StopGraceMS: 300}
 }
 
 // startDirect runs a holder for dir as a child of the test, and waits until it reads its pipe.

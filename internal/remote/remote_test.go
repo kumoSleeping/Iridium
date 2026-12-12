@@ -73,7 +73,10 @@ func newRigWith(t *testing.T, kind string, hub func(*remote.Hub), opts func(*exe
 	if hub != nil {
 		hub(r.hub)
 	}
+	var serveWG sync.WaitGroup
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		serveWG.Add(1)
+		defer serveWG.Done()
 		if req.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
@@ -87,7 +90,10 @@ func newRigWith(t *testing.T, kind string, hub func(*remote.Hub), opts func(*exe
 		}
 		h.Serve(w, req, "m1", "pc")
 	}))
-	t.Cleanup(r.srv.Close)
+	t.Cleanup(func() {
+		r.srv.Close()
+		serveWG.Wait()
+	})
 	r.startExecutor()
 	t.Cleanup(func() { r.stop() })
 	r.waitOnline()

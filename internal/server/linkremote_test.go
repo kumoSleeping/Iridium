@@ -45,11 +45,14 @@ func pairBoth(t *testing.T, a, b *live) (rm *sessions.Remote, node string) {
 		t.Fatalf("B's app at A is not B's node %s: %+v", b.s.self, ls)
 	}
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if id, ok := b.s.linkc.Of(rm.App); ok && b.s.linkc.Online(id) {
+		bToA, bOk := b.s.linkc.Of(rm.App)
+		aToB, aOk := a.s.linkc.Of(b.s.self)
+		if bOk && b.s.linkc.Online(bToA) && aOk && a.s.linkc.Online(aToB) && a.s.far.Remote(b.s.self).Online() {
 			return rm, rm.App
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("b never linked back to a: %+v", b.s.links.List())
+			t.Fatalf("pairBoth not online both ways (b->a linkc=%v, a->b linkc=%v, a->b far=%v): %+v",
+				bOk && b.s.linkc.Online(bToA), aOk && a.s.linkc.Online(aToB), a.s.far.Remote(b.s.self).Online(), b.s.links.List())
 		}
 	}
 }
