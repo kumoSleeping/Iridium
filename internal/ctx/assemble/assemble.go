@@ -2,7 +2,7 @@
 // renders the templates of internal/prompts with what is known into an Injection, kept as parts
 // and sections so that what each costs is seen. Three kinds of text are Iridium's:
 //
-//   - the system prompt (System): <self>, <glossary>, <rules>, <ir>, <role>, <memory>;
+//   - the system prompt (System): <self>, <glossary>, <rules>, <ir>, <role>;
 //   - Iridium's words (IridiumPart): <iridium> with <changed>, <todo> and events, of the session;
 //   - a channel's words (ChannelPart): <channel> with <members>, <todo>, <more>, <work> and the
 //     messages, of one channel.

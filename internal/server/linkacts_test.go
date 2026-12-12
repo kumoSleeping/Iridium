@@ -259,21 +259,6 @@ func TestLinkRemoteFree(t *testing.T) {
 		t.Fatalf("its card read from B: %+v", card)
 	}
 
-	// Its memories, read and forgotten from B; where each is from, a channel as named at B.
-	mem, err := a.s.st.AddMemory(store.Memory{Owner: store.ChannelProfileKey(worker), Text: "likes tea", Session: worker, Channel: room})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mems []api.Memory
-	b.want(200, "web", "GET", "/v1/internal/memory?session="+rec, nil, &mems)
-	if len(mems) != 1 || mems[0].Text != "likes tea" || mems[0].Channel != node+"/"+room {
-		t.Fatalf("its memories from B: %+v", mems)
-	}
-	b.want(200, "web", "DELETE", fmt.Sprintf("/v1/internal/memory/%d?session=%s", mem, rec), nil, nil)
-	if left, _ := a.s.st.Memories(store.ChannelProfileKey(worker), 0); len(left) != 0 {
-		t.Fatalf("its memories at A: %+v", left)
-	}
-
 	// A command not waiting anywhere: none (no longer refused as words not its own).
 	b.wantSat(422, "web", "message.delete", map[string]any{"channel_id": node + "/" + room, "message_id": "no-such-input"}, nil)
 

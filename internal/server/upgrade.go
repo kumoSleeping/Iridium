@@ -53,7 +53,6 @@ var upgrades = []upgradeStep{
 	{"0.2.121-attached-links", (*Server).upgradeAttachedLinks},
 	{"0.2.121-no-manual-ask", (*Server).upgradeNoManualAsk},
 	{"0.2.121-secret-scope", (*Server).upgradeSecretScope},
-	{"0.2.121-memory-channels", (*Server).upgradeMemoryChannels},
 	{"0.2.121-script-makers", (*Server).upgradeScriptMakers},
 	{"0.2.121-far-ids", (*Server).upgradeFarIDs},
 	{"0.2.122-link-usage-agents", (*Server).upgradeLinkUsageAgents},
@@ -80,6 +79,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.2.125-own-agent-logins", (*Server).upgradeOwnAgentLogins},
 	{"0.3.0-active-names", (*Server).upgradeActiveNames},
 	{"0.3.0-held-sessions", (*Server).upgradeHeldSessions},
+	{"0.3.0-drop-memories", (*Server).upgradeDropMemories},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -655,17 +655,6 @@ func (s *Server) upgradeSecretScope() error {
 	return nil
 }
 
-// upgradeMemoryChannels: a memory written before 2026-12-06 names its session's own channel (a
-// session was one then) as where it is from; it is from no channel, as it was shown since.
-func (s *Server) upgradeMemoryChannels() error {
-	n, err := s.st.MemoriesOwnChannel()
-	if err != nil {
-		return err
-	}
-	s.logf("server: upgrade: %d memories from no channel", n)
-	return nil
-}
-
 // upgradeScriptMakers: a script made or changed by Iridium before 0.2.115 says so by "iridium";
 // it is "system" (api.SystemID), as the page read it since.
 func (s *Server) upgradeScriptMakers() error {
@@ -920,14 +909,14 @@ func (s *Server) upgradeFarLoginKind() error {
 }
 
 // upgradeFarCards: a session another Iridium runs has its card there since 0.2.123 (its persona,
-// its face, what it remembers: sessions.Sessions.Card, Face, Memories); what was kept of it here
+// its face: sessions.Sessions.Card, Face); what was kept of it here
 // is deleted, each of them, once (kumo, 2026-12-09).
 func (s *Server) upgradeFarCards() error {
 	rows, err := s.st.KeptUnder(farPrefix)
 	if err != nil {
 		return err
 	}
-	cards, faces, memories := 0, 0, 0
+	cards, faces := 0, 0
 	for k := range rows {
 		key := store.ChannelProfileKey(strings.TrimPrefix(k, farPrefix))
 		if s.st.Profile(key) != (store.Profile{}) {
@@ -940,19 +929,11 @@ func (s *Server) upgradeFarCards() error {
 		if face {
 			faces++
 		}
-		ms, err := s.st.Memories(key, 0)
-		if err != nil {
-			return err
-		}
-		memories += len(ms)
 		if err := s.st.DropProfile(key); err != nil {
 			return err
 		}
-		if err := s.st.PutMemories(key, nil); err != nil {
-			return err
-		}
 	}
-	s.logf("server: upgrade: of %d sessions elsewhere, %d cards, %d faces and %d memories kept here deleted", len(rows), cards, faces, memories)
+	s.logf("server: upgrade: of %d sessions elsewhere, %d cards and %d faces kept here deleted", len(rows), cards, faces)
 	return nil
 }
 
@@ -1068,5 +1049,14 @@ func (s *Server) upgradeHeldSessions() error {
 		s.m.Refresh(nil)
 	}
 	s.logf("server: upgrade: %d remote session holds migrated", migrated)
+	return nil
+}
+
+// upgradeDropMemories removes the retired memories table and all historical memory rows.
+func (s *Server) upgradeDropMemories() error {
+	if err := s.st.DropMemories(); err != nil {
+		return err
+	}
+	s.logf("server: upgrade: memories table dropped")
 	return nil
 }

@@ -123,9 +123,6 @@ func ChangedMode(m string) Changed    { return Changed{Reason: prompts.Must("cha
 func ChangedPersona(s Self) Changed {
 	return Changed{Reason: prompts.Must("changed-persona", nil), Text: s.Section("role")}
 }
-func ChangedMemory(s Self) Changed {
-	return Changed{Reason: prompts.Must("changed-memory", nil), Text: s.Section("memory")}
-}
 
 // SecretStored is the event of a credential a person stored from the composer (its draft then
 // says {{NAME}} in the value's place; kumo, 2026-12-01): its name, what shows of its value

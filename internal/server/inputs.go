@@ -2,11 +2,9 @@ package server
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -218,29 +216,16 @@ var hostName = func() string {
 }()
 
 // selfText is what session id's agent is told of itself in its system prompt (docs/inputs.md
-// "三种话"): the name it goes by here and its nick, this Iridium's name, where it runs, its role's
-// words, the latest of what it remembered. The session adds its folder, language and mode.
+// "三种话"): the name it goes by here and its nick, this Iridium's name, where it runs, and its
+// role's words. The session adds its folder, language and mode.
 func (s *Server) selfText(id string) assemble.Self {
 	p := s.st.Profile(store.ChannelProfileKey(id))
 	out := assemble.Self{Session: id, ID: ident.AgentOf(s.self, id), Name: s.ch.Name(id), Ir: s.ownName(),
-		Machine: hostName, Persona: p.Persona, IR: s.m.HasIR(id), Zone: time.Local}
+		Machine: hostName, Persona: p.Persona, IR: s.m.HasIR(id)}
 	if st, err := s.m.State(id); err == nil && st.Computer != "" {
 		out.Remote = true
 		out.Machine = cmp.Or(relayHost{s}.EndpointName(st.Computer), st.Computer)
 		out.OS = ""
-	}
-	const memories = 10
-	ms := s.memoriesOf(id, 0)
-	for i, m := range ms {
-		if i >= memories {
-			out.More = len(ms) - memories
-			break
-		}
-		from := ""
-		if m.Channel != "" {
-			from = fmt.Sprintf("%s #%d", cmp.Or(m.Name, m.Channel), m.Seq)
-		}
-		out.Memory = append(out.Memory, assemble.Memory{At: m.At, From: from, Text: m.Text})
 	}
 	return out
 }

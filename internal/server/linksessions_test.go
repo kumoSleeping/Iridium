@@ -275,8 +275,8 @@ func TestFarMember(t *testing.T) {
 
 // One of A's roles added in a channel of B's own, as B's + panel adds it: listed at B as A lists
 // it (GET internal/roles?node=), started at A as a session of A's own started as that role is (its
-// model, copies of its persona and memory). A role of a kind A does not share: refused there. Its
-// card, its face and its memory read and changed from B are A's, none kept at B.
+// model, copy of its persona). A role of a kind A does not share: refused there. Its
+// card and its face read and changed from B are A's, none kept at B.
 func TestFarMemberRole(t *testing.T) {
 	t.Parallel()
 	b, a := start(t), start(t)
@@ -284,9 +284,6 @@ func TestFarMemberRole(t *testing.T) {
 	var role, other api.Role
 	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "Sora", Agent: api.AgentClaude, Model: "haiku", Persona: "quiet"}}, &role)
 	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "Kai", Agent: api.AgentCodex}}, &other)
-	if _, err := a.s.st.AddMemory(store.Memory{Owner: store.RoleProfileKey(role.ID), Text: "likes tea"}); err != nil {
-		t.Fatal(err)
-	}
 	var roles []api.Role
 	b.want(200, "web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &roles)
 	if !slices.ContainsFunc(roles, func(r api.Role) bool { return r.ID == role.ID && r.Model == "haiku" }) {
@@ -309,9 +306,6 @@ func TestFarMemberRole(t *testing.T) {
 	if p := a.s.st.Profile(store.ChannelProfileKey(far)); p.Persona != "quiet" {
 		t.Fatalf("its persona at A: %q", p.Persona)
 	}
-	if mem, err := a.s.st.Memories(store.ChannelProfileKey(far), 0); err != nil || len(mem) != 1 || mem[0].Text != "likes tea" {
-		t.Fatalf("its memory at A: %+v %v", mem, err)
-	}
 	if code := b.do("web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Node: node, Role: other.ID}, nil); code != 400 {
 		t.Fatalf("a role of a kind not shared: %d", code)
 	}
@@ -322,11 +316,6 @@ func TestFarMemberRole(t *testing.T) {
 	b.want(200, "web", "GET", "/v1/internal/members/"+member, nil, &card)
 	if card.Persona != "quiet" {
 		t.Fatalf("its card at B: %+v", card.Profile)
-	}
-	var mem []api.Memory
-	b.want(200, "web", "GET", "/v1/internal/memory?session="+far, nil, &mem)
-	if len(mem) != 1 || mem[0].Text != "likes tea" {
-		t.Fatalf("its memory at B: %+v", mem)
 	}
 	loud, name, glyph := "loud", "Sora", "🌸"
 	b.want(200, "web", "PATCH", "/v1/internal/members/"+member+"?channel="+ch, api.ProfilePatch{Name: &name, Persona: &loud, Avatar: &glyph}, nil)
@@ -350,12 +339,8 @@ func TestFarMemberRole(t *testing.T) {
 	}
 	var kept api.Role
 	b.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: far}, &kept)
-	if kept.Persona != "loud" || kept.Memories != 1 || kept.Model != "haiku" {
+	if kept.Persona != "loud" || kept.Model != "haiku" {
 		t.Fatalf("its role kept at B: %+v", kept)
-	}
-	b.want(200, "web", "DELETE", "/v1/internal/memory/"+strconv.FormatInt(mem[0].ID, 10)+"?session="+far, nil, nil)
-	if left, _ := a.s.st.Memories(store.ChannelProfileKey(far), 0); len(left) != 0 {
-		t.Fatalf("its memory at A: %+v", left)
 	}
 }
 

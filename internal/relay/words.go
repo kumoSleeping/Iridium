@@ -567,7 +567,7 @@ func hashMembers(rows []assemble.Member) string {
 // snapshot is what a session's ledger holds of f: what the agent was last told of itself.
 func snapshot(f SessionFacts, l ledger.Session) ledger.Session {
 	l.Name, l.Model, l.Mode = f.Self.Name, f.Model, f.Mode
-	l.Persona, l.Memory = assemble.Hash(f.Self.Persona), assemble.Hash(f.Self.Section("memory"))
+	l.Persona = assemble.Hash(f.Self.Persona)
 	return l
 }
 
@@ -627,9 +627,6 @@ func (r *Relay) ownWords(to string, call bool, work workAt, evs ...string) (w as
 		}
 		if assemble.Hash(s.Persona) != l.Persona {
 			w.Changed = append(w.Changed, assemble.ChangedPersona(s))
-		}
-		if assemble.Hash(s.Section("memory")) != l.Memory {
-			w.Changed = append(w.Changed, assemble.ChangedMemory(s))
 		}
 	}
 	// Its colour, which no system prompt gives: told however it starts. None in a ledger of before
@@ -791,7 +788,7 @@ func (r *Relay) noteFor(id, line string) {
 	}
 }
 
-// Own: session id's agent changed what of itself ("nick", "name", "persona", "memory", "color"): what it
+// Own: session id's agent changed what of itself ("nick", "name", "persona", "color"): what it
 // knows already, kept in its ledger so that it is not told it back, where it runs.
 func (r *Relay) Own(id string, what ...string) { r.home(id).self(id, what) }
 
@@ -815,8 +812,6 @@ func (r *Relay) own(id string, what ...string) {
 			l.Name = now.Name
 		case "persona":
 			l.Persona = now.Persona
-		case "memory":
-			l.Memory = now.Memory
 		case "color":
 			color := f.Color
 			l.Color = &color

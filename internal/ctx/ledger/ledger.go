@@ -10,13 +10,12 @@ package ledger
 // and a colour.
 type Session struct {
 	Prompt int `json:"prompt"`
-	// What it knows of itself: its name, model, mode; the hash of its persona and of its memory
-	// as given. (A role's name was kept as "role" before 0.2.113: a session is no role's now.)
+	// What it knows of itself: its name, model, mode; the hash of its persona as given.
+	// (A role's name was kept as "role" before 0.2.113: a session is no role's now.)
 	Name    string `json:"name,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Mode    string `json:"mode,omitempty"`
 	Persona string `json:"persona,omitempty"`
-	Memory  string `json:"memory,omitempty"`
 	// Color: the colour it was last told it has ("" none); nil in a ledger of before an agent had
 	// one (what it knew is not known: no change told). Not in its system prompt: kept apart from
 	// what a start gives it anew.

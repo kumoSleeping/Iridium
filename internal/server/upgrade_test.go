@@ -195,8 +195,8 @@ func TestUpgradeNicks(t *testing.T) {
 		}
 	}
 	s.st.Keep(farPrefix+"c3c3c3c3", `{"app":"appB","login":"claude"}`)
-	for _, u := range append(upgrades, gatedUpgrades...) {
-		_ = s.st.Keep(upgradePrefix+u.name, "")
+	for _, name := range []string{"0.2.111-nicks", "0.2.113-names"} {
+		_ = s.st.Keep(upgradePrefix+name, "")
 	}
 	s.ch.Far = nil // the store's own, as the step sees it
 	s.upgrade(upgrades)
@@ -467,38 +467,6 @@ func TestUpgradeSecretScope(t *testing.T) {
 	}
 }
 
-// 0.2.121-memory-channels: a memory that names its own session as its channel (a session was one
-// before 2026-12-06) is from no channel; one from another channel keeps it.
-func TestUpgradeMemoryChannels(t *testing.T) {
-	t.Parallel()
-	s, _, _ := setup(t)
-	owner := store.ChannelProfileKey("s1")
-	if _, err := s.st.AddMemory(store.Memory{Owner: owner, Text: "own", Session: "s1", Channel: "s1", Seq: 4}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.st.AddMemory(store.Memory{Owner: owner, Text: "there", Session: "s1", Channel: "ch-1", Seq: 9}); err != nil {
-		t.Fatal(err)
-	}
-	_ = s.st.Keep(upgradePrefix+"0.2.121-memory-channels", "")
-	s.upgrade(upgrades)
-	ms, err := s.st.Memories(owner, 0)
-	if err != nil || len(ms) != 2 {
-		t.Fatalf("memories: %+v %v", ms, err)
-	}
-	for _, m := range ms {
-		switch m.Text {
-		case "own":
-			if m.Channel != "" || m.Seq != 0 {
-				t.Errorf("its own channel kept: %+v", m)
-			}
-		case "there":
-			if m.Channel != "ch-1" || m.Seq != 9 {
-				t.Errorf("another channel's lost: %+v", m)
-			}
-		}
-	}
-}
-
 // A session another Iridium runs, kept under a role's name from before, is asked for by its
 // agent's kind; one kept by its kind stays.
 func TestUpgradeFarLoginKind(t *testing.T) {
@@ -527,8 +495,8 @@ func TestUpgradeFarLoginKind(t *testing.T) {
 	}
 }
 
-// 0.2.123-far-cards: what was kept here of a session another Iridium runs (its card, its face,
-// what it remembers) is deleted; a session of this one's keeps its own.
+// 0.2.123-far-cards: what was kept here of a session another Iridium runs (its card, its face)
+// is deleted; a session of this one's keeps its own.
 func TestUpgradeFarCards(t *testing.T) {
 	t.Parallel()
 	s, _, _ := setup(t)
@@ -541,9 +509,6 @@ func TestUpgradeFarCards(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s.st.PutAvatar(key, []byte("img"), "v1"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.st.AddMemory(store.Memory{Owner: key, Text: "likes tea"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -561,16 +526,13 @@ func TestUpgradeFarCards(t *testing.T) {
 		if _, _, ok, _ := s.st.Avatar(key); ok {
 			n++
 		}
-		if ms, _ := s.st.Memories(key, 0); len(ms) == 1 {
-			n++
-		}
 		if f, _ := s.st.Faces(); f.Glyphs[key] != "" {
 			n++
 		}
 		return n
 	}
-	if n := left("own-1"); n != 4 {
-		t.Errorf("own-1: %d of 4 kept", n)
+	if n := left("own-1"); n != 3 {
+		t.Errorf("own-1: %d of 3 kept", n)
 	}
 	if n := left("far-1"); n != 0 {
 		t.Errorf("far-1: %d of 4 left", n)
@@ -720,5 +682,43 @@ func TestUpgradeHeldSessions(t *testing.T) {
 	}
 	if got, peer := b.s.holdersOf("s1"); !peer || !slices.Equal(got, []string{"nodeC"}) {
 		t.Errorf("holdersOf(s1) after nodeB release = %v (forPeer=%v), want [nodeC] (forPeer=true)", got, peer)
+	}
+}
+
+// 0.3.0-drop-memories drops the retired memories table and all historical rows once.
+func TestUpgradeDropMemories(t *testing.T) {
+	t.Parallel()
+	s, cfg, _ := setup(t)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(cfg.StateDir, "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS memories (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			owner TEXT NOT NULL,
+			text TEXT NOT NULL,
+			session TEXT NOT NULL DEFAULT '',
+			channel TEXT NOT NULL DEFAULT '',
+			seq INTEGER NOT NULL DEFAULT 0,
+			at INTEGER NOT NULL
+		)`,
+		`INSERT INTO memories (owner, text, session, channel, seq, at) VALUES ('c:s1', 'old note', 's1', 'ch1', 1, 100), ('r:r1', 'role note', 's1', '', 0, 101)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.st.Keep(upgradePrefix+"0.3.0-drop-memories", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.upgrade(gatedUpgrades)
+	if s.st.Kept(upgradePrefix+"0.3.0-drop-memories") == "" {
+		t.Fatal("0.3.0-drop-memories did not complete")
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'memories'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("memories table still present: count=%d err=%v", n, err)
 	}
 }

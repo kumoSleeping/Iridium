@@ -34,7 +34,6 @@ const flush = () => act(async () => void (await new Promise((r) => setTimeout(r,
 test("编辑资料 asked ahead fills the roles under the key its role menu reads", async () => {
   const asked = vi.spyOn(api, "roles").mockResolvedValue(roles);
   vi.spyOn(api, "memberCard").mockResolvedValue({ name: "a" } as Profile);
-  vi.spyOn(api, "memory").mockResolvedValue([]);
   vi.spyOn(api, "personas").mockResolvedValue([]);
   prefetchEdit(queryClient, "c1", "s1", true);
   await flush();

@@ -89,14 +89,9 @@ type Sessions interface {
 	PatchAgent(ctx context.Context, id string, p AgentPatch) error
 	// Its agent's card where it runs (docs/channels.md "资料"): its persona, its own face.
 	Card(ctx context.Context, id string) (AgentCard, error)
-	// Memories is what its agent remembers where it runs (docs/channels.md "记忆"), the latest
-	// first.
-	Memories(ctx context.Context, id string) ([]api.Memory, error)
 	// Face is the face its agent is drawn with where it runs: its own, else its model's; its
 	// version as its state's Face. None: session.ErrNotFound.
 	Face(ctx context.Context, id string) (img []byte, version string, err error)
-	// ForgetMemory forgets memory of what its agent remembers (session.ErrNotFound: none such).
-	ForgetMemory(ctx context.Context, id string, memory int64) error
 	// Archive archives it (on) or brings it back: where it runs, as the manager does; one another
 	// Iridium runs, marked here, that one told it is done with it (Peer.Close, once it is in no
 	// channel) and asked to carry it on again (Open with it as Resume).

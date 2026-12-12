@@ -142,7 +142,7 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
 export function AgentCard({ channel, a, can = canOf(a), call, record, may, done }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; done: () => void }) {
   // 编辑资料: the card turns into it, in its own popover (kumo, 2026-11-16: never a page).
   const [edit, setEdit] = useState(false);
-  if (edit && can.edit) return <EditBody editing={{ channel, agent: nodeRec(a) ?? a.session }} back={() => setEdit(false)} done={done} />;
+  if (edit && can.edit) return <EditBody editing={{ channel, agent: nodeRec(a) ?? a.session }} back={() => setEdit(false)} />;
   return <CardOf channel={channel} a={a} can={can} call={call} record={record} may={may} done={done} edit={() => setEdit(true)} />;
 }
 
@@ -336,7 +336,7 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
       <RemoveAsk channel={channel} member={x.a.member} nick={x.a.nick} anchor={anchor} open={open("remove")} onOpenChange={set} />
       {/* 编辑资料 from the menu: out of the face (or the members' key), as the card's own. */}
       <At anchor={anchor} open={open("edit")} onOpenChange={set} className={CARD_POP}>
-        <EditBody editing={{ channel, agent: x.a.session }} done={done} />
+        <EditBody editing={{ channel, agent: x.a.session }} />
       </At>
 
     </>

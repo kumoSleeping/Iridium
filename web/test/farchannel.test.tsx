@@ -334,7 +334,7 @@ describe("SessionFace on a far channel (#885)", () => {
         { member: "otae/agent:k2", name: "Ren", node: "otae", agent: "codex", avatar: a2 },
       ],
     });
-    const card = await draw(<ChannelCard id={FAR} agent={"" as never} done={() => {}} />);
+    const card = await draw(<ChannelCard id={FAR} agent={"" as never} />);
     const cardSrcs = [...card.querySelectorAll("img")].map((i) => i.getAttribute("src"));
     expect(cardSrcs).toContain(a1);
     expect(cardSrcs).toContain(a2);

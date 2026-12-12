@@ -51,9 +51,6 @@ func (s *Server) roleOut(r store.Role) api.Role {
 	if _, v, ok := s.face(key, roleModelKey(r)); ok {
 		out.Avatar = "/v1/internal/roles/" + r.ID + "/avatar?v=" + v
 	}
-	if ms, err := s.st.Memories(key, 0); err == nil {
-		out.Memories = len(ms)
-	}
 	return out
 }
 
@@ -324,17 +321,13 @@ func roleName(name string) string {
 	return ""
 }
 
-// keepCard makes session id's card, read where it runs (sessions.Sessions.Card, Face, Memories), the one
-// kept under key (a role's): its persona, the face it is drawn with, its own or, with none, its
-// model's (kumo, 2026-11-17: a role kept from a session that had its model's face had none), and
-// what it remembers. over: kept over a role, whose persona and face stay where the session has
+// keepCard makes session id's card, read where it runs (sessions.Sessions.Card, Face), the one
+// kept under key (a role's): its persona and the face it is drawn with, its own or, with none, its
+// model's (kumo, 2026-11-17: a role kept from a session that had its model's face had none).
+// over: kept over a role, whose persona and face stay where the session has
 // none of its own (kumo, 2026-12-08).
 func (s *Server) keepCard(ctx context.Context, id, key string, over bool) error {
 	card, err := s.ss.Card(ctx, id)
-	if err != nil {
-		return err
-	}
-	memories, err := s.ss.Memories(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -367,14 +360,7 @@ func (s *Server) keepCard(ctx context.Context, id, key string, over bool) error 
 			}
 		}
 	}
-	if err := s.st.SetProfile(key, prof); err != nil {
-		return err
-	}
-	ms := make([]store.Memory, 0, len(memories))
-	for _, m := range memories {
-		ms = append(ms, store.Memory{Text: m.Text, Session: m.Session, Channel: m.Channel, Seq: m.Seq, At: m.At})
-	}
-	return s.st.PutMemories(key, ms)
+	return s.st.SetProfile(key, prof)
 }
 
 // cardColor is whether v may be a role card's colour: "#rgb", "#rrggbb", or "" (its face's).
@@ -570,7 +556,7 @@ func (s *Server) userOf(c caller, via string) (string, bool) {
 }
 
 // carded gives session id, just made and not yet started, the card req asks for: its role's
-// card and memory (copies; the role's name is not its name, docs/channels.md "角色"), then what
+// card (copy; the role's name is not its name, docs/channels.md "角色"), then what
 // req itself gives. Its agent's first system prompt has it.
 func (s *Server) carded(c caller, id string, req api.NewSession) error {
 	key := store.ChannelProfileKey(id)
@@ -578,9 +564,6 @@ func (s *Server) carded(c caller, id string, req api.NewSession) error {
 	if req.Role != "" {
 		if role, ok := s.roleBy(req.Role); ok {
 			if err := s.st.CopyProfile(store.RoleProfileKey(role.ID), key); err != nil {
-				return err
-			}
-			if err := s.st.SetMemories(key, store.RoleProfileKey(role.ID)); err != nil {
 				return err
 			}
 			// Its last use by whoever started it, for their empty channel's hand (the one used

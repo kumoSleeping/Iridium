@@ -550,8 +550,7 @@ func (s *Server) nodeMember(w http.ResponseWriter, r *http.Request) bool {
 
 // nodeForward forwards r to another Iridium, before any route, where what it names is that one's: a
 // command line's run "<node>/<run>" (GET, DELETE internal/shell/{run}; nodeSessionSend names it
-// so) read or stopped there, an agent's memories (GET internal/memory, DELETE …/{id} of
-// ?session=<node>/<session>) read or forgotten there (nodeSend). False: r is none of those.
+// so) read or stopped there. False: r is none of those.
 func (s *Server) nodeForward(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodDelete {
 		return false
@@ -562,14 +561,6 @@ func (s *Server) nodeForward(w http.ResponseWriter, r *http.Request) bool {
 		app, there, remote := s.remoteID(run)
 		if remote {
 			s.nodeSend(w, r, app, "/v1/internal/shell/"+url.PathEscape(there), nil, nil)
-		}
-		return remote
-	}
-	id, sub := strings.CutPrefix(p, "/v1/internal/memory/")
-	if r.Method == http.MethodGet && p == "/v1/internal/memory" || r.Method == http.MethodDelete && sub && id != "" && !strings.Contains(id, "/") {
-		app, _, remote := s.remoteID(r.URL.Query().Get("session"))
-		if remote {
-			s.nodeSend(w, r, app, p, nil, nodeJSON)
 		}
 		return remote
 	}

@@ -5,7 +5,7 @@
 // the drivers'.
 //
 // The system prompt is five templates, one for each of its sections (self, glossary, rules, ir,
-// profile: <role> and <memory>); Iridium's words one (iridium); a channel's words one (channel).
+// profile: <role>); Iridium's words one (iridium); a channel's words one (channel).
 // A template defines its pieces as named blocks ({{define "name"}}), rendered one at a time, so
 // that each section's size is known.
 //
@@ -82,7 +82,7 @@ func Unbody(s string) string {
 }
 
 // Change is a change of the system prompt: its number (in order, from 1), the Iridium it came
-// with, the section it changed ("self", "glossary", "rules", "ir", "role", "memory") and why, one
+// with, the section it changed ("self", "glossary", "rules", "ir", "role") and why, one
 // formal English line.
 type Change struct {
 	ID      int    `json:"id"`

@@ -28,7 +28,7 @@ function draw(node: ReactNode): HTMLDivElement {
 }
 
 const roles: Role[] = [
-  { id: "r1", name: "Tester", agent: "claude", persona: "# 测试员\n先跑一遍。", memories: 3 },
+  { id: "r1", name: "Tester", agent: "claude", persona: "# 测试员\n先跑一遍。" },
   { id: "r2", name: "Reviewer", agent: "claude" },
   { id: "r3", name: "Planner", agent: "codex" },
 ];

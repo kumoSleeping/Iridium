@@ -221,7 +221,7 @@ function EditAt({ id, anchor }: { id: string; anchor: React.RefObject<HTMLElemen
   return (
     <Popover.Root open={!!editing} onOpenChange={(o) => !o && closeEdit()}>
       <PopSurface anchor={anchor.current} align="end" className={CARD_POP}>
-        {last.current && <EditBody key={last.current.agent ?? ""} editing={last.current} done={closeEdit} />}
+        {last.current && <EditBody key={last.current.agent ?? ""} editing={last.current} />}
       </PopSurface>
     </Popover.Root>
   );
@@ -255,7 +255,7 @@ export function FaceKey({ s, stack, one, className, ...rest }: { s: Session; sta
         }
       />
       <PopSurface className={CARD_POP}>
-        <ChannelCard id={s.id} agent={one?.agent ?? s.agent} done={() => setOpen(false)} />
+        <ChannelCard id={s.id} agent={one?.agent ?? s.agent} />
       </PopSurface>
     </Popover.Root>
   );

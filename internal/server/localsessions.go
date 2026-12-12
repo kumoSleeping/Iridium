@@ -339,14 +339,6 @@ func (l localSessions) Card(_ context.Context, id string) (sessions.AgentCard, e
 	return sessions.AgentCard{Persona: p.Persona, Glyph: p.Avatar, Face: v}, nil
 }
 
-// Memories is what session id's agent remembers here, the latest first.
-func (l localSessions) Memories(_ context.Context, id string) ([]api.Memory, error) {
-	if _, err := l.Manager.State(id); err != nil {
-		return nil, err
-	}
-	return l.s.memoriesOf(id, 0), nil
-}
-
 // Face is the face session id's agent is drawn with here (avatarOf).
 func (l localSessions) Face(_ context.Context, id string) ([]byte, string, error) {
 	st, err := l.Manager.State(id)
@@ -358,20 +350,6 @@ func (l localSessions) Face(_ context.Context, id string) ([]byte, string, error
 		return nil, "", fmt.Errorf("%w: %s has no face", session.ErrNotFound, id)
 	}
 	return img, v, nil
-}
-
-// ForgetMemory forgets memory of what session id's agent remembers here.
-func (l localSessions) ForgetMemory(_ context.Context, id string, memory int64) error {
-	s := l.s
-	ok, err := s.st.DeleteMemory(store.ChannelProfileKey(id), memory)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("%w: no memory %d of %s", session.ErrNotFound, memory, id)
-	}
-	s.hub.Set("memory", s.memorySeq.Add(1))
-	return nil
 }
 
 // Archive: the manager's (ArchiveTree: those hung under it with it).

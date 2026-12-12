@@ -122,9 +122,6 @@ var accessTable = map[string]accessRow{
 	"GET internal/self":                              {who: "HTBAPL"},
 	"PATCH internal/self":                            {who: "HTBAPL", body: `{"intro":"x"}`},
 	"POST internal/recall":                           {who: "HTBAPL", body: `{"q":"x"}`},
-	"POST internal/remember":                         {who: "HTBAPL", body: `{"text":"x"}`}, // an agent's alone: the rest a 400 of its own
-	"GET internal/memory":                            {who: "HTA"},
-	"DELETE internal/memory/{id}":                    {who: "HTA", nf: true},
 	"GET internal/favorites":                         {who: "HTBAPL"},
 	"PUT internal/favorites":                         {who: "HTBAPL", body: `{"channels":[]}`},
 	"PATCH internal/favorites":                       {who: "HTBAPL", body: `{}`},
@@ -618,8 +615,6 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 				return t.id
 			case strings.HasPrefix(p, "internal/guilds/"):
 				return "1"
-			case strings.HasPrefix(p, "internal/memory/"):
-				return "0"
 			case strings.HasPrefix(p, "internal/apps/") && r.id == "$KUMO":
 				return w.kumo
 			case r.id == "$PEER":

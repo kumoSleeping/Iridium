@@ -19,8 +19,8 @@ import { Face, FaceStack, type StackMember } from "./face";
 import { mayAct, prefetchEdit, profileQ, useMembers } from "./gate";
 import { ProfileCard, type CardKey } from "./profilecard";
 
-/** The card of channel id, inside the popover at its face; done puts the popover away. */
-export function ChannelCard({ id, agent, done }: { id: string; agent: Agent; done: () => void }) {
+/** The card of channel id, inside the popover at its face. */
+export function ChannelCard({ id, agent }: { id: string; agent: Agent }) {
   useLang();
   const members = useMembers(id);
   // 编辑资料 (its name and face): one of its people's, a guest of it too (docs/api.md "身份").
@@ -33,7 +33,7 @@ export function ChannelCard({ id, agent, done }: { id: string; agent: Agent; don
   // Asked as 编辑资料 asks (one query): what it shows is what is being changed there.
   const q = useQuery({ ...profileQ(id), staleTime: 5_000 });
   const qc = useQueryClient();
-  if (edit) return <EditBody editing={{ channel: id }} back={() => setEdit(false)} done={done} />;
+  if (edit) return <EditBody editing={{ channel: id }} back={() => setEdit(false)} />;
   const p = q.data;
   // With no face of its own: its agents' (several stacked; one, its face). On a far channel,
   // members have no local session and carry remote avatar URLs (falling back to row.agents on first draw).

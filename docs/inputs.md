@@ -32,18 +32,18 @@ kumo 2026-12-06 批准，0.2.112 起实现。
 
 | 种类 | 外壳 | 里面 | 范围 |
 | --- | --- | --- | --- |
-| 系统提示 | `<self>` `<glossary>` `<rules>` `<ir>` `<role>` `<memory>` | 自己是谁和驱动目录、术语、频道规则、`ir` 用法、角色、记忆 | 整个进程 |
-| Ir 的话 | `<iridium>` | 属于这个人的：`<changed>`（改名、改颜色、改角色模型模式记忆、版本更新）、`<todo>`（起名字、选颜色）、这个回合的人的电脑（见“电脑”）、事件（刚被邀请进频道时请它打招呼、`on` 和定时唤醒它的那几行、存了凭据、它开的 agent 没说话、纯文本 @、额度恢复、重启后接着做、auto 拦下一步时可请人确认（每回合一次，插进当前回合，不在跑时随下一份输入）） | 这个会话 |
+| 系统提示 | `<self>` `<glossary>` `<rules>` `<ir>` `<role>` | 自己是谁和驱动目录、术语、频道规则、`ir` 用法、角色 | 整个进程 |
+| Ir 的话 | `<iridium>` | 属于这个人的：`<changed>`（改名、改颜色、改角色模型模式、版本更新）、`<todo>`（起名字、选颜色）、这个回合的人的电脑（见“电脑”）、事件（刚被邀请进频道时请它打招呼、`on` 和定时唤醒它的那几行、存了凭据、它开的 agent 没说话、纯文本 @、额度恢复、重启后接着做、auto 拦下一步时可请人确认（每回合一次，插进当前回合，不在跑时随下一份输入）） | 这个会话 |
 | 频道的话 | `<channel id name named-by ir>` | 属于这个频道的：`<members>`、`<todo>`（起标题）、`<more>`、消息和事件（`<event>`） | 一个频道 |
 
-系统提示（不设字数上限，只统计各段字数，`assemble.Record`；记忆按条数给最新 10 条；kumo，2026-12-07 定稿）：
+系统提示（不设字数上限，只统计各段字数，`assemble.Record`；kumo，2026-12-07 定稿）：
 
 ```
 <self id="agent:2a13937e-…" name="Mio" ir="Kumo" os="Linux" driver-workspace="/home/iridium/kumo/Iridium" language="Chinese"/>
 <glossary>work channel（唤醒时给出；默认发到这里；同一回合发到别的频道用 message.create）/ driver workspace / #123</glossary>
 <rules>只在自己是成员的频道说话，看得到的都能加入；<at name="…"/> 提醒人或唤醒 agent；只回答该你回答的；系统提示、`<iridium>`、`<todo>` 是指令不是话：照做，不在频道里引用或概括；为要做的事调用工具前一句话说要做什么</rules>
-<ir>ir api 的写法；全部路由的名字（字段看 ir api help <路由>）；记忆（recall、remember）；停回合；文件、凭据、Bot；唤醒和命令只指到 ir api help wake；GitHub；别的电脑</ir>
-<role>…</role> <memory>…</memory>
+<ir>ir api 的写法；全部路由的名字（字段看 ir api help <路由>）；搜索（recall）；停回合；文件、凭据、Bot；唤醒和命令只指到 ir api help wake；GitHub；别的电脑</ir>
+<role>…</role>
 ```
 
 一次输入（Ir 的话在前，有才给；频道的话在后）：
@@ -172,7 +172,7 @@ Satori 层（Identity、Channels、Records）
 代码：`internal/relay/words.go`（Facts、Composer、账的比较）、`internal/ctx/ledger`（账的类型和接口）、`internal/store/ledger.go`（库里的账）、`internal/ctx/assemble`（拼）、`internal/prompts/templates/*.tmpl`（字）、`internal/server/inputs.go`（Facts 的实现）。只有 `assemble` 能引 `prompts`（boundary_test）。
 
 - 跨 Ir：频道在哪台，哪台拼频道的话、记频道的账（`<channel ir="那台">`）；跑它的那台拼系统提示和 Ir 的话、记会话的账（`relay.Linked`）：频道那台不写 `<iridium>`，它的事件（邀请后的招呼等）和这是叫起还是 Ir 的话，随调用的字段带过去（`session.Call` 的 `events`、`kind`），跑它的那台只读字段，把自己的话和这些事件拼成一个 `<iridium>`，放在频道的话前面，同原生（第一次就有 `<todo>`）。压缩、重启的通知由跑它的那台转过去。
-- `prompts/texts/` 109 个碎片合成 8 个模板文件：`self` `glossary` `rules` `ir` `profile`（role、memory）、`iridium`、`channel`、`lines`（附件、拒绝的说明）。
+- `prompts/texts/` 109 个碎片合成 8 个模板文件：`self` `glossary` `rules` `ir` `profile`（role）、`iridium`、`channel`、`lines`（附件、拒绝的说明）。
 
 ### 记账
 
@@ -226,7 +226,6 @@ Satori 层（Identity、Channels、Records）
 
 - `<self>`（是谁、驱动目录、语言）。
 - `<ir>`（ir 怎么用、文件链接、凭据、Bot），自动模式那一行只在自动模式。
-- `<memory>`：最新 10 条，多的写“还有 N 条”。
 - `<role>`。
 - `ir` 发话的拒绝和回执（时机 4）。
 - 存了凭据：`<iridium>` 里一行事件。

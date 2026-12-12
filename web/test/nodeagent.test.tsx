@@ -397,7 +397,7 @@ describe("a node's channel", () => {
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(kinds.value()?.map((k) => k.agent)).toEqual(["claude"]);
     expect(roles.value().map((r) => r.name)).toEqual(["Sora"]);
-    const card = await draw(<ChannelCard id="otae/c1" agent={"" as never} done={() => {}} />);
+    const card = await draw(<ChannelCard id="otae/c1" agent={"" as never} />);
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(card.textContent).toContain(t("profile.edit"));
     expect(asked).toContain("/v1/internal/channels/otae%2Fc1/profile");

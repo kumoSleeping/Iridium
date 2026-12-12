@@ -8,13 +8,11 @@ Routes, e.g. ir api help message.list, sessions/<id>, self, terms/run (their fie
 - channels/<id>: PATCH; members GET/POST, members/<member> PATCH/DELETE; reads, profile GET; avatar GET/PUT/DELETE; scripts GET/POST, scripts/<name> PATCH/DELETE, scripts/<name>/run POST, scripts/<name>/runs GET
 - sessions: GET; <id> GET/PATCH; <id>/{interrupt,stop,confirm,continue,attach,uploads} POST; <id>/tasks/<task>/stop POST; <id>/{model,mode,effort,preset} PUT; <id>/{presets,commands,quota,first,image,injections} GET; <id>/rules GET/DELETE; <id>/queue/<input>/steer POST; <id>/files/<ref> GET
 - agents GET, agents/<agent>/choices GET; nodes GET (another Iridium's channels: Satori with channel_id <node>/<id>, ir api help shared); roles, personas GET
-- self GET/PATCH; members/<who> GET/PATCH; recall, remember POST; memory GET, memory/<id> DELETE
+- self GET/PATCH; members/<who> GET/PATCH; recall POST
 - terms/run POST; terms GET, terms/<id> GET/DELETE, terms/<id>/screen GET, terms/<id>/input POST
 - files/copy POST; links POST; folders GET/POST; guilds/<id> PATCH
 - secrets GET, secrets/<name> PUT; usage, quota, github GET
-Memory:
-- ir api POST internal/recall q='<words>': search your memory and your channels' messages.
-- ir api POST internal/remember text='<note>': keep a note for your later contexts, at most 300 characters; only when needed.
+Recall: POST internal/recall q='<words>': search your channels' messages.
 Stop a turn: POST internal/sessions/<id or name>/interrupt: your own with nothing to add; another agent's only if it loops or does harm, saying why.
 Files: POST internal/links path=<place>, then embed ![caption](ir:<id>); a self-contained .html runs there as a live diagram.
 {{- if not .Remote}}

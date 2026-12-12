@@ -2936,22 +2936,16 @@ export interface ProfilePatch {
   color?: Color;
 }
 /**
- * PersonaMax is how many characters a persona may have; MemoryMax, a memory.
+ * PersonaMax is how many characters a persona may have.
  */
 export const PersonaMax = 5000;
 /**
- * PersonaMax is how many characters a persona may have; MemoryMax, a memory.
- */
-export const MemoryMax = 300;
-/**
- * Self is what an agent's ir is told of itself (GET internal/me): its card, the channels it is
- * in, the contexts it had before it was cleared, what it chose to remember. A person gets the
- * card alone.
+ * Self is what an agent's ir is told of itself (GET internal/self): its card, the channels it is
+ * in, and the contexts it had before it was cleared. A person gets the card alone.
  */
 export interface Self extends Profile {
   channels?: MeChannel[];
   before?: MeBefore[];
-  memory?: Memory[];
 }
 /**
  * MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others
@@ -2973,20 +2967,6 @@ export interface MeBefore {
   at: number /* int64 */;
   turns?: number /* int */;
   first?: string;
-}
-/**
- * Memory is something an agent chose to remember (POST internal/remember). Session, Channel,
- * Seq: where it is from: the session that wrote it, the channel it was working for and how far
- * that channel had come.
- */
-export interface Memory {
-  id: number /* int64 */;
-  text: string;
-  session?: string;
-  channel?: string;
-  name?: string;
-  seq?: number /* int64 */;
-  at: number /* int64 */;
 }
 /**
  * Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order. Its
@@ -3015,17 +2995,11 @@ export interface FavoritesPatch {
  */
 export const FavoritesNameMax = 40;
 /**
- * Remember is a memory to keep.
- */
-export interface Remember {
-  text: string;
-}
-/**
- * Recall asks what the records say of Q (POST internal/recall): an agent's memory, then the
- * messages of the channels it is in, every kind of them (a person's words, an agent's as it
- * went and its last, an ask, an error); All: every channel it sees. The page's search asks
- * the same (All: every channel its login sees). The latest first, Limit of them (at most
- * RecallMax); Before: the next page, those before the last hit's Key.
+ * Recall asks what the records say of Q (POST internal/recall): the messages of the channels an
+ * agent is in, every kind of them (a person's words, an agent's as it went and its last, an ask,
+ * an error); All: every channel it sees. The page's search asks the same (All: every channel its
+ * login sees). The latest first, Limit of them (at most RecallMax); Before: the next page, those
+ * before the last hit's Key.
  */
 export interface Recall {
   q: string;
@@ -3038,8 +3012,8 @@ export interface Recall {
  */
 export const RecallMax = 50;
 /**
- * RecallHit is one thing found: Kind "message" (Channel, Seq: read it whole with Get) or
- * "memory" (ID). Head: its words around the first found, "…" where cut. Key: a message's place
+ * RecallHit is one message found: Kind "message" (Channel, Seq: read it whole with Get).
+ * Head: its words around the first found, "…" where cut. Key: a message's place
  * among those found, newer higher (Recall.Before).
  */
 export interface RecallHit {
@@ -3047,7 +3021,6 @@ export interface RecallHit {
   channel?: string;
   name?: string;
   seq?: number /* int64 */;
-  id?: number /* int64 */;
   who?: string;
   at: number /* int64 */;
   head: string;
@@ -3085,7 +3058,6 @@ export interface Role {
   color?: string;
   persona?: string;
   avatar?: string;
-  memories?: number /* int */;
   used?: number /* int64 */;
 }
 /**
@@ -3105,7 +3077,7 @@ export interface HostPersona {
   from?: string;
 }
 /**
- * NewRole keeps a role (存为角色): from Session (its agent, model, effort, preset, start key, card and memory as they
+ * NewRole keeps a role (存为角色): from Session (its agent, model, effort, preset, start key and card as they
  * are now: copies; the session is none of the role's), else from the fields given (Name and
  * Agent at least). Over: the role (its ID or name) the session is kept as in place of what it
  * was (its name kept unless Name is given); "" a new one.

@@ -195,10 +195,8 @@ type Server struct {
 	unreadDue atomic.Bool
 	// closed: Close was called; what was to be told later is not (unreadSoon).
 	closed atomic.Bool
-	// memorySeq: the state "memory", up by one when an agent's memory changes; rolesSeq: the
-	// state "roles", when a role does.
-	memorySeq atomic.Int64
-	rolesSeq  atomic.Int64
+	// rolesSeq: the state "roles", up by one when a role changes.
+	rolesSeq atomic.Int64
 	// favoritesSeq: the state "favorites", up by one when anyone's favorites change; each page
 	// asks again for its own (favorites.go).
 	favoritesSeq atomic.Int64
@@ -926,7 +924,7 @@ func stopperName(s *Server, session string, c ...caller) string {
 	return ""
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|side|cards|scripts|public|terms|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|roles|favorites|side|cards|scripts|public|terms|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs are a person's or the host's; pairing,

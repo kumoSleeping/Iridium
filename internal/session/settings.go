@@ -466,10 +466,10 @@ func renamesOnly(a api.Ask, in func(string) bool) bool {
 	return named && ch == 1
 }
 
-// looksUpOnly: a shell call that only reads Iridium's records of the agent itself or keeps a
-// note of its own (docs/channels.md "ir 工具", "记忆"): ir api [GET] internal/self,
-// internal/memory, internal/roles, internal/members/<who>, internal/recall q=… and
-// internal/remember text=…; never asked about. One simple command, its words as speaksOnly's.
+// looksUpOnly: a shell call that only reads Iridium's records of the agent itself
+// (docs/channels.md "ir 工具"): ir api [GET] internal/self,
+// internal/roles, internal/members/<who>, and internal/recall q=…;
+// never asked about. One simple command, its words as speaksOnly's.
 func looksUpOnly(a api.Ask) bool {
 	input, _ := a.Input.(map[string]any)
 	s, _ := input["command"].(string)
@@ -493,7 +493,7 @@ func looksUpOnly(a api.Ask) bool {
 	}
 	path, args := f[0], f[1:]
 	switch {
-	case path == "internal/self" || path == "internal/memory" || path == "internal/roles" || (get && strings.HasPrefix(path, "internal/members/")):
+	case path == "internal/self" || path == "internal/roles" || (get && strings.HasPrefix(path, "internal/members/")):
 		return len(args) == 0
 	case path == "internal/recall" && !get:
 		for _, w := range args {
@@ -502,8 +502,6 @@ func looksUpOnly(a api.Ask) bool {
 			}
 		}
 		return len(args) > 0
-	case path == "internal/remember" && !get:
-		return len(args) == 1 && strings.HasPrefix(args[0], "text=")
 	}
 	return false
 }

@@ -557,9 +557,6 @@ function Editor({ role, hue }: { role: Role; hue: number }) {
       <Part>{t("profile.persona")}</Part>
       <PersonaEditor value={role.persona} save={(p) => patch({ persona: p }).then((ok) => ok || Promise.reject(new Error(t("err.action"))))} />
       <div className="h-3" />
-      <Line label={t("profile.memory")}>
-        <span className="tabular-nums">{role.memories ?? 0}</span>
-      </Line>
       <Line label={t("role.used")}>
         <span>{ago(role.used, now)}</span>
       </Line>

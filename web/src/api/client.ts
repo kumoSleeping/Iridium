@@ -72,7 +72,7 @@ import { isFar } from "../node";
 import { isAgent, selfNode } from "../who";
 import type { NewTerm, Release, Term, TermPin, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
-import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
+import type { Favorites, FavoritesPatch, MemberCard, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
 import type { Approvals, GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, GitHubPull, SetGitHub } from "./types.gen";
 
@@ -440,10 +440,7 @@ export const api = {
   favorites: () => get<Favorites>("/v1/internal/favorites"),
   putFavorites: (channels: string[]) => write<Favorites>("PUT", "/v1/internal/favorites", { channels }),
   patchFavorites: (p: FavoritesPatch) => write<Favorites>("PATCH", "/v1/internal/favorites", p),
-  /** What a session's agent chose to remember; forget: one of them gone. */
-  memory: (session: string) => get<Memory[]>(`/v1/internal/memory?session=${enc(session)}`),
-  forget: (session: string, id: number) => write<unknown>("DELETE", `/v1/internal/memory/${id}?session=${enc(session)}`),
-  /** 存为角色: copies of the session's card, memory and what it runs kept as a new role, or over
+  /** 存为角色: copies of the session's card and what it runs kept as a new role, or over
    *  role over (its id); the session is none of the role's. */
   roleOf: (session: string, over?: string) => write<Role>("POST", "/v1/internal/roles", over ? { session, over } : { session }),
   /** How far each member has read the channel; read: this login has read it up to message seq. */

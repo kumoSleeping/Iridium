@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -50,9 +49,6 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/channels/{id}/profile", s.channelProfileGet)
 	mux.HandleFunc("PATCH /v1/internal/channels/{id}", s.nonGuestOr(s.guestHereOr(s.itself("id")), s.channelProfilePatch))
 	mux.HandleFunc("POST /v1/internal/recall", s.recall)
-	mux.HandleFunc("POST /v1/internal/remember", s.remember)
-	mux.HandleFunc("GET /v1/internal/memory", s.nonGuestOr(s.ownMemory, s.memoryGet))
-	mux.HandleFunc("DELETE /v1/internal/memory/{id}", s.nonGuestOr(s.anAgent, s.memoryDelete))
 	s.roleRoutes(mux)
 }
 
@@ -876,134 +872,11 @@ func (s *Server) selfBefore(id string, limit int) []api.MeBefore {
 	return out
 }
 
-// memoriesOf are what session id's agent remembers here, the latest first, at most limit.
-func (s *Server) memoriesOf(id string, limit int) []api.Memory {
-	return s.memoriesUnder(store.ChannelProfileKey(id), limit)
-}
-
-// memoriesUnder are what the card under key remembers (a session's, a role's), the latest first,
-// at most limit; each with the name of the channel it is from.
-func (s *Server) memoriesUnder(key string, limit int) []api.Memory {
-	rows, _ := s.st.Memories(key, limit)
-	out := make([]api.Memory, 0, len(rows))
-	for _, m := range rows {
-		am := api.Memory{ID: m.ID, Text: m.Text, Session: m.Session, Channel: m.Channel, Seq: m.Seq, At: m.At}
-		if m.Channel != "" {
-			am.Name = s.channelName(m.Channel)
-		}
-		out = append(out, am)
-	}
-	return out
-}
-
 // selfOf is what session id's agent is told of itself.
 func (s *Server) selfOf(id string) api.Self {
 	p := s.agentProfile(context.Background(), id)
 	p.Mine = true
-	return api.Self{Profile: p, Channels: s.selfChannels(id, 8), Before: s.selfBefore(id, 3), Memory: s.memoriesOf(id, 0)}
-}
-
-// ---- memory ----
-
-func (s *Server) remember(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
-	if c.session == "" {
-		refuse(w, http.StatusBadRequest, "bad_request", "an agent's own: from inside a session")
-		return
-	}
-	var req api.Remember
-	if !readJSON(w, r, &req) {
-		return
-	}
-	text := strings.TrimSpace(req.Text)
-	if text == "" || len([]rune(text)) > api.MemoryMax {
-		refuse(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("text: one short note, at most %d characters", api.MemoryMax))
-		return
-	}
-	ch := s.hereOf(c)
-	id, err := s.st.AddMemory(store.Memory{Owner: store.ChannelProfileKey(c.session), Text: s.MaskText(text), Session: c.session, Channel: ch, Seq: s.ch.End(ch)})
-	if err != nil {
-		s.fault(w, err)
-		return
-	}
-	s.hub.Set("memory", s.memorySeq.Add(1))
-	// What it remembered itself it is not told back (docs/inputs.md "账").
-	s.relay.Own(c.session, "memory")
-	reply(w, http.StatusOK, map[string]any{"id": id})
-}
-
-// memoryOwner is whose memory a request is of: ?role= (its card's key), else a session's (one the
-// caller shares a channel with, ?session=, else the calling agent's own).
-func (s *Server) memoryOwner(c caller, r *http.Request) (role, id string, err error) {
-	if role := r.URL.Query().Get("role"); role != "" && !c.byAgent() {
-		return store.RoleProfileKey(role), "", nil
-	}
-	id = cmp.Or(r.URL.Query().Get("session"), c.session)
-	if id == "" {
-		return "", "", fmt.Errorf("%w: whose: session=<id>", session.ErrBadRequest)
-	}
-	id, err = s.sessionArg(r.Context(), c, id)
-	if err != nil {
-		return "", "", err
-	}
-	if !s.shares(c, id) {
-		return "", "", errNotMember
-	}
-	return "", id, nil
-}
-
-// memoryGet: what a role's card remembers, or a session's agent, where it runs
-// (sessions.Sessions.Memories).
-func (s *Server) memoryGet(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
-	role, id, err := s.memoryOwner(c, r)
-	if err != nil {
-		s.error(w, err)
-		return
-	}
-	if id != "" {
-		ms, err := s.ss.Memories(r.Context(), id)
-		if err != nil {
-			s.error(w, err)
-			return
-		}
-		if ms == nil {
-			ms = []api.Memory{}
-		}
-		reply(w, http.StatusOK, ms)
-		return
-	}
-	reply(w, http.StatusOK, s.memoriesUnder(role, 0))
-}
-
-// memoryDelete forgets a memory of a role's card, or of a session's agent where it runs
-// (sessions.Sessions.ForgetMemory).
-func (s *Server) memoryDelete(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
-	role, id, err := s.memoryOwner(c, r)
-	if err != nil {
-		s.error(w, err)
-		return
-	}
-	mem, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if id != "" {
-		err = s.ss.ForgetMemory(r.Context(), id, mem)
-	} else {
-		var ok bool
-		if ok, err = s.st.DeleteMemory(role, mem); err == nil && !ok {
-			err = session.ErrNotFound
-		}
-	}
-	if errors.Is(err, session.ErrNotFound) {
-		refuse(w, http.StatusNotFound, "not_found", "no such memory")
-		return
-	}
-	if err != nil {
-		s.error(w, err)
-		return
-	}
-	s.hub.Set("memory", s.memorySeq.Add(1))
-	reply(w, http.StatusOK, map[string]any{"ok": true})
+	return api.Self{Profile: p, Channels: s.selfChannels(id, 8), Before: s.selfBefore(id, 3)}
 }
 
 // ---- recall ----
@@ -1059,17 +932,6 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 	}
 	limit = min(limit, api.RecallMax)
 	out := []api.RecallHit{}
-	// What it chose to remember first: fewest, and written to be found. On the first page only.
-	if c.session != "" && req.Before <= 0 {
-		rows, _ := s.st.Memories(store.ChannelProfileKey(c.session), 0)
-		words := strings.Fields(strings.ToLower(q))
-		for _, m := range rows {
-			low := strings.ToLower(m.Text)
-			if slices.ContainsFunc(words, func(w string) bool { return strings.Contains(low, w) }) {
-				out = append(out, api.RecallHit{Kind: "memory", ID: m.ID, At: m.At, Head: excerpt(m.Text, q, 200), Channel: m.Channel, Seq: m.Seq})
-			}
-		}
-	}
 	found, err := s.ch.Find(s.recallChannels(c, c.session, req.All), q, req.Before, limit)
 	if err != nil {
 		s.error(w, err)

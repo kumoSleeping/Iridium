@@ -573,18 +573,6 @@ func (s *Server) itself(param string) func(c caller, r *http.Request) bool {
 // checks the rest: launchIn).
 func (s *Server) launching(c caller, _ *http.Request) bool { return c.byAgent() }
 
-// anAgent: c is an agent (its own memories), or of another Iridium asking of an agent of a
-// channel its link shares (ownMemory).
-func (s *Server) anAgent(c caller, r *http.Request) bool { return c.byAgent() || s.ownMemory(c, r) }
-
-// ownMemory: c is an agent asking of its own memories or those of a session it shares a channel
-// with, or another Iridium's asking of an agent of a channel its link shares (nonGuestAt); not a
-// role's.
-func (s *Server) ownMemory(c caller, r *http.Request) bool {
-	q := r.URL.Query()
-	return q.Get("role") == "" && (c.byAgent() || s.nonGuestAt(c, q.Get("session")))
-}
-
 // seesID: c sees session (or channel) id.
 func (s *Server) seesID(c caller, id string) bool {
 	st, err := s.ss.State(id)
