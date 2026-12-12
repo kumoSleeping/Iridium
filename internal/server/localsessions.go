@@ -151,7 +151,7 @@ func (l localSessions) SendAs(ctx context.Context, id, want, text string, call s
 	if want != "" {
 		s.noteInput(id, want, o)
 	}
-	input, queued, err := l.sendLinked(ctx, id, want, text, call, steer, images...)
+	input, queued, err := l.sendLinked(ctx, id, want, text, call, o, steer, images...)
 	switch {
 	case err != nil && want != "":
 		s.unnoteInput(want)
@@ -171,7 +171,7 @@ func (s *Server) linkCallOrigin(call session.Call) gate.Identity {
 }
 
 // sendLinked is SendAs of call, another Iridium's.
-func (l localSessions) sendLinked(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (string, bool, error) {
+func (l localSessions) sendLinked(ctx context.Context, id, want, text string, call session.Call, o gate.Identity, steer bool, images ...agent.Image) (string, bool, error) {
 	if want == "" {
 		return l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
 	}
@@ -185,7 +185,11 @@ func (l localSessions) sendLinked(ctx context.Context, id, want, text string, ca
 	// A channel's words or Iridium's from there: this Iridium's of the session with them. Into a
 	// turn of that Iridium's calls alone; one of another's (this one's own) it waits for.
 	steer = steer && s.relay.Joins(id, call.Ir)
-	o := s.linkCallOrigin(call)
+	// Key the computer reminder by its person, independently of billing.
+	if p := call.ComputersFor; p != nil {
+		o.Login = strings.TrimPrefix(p.ID, o.App+"/")
+		o.Name = p.Name
+	}
 	text, keep := s.relay.Linked(id, call, text, &o, steer)
 	input, queued, err := l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
 	if err != nil && c.ID != 0 {

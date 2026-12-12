@@ -31,6 +31,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/term"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 // farRig is a far agent (A's, nick in channel ch) at B, B with a computer "box" (command lines on,
@@ -103,12 +104,17 @@ func (r *farRig) call(login string) {
 	if code := r.b.satAs(login, "message.create", map[string]any{"channel_id": r.ch, "content": "@" + r.nick + " HOLD"}, nil); code != 200 {
 		r.t.Fatalf("%s calls it: %d", login, code)
 	}
+	r.waitTurn()
+}
+
+func (r *farRig) waitTurn() {
+	r.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if c, ok := r.a.s.route.WorkChannel(r.far); ok && c.Ir != "" && r.seen(true) {
 			return
 		}
 		if time.Now().After(deadline) {
-			r.t.Fatalf("%s's turn not seen", login)
+			r.t.Fatalf("%s's turn not seen", r.far)
 		}
 	}
 }
@@ -481,6 +487,64 @@ type askedIr struct {
 func (x askedIr) Serve(w http.ResponseWriter, r *http.Request, ir, session string) bool {
 	x.n.Add(1)
 	return x.irAt.Serve(w, r, ir, session)
+}
+
+// The newest speaker can pay for a greeting, but the invitation is
+// what started its turn. Only the inviter's computers belong in the prompt.
+func TestFarGreetingComputers(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	b := r.b
+	token, _, err := b.s.web().LocalDevice(r.kumo, "inviter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := http.Header{"Cookie": {(&http.Cookie{Name: webapp.LocalLoginCookie, Value: token}).String()}}
+	for i, owner := range []string{r.kumo, b.s.meID()} {
+		if _, err := b.s.gate().SetOwner(r.g.id, owner); err != nil {
+			t.Fatal(err)
+		}
+		// Give each greeting its own history. HOLD is the last message the
+		// fake agent reads, keeping the greeting active until done below.
+		var room satori.Channel
+		b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]string{"name": "greetings"}, "_data": map[string]string{"cwd": place.At("", b.s.ownName()) + ":" + b.work}}, &room)
+		if code, _ := b.send("web", room.ID, api.Send{Text: "HOLD"}); code != 200 {
+			t.Fatalf("history: HTTP %d", code)
+		}
+		var ms api.ChannelMembers
+		nick := fmt.Sprintf("greeter%d", i)
+		req := api.NewMember{Agent: api.AgentClaude, Node: b.s.far.Far(r.far), Nick: nick, Greet: true}
+		if code := b.doWith("bare-web", "POST", "/v1/internal/channels/"+room.ID+"/members", req, &ms, hdr); code != 200 {
+			t.Fatalf("invite: HTTP %d", code)
+		}
+		at := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Shown == nick })
+		if at < 0 {
+			t.Fatal("invited agent missing")
+		}
+		id := ms.Members[at].Session
+		greeter := *r
+		greeter.far, greeter.nick, greeter.ch = id, nick, room.ID
+		greeter.waitTurn()
+		given := r.a.givenWith(id, "invited you")
+		if got := r.a.s.st.LastLogin(id, b.s.self); got != b.s.meID() {
+			t.Errorf("changed the payer of the greeting: %q", got)
+		}
+		head, _, ok := strings.Cut(given, "</iridium>")
+		if !ok || strings.Count(head, "<iridium>") != 1 || !strings.Contains(head, "<todo>") || !strings.Contains(head, "kumo invited you") ||
+			!strings.Contains(head, "kumo's computers: host@Bravo") || strings.Contains(head, "box@Bravo") != (owner == r.kumo) {
+			t.Errorf("inviter owns box=%t: %s", owner == r.kumo, head)
+		}
+		for _, computer := range []string{"host@Bravo", "box@Bravo"} {
+			want := http.StatusOK
+			if computer == "box@Bravo" && owner != r.kumo {
+				want = http.StatusForbidden
+			}
+			if code, _ := greeter.ir("POST", "/v1/internal/terms/run", api.TermRun{Computer: computer, Line: "true"}); code != want {
+				t.Errorf("greeting ir sh %s, inviter owns box=%t: HTTP %d, want %d", computer, owner == r.kumo, code, want)
+			}
+		}
+		greeter.done(r.kumo)
+	}
 }
 
 // What A needs of B to begin a turn B called and to read a place there came with B's hello (its
