@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -350,9 +351,6 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 	if req.Computer != "" || req.Node != "" {
 		return &access.Denied{Reason: "a guest makes a channel in its folder group's folder"}
 	}
-	if req.Cwd == "" {
-		req.Computer, req.Cwd = gate.HostID, gp.Path
-	}
 	if req.Members != nil {
 		if len(req.Members.People) > 0 && !linked {
 			return &access.Denied{Reason: "a guest does not set who speaks in a channel"}
@@ -368,13 +366,23 @@ func (s *Server) guestChannel(c caller, req *api.NewSession) error {
 
 // guestUnder checks, after where, that guest c's new channel's folder is folder group g's or
 // one under it.
-func (s *Server) guestUnder(c caller, req *api.NewSession) error {
+func (s *Server) guestUnder(ctx context.Context, c caller, req *api.NewSession) error {
 	if s.nonGuest(c) {
 		return nil
 	}
 	g, err := s.st.Workspace(req.Workspace)
 	if req.Cwd != "" {
 		req.Cwd = filepath.Clean(req.Cwd) // no "..": under it as written
+	}
+	if err == nil && g.Path == "" {
+		dir, e := s.scratchAt(ctx, "")
+		if e != nil {
+			return e
+		}
+		if req.Computer == "" && req.Cwd == dir {
+			return nil
+		}
+		return &access.Denied{Reason: "an unbound group uses the scratch directory"}
 	}
 	if err != nil || req.Computer != "" || !pathsafe.Within(req.Cwd, g.Path) {
 		return &access.Denied{Reason: "a guest makes a channel in its folder group's folder or one under it"}

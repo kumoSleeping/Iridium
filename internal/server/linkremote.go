@@ -827,6 +827,9 @@ func (n nodeIDs) guild(v any) any {
 	d := map[string]any{"node": n.app, "path": "", "name": m["name"], "id": 0}
 	if was, ok := m["_data"].(map[string]any); ok {
 		d["id"] = was["id"]
+		if avatar, ok := m["avatar"].(string); ok {
+			d["avatar"] = avatar
+		}
 	}
 	m["_data"] = d
 	return m

@@ -38,30 +38,53 @@ func (s *Server) discoverRoutes(mux *http.ServeMux) {
 	// folder:<path>) are Satori's.
 	mux.HandleFunc("POST /v1/internal/guilds", s.createGuild)
 	mux.HandleFunc("PATCH /v1/internal/guilds/{id}", s.nonGuestOnly(s.patchGuild))
+	mux.HandleFunc("GET /v1/internal/guilds/{id}/avatar", s.guildAvatar)
+	mux.HandleFunc("PUT /v1/internal/guilds/{id}/avatar", s.nonGuestOnly(s.guildAvatar))
+	mux.HandleFunc("DELETE /v1/internal/guilds/{id}/avatar", s.nonGuestOnly(s.guildAvatar))
 	mux.HandleFunc("PUT /v1/internal/guilds/order", s.nonGuestOnly(s.putGuildOrder))
 }
 
-// createGuild is POST /v1/internal/guilds {path, name?}: the folder group of a folder there now;
-// here by a manager, at a computer joined here by its owner (not one it is shared with); an agent
-// as the person whose turn it is. Another
-// Iridium's folders are grouped there (its shared groups show here as its own). The rows in none whose folder it is the deepest group
-// of go in it (none put there by hand). It answers the group (api.Workspace).
+// A group may have no folder. Only a bound group adopts ungrouped rows.
 func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
 	var req api.NewGuild
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.Path) == "" {
-		fail(w, http.StatusBadRequest, "no folder path")
+	path, ok := s.guildPath(w, r, req.Path)
+	if !ok {
 		return
 	}
-	at, _, err := s.placeOf(c, req.Path)
+	g, err := s.Discover.CreateWorkspace(path, req.Name)
+	if err != nil {
+		s.discoverError(w, err)
+		return
+	}
+	if path != "" {
+		s.adoptInto(r.Context(), g.ID)
+	}
+	reply(w, http.StatusOK, g)
+}
+
+// guildPath validates the same place on creation and rebinding.
+func (s *Server) guildPath(w http.ResponseWriter, r *http.Request, path string) (string, bool) {
+	c := callerOf(r)
+	if path == "" {
+		if err := s.groupsAt(c, ""); err != nil {
+			s.error(w, err)
+			return "", false
+		}
+		return "", true
+	}
+	if strings.TrimSpace(path) == "" {
+		fail(w, http.StatusBadRequest, "no folder path")
+		return "", false
+	}
+	at, _, err := s.placeOf(c, path)
 	computer := at.ID
 	if err == nil && computer != "" {
 		if at.Kind == placeNode {
 			refuse(w, http.StatusForbidden, "outside", "another Iridium's folders are grouped there")
-			return
+			return "", false
 		}
 		computer, err = s.computerRef(computer)
 	}
@@ -70,17 +93,17 @@ func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.error(w, err)
-		return
+		return "", false
 	}
 	fold, err := s.folder(r.Context(), caller{}, localAt(computer))
 	if err != nil {
 		s.error(w, err)
-		return
+		return "", false
 	}
-	p, err := s.pathAt(c, fold, req.Path)
+	p, err := s.pathAt(c, fold, path)
 	if err != nil {
 		s.error(w, err)
-		return
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -88,24 +111,18 @@ func (s *Server) createGuild(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil && folder.IsComputer(err):
 		s.remoteError(w, err)
-		return
+		return "", false
 	case errors.Is(err, fs.ErrNotExist):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_path", err.Error())
-		return
+		return "", false
 	case err != nil:
 		s.fileError(w, err)
-		return
+		return "", false
 	case st.Type != "dir":
 		fail(w, http.StatusBadRequest, "not a folder: "+p)
-		return
+		return "", false
 	}
-	g, err := s.Discover.CreateWorkspace(place.Key(place.Place{App: computer, Path: p}), req.Name)
-	if err != nil {
-		s.discoverError(w, err)
-		return
-	}
-	s.adoptInto(r.Context(), g.ID)
-	reply(w, http.StatusOK, g)
+	return place.Key(place.Place{App: computer, Path: p}), true
 }
 
 // groupsAt: c may make a folder group at computer ("" here) (createGuild).
@@ -162,7 +179,7 @@ func workspaceID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// patchGuild renames a folder group, moves it among the groups, or splits it at its folder.
+// patchGuild edits a group without moving the channels assigned to it.
 func (s *Server) patchGuild(w http.ResponseWriter, r *http.Request) {
 	id, ok := workspaceID(w, r)
 	if !ok {
@@ -173,13 +190,73 @@ func (s *Server) patchGuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	if req.Name != nil {
-		err = s.Discover.RenameWorkspace(id, *req.Name)
+	if req.Path != nil {
+		current, e := s.st.Workspace(id)
+		if e != nil {
+			s.discoverError(w, e)
+			return
+		}
+		if e := s.groupsAt(callerOf(r), place.FromKey(current.Path).App); e != nil {
+			s.error(w, e)
+			return
+		}
+		path, ok := s.guildPath(w, r, *req.Path)
+		if !ok {
+			return
+		}
+		req.Path = &path
+	}
+	if req.Name != nil || req.Path != nil {
+		err = s.Discover.UpdateWorkspace(id, req.Name, req.Path)
+		if err == nil && req.Path != nil && *req.Path != "" {
+			s.adoptInto(r.Context(), id)
+		}
 	}
 	if err == nil && req.Position != nil {
 		err = s.Discover.MoveGroup(id, *req.Position)
 	}
 	s.discoverDone(w, err)
+}
+
+func (s *Server) guildAvatar(w http.ResponseWriter, r *http.Request) {
+	id, ok := workspaceID(w, r)
+	if !ok {
+		return
+	}
+	if !s.seesGuild(callerOf(r), id) {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_guild", "no such group")
+		return
+	}
+	key := store.GuildAvatarKey(id)
+	var err error
+	switch r.Method {
+	case http.MethodPut:
+		image, v, ok := avatarBody(w, r)
+		if !ok {
+			return
+		}
+		err = s.st.PutAvatar(key, image, v)
+	case http.MethodDelete:
+		err = s.st.DeleteAvatar(key)
+	default:
+		img, v, ok, e := s.st.Avatar(key)
+		if e != nil {
+			s.fault(w, e)
+			return
+		}
+		if !ok {
+			refuse(w, http.StatusNotFound, "not_found", "no avatar")
+			return
+		}
+		serveFace(w, r, img, v)
+		return
+	}
+	if err != nil {
+		s.fault(w, err)
+		return
+	}
+	s.Discover.Changed()
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // putGuildOrder persists the sidebar's group order (local and linked node folder groups).

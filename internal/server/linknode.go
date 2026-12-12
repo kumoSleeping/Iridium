@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -36,7 +38,7 @@ import (
 // a channel's or an agent's, an app's login's, a role's, its own; nothing else of it is asked.
 // One of an Iridium linked there, as it names it (nodes/{node}/avatar?src=: nodeAsk read through
 // it, A to B to C) too.
-var nodeFacePath = regexp.MustCompile(`^(?:/_ir/avatar/[^/]+|/v1/internal/channels/[^/]+/avatar|/v1/internal/apps/[^/]+/logins/[^/]+/avatar|/v1/internal/roles/[^/]+/avatar|/v1/internal/face|/v1/internal/nodes/[^/]+/avatar)$`)
+var nodeFacePath = regexp.MustCompile(`^(?:/_ir/avatar/[^/]+|/v1/internal/channels/[^/]+/avatar|/v1/internal/guilds/[0-9]+/avatar|/v1/internal/apps/[^/]+/logins/[^/]+/avatar|/v1/internal/roles/[^/]+/avatar|/v1/internal/face|/v1/internal/nodes/[^/]+/avatar)$`)
 
 // nodeFaceURL is face src, a path at Iridium app, as an address here (GET internal/nodes/{app}/
 // avatar?src=…, nodeAvatarGet), src's version (v) its own; any other face (none, a data: URL, a
@@ -91,7 +93,15 @@ func (s *Server) nodeAvatarGet(w http.ResponseWriter, r *http.Request) {
 	if placeError(w, err) {
 		return
 	}
-	s.nodeAvatar(w, r, app, r.URL.Query().Get("src"))
+	src := r.URL.Query().Get("src")
+	if u, err := url.Parse(src); err == nil && strings.HasPrefix(u.Path, "/v1/internal/guilds/") {
+		gid, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/v1/internal/guilds/"), "/avatar"), 10, 64)
+		if err != nil || !s.seesRemote(c, app, satori.Audience{Guild: s.cachedGuild(app, gid)}) {
+			refuse(w, http.StatusNotFound, "not_found", "no avatar")
+			return
+		}
+	}
+	s.nodeAvatar(w, r, app, src)
 }
 
 // nodeAvatar serves face src of Iridium app, the caller let already.

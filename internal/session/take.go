@@ -159,11 +159,17 @@ func (m *Manager) channels() []api.Session {
 
 // ListChannel puts a new channel in the list: shown, and in its folder's group (the caller's, if
 // that holds the folder).
-func (m *Manager) ListChannel(id, machine, cwd, caller string) error {
+func (m *Manager) ListChannel(id, machine, cwd, caller string, workspace int64) error {
 	if _, err := m.o.Store.Show("", id); err != nil {
 		return err
 	}
-	m.intoGroup(id, place.Key(place.Place{App: machine, Path: cwd}), caller)
+	if workspace != 0 {
+		if err := m.o.Store.Assign(id, workspace, true); err != nil {
+			return err
+		}
+	} else {
+		m.intoGroup(id, place.Key(place.Place{App: machine, Path: cwd}), caller)
+	}
 	m.RefreshSoon([]string{id})
 	return nil
 }

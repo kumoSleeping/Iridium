@@ -28,7 +28,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `GET /v1/internal/sessions/{id}` | → `SessionState` | 打开的会话的状态，和携带状态 `session:<id>` 同一份 |
-| `PATCH /v1/internal/sessions/{id}` | `SessionPatch{name?, pinned?, archived?, workspace?, color?, order?, detach?}` → `{ok}` | 改一个会话；频道 ID 422 `no_such_session`（频道用 `channel.update`）。`workspace` 没有这个组 422 `no_such_workspace`；网页来的，`byAgent` 不算 |
+| `PATCH /v1/internal/sessions/{id}` | `SessionPatch{name?, cwd?, pinned?, archived?, workspace?, color?, order?, detach?}` → `{ok}` | 改一个会话；频道 ID 422 `no_such_session`（频道用 `channel.update`）。`workspace` 没有这个组 422 `no_such_workspace`；网页来的，`byAgent` 不算 |
 | `GET /v1/internal/sessions/{id}/first[?record=0&since=<ms>]` | → `{session, page?, members?, reads?, log?, sessions?, work?}` | 会话页的首屏，一次给齐：状态、记录最新一页（`block.list`）、成员；频道里还有别的 agent 时再加已读、频道日志（`message.list`，往前补到记录这一页的开头）、其他 agent 的状态、它们每条话底下的工作（`work`：所在记录的位置和那里的块）。每一部分就是对应接口以调用者身份的回答，取不到的不给，网页照旧单独去取。`record=0`：网页已有记录，不给 `page`，`since` 是日志要补到的时间（0：全部） |
 | `GET /v1/internal/sessions/{id}/image?at=<at>&n=<n>` | → 图片 | 工具结果（`Result.images`，`at` 是结果的）给模型的第 `n` 张图，取自 agent 的记录，不读文件现在的样子：Claude、pi 和 MCP 工具的在结果里，Codex 的 view_image 在脚本的输出里（脚本只看了一张、只交出一张，当时没有别的调用、也没有后台还在跑的脚本时，才认得出是哪张；认不出的不列进 `images`），dsh 的 read_image 在它的附件库（经通道，远端经执行端）。只给 PNG、JPEG、GIF、WebP，按内容的 ETag。没有这张 422 `no_such_image`，不在了 410，所在机器没连上 409，脚本还没跑完 425（稍后再问） |
 | `POST /v1/internal/sessions/{id}/interrupt` | → `{ok}` | 停掉当前回合（Esc），agent 留着。队列暂停 |
@@ -128,8 +128,9 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `POST /v1/internal/guilds` | `NewGuild{path, name?}` → `Workspace` | 手动建文件夹组（kumo，2026-12-08）：`path` 是现在在的文件夹，写成地点（`<电脑>@<节点>:路径`）。本机的：非访客；别的 Iridium 的文件夹 403（它共享的组在这边就是远端组）；接入的电脑上的：那台电脑的主人（共享给的人不行）。agent 按这一轮的人算。那台电脑没连上 409 `offline`，没有这个文件夹 422 `no_such_path`，已有这个文件夹的组 409。清掉这个文件夹“删过组”的标记；未分组里（不是手动放进去的）落在它下面的行归进来。回这个组（电脑上的带 `computer`、`computerName`、`folder`） |
-| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, position?}` → `{ok}` | 文件夹组：`name` 改名；`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
+| `POST /v1/internal/guilds` | `NewGuild{name?, path?}` → `Workspace` | 群名和目录至少填一项。只填群名时，新频道默认用本机 `~/Iridium`。只填目录时，默认用目录名。`path` 是现在在的文件夹，写成地点（`<电脑>@<节点>:路径`）。本机的：非访客；别的 Iridium 的文件夹 403（它共享的组在这边就是远端组）；接入的电脑上的：那台电脑的主人（共享给的人不行）。agent 按这一轮的人算。那台电脑没连上 409 `offline`，没有这个文件夹 422 `no_such_path`，已有这个文件夹的组 409。清掉这个文件夹“删过组”的标记；未分组里（不是手动放进去的）落在它下面的行归进来。回这个组（电脑上的带 `computer`、`computerName`、`folder`） |
+| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, path?, position?}` → `{ok}` | `path` 可绑定或更换目录，传空串只解绑，组内频道保留。`name` 改名。`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
+| `GET / PUT / DELETE /v1/internal/guilds/{id}/avatar` | 图片或 JSON 中的 `avatar` | 看得到群组即可读头像，设置和删除头像需要本机使用权。图片格式和大小限制同频道头像。 |
 | `PUT /v1/internal/guilds/order` | `GuildOrder{keys}` → `{ok}` | 侧边栏文件夹组完整排序：支持本机分组 `w<id>` 与 Link 远端分组 `w<node>/<id>` 自由混排，持久化至 `group_order` 并通过 `guilds` 状态 `order` 下发。只有面板和本机 |
 | `GET /v1/internal/folders?path=` | → `Folders` | 选择器：只列文件夹，不列隐藏的，按名字排；链接只在指向能进的文件夹时列。`path` 是地点（`<电脑>@<节点>:路径`）；路径为空或 `~` 是家目录（本机是第一个根）。`parent` 为空表示到顶了 |
 | `POST /v1/internal/folders` | `NewFolder` → `{path}` | 在 `path`（地点）里新建文件夹 `name`：`path` 要是文件浏览器读得到的（路上有点开头的也行，kumo #4740），选择器的根外也行；`name` 可以以 `.` 开头，不能带 `/`、`\` 和 Windows 不许的字符（`:*?"<>`、竖线），最长 255 字节。已有 409 `exists`，系统不让 403 `no_permission`；别的 Iridium 共享的文件夹里也能建（那边是旧版时不能） |
@@ -308,7 +309,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET`、`PUT`、`DELETE /v1/internal/channels/{id}/avatar` | 频道（会话）的头像，见 `docs/channels.md`“头像” |
 | `GET`、`PATCH /v1/internal/self` | 自己的资料卡（agent：连同所在频道、之前的上下文），见 `docs/channels.md`“资料”；agent 的名字是 `name`（`agentName` 是它自己起的，`name` 是显示的），可重名，另一台 Iridium 跑的 422 `far_nick`；`color` 是它的颜色（它会话的颜色标签，六种之一，`""` 去掉，别的 400），人没有 |
 | `GET`、`PATCH /v1/internal/members/{who}` | 一个成员的资料卡 |
-| `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡 |
+| `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡。改工作目录可传 `cwd`，或用 `channel.update` 的 `_data.cwd`。本频道新建且仍沿用原目录的本机 Agent 随之切换。单独改会话目录用 `PATCH /v1/internal/sessions/{id}`。运行中的进程下一轮收到新目录提示，下次启动时切换进程目录。 |
 | `POST /v1/internal/recall` | 跨频道搜消息 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |
 | `POST /v1/internal/agents/archive` | 传 `{sessions: [会话 ID], archived: true}` 归档并移出本节点全部频道。传 `false` 恢复会话，重新入群请在相应频道找回。仍挂在所选会话下的子会话一同处理。管理员指定不存在的会话时整批返回 404。普通登录指定未知或他人的会话时整批返回 403。 |

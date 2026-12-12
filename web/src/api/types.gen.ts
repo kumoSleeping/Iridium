@@ -2399,12 +2399,10 @@ export interface CardAnswer {
 // source: discover.go
 
 /**
- * Workspace is a folder group (Satori's guild): the folder sessions are in, made as the first goes
- * there, or by hand (POST internal/guilds); a session's Workspace 0 is none (未归类: one with no
- * folder). A group of a folder at another computer joined here is made by hand only (kumo,
- * 2026-12-08).
+ * Workspace is a guild, optionally bound to a folder. A session's Workspace 0 means ungrouped.
  */
 export interface Workspace {
+  avatar?: string;
   id: number /* int64 */;
   name: string;
   /**
@@ -2483,11 +2481,10 @@ export interface FolderPatch {
   order?: number /* float64 */;
 }
 /**
- * NewGuild makes a folder group by hand (POST /v1/internal/guilds): Path its folder, a place
- * (<computer>@<node>:<path>), there now; Name "" the folder's name.
+ * NewGuild needs a name or a folder. A folder supplies its name when Name is omitted.
  */
 export interface NewGuild {
-  path: string;
+  path?: string;
   name?: string;
 }
 /**
@@ -2495,6 +2492,10 @@ export interface NewGuild {
  * Position: its place among the groups, 0 first (as the carried "guilds" lists them).
  */
 export interface GuildPatch {
+  /**
+   * Path binds a folder. An empty path unbinds it without moving any channels.
+   */
+  path?: string;
   name?: string;
   position?: number /* int */;
 }

@@ -166,9 +166,11 @@ func TestLinkSessions(t *testing.T) {
 // agent of this one's does; out of every channel, that Iridium is told it is done with.
 func TestFarMember(t *testing.T) {
 	t.Parallel()
-	b, a := start(t), start(t)
+	b, a := startWith(t, withStartedDiscover(t)), start(t)
 	rm := pairLink(t, a, b)
-	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "first"})
+	var group api.Workspace
+	b.want(200, "web", "POST", "/v1/internal/guilds", api.NewGuild{Name: "project", Path: atHost(b.work)}, &group)
+	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Workspace: group.ID, Text: "first"})
 	b.waitReply("web", ch, "ok: first")
 	own := b.agentOf(ch)
 	attachedFiles(t, b.work)
@@ -188,8 +190,8 @@ func TestFarMember(t *testing.T) {
 	if r, ok := b.s.farOf(far); !ok || r.App != rm.App || r.Login != "claude" {
 		t.Fatalf("not kept as A's: %+v", r)
 	}
-	if _, err := a.s.m.State(far); err != nil {
-		t.Fatalf("none at A: %v", err)
+	if st, err := a.s.m.State(far); err != nil || st.Cwd != filepath.Join(a.s.Home, api.ScratchDir) {
+		t.Fatalf("remote working directory: %+v %v", st, err)
 	}
 	face := store.ChannelProfileKey(far)
 	if _, v, ok, err := a.s.st.Avatar(face); !ok || err != nil || v == "" {
@@ -210,6 +212,9 @@ func TestFarMember(t *testing.T) {
 	})
 	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
 	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> ping`)
+	if given := a.givenWith(far, "ping"); !strings.Contains(given, atHost(b.work)) {
+		t.Fatalf("missing channel folder in remote input: %q", given)
+	}
 	cs, err := a.s.st.TurnCalls(far, <-turns)
 	if err != nil || len(cs) != 1 || cs[0].Ir == "" || cs[0].Channel != ch || cs[0].Seq == 0 {
 		t.Fatalf("A's call: %+v %v", cs, err)

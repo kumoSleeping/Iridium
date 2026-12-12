@@ -538,6 +538,9 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			// A face's file is read here, in the channel's folder.
 			id, err = s.farMember(ctx, c, ch, req, ns, place.Place{App: cmp.Or(st.Computer, gate.HostID), Path: st.Cwd})
 		} else {
+			if req.Cwd == "" && st.Computer == "" {
+				ns.Workspace = st.Workspace
+			}
 			id, err = s.create(ctx, c, ns)
 		}
 		if err != nil {
@@ -764,7 +767,7 @@ func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession
 // came of setting it up.
 func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSession, id string) (made bool, err error) {
 	// A guest: in a folder group given to it, in its folder (guestcan.go).
-	if err := s.guestUnder(c, &req); err != nil {
+	if err := s.guestUnder(ctx, c, &req); err != nil {
 		return false, err
 	}
 	setup := api.ChannelSetup{}
@@ -784,13 +787,8 @@ func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSessi
 			s.logf("server: opener of %s: %v", id, err)
 		}
 	}
-	if err := s.m.ListChannel(id, req.Computer, req.Cwd, req.Caller); err != nil {
-		s.logf("server: channel %s: listing it: %v", id, err)
-	}
-	if req.Workspace != 0 {
-		if err := s.st.Assign(id, req.Workspace, true); err != nil {
-			s.logf("server: channel %s: its group: %v", id, err)
-		}
+	if err := s.m.ListChannel(id, req.Computer, req.Cwd, req.Caller, req.Workspace); err != nil {
+		return true, err
 	}
 	setup.Nick, setup.On = "", nil
 	err = s.setUp(ctx, c, id, setup, req.Text)

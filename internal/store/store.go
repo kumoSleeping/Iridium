@@ -614,6 +614,24 @@ var schema = []string{
 	`ALTER TABLE channel_members ADD COLUMN approvers TEXT NOT NULL DEFAULT '';`,
 	// 85: per-machine grants and explicit channel membership.
 	accessSchema,
+	// 86: groups need no folder. Rebuild the referencing table before dropping
+	// its old parent, whose ON DELETE CASCADE would remove the assignments.
+	`ALTER TABLE workspaces RENAME TO workspaces85;
+    CREATE TABLE workspaces (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL DEFAULT '',
+        sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, creator TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0, flat INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO workspaces SELECT id, name, path, sort, created_at, creator, hidden, flat FROM workspaces85;
+    CREATE UNIQUE INDEX workspace_folder ON workspaces(path) WHERE path <> '';
+    ALTER TABLE assignments RENAME TO assignments85;
+    CREATE TABLE assignments (
+        session TEXT PRIMARY KEY, workspace INTEGER REFERENCES workspaces(id) ON DELETE CASCADE,
+        manual INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
+    );
+    INSERT INTO assignments SELECT session, workspace, manual, at FROM assignments85;
+    DROP TABLE assignments85;
+    DROP TABLE workspaces85;`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

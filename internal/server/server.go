@@ -31,6 +31,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/relay"
@@ -638,6 +639,22 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	if guest && !req.ForChannel {
 		if err := s.guestChannel(c, &req); err != nil {
 			return "", err
+		}
+	}
+	// An explicit guild supplies the channel default even for an agent whose
+	// own session runs elsewhere. An unbound guild never inherits that cwd.
+	if !req.ForChannel && req.Workspace != 0 && req.Cwd == "" && req.Computer == "" {
+		g, err := s.st.Workspace(req.Workspace)
+		if err != nil {
+			return "", err
+		}
+		dir := place.FromKey(g.Path)
+		req.Computer, req.Cwd = cmp.Or(dir.App, gate.HostID), dir.Path
+		if req.Cwd == "" {
+			req.Cwd, err = s.scratchAt(ctx, "")
+			if err != nil {
+				return "", err
+			}
 		}
 	}
 	// Its folder as written: a place, ~, a path from the caller's own session's (places.go).

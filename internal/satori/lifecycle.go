@@ -173,7 +173,7 @@ func (s *Service) Guilds(g api.Guilds) {
 	if s.gs.ready {
 		tell := func(typ string, w api.Workspace) {
 			s.add(api.Session{}, entry{at: time.Now(), ev: Event{Type: typ, Timestamp: time.Now().UnixMilli(),
-				Guild: &Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Data: &w}}})
+				Guild: new(workspaceGuild(w))}})
 		}
 		for _, w := range g.Guilds {
 			was, had := s.gs.seen[w.ID]

@@ -1,12 +1,10 @@
 package api
 
-// Workspace is a folder group (Satori's guild): the folder sessions are in, made as the first goes
-// there, or by hand (POST internal/guilds); a session's Workspace 0 is none (未归类: one with no
-// folder). A group of a folder at another computer joined here is made by hand only (kumo,
-// 2026-12-08).
+// Workspace is a guild, optionally bound to a folder. A session's Workspace 0 means ungrouped.
 type Workspace struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
 	// Path: its folder as stored: a path here, "<computer's app ID>:<path with />" at a computer.
 	Path string `json:"path"`
 	// Computer, ComputerName: of a group at another computer joined here, that computer's app ID
@@ -65,16 +63,17 @@ type FolderPatch struct {
 	Order  *float64 `json:"order,omitempty"`
 }
 
-// NewGuild makes a folder group by hand (POST /v1/internal/guilds): Path its folder, a place
-// (<computer>@<node>:<path>), there now; Name "" the folder's name.
+// NewGuild needs a name or a folder. A folder supplies its name when Name is omitted.
 type NewGuild struct {
-	Path string `json:"path"`
+	Path string `json:"path,omitempty"`
 	Name string `json:"name,omitempty"`
 }
 
 // GuildPatch changes a folder group (PATCH /v1/internal/guilds/{id}); a field left out stays.
 // Position: its place among the groups, 0 first (as the carried "guilds" lists them).
 type GuildPatch struct {
+	// Path binds a folder. An empty path unbinds it without moving any channels.
+	Path     *string `json:"path,omitempty"`
 	Name     *string `json:"name,omitempty"`
 	Position *int    `json:"position,omitempty"`
 }

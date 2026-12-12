@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
+	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
 // A folder group made by hand (POST internal/guilds; kumo, 2026-12-08): of a folder here by one
@@ -194,4 +196,83 @@ func TestGuildFolderIsTheChannels(t *testing.T) {
 			t.Errorf("a channel of %s: %+v %v, want group %d (proj) and folder %s", dir, got, ok, g.ID, atHost(dir))
 		}
 	}
+}
+
+func TestLogicalGuild(t *testing.T) {
+	t.Parallel()
+	l := startWith(t, withStartedDiscover(t))
+	const groups = "/v1/internal/guilds"
+	var g, other api.Workspace
+	l.want(400, "web", "POST", groups, api.NewGuild{}, nil)
+	l.want(200, "web", "POST", groups, api.NewGuild{Name: "one"}, &g)
+	l.want(200, "web", "POST", groups, api.NewGuild{Name: "two"}, &other)
+	id := strconv.FormatInt(g.ID, 10)
+	path := groups + "/" + id
+	if g.ID == other.ID || g.Path != "" {
+		t.Fatalf("unbound: %+v %+v", g, other)
+	}
+	channel := func(want string) string {
+		t.Helper()
+		ch := l.create(200, "web", api.NewSession{Workspace: g.ID, Agent: api.AgentClaude})
+		for _, sid := range []string{ch, l.agentOf(ch)} {
+			st, err := l.s.m.State(sid)
+			if err != nil || st.Workspace != g.ID || st.Cwd != want {
+				t.Fatalf("session %s in group %s: %+v %v, want %s", sid, id, st, err, want)
+			}
+		}
+		return ch
+	}
+	scratch := filepath.Join(l.s.Home, api.ScratchDir)
+	first := channel(scratch)
+	_, _, png := attachedFiles(t, l.work)
+	l.want(200, "web", "PUT", path+"/avatar", map[string]string{"avatar": base64.StdEncoding.EncodeToString(png)}, nil)
+	guild := func() satori.Guild {
+		t.Helper()
+		var got satori.Guild
+		l.wantSat(200, "web", "guild.get", map[string]any{"guild_id": id}, &got)
+		if got.Data == nil || got.Avatar != got.Data.Avatar {
+			t.Fatalf("guild: %+v", got)
+		}
+		return got
+	}
+	if a := guild().Avatar; a == "" || l.do("web", "GET", a, nil, nil) != 200 {
+		t.Fatalf("avatar: %q", a)
+	}
+	bind := func(dir string) {
+		t.Helper()
+		p := dir
+		if p != "" {
+			p = atHost(p)
+		}
+		l.want(200, "web", "PATCH", path, api.GuildPatch{Path: &p}, nil)
+		if got := guild().Data.Path; got != dir {
+			t.Fatalf("bound to %q, want %q", got, dir)
+		}
+	}
+	bind(l.work)
+	second := channel(l.work)
+	custom := t.TempDir()
+	override := l.create(200, "web", api.NewSession{Workspace: g.ID, Cwd: atHost(custom)})
+	if row, ok := l.s.ch.Channel(override); !ok || row.Cwd != custom {
+		t.Fatalf("explicit cwd: %q", row.Cwd)
+	}
+	l.want(409, "web", "PATCH", groups+"/"+strconv.FormatInt(other.ID, 10), api.GuildPatch{Path: new(atHost(l.work)), Name: new("conflict")}, nil)
+	if row, err := l.s.st.Workspace(other.ID); err != nil || row.Name != "two" {
+		t.Fatalf("failed edit: %+v %v", row, err)
+	}
+	rebound := t.TempDir()
+	bind(rebound)
+	channel(rebound)
+	bind("")
+	channel(scratch)
+	for _, ch := range []string{first, second} {
+		if st, err := l.s.m.State(ch); err != nil || st.Workspace != g.ID {
+			t.Fatalf("lost channel: %+v %v", st, err)
+		}
+	}
+	l.want(200, "web", "DELETE", path+"/avatar", nil, nil)
+	if guild().Avatar != "" {
+		t.Fatal("avatar still visible")
+	}
+	l.want(404, "web", "GET", path+"/avatar", nil, nil)
 }

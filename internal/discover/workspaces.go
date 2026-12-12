@@ -301,8 +301,16 @@ func (x *Index) Workspaces() ([]api.Workspace, error) {
 		x.o.Logf("discover: gone folders: %v", err)
 	}
 	out := make([]api.Workspace, 0, len(ws))
+	faces, err := x.o.Store.Faces()
+	if err != nil {
+		return nil, err
+	}
 	for _, w := range ws {
-		out = append(out, x.workspace(w, gone))
+		g := x.workspace(w, gone)
+		if v := faces.Versions[store.GuildAvatarKey(w.ID)]; v != "" {
+			g.Avatar = fmt.Sprintf("/v1/internal/guilds/%d/avatar?v=%s", w.ID, v)
+		}
+		out = append(out, g)
 	}
 	// In the order they were dragged to; those never dragged after them, as made.
 	rank := func(w api.Workspace) int {
@@ -341,6 +349,9 @@ func (x *Index) connected(id string) bool {
 // workspace is group w as the API gives it: at another computer, that computer, its name and
 // whether it is connected; its folder gone by gone (Store.GoneFolders; nil none).
 func (x *Index) workspace(w store.Workspace, gone map[store.GoneFolder]int64) api.Workspace {
+	if w.Path == "" {
+		return api.Workspace{ID: w.ID, Name: w.Name}
+	}
 	out := api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: x.onlyOwn(w), Scratch: x.scratch(w.Path), Gone: x.goneGroup(gone, w.Path)}
 	if p := place.FromKey(w.Path); p.App != "" {
 		out.Computer, out.ComputerName, out.Folder = p.App, x.computerName(p.App), p.Path
@@ -379,19 +390,24 @@ func groupKey(id int64) string { return "w" + strconv.FormatInt(id, 10) }
 // grouped again from now on.
 func (x *Index) CreateWorkspace(path, name string) (api.Workspace, error) {
 	at := place.FromKey(path)
-	if at.App == "" {
+	if at.App == "" && path != "" {
 		path = filepath.Clean(path)
 		at.Path = path
 	}
 	if name = oneLine(name); name == "" {
+		if path == "" {
+			return api.Workspace{}, errors.New("a group needs a name")
+		}
 		name = folderName(at.Path)
 	}
 	id, err := x.o.Store.CreateWorkspace(name, path)
 	if err != nil {
 		return api.Workspace{}, err
 	}
-	if err := x.o.Store.Regrouped(path); err != nil {
-		return api.Workspace{}, err
+	if path != "" {
+		if err := x.o.Store.Regrouped(path); err != nil {
+			return api.Workspace{}, err
+		}
 	}
 	x.Changed()
 	return x.workspace(store.Workspace{ID: id, Name: name, Path: path}, nil), nil
@@ -409,12 +425,21 @@ func folderName(p string) string {
 	return t
 }
 
-func (x *Index) RenameWorkspace(id int64, name string) error {
-	if name = oneLine(name); name == "" {
-		return errors.New("a workspace needs a name")
+func (x *Index) UpdateWorkspace(id int64, name, path *string) error {
+	if name != nil {
+		n := oneLine(*name)
+		if n == "" {
+			return errors.New("a group needs a name")
+		}
+		name = &n
 	}
-	if err := x.o.Store.RenameWorkspace(id, name); err != nil {
+	if err := x.o.Store.UpdateWorkspace(id, name, path); err != nil {
 		return err
+	}
+	if path != nil && *path != "" {
+		if err := x.o.Store.Regrouped(*path); err != nil {
+			return err
+		}
 	}
 	x.Changed()
 	return nil

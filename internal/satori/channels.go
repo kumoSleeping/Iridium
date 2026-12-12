@@ -111,7 +111,7 @@ func (s *Service) guildOf(ss api.Session) *Guild {
 	g := &Guild{ID: guildID(ss)}
 	if ws, err := s.b.Workspaces(); err == nil {
 		if i := slices.IndexFunc(ws, func(w api.Workspace) bool { return w.ID == ss.Workspace }); i >= 0 {
-			g.Name = ws[i].Name
+			g.Name, g.Avatar = ws[i].Name, ws[i].Avatar
 		}
 	}
 	return g
@@ -288,13 +288,17 @@ func nonNil[T any](l []T) []T {
 	return l
 }
 
+func workspaceGuild(w api.Workspace) Guild {
+	return Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Avatar: w.Avatar, Data: &w}
+}
+
 // guilds are the folder groups c sees, then Loose.
 func (s *Service) guilds(c Caller) []Guild {
 	var out []Guild
 	if ws, err := s.b.Workspaces(); err == nil {
 		for _, w := range ws {
 			if s.b.SeesGuild(c, w) {
-				out = append(out, Guild{ID: strconv.FormatInt(w.ID, 10), Name: w.Name, Data: &w})
+				out = append(out, workspaceGuild(w))
 			}
 		}
 	}

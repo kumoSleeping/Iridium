@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -97,9 +98,13 @@ func (s *Store) CreateWorkspace(name, path string) (int64, error) {
 	return id, err
 }
 
-func (s *Store) RenameWorkspace(id int64, name string) error {
-	r, err := s.db.Exec(`UPDATE workspaces SET name = ? WHERE id = ?`, name, id)
+func (s *Store) UpdateWorkspace(id int64, name, path *string) error {
+	r, err := s.db.Exec(`UPDATE workspaces SET name=COALESCE(?1,name), path=COALESCE(?2,path),
+        flat=CASE WHEN ?2 IS NOT NULL AND ?2<>path THEN 0 ELSE flat END WHERE id=?3`, name, path, id)
 	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return ErrWorkspacePath
+		}
 		return err
 	}
 	if n, _ := r.RowsAffected(); n == 0 {
@@ -108,11 +113,25 @@ func (s *Store) RenameWorkspace(id int64, name string) error {
 	return nil
 }
 
+func GuildAvatarKey(id int64) string { return "guild:" + strconv.FormatInt(id, 10) }
+
+func deleteGroup(tx *sql.Tx, id int64) error {
+	if err := removeGuild(tx, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM avatars WHERE key=?", GuildAvatarKey(id)); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM workspaces WHERE id=?", id)
+	return err
+}
+
 // DeleteWorkspace drops a workspace, removed by you: its sessions are put in none by hand (未分组),
 // so discovery leaves them there, and its folder is marked ungrouped (only: that folder alone, not
 // those below it), so discovery makes no group there again.
 func (s *Store) DeleteWorkspace(id int64, only bool) error {
 	defer s.accessChanged()
+	defer s.facesChanged()
 	return s.Tx(func(tx *sql.Tx) error {
 		var path string
 		err := tx.QueryRow(`SELECT path FROM workspaces WHERE id = ?`, id).Scan(&path)
@@ -125,12 +144,11 @@ func (s *Store) DeleteWorkspace(id int64, only bool) error {
 		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL, manual = 1, at = ? WHERE workspace = ?`, now(), id); err != nil {
 			return err
 		}
-		// A basic login given it is given it no more (docs/api.md "身份").
-		if err := removeGuild(tx, id); err != nil {
+		if err := deleteGroup(tx, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM workspaces WHERE id = ?`, id); err != nil {
-			return err
+		if path == "" {
+			return nil
 		}
 		_, err = tx.Exec(`INSERT INTO ungrouped (path, only, at) VALUES (?, ?, ?)
 			ON CONFLICT (path) DO UPDATE SET only = excluded.only, at = excluded.at`, path, only, now())
@@ -143,6 +161,7 @@ func (s *Store) DeleteWorkspace(id int64, only bool) error {
 // later takes them; its folder not marked. ErrNoWorkspace if there is none.
 func (s *Store) DropWorkspace(id int64) error {
 	defer s.accessChanged()
+	defer s.facesChanged()
 	return s.Tx(func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM workspaces WHERE id = ?`, id).Scan(&n); err != nil {
@@ -155,11 +174,7 @@ func (s *Store) DropWorkspace(id int64) error {
 		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL, manual = 0, at = ? WHERE workspace = ?`, now(), id); err != nil {
 			return err
 		}
-		if err := removeGuild(tx, id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`DELETE FROM workspaces WHERE id = ?`, id)
-		return err
+		return deleteGroup(tx, id)
 	})
 }
 
