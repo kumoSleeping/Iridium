@@ -15,6 +15,7 @@ import type { App, ChannelMembers, Login } from "../src/api/types.gen";
 import { msgOf, type AgentRow } from "../src/chat/channel/lib";
 import { AgentBars, GroupView, personWho } from "../src/chat/channel/page";
 import { sessionQuotaQ } from "../src/chats";
+import { forgetRefreshes } from "../src/quota";
 import { go, route, useUsageAt } from "../src/route";
 import { usePlaceName } from "../src/usage";
 import { grouped, ordered } from "../src/chat/channel/rows";
@@ -55,6 +56,7 @@ let asked: string[];
 let fetched: typeof fetch;
 const roots: ReturnType<typeof createRoot>[] = [];
 beforeEach(() => {
+  forgetRefreshes();
   asked = [];
   fetched = globalThis.fetch;
   globalThis.fetch = (async (u: RequestInfo | URL) => {
@@ -478,4 +480,54 @@ test("a node's agent quota bars: right-click opens usage for its node session, p
   expect(route().name).toBe("usage");
   expect(usageAtRef.value()).toEqual({ session: "otae/k1" });
   go({ name: "home" }, true);
+});
+
+const held: AgentRow = { ...kaede, member: "home/agent:h1", session: "h1", avatar: "/v1/internal/channels/h1/avatar?v=3" };
+const remoteQuota = { agent: "claude", at: Date.now(), windows: [{ group: "session", percent: 33 }] };
+
+test("a hosted Link agent keeps its own quota target before live state arrives", async () => {
+  go({ name: "chat", id: "localRoom" }, true);
+  // A slow local quota request must not hide the other node's bars.
+  client.setQueryData(sessionQuotaQ(held.session).queryKey, remoteQuota);
+  const usage = await renderHook(() => useUsageAt());
+  const host = await draw(<AgentBars a={held} />);
+  const key = host.querySelector<HTMLButtonElement>("button[aria-label^=\"" + t("quota.title") + "\"]");
+  expect(key).not.toBeNull();
+  await act(async () => key!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  expect(usage.value()).toEqual({ session: held.session });
+  expect(asked).not.toContain("/v1/internal/quota");
+  go({ name: "home" }, true);
+});
+
+test("a hosted Link agent absent from the local list still names its usage window", async () => {
+  setCarried("session:h1", { id: "h1", node: "otae" });
+  try {
+    const place = await renderHook(() => usePlaceName({ session: held.session }));
+    expect(place.value()).toBe("otae");
+  } finally {
+    await act(async () => setCarried("session:h1", null));
+  }
+});
+
+test("a hosted Link agent refreshes only once for a pointer, focus and press", async () => {
+  client.setQueryData(["quota"], { agents: [] });
+  client.setQueryData(sessionQuotaQ(held.session).queryKey, remoteQuota);
+  const st = { id: "h1", node: "otae", agent: "claude", status: "idle", live: false } as SessionState;
+  const host = await draw(<AgentBars a={held} st={st} />);
+  const key = host.querySelector<HTMLButtonElement>("button[aria-label^=\"" + t("quota.title") + "\"]")!;
+  await act(async () => {
+    key.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    key.focus();
+    key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  });
+  expect(asked.filter((x) => x.endsWith("/h1/quota?refresh=1"))).toHaveLength(1);
+});
+
+test("a guest cannot see cached session quota", async () => {
+  client.setQueryData(["me"], { id: "home/g", web: true, guest: true });
+  client.setQueryData(sessionQuotaQ(held.session).queryKey, remoteQuota);
+  const host = await draw(<AgentBars a={held} />);
+  expect(host.querySelector("button[aria-label^=\"" + t("quota.title") + "\"]")).toBeNull();
+  expect(asked.filter((x) => x.includes("/quota"))).toEqual([]);
 });

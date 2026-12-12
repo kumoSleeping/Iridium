@@ -4,7 +4,7 @@
 // (plan "弱网"): a row the mouse rests on, a session whose turn ends off screen, and those the page
 // warms of its own (src/warm.ts picks them): each one's newest page, held apart till it is visited.
 import { api, queryClient, type First } from "./api/client";
-import type { Block, DraftEvent, MessagePage, NewMember, Session, SessionState } from "./api/types.gen";
+import type { AgentQuota, Block, Quota, DraftEvent, MessagePage, NewMember, Session, SessionState } from "./api/types.gen";
 import { anyUnsentChannel, channelLog, heldLog } from "./chat/channel/log";
 import { seedSpans } from "./chat/spans";
 import { getCarried, setCarried } from "./store";
@@ -504,7 +504,12 @@ export function nodeStateSoon(id: string): void {
 }
 /** The quota of the account a session another Iridium runs is under, asked of that one
  *  (meters.tsx QuotaBars): one it runs for this one, or an agent of its channel (nodeStateAhead). */
-export const sessionQuotaQ = (session: string) => ({ queryKey: ["quota", "session", session], queryFn: () => api.sessionQuota(session), staleTime: 30_000 });
+export const sessionQuotaQ = (session: string) => ({
+  queryKey: ["quota", "session", session],
+  queryFn: () => api.sessionQuota(session),
+  select: (q: AgentQuota | null): Quota => ({ agents: q ? [q] : [] }),
+  staleTime: 30_000,
+});
 
 /** A node's channel's agents (its members, who.ts), their states and quotas asked ahead. */
 const nodeAgentsAhead = (members: { member: string; node?: string }[]) =>

@@ -75,7 +75,7 @@ import { useOver } from "../../keepover";
 import { runsAhead, ScriptMenu, ScriptPop, useScripts, type ScriptPage } from "./script";
 import { useFacePop } from "../facepop";
 import { farNode, isFar } from "../../node";
-import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, recordID, who as whoIs, type Can } from "../../who";
+import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, recordID, recordOf, who as whoIs, type Can } from "../../who";
 import { nodeRowOf, nodeRowsRead, useNodeRow } from "../../noderows";
 import { useNodeName } from "../../nodebadge";
 
@@ -775,10 +775,13 @@ export const usageAt = (st: { id: string; node?: string }): UsageAt => (st.node 
  *  (who.ts CAN_NODE) the same, by its state as its node gave it (st, its id "<node>/<session>"):
  *  its record's window read through its node, its usage opening this node's usage at that node. */
 export function AgentBars({ a, st, can = CAN_ALL }: { a: AgentRow; st?: LiveSession; can?: Can }) {
-  const at = st ? usageAt(st) : {};
+  // Membership can arrive before state. A session hosted for us still
+  // has a local record ID, unlike an agent of another node's channel.
+  const id = st?.id ?? recordOf(a);
+  const at = usageAt({ id, node: st?.node || a.node });
   return (
     <span className="flex shrink-0 items-center">
-      <ContextRing session={st?.id ?? a.session} summary={st?.context} tokens={st?.tokens} compact />
+      <ContextRing session={id} summary={st?.context} tokens={st?.tokens} compact />
       <QuotaBars agent={a.agent} machine={st?.computer} session={at.session} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact usage={can.usage} />
     </span>
   );

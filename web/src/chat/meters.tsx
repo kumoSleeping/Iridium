@@ -20,7 +20,7 @@ import { errText, toast } from "../toast";
 import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked, type At } from "./choices";
 import { recordAhead, showRecord } from "./recordopen";
-import { nodeStateAhead, sessionQuotaQ } from "../chats";
+import { nodeStateAhead } from "../chats";
 import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
@@ -351,10 +351,10 @@ export function quotaAge(q: AgentQuota, live = false) {
  *  gliding to a new percent, the percent, when it resets), when it was read (读取中 while it is read
  *  again: refreshQuota); toUsage: the key to the usage at its foot. The popover's and Iridium's
  *  card's (AccountsQuota). */
-export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; toUsage?: () => void }) {
+export function QuotaDetail({ q, windows, live, session, toUsage }: { q: AgentQuota; windows: QuotaWindow[]; live?: boolean; session?: string; toUsage?: () => void }) {
   const lang = useLang();
   const { idle, stale } = quotaAge(q, live);
-  const reading = useReading(q.agent);
+  const reading = useReading(q.agent, session);
   const balance = q.balance ?? [];
   return (
     <>
@@ -418,16 +418,10 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   const lang = useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
-  const quota = useQuota();
-  // session: one another Iridium runs, its account that Iridium's, asked of it (docs/link.md "会话接口").
+  const quota = useQuota(session);
   const qc = useQueryClient();
-  const farKey = sessionQuotaQ(session ?? "").queryKey;
-  const far = useQuery({ ...sessionQuotaQ(session ?? ""), enabled: !!session && !!quota, refetchInterval: 60_000 }).data;
-  // A non-guest's alone (useQuota): a guest reads none.
   const refresh = () => {
-    if (!quota) return;
-    if (session) void api.sessionQuota(session, true).then((q) => qc.setQueryData(farKey, q), () => {});
-    else if (!machine) refreshQuota(agent);
+    if (quota && (session || !machine)) refreshQuota(agent, session, qc);
   };
   // Opened from elsewhere (/usage), as pressed.
   useEffect(() => {
@@ -446,7 +440,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
   // Pressed (a hold or the right button begins so): the usage it opens asked for ahead.
   const usageAhead = () => void (quota && usage && import("../usage").then((m) => m.usageAhead({ session })).catch(() => {}));
   const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), usageAhead(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
-  const q: AgentQuota | undefined = session ? (far ?? undefined) : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
+  const q: AgentQuota | undefined = session ? quota?.agents[0] : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
   const windows = (q?.windows ?? []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
   const balance = q?.balance ?? [];
@@ -496,7 +490,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
         />
       </Tip>
       <PopSurface side="top" align="start" className="w-[min(calc(300px*var(--s)),calc(100vw-16px))] p-3.5">
-        <QuotaDetail q={q} windows={windows} live={live} toUsage={usage ? toUsage : undefined} />
+        <QuotaDetail q={q} windows={windows} live={live} session={session} toUsage={usage ? toUsage : undefined} />
       </PopSurface>
     </Popover.Root>
   );

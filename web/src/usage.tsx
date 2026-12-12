@@ -32,7 +32,7 @@ import { errText } from "./toast";
 import { hueColor, useHues } from "./hues";
 import { keptQuery, manages, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
-import { useList } from "./store";
+import { useCarriedPick, useListRow } from "./store";
 import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
 import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
@@ -76,8 +76,11 @@ const heatQ = (days: number, at: UsageAt, scope: UsageScope) => ({ queryKey: ["u
  *  or the one the session runs at, as the apps name it; "" everyone's here. */
 export function usePlaceName(at: UsageAt): string {
   const apps = useApps().data?.apps;
-  const row = useList()?.find((x) => x.id === at.session);
-  const id = at.node || row?.node || farNode(at.session) || "";
+  // A session another node hosts for us has no list row. An explicitly
+  // qualified session still asks its channel's node, wherever it runs.
+  const row = useListRow(at.session);
+  const node = useCarriedPick<{ node?: string }, string | undefined>(at.session ? "session:" + at.session : null, (s) => s?.node);
+  const id = at.node || farNode(at.session) || node || row?.node || "";
   return id ? (apps?.find((a) => a.id === id)?.name ?? id) : "";
 }
 const rangeName = (days: number) => (days === 1 ? t("usage.last24h") : t("usage.lastDays", { n: days }));
