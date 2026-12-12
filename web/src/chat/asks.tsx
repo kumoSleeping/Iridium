@@ -134,7 +134,7 @@ export function Asks({ session, asks, cwd, confirms = [] }: { session: string; a
     // Padded out under negative margins: the cards' shadows (12px down, 32px blur) are not cut, nor
     // over the meters row under it. Whole, however long (the user, 2026-11-06): it scrolls only
     // where it would go past the top bar.
-    <div className="-mx-8 -mt-3 mb-[-36px] flex max-h-[calc(100dvh-10rem)] flex-col gap-2 overflow-y-auto px-8 pt-3 pb-11">
+    <div className="no-bar -mx-8 -mt-3 mb-[-36px] flex max-h-[calc(100dvh-10rem)] flex-col gap-2 overflow-y-auto overscroll-contain px-8 pt-3 pb-11">
       <SecretHere at={session} />
       {confirms.map((c) => (
         <ConfirmCard key={c.id} c={c} at={session} />

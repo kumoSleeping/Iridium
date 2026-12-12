@@ -610,7 +610,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       </div>
       <div aria-hidden={!row || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={row ? "" : undefined}>
         <div className="flex min-h-0 items-end overflow-hidden">
-        <ul data-attachments className="m-0 flex min-w-0 flex-1 list-none gap-2 overflow-x-auto px-3.5 pt-3 pb-0">
+        <ul data-attachments onWheel={(e) => Math.abs(e.deltaY) > Math.abs(e.deltaX) && (e.currentTarget.scrollLeft += e.deltaY)} className="no-bar m-0 flex min-w-0 flex-1 list-none gap-2 overflow-x-auto px-3.5 pt-3 pb-0">
           {shownAtts.map((a) => {
             // Its part sent, 0..1; a picture keeps its own shape, its height the row's.
             const part = a.ref ? 1 : a.file.size ? a.sent / a.file.size : 0;

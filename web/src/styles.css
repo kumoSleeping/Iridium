@@ -312,8 +312,10 @@ body {
   overflow-y: auto;
   scrollbar-width: none;
 }
-[role="menu"]::-webkit-scrollbar {
-  display: none;
+@supports not (scrollbar-width: none) {
+  [role="menu"]::-webkit-scrollbar {
+    display: none;
+  }
 }
 body {
   margin: 0;
@@ -490,8 +492,10 @@ body {
 .no-bar {
   scrollbar-width: none;
 }
-.no-bar::-webkit-scrollbar {
-  display: none;
+@supports not (scrollbar-width: none) {
+  .no-bar::-webkit-scrollbar {
+    display: none;
+  }
 }
 /* Inner scroll of an expanded tool fold: reserve a whisper-thin 4px gutter so crossing from
    non-scrolling to scrolling never shifts row durations horizontally, while staying invisible

@@ -432,7 +432,7 @@ export function OwnPopup({ open, from = "left bottom", className, style, childre
 export function PopSurface({
   children,
   className,
-  side = "bottom",
+  side,
   align = "start",
   sideOffset = 8,
   initialFocus,
@@ -462,7 +462,7 @@ export function PopSurface({
       <Placed side={side} align={align} sideOffset={sideOffset} anchor={anchor} still={still}>
         {/* A still one never turns over: taller than its side's room, it scrolls inside the window
             rather than going off it (kumo, 2026-12-02: cut off under a face at the phone's bottom). */}
-        <Popover.Popup initialFocus={initialFocus ?? ((type) => type === "keyboard")} finalFocus={finalFocus} style={still ? { maxHeight: "var(--available-height)", overflowY: "auto", scrollbarWidth: "none", ...style } : style} className={cn("g-unfold glass thick float rounded-lg text-ink outline-none", className)}>
+        <Popover.Popup initialFocus={initialFocus ?? ((type) => type === "keyboard")} finalFocus={finalFocus} style={still ? { maxHeight: "var(--available-height)", overflowY: "auto", ...style } : style} className={cn("g-unfold glass thick float rounded-lg text-ink outline-none", still && "no-bar overscroll-contain", className)}>
           {children}
         </Popover.Popup>
       </Placed>
@@ -472,19 +472,20 @@ export function PopSurface({
 
 /** PopSurface's place; drawn only while it is open, so a still one's anchor is where it was as
  *  it opened: its box then, not the element, which moves. */
-function Placed({ children, side, align, sideOffset, anchor, still }: { children: ReactNode; side: "top" | "bottom" | "left" | "right"; align: "start" | "center" | "end"; sideOffset: number; anchor?: Element | { getBoundingClientRect: () => DOMRect } | null; still?: boolean }) {
+function Placed({ children, side, align, sideOffset, anchor, still }: { children: ReactNode; side?: "top" | "bottom" | "left" | "right"; align: "start" | "center" | "end"; sideOffset: number; anchor?: Element | { getBoundingClientRect: () => DOMRect } | null; still?: boolean }) {
   const [box] = useState(() => (still && anchor ? anchor.getBoundingClientRect() : null));
   const at = useMemo(() => (box ? { getBoundingClientRect: () => box } : undefined), [box]);
-  // A still one's side is chosen once, as it opens: toward the side with more room, its anchor's
-  // middle against the window's (kumo, 2026-11-27; it went under with 450px left there). Not
-  // turned over after: what it holds grows and shrinks as it is read (a step's card), and it went
-  // under, over, under (kumo, 2026-11-25).
-  const [sure] = useState(() => {
-    if (!box || side !== "bottom" || typeof window === "undefined") return side;
-    return box.top + box.height / 2 > window.innerHeight / 2 ? "top" : side;
+  // A still one's side is chosen once, as it opens: honoring an explicit side (e.g. phone step
+  // cards measured against the top bar and composer), or else toward the side with more room, its
+  // anchor's middle against the window's (kumo, 2026-11-27). Not turned over after: what it holds
+  // grows and shrinks as it is read (a step's card), and it went under, over, under (kumo, 2026-11-25).
+  const [sure] = useState<"top" | "bottom" | "left" | "right">(() => {
+    if (side) return side;
+    if (!box || typeof window === "undefined") return "bottom";
+    return box.top + box.height / 2 > window.innerHeight / 2 ? "top" : "bottom";
   });
   return (
-    <Popover.Positioner side={box ? sure : side} align={align} sideOffset={sideOffset} collisionPadding={8} collisionAvoidance={box ? { side: "none", align: "shift" } : undefined} anchor={at ?? anchor ?? undefined} className="z-50">
+    <Popover.Positioner side={box ? sure : (side ?? "bottom")} align={align} sideOffset={sideOffset} collisionPadding={8} collisionAvoidance={box ? { side: "none", align: "shift" } : undefined} anchor={at ?? anchor ?? undefined} className="z-50">
       {children}
     </Popover.Positioner>
   );

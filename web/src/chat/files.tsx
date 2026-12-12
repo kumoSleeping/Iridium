@@ -198,7 +198,7 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
             </a>
           </Tip>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        <div className="no-bar min-h-0 flex-1 overflow-auto overscroll-contain">
           <Suspense
             fallback={
               <div className="grid min-h-40 place-items-center text-ink-3">

@@ -42,7 +42,7 @@ export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
           <ForwardHead n={forwardCount(top)} />
         </Dialog.Title>
       </header>
-      <div key={stack.length} data-dir={back ? "back" : undefined} className="g-slide flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div key={stack.length} data-dir={back ? "back" : undefined} className="g-slide no-bar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         <div className="chat-scope flex w-full flex-col gap-4 px-4 pt-2 pb-6">
           {top.msgs.map((m, i) => (
             <ForwardMsg key={`${m.id}:${i}`} m={m} at={at} open={(g) => (setBack(false), setStack((s) => [...s, g]))} />

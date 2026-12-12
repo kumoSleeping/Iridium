@@ -29,7 +29,7 @@ import { errText, toast } from "../toast";
 import { showTerm, termAhead, termNamed, termState, useTerms } from "../tty/open";
 import { t } from "../i18n";
 import type { Key } from "../i18n/zh";
-import { agentName, Avatar, Badge, cn, IconKey, Logo, PHONE, PopSurface, tilde, Tip, titleOf, useEver, useMedia, PopoverPortal } from "../ui";
+import { agentName, Avatar, Badge, cn, IconKey, Logo, PHONE, PopSurface, tilde, Tip, titleOf, useEver, useMedia } from "../ui";
 import { useHome, useMachines } from "../data";
 import { SystemMark } from "../me";
 import { openSettings } from "../route";
@@ -948,6 +948,32 @@ export const lasted = (ms: number) => (ms < 950 ? `${(ms / 1000).toFixed(1)}s` :
 /** How long a step took, once it is done. */
 export const tookOf = (s: Step) => (s.kind === "tool" && s.time && s.result?.time ? s.result.time - s.time : undefined);
 
+/** A step's card, the popover of a tool call (and what else opens one as it does: a pull
+ *  request named, pull.tsx). */
+export const STEP_POP = "flex w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col";
+export const STEP_POP_MAX = "max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))]";
+
+/** On a phone, where a step's card stands: right over or under the row it is of, as wide as the
+ *  window less its margins, on whichever side has more room between the top bar and the bottom
+ *  composer (or viewport bottom), without ever moving the conversation scroll. Taken as it opens. */
+export type Over = { row: DOMRect; side: "top" | "bottom"; room: number };
+
+export function overRow(el: HTMLElement): Over | undefined {
+  if (!matchMedia(PHONE).matches) return undefined;
+  const row = el.getBoundingClientRect();
+  const log = el.closest<HTMLElement>("[role=log]");
+  const logRect = log?.getBoundingClientRect();
+  const logStyle = log ? getComputedStyle(log) : null;
+  const top = (logRect ? logRect.top + (parseFloat(logStyle!.paddingTop) || 0) : 0) + 4;
+  const bottom = Math.min(window.innerHeight, logRect ? logRect.bottom - (parseFloat(logStyle!.paddingBottom) || 0) : window.innerHeight) - 4;
+  const above = row.top - 4 - top;
+  const below = bottom - (row.bottom + 4);
+  const side: "top" | "bottom" = below > above ? "bottom" : "top";
+  return { row, side, room: Math.max(120, Math.floor(Math.max(above, below))) };
+}
+
+export const overIt = (o: Over) => ({ getBoundingClientRect: () => new DOMRect(8, o.row.top, window.innerWidth - 16, o.row.height) });
+
 /** In-place expandable step list with capped inner scroll and edge fades, and one shared StepCard
  *  popover. */
 function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cwd: string }) {
@@ -957,8 +983,7 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
   const listRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ top: false, bottom: false });
   // Selected step in the shared StepCard popover (by its Step.at key), plus its row anchor rect.
-  const [sel, setSel] = useState<{ at: string; rect: DOMRect } | null>(null);
-  const everCard = useEver(sel !== null);
+  const [sel, setSel] = useState<{ at: string; rect: DOMRect; over?: Over; open: boolean } | null>(null);
   const wasSelAt = useRef<string | null>(null);
 
   const runs = useMemo(() => foldLine(steps), [steps]);
@@ -981,12 +1006,12 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
   }, [open, steps.length]);
 
   const toggleOpen = () => {
-    if (open) setSel(null);
+    if (open) setSel((c) => c && { ...c, open: false });
     setOpen(!open);
   };
 
   const selStep = sel ? steps.find((s) => s.at === sel.at) : undefined;
-  const anchor = useMemo(() => (sel ? { getBoundingClientRect: () => sel.rect } : null), [sel]);
+  const anchor = useMemo(() => (sel ? (sel.over ? overIt(sel.over) : { getBoundingClientRect: () => sel.rect }) : null), [sel]);
 
   return (
     <div className="min-w-0">
@@ -1023,17 +1048,17 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
                     if (s.kind === "tool" && toldOf(s)) return <Dispatch key={s.at} call={s as Tool} session={session} />;
                     if (s.kind === "tool" && s.result?.images?.length) return <StepView key={s.at} s={s} session={session} cwd={cwd} lifted num={index + 1} />;
                     const took = tookOf(s);
-                    const activeRow = sel?.at === s.at;
+                    const activeRow = !!sel?.open && sel.at === s.at;
                     return (
                       <button
                         key={s.at}
                         type="button"
                         aria-haspopup="dialog"
                         aria-expanded={activeRow}
-                        onPointerDown={() => (wasSelAt.current = sel?.at ?? null)}
+                        onPointerDown={() => (wasSelAt.current = sel?.open ? sel.at : null)}
                         onClick={(e) => {
-                          if (e.detail > 0 && wasSelAt.current === s.at) return setSel(null);
-                          setSel(activeRow ? null : { at: s.at, rect: e.currentTarget.getBoundingClientRect() });
+                          if (e.detail > 0 && wasSelAt.current === s.at) return setSel((c) => c && { ...c, open: false });
+                          setSel(activeRow ? (c) => c && { ...c, open: false } : { at: s.at, rect: e.currentTarget.getBoundingClientRect(), over: overRow(e.currentTarget), open: true });
                         }}
                         className={cn(ROW, "w-full shrink-0 px-1.5 text-left outline-none focus-visible:text-ink-2", activeRow && "text-ink")}
                       >
@@ -1050,15 +1075,11 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
           )}
         </div>
       </div>
-      {everCard && (
-        <Popover.Root open={!!selStep} onOpenChange={(o) => !o && setSel(null)}>
-          <PopoverPortal>
-            <Popover.Positioner anchor={anchor} side={sel && sel.rect.top + sel.rect.height / 2 > window.innerHeight / 2 ? "top" : "bottom"} align="start" sideOffset={4} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }} className="z-50">
-              <Popover.Popup initialFocus={(type) => type === "keyboard"} className="g-unfold glass thick float flex max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))] w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col overflow-hidden rounded-xl text-ink outline-none">
-                {selStep && <StepCard key={selStep.at} s={selStep} session={session} />}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </PopoverPortal>
+      {sel && selStep && (
+        <Popover.Root key={sel.at} open={sel.open} onOpenChange={(o) => !o && setSel((c) => c && { ...c, open: false })}>
+          <PopSurface anchor={anchor} side={sel.over?.side} still sideOffset={4} style={sel.over ? { maxHeight: sel.over.room } : undefined} className={cn(STEP_POP, sel.over ? "bg-(--glass-thick-solid)!" : STEP_POP_MAX)}>
+            <StepCard s={selStep} session={session} />
+          </PopSurface>
         </Popover.Root>
       )}
     </div>
@@ -1114,7 +1135,7 @@ function StepCall({ s, session, cwd, bare }: { s: Step; session: string; cwd: st
   // Where it was pressed stays as the card goes: put away, it folds back into that point, not
   // first thrown to the window's corner by an anchor gone (the user, 2026-11-08).
   const [open, setOpen] = useState(false);
-  const [at, setAt] = useState<{ x: number; y: number; h: number } | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number; h: number; over?: Over } | null>(null);
   const row = useRef<HTMLButtonElement>(null);
   const toggle = (o: boolean, d: { event?: Event }) => {
     setOpen(o);
@@ -1122,24 +1143,20 @@ function StepCall({ s, session, cwd, bare }: { s: Step; session: string; cwd: st
     const r = row.current?.getBoundingClientRect();
     const e = d.event as MouseEvent | undefined;
     const pointed = e && "clientX" in e && e.detail > 0;
-    setAt({ x: pointed ? e.clientX : (r?.left ?? 0) + 22, y: r?.top ?? (pointed ? e.clientY : 0), h: r?.height ?? 0 });
+    setAt({ x: pointed ? e.clientX : (r?.left ?? 0) + 22, y: r?.top ?? (pointed ? e.clientY : 0), h: r?.height ?? 0, over: row.current ? overRow(row.current) : undefined });
   };
   // Its line's height at the press: the card is under the line or over it, never on it, so the
   // line can be pressed again to put the card away (kumo, 2026-11-24: over the line when there
   // was no room under, the pointer was left on the card).
-  const anchor = useMemo(() => (at ? { getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: at.h }) } : null), [at]);
+  const anchor = useMemo(() => (at ? (at.over ? overIt(at.over) : { getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: at.h }) }) : null), [at]);
   return (
     <Popover.Root open={open} onOpenChange={toggle}>
       <Popover.Trigger ref={row} className={cn(ROW, "w-full shrink-0 text-left outline-none focus-visible:text-ink-2", open && "text-ink-2")}>
         <StepLine s={s} cwd={cwd} bare={bare} />
       </Popover.Trigger>
-      <PopoverPortal>
-        <Popover.Positioner anchor={anchor} side={at && at.y + at.h / 2 > window.innerHeight / 2 ? "top" : "bottom"} align="start" sideOffset={4} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }} className="z-50">
-          <Popover.Popup initialFocus={(type) => type === "keyboard"} className="g-unfold glass thick float flex max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))] w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col overflow-hidden rounded-xl text-ink outline-none">
-            <StepCard s={s} session={session} />
-          </Popover.Popup>
-        </Popover.Positioner>
-      </PopoverPortal>
+      <PopSurface anchor={anchor} side={at?.over?.side} still sideOffset={4} style={at?.over ? { maxHeight: at.over.room } : undefined} className={cn(STEP_POP, at?.over ? "bg-(--glass-thick-solid)!" : STEP_POP_MAX)}>
+        <StepCard s={s} session={session} />
+      </PopSurface>
     </Popover.Root>
   );
 }
@@ -1221,7 +1238,7 @@ export function StepCard({ s, session }: { s: Step; session: string }) {
   })();
   const hasOut = s.kind === "tool" && s.result && (s.result.text.trim() !== "" || !!s.result.length);
   return (
-    <div className="grid min-h-0 gap-1 overflow-y-auto overscroll-contain px-3 py-3">
+    <div className="grid min-w-0 gap-1 px-3 py-3">
       {s.kind === "thinking" ? (
         <Clipped text={s.text ?? ""} length={s.length} at={s.at} session={session} prose asked />
       ) : (
@@ -1306,7 +1323,7 @@ const FILE = new Set(["file_path", "path", "filePath", "notebook_path"]);
 function DiffBlock({ oldText, newText }: { oldText: string; newText: string }) {
   const lines = useMemo(() => unifiedDiff(oldText, newText), [oldText, newText]);
   return (
-    <pre className="m-0 min-w-0 overflow-x-auto py-1.5 font-mono text-xs leading-4.5">
+    <pre className="no-bar m-0 min-w-0 overflow-x-auto py-1.5 font-mono text-xs leading-4.5">
       {lines.map((l, i) => (
         <div
           key={i}
@@ -1333,7 +1350,7 @@ function Pre({ text, error, cap, lang }: { text: string; error?: boolean; cap?: 
       className={cn(
         "m-0 min-w-0 py-1 pl-2.5 font-mono text-xs leading-4.5 whitespace-pre-wrap [overflow-wrap:anywhere]",
         error ? "text-err" : "text-ink-2",
-        cap && "max-h-80 overflow-auto",
+        cap && "no-bar max-h-80 overflow-auto overscroll-contain",
       )}
     >
       <Code text={text} lang={error ? undefined : lang} label />

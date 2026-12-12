@@ -16,8 +16,7 @@ import { readStep } from "./recordopen";
 import { CAN_ALL, type Can } from "../who";
 import { useCarriedPick } from "../store";
 import { t, useLang } from "../i18n";
-import { cn, keep, kept, PHONE, PopSurface, useEver } from "../ui";
-import { moveDown } from "./stick";
+import { cn, keep, kept, PopSurface, useEver } from "../ui";
 import { useAway, Where } from "./away";
 import type { AwayPlace } from "./awayof";
 import type { Did, Work } from "./channel/lib";
@@ -25,11 +24,8 @@ import { cmdOfCall, isShell, type Cmd } from "./cmd";
 import { bgLaunch, diffSum, foldLine, kindOf, runCmds, type Step } from "./fold";
 import { StopKey } from "./live";
 import { Pictures } from "./pictures";
-import { DiffStat, KindIcon, lasted, ROW, StepCard, StepLine, ThinkingLine, tok, took, tookOf } from "./said";
-
-/** A step's card, the popover of a tool call (and what else opens one as it does: a pull
- *  request named, pull.tsx). */
-export const STEP_POP = "flex w-[min(calc(620px*var(--s)),calc(100vw-16px))] flex-col overflow-hidden";
+import { DiffStat, KindIcon, lasted, overIt, overRow, ROW, STEP_POP, STEP_POP_MAX, StepCard, StepLine, ThinkingLine, tok, took, tookOf, type Over } from "./said";
+export { overRow, STEP_POP, type Over };
 import { allStepsOf, readSteps, spanBlocks, spanBrief, spanSub, stepsOf } from "./spans";
 
 export { allStepsOf, readSteps, stepsOf };
@@ -161,23 +157,6 @@ const REACH = 4000;
 
 /** Only the selected step needs a complete record. */
 type Card = { step: Step; el: HTMLElement; open: boolean; over?: Over };
-/** On a phone, where a step's card stands: right over the row it is of, as wide as the window less
- *  its margins, as tall as what it holds up to under the top bar (kumo, 2026-11-25). row: the
- *  row's box; room: px from under the top bar to it. Taken as it opens. */
-type Over = { row: DOMRect; room: number };
-
-/** A row nearer the top than ROOM: the conversation moved down first to make that much room over
- *  it, as far as it goes. Not on a phone: undefined. */
-const ROOM = 280;
-function overRow(el: HTMLElement): Over | undefined {
-  if (!matchMedia(PHONE).matches) return undefined;
-  const log = el.closest<HTMLElement>("[role=log]");
-  const top = (log ? log.getBoundingClientRect().top + parseFloat(getComputedStyle(log).paddingTop || "0") : 0) + 4;
-  const room = () => el.getBoundingClientRect().top - 4 - top;
-  if (room() < ROOM) moveDown(log, ROOM - room());
-  return { row: el.getBoundingClientRect(), room: Math.max(120, room()) };
-}
-
 /** An agent's work on a message of channel (n, its number): work, as the message carries it; or
  *  did, what an older message says was done before it, and span: where that is in the record, if
  *  it says. session: the agent's, whose record it is. may: the one looking may stop it. esc: Esc
@@ -552,8 +531,6 @@ function ThinkingKey({ pressed, className, onPress }: { pressed: boolean; classN
  *  its left stay seen and pressed one after another (kumo, 2026-11-25); where the pane is too
  *  narrow, as far left as it must. A finger's screen: from the row's start. */
 const ASIDE = 176;
-const overIt = (o: Over) => ({ getBoundingClientRect: () => new DOMRect(8, o.row.top, window.innerWidth - 16, o.row.height) });
-
 const aside = (el: Element) => ({
   getBoundingClientRect: () => {
     const r = el.getBoundingClientRect();
@@ -610,7 +587,7 @@ function StepList({ reveal, session, steps, live, held, only, open, card, setCar
           (kumo, 2026-11-25). */}
       {card && (
         <Popover.Root key={card.step.at} open={card.open} onOpenChange={(o) => !o && setCard({ ...card, open: false })}>
-          <PopSurface anchor={card.over ? overIt(card.over) : aside(card.el)} side={card.over ? "top" : "bottom"} still sideOffset={4} style={card.over ? { maxHeight: card.over.room } : undefined} className={cn(STEP_POP, card.over ? "bg-(--glass-thick-solid)!" : "max-h-[min(72dvh,calc(620px*var(--s)),var(--available-height))]")}>
+          <PopSurface anchor={card.over ? overIt(card.over) : aside(card.el)} side={card.over?.side} still sideOffset={4} style={card.over ? { maxHeight: card.over.room } : undefined} className={cn(STEP_POP, card.over ? "bg-(--glass-thick-solid)!" : STEP_POP_MAX)}>
             <StepCard s={card.step} session={session} />
           </PopSurface>
         </Popover.Root>

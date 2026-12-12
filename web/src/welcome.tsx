@@ -77,7 +77,7 @@ export default function Welcome({ gone }: { gone: () => void }) {
       aria-label={t("welcome.title")}
       className={cn("fixed inset-0 z-[60] flex flex-col bg-paper text-ink transition-opacity duration-(--dur-3)", leaving && "pointer-events-none opacity-0")}
     >
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
+      <div className="no-bar flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
         {step && (
           <div key={step} className="g-page flex w-full max-w-90 flex-col items-center text-center">
             {step === "passkey" && <PasskeyPage login={me.id} next={next} />}
