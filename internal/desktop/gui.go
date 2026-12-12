@@ -48,7 +48,8 @@ type ui struct {
 	here        localState // this computer's own Iridium (local.go)
 	cookieWatch sync.Once  // the window's cookie looked at again while the app runs (recookie)
 
-	upd *selfUpdate // the app's own update (selfupdate.go)
+	upd       *selfUpdate   // the app's own update (selfupdate.go)
+	approving approvalQueue // approvals waiting their turn (approve.go)
 
 	mu        sync.Mutex
 	waiting   bool                  // this computer's Iridium is waited for: shown once it runs

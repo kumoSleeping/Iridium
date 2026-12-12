@@ -102,7 +102,7 @@ func (u *ui) mainWindow() *mainWin {
 		view = "who"
 	}
 	m.view = view
-	hv, err := w.NewWebView(mygo.WebViewOptions{URL: themed("/#" + view), Page: pageOptions("", railKeysJS, 0)})
+	hv, err := w.NewWebView(mygo.WebViewOptions{URL: themed("/#" + view), Page: pageOptions("", railKeysJS, c.Zoom)})
 	if err != nil {
 		appLog()("main window: %v", err)
 		w.Close()
@@ -334,7 +334,7 @@ func (u *ui) showHome(view string) {
 func (u *ui) homePage() *mygo.Page {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.main == nil {
+	if u.main == nil || u.main.home == nil || u.main.home.view.Load() == nil {
 		return nil
 	}
 	return u.main.home.page()

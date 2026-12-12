@@ -42,6 +42,14 @@ func TestLocalCookie(t *testing.T) {
 	os.WriteFile(cfgPath, []byte(`{"socket": "`+filepath.ToSlash(sock)+`"}`), 0o600)
 	t.Setenv("IRIDIUM_CONFIG", cfgPath)
 
+	localCookies.mu.Lock()
+	localCookies.set = nil
+	localCookies.mu.Unlock()
+	t.Cleanup(func() {
+		localCookies.mu.Lock()
+		localCookies.set = nil
+		localCookies.mu.Unlock()
+	})
 	var set []mygo.Cookie
 	was := setCookie
 	setCookie = func(c mygo.Cookie) error { set = append(set, c); return nil }

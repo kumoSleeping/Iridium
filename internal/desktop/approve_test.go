@@ -10,43 +10,37 @@ import (
 // another waits its turn; the corner is where the system's notifications are.
 func TestApprovalsQueue(t *testing.T) {
 	const a, b = "https://a.example", "https://b.example"
-	if !noteApprovals(a, []string{"step:s:1"}) {
+	var q approvalQueue
+	if !q.note(a, []string{"step:s:1"}) {
 		t.Fatal("a new one, not fresh")
 	}
-	if noteApprovals(a, []string{"step:s:1"}) {
+	if q.note(a, []string{"step:s:1"}) {
 		t.Fatal("the same again, fresh")
 	}
-	if got := takeApproval(); got != a {
+	if got := q.take(); got != a {
 		t.Fatalf("shown: %q", got)
 	}
-	if noteApprovals(a, []string{"step:s:1"}) {
+	if q.note(a, []string{"step:s:1"}) {
 		t.Fatal("shown, said again: fresh")
 	}
-	if !noteApprovals(b, []string{"step:t:1"}) || takeApproval() != "" {
+	if !q.note(b, []string{"step:t:1"}) || q.take() != "" {
 		t.Fatal("b: fresh, waiting its turn while a is up")
 	}
 	// A second one in a while its window is up: there, the next in it; not again after.
-	if !noteApprovals(a, []string{"step:s:1", "step:s:2"}) {
+	if !q.note(a, []string{"step:s:1", "step:s:2"}) {
 		t.Fatal("a second one in a: not fresh")
 	}
-	approving.mu.Lock()
-	approving.at = "" // a's window closed
-	approving.mu.Unlock()
-	if got := takeApproval(); got != b {
+	q.clearWindow(nil) // a's window closed
+	if got := q.take(); got != b {
 		t.Fatalf("next: %q", got)
 	}
-	approving.mu.Lock()
-	approving.at = ""
-	approving.mu.Unlock()
-	if got := takeApproval(); got != "" {
+	q.clearWindow(nil)
+	if got := q.take(); got != "" {
 		t.Fatalf("a again, its new one shown in its window: %q", got)
 	}
-	if !noteApprovals(a, []string{"step:s:2", "step:s:3"}) || takeApproval() != a {
+	if !q.note(a, []string{"step:s:2", "step:s:3"}) || q.take() != a {
 		t.Fatal("a third one in a, its window closed: a again")
 	}
-	approving.mu.Lock()
-	approving.at, approving.queue = "", nil
-	approving.mu.Unlock()
 
 	wa := mygo.Rectangle{X: 0, Y: 25, Width: 1440, Height: 875}
 	if x, y := cornerIn(wa, 380, 236, "darwin"); x != 1048 || y != 37 {

@@ -139,7 +139,7 @@ func (u *ui) railRefresh() {
 		u.mu.Lock()
 		m := u.main
 		u.mu.Unlock()
-		if m == nil {
+		if m == nil || m.win == nil {
 			return
 		}
 		c, _ := loadConfig()
@@ -919,17 +919,10 @@ func (u *ui) setLook(from *mygo.Page, verb, arg string) {
 
 // everyPage is every page open, the app's own first, but from.
 func (u *ui) everyPage(from *mygo.Page) []*mygo.Page {
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	var ps []*mygo.Page
-	if u.main != nil && u.main.home.view.Load() != nil {
-		if pg := u.main.home.page(); pg != from {
-			ps = append(ps, pg)
-		}
-	}
-	for _, p := range u.panes {
-		if p.view.Load() != nil {
-			if pg := p.page(); pg != from {
+	for _, p := range u.everyPane() {
+		if v := p.view.Load(); v != nil {
+			if pg := v.Page(); pg != from {
 				ps = append(ps, pg)
 			}
 		}

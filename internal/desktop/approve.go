@@ -28,7 +28,8 @@ const approveName = "approve"
 // The window's size.
 const approveW, approveH = 380, 236
 
-var approving struct {
+// approvalQueue tracks pending approvals per Iridium so one notification window opens at a time.
+type approvalQueue struct {
 	mu    sync.Mutex
 	seen  map[string]map[string]bool // by Iridium: the approvals popped up already
 	queue []string                   // Iridiums with one not popped up yet, in turn
@@ -39,59 +40,75 @@ var approving struct {
 // approvalsSaid: server's page says what waits on you there (ids). A new one, and none on
 // screen: its window comes up; one there already: that Iridium waits its turn.
 func (u *ui) approvalsSaid(server string, ids []string) {
-	if noteApprovals(server, ids) {
+	if u.approving.note(server, ids) {
 		go u.nextApproval()
 	}
 }
 
-// noteApprovals keeps what server says waits there: whether one is new (not told before); one
+// note keeps what server says waits there: whether one is new (not told before); one
 // not popped up yet puts its Iridium in the queue, unless shown or there already.
-func noteApprovals(server string, ids []string) (fresh bool) {
-	approving.mu.Lock()
-	defer approving.mu.Unlock()
-	if approving.seen == nil {
-		approving.seen = map[string]map[string]bool{}
+func (q *approvalQueue) note(server string, ids []string) (fresh bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.seen == nil {
+		q.seen = map[string]map[string]bool{}
 	}
 	// By id: popped up (true), or told and waiting its turn (false).
-	seen := approving.seen[server]
+	seen := q.seen[server]
 	now := map[string]bool{}
 	waits := false
 	for _, id := range ids {
 		v, had := seen[id]
 		// Its Iridium's window up: the page there shows it, the next of them.
-		v = v || approving.at == server
+		v = v || q.at == server
 		now[id] = v
 		fresh = fresh || !had
 		waits = waits || !v
 	}
-	approving.seen[server] = now // those no longer waiting forgotten
-	if waits && approving.at != server && !slices.Contains(approving.queue, server) {
-		approving.queue = append(approving.queue, server)
+	q.seen[server] = now // those no longer waiting forgotten
+	if waits && q.at != server && !slices.Contains(q.queue, server) {
+		q.queue = append(q.queue, server)
 	}
 	return fresh
 }
 
-// takeApproval is the next Iridium in the queue, its approvals marked popped up, and it the one
+// take is the next Iridium in the queue, its approvals marked popped up, and it the one
 // shown; "": none, or a window up already.
-func takeApproval() string {
-	approving.mu.Lock()
-	defer approving.mu.Unlock()
-	if approving.win != nil || approving.at != "" || len(approving.queue) == 0 {
+func (q *approvalQueue) take() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.win != nil || q.at != "" || len(q.queue) == 0 {
 		return ""
 	}
-	server := approving.queue[0]
-	approving.queue = approving.queue[1:]
-	for id := range approving.seen[server] {
-		approving.seen[server][id] = true
+	server := q.queue[0]
+	q.queue = q.queue[1:]
+	for id := range q.seen[server] {
+		q.seen[server][id] = true
 	}
-	approving.at = server
+	q.at = server
 	return server
+}
+
+// setWindow records the active approval window.
+func (q *approvalQueue) setWindow(win *mygo.Window) {
+	q.mu.Lock()
+	q.win = win
+	q.mu.Unlock()
+}
+
+// clearWindow marks the active approval window closed if it still matches win.
+func (q *approvalQueue) clearWindow(win *mygo.Window) {
+	q.mu.Lock()
+	if q.win == win {
+		q.win, q.at = nil, ""
+	}
+	q.mu.Unlock()
 }
 
 // nextApproval opens the window for the next Iridium waiting its turn, if none is up; from any
 // goroutine, as the request panel's (ask.go).
 func (u *ui) nextApproval() {
-	server := takeApproval()
+	server := u.approving.take()
 	if server == "" {
 		return
 	}
@@ -108,16 +125,10 @@ func (u *ui) nextApproval() {
 	guard(win.Page(), originOf(server))
 	u.named(win.Page(), approveName)
 	win.OnClose(func(*mygo.CloseEvent) {
-		approving.mu.Lock()
-		if approving.win == win {
-			approving.win, approving.at = nil, ""
-		}
-		approving.mu.Unlock()
+		u.approving.clearWindow(win)
 		go u.nextApproval()
 	})
-	approving.mu.Lock()
-	approving.win = win
-	approving.mu.Unlock()
+	u.approving.setWindow(win)
 	appLog()("approvals of %s: their window", server)
 }
 

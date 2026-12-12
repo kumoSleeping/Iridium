@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -168,10 +169,10 @@ func (u *ui) menuBar() *mygo.Menu {
 		{Label: say("重新载入"), Accelerator: "F5", Hidden: true, Click: on(u.reload)},
 		{Label: say("开发者工具"), Accelerator: "F12", Hidden: true, Click: on(devTools)},
 		mygo.Separator(),
-		{Label: say("放大"), Accelerator: "CmdOrCtrl+=", Click: click(func() { u.zoom(+1) })},
-		{Label: say("放大"), Accelerator: "CmdOrCtrl+Plus", Hidden: true, Click: click(func() { u.zoom(+1) })},
-		{Label: say("缩小"), Accelerator: "CmdOrCtrl+-", Click: click(func() { u.zoom(-1) })},
-		{Label: say("实际大小"), Accelerator: "CmdOrCtrl+0", Click: click(func() { u.zoom(0) })},
+		{Label: say("放大"), Accelerator: "CmdOrCtrl+=", Click: click(func() { u.zoomAll(+1, nil) })},
+		{Label: say("放大"), Accelerator: "CmdOrCtrl+Plus", Hidden: true, Click: click(func() { u.zoomAll(+1, nil) })},
+		{Label: say("缩小"), Accelerator: "CmdOrCtrl+-", Click: click(func() { u.zoomAll(-1, nil) })},
+		{Label: say("实际大小"), Accelerator: "CmdOrCtrl+0", Click: click(func() { u.zoomAll(0, nil) })},
 	}
 	// The rail's (mainwin.go): ⌘1–⌘9 its first nine (not hidden: GTK runs no hidden item's key);
 	// ⌘, 设置 (the app's). Ctrl+Tab and Ctrl+Shift+Tab are the pages' (railKeysJS): GTK keeps them.
@@ -214,32 +215,6 @@ func devTools(p *mygo.Page) {
 	}
 }
 
-// zoom makes the window in front's page larger (+1), smaller (-1) or as it was (0), and keeps it
-// for the next start (kumo, 2026-11-20).
-func (u *ui) zoom(step int) {
-	u.mu.Lock()
-	w := u.win
-	u.mu.Unlock()
-	p := u.pageIn(w)
-	if p == nil {
-		return
-	}
-	go func() {
-		z := p.ZoomFactor()
-		switch {
-		case step > 0:
-			z = min(z+0.1, 3)
-		case step < 0:
-			z = max(z-0.1, 0.3)
-		default:
-			z = 1
-		}
-		p.SetZoomFactor(z)
-		_, _ = updateConfig(func(c *Config) { c.Zoom = z })
-		u.redraw()
-	}()
-}
-
 // zoomOf is the pages' zoom as kept: 1 when none was.
 func zoomOf(c Config) float64 {
 	if c.Zoom <= 0 {
@@ -248,27 +223,53 @@ func zoomOf(c Config) float64 {
 	return c.Zoom
 }
 
-// zoomAll makes every page of the app's larger (+1), smaller (-1) or as it was (0), as 设置's
-// 缩放 (the keys ⌘= ⌘- ⌘0 the page in front alone), kept; then done.
-func (u *ui) zoomAll(step int, done func()) {
-	c, _ := loadConfig()
-	z := zoomOf(c)
+// stepZoom returns the zoom factor one step from cur (+1 larger, -1 smaller, 0 reset),
+// clamped to [0.3, 3].
+func stepZoom(cur float64, step int) float64 {
+	if cur <= 0 {
+		cur = 1
+	}
 	switch {
 	case step > 0:
-		z = min(z+0.1, 3)
+		return min(math.Round((cur+0.1)*10)/10, 3)
 	case step < 0:
-		z = max(z-0.1, 0.3)
+		return max(math.Round((cur-0.1)*10)/10, 0.3)
 	default:
-		z = 1
+		return 1
 	}
-	_, _ = updateConfig(func(c *Config) { c.Zoom = z })
-	ps := u.everyPage(nil)
+}
+
+// zoomPane applies zoom factor z to p's web view; swapped in tests without native web views.
+var zoomPane = func(p *pane, z float64) {
+	if v := p.view.Load(); v != nil {
+		v.Page().SetZoomFactor(z)
+	}
+}
+
+// zoomAll makes every page of the app's larger (+1), smaller (-1) or as it was (0), from either
+// the menu's keys (⌘= ⌘- ⌘0) or 设置's 缩放, kept; then done (if given).
+func (u *ui) zoomAll(step int, done func()) {
+	var z float64
+	if _, err := updateConfig(func(c *Config) {
+		z = stepZoom(zoomOf(*c), step)
+		c.Zoom = z
+	}); err != nil {
+		z = stepZoom(1, step)
+	}
+	ps := u.everyPane()
 	go func() {
 		for _, p := range ps {
-			p.SetZoomFactor(z)
+			zoomPane(p, z)
 		}
-		u.redraw() // the rail's gear kept level with the pages' foot
-		done()
+		u.mu.Lock()
+		hasUI := u.tray != nil || (u.main != nil && u.main.win != nil)
+		u.mu.Unlock()
+		if hasUI {
+			u.redraw() // the rail's gear kept level with the pages' foot
+		}
+		if done != nil {
+			done()
+		}
 	}()
 }
 
