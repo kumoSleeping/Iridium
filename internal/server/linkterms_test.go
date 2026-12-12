@@ -65,13 +65,19 @@ func TestNodeHostTerm(t *testing.T) {
 	if sc.Refused || !strings.Contains(sc.Text, "got yes") {
 		t.Fatalf("typed from B: %+v", sc)
 	}
+	// A linked agent has no local session but can reread the final screen.
+	sc = api.TermScreen{}
+	b.want(200, own, "GET", "/v1/internal/terms/"+id+"/screen?full", nil, &sc)
+	if sc.Running || !strings.Contains(sc.Text, "got yes") {
+		t.Fatalf("last screen from B: %+v", sc)
+	}
 	// Ended from B.
 	b.want(200, own, "POST", "/v1/internal/terms/run", api.TermRun{Computer: host, Line: `printf 'w? '; read x`}, &sc)
 	there = strings.TrimPrefix(sc.Term, node+"/")
 	sc = api.TermScreen{}
 	b.want(200, own, "DELETE", "/v1/internal/terms/"+url.PathEscape(node+"/"+there), nil, &sc)
-	if ended, _, _ := a.s.terms.Get(there).Ended(); !ended || sc.Running || sc.Term != node+"/"+there {
-		t.Fatalf("ended from B: ended %v, %+v", ended, sc)
+	if a.s.terms.Get(there) != nil || sc.Running || sc.Term != node+"/"+there {
+		t.Fatalf("ended from B: %+v", sc)
 	}
 	// None there: A's answer.
 	var raw string

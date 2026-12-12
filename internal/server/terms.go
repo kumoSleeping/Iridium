@@ -307,7 +307,7 @@ func (s *Server) termOf(h func(http.ResponseWriter, *http.Request, *term.Termina
 		t := s.terms.Get(r.PathValue("id"))
 		if t == nil || s.termsAt(c, t.Computer) != nil {
 			// One of a computer not the caller's is not there for it.
-			refuse(w, http.StatusUnprocessableEntity, "no_such_terminal", "no such terminal (GET internal/terms lists them; one that ended is kept ten minutes, a pinned one till it is unpinned)")
+			refuse(w, http.StatusUnprocessableEntity, "no_such_terminal", "no such terminal (GET internal/terms lists them; an agent's final screen is kept for ten minutes after a natural exit)")
 			return
 		}
 		h(w, r, t)
@@ -602,21 +602,33 @@ func (s *Server) termPin(w http.ResponseWriter, r *http.Request, t *term.Termina
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if t.Pin(req.Pin) {
+	changed := t.Pin(req.Pin)
+	info := termInfo(t)
+	if !req.Pin && info.Ended != 0 {
+		s.dropTerm(t)
+	} else if changed {
 		s.termsChanged()
 	}
-	reply(w, http.StatusOK, termInfo(t))
+	reply(w, http.StatusOK, info)
 }
 
-// termStop is DELETE /v1/internal/terms/{id}: its program ended (a hangup, then for good). By an
-// agent, unpinned too: the people's tab goes with it (a person's 结束 leaves it, to be closed).
+// termStop returns the final screen once, then forgets the terminal for everyone.
 func (s *Server) termStop(w http.ResponseWriter, r *http.Request, t *term.Terminal) {
-	if s.agentAsks(callerOf(r)) && t.Pin(false) {
-		s.termsChanged()
-	}
 	t.Stop()
 	t.WaitEnd(r.Context(), 5*time.Second)
-	reply(w, http.StatusOK, s.screenOf(t, reader(callerOf(r)), false))
+	screen := s.screenOf(t, reader(callerOf(r)), false)
+	s.dropTerm(t)
+	reply(w, http.StatusOK, screen)
+}
+
+// dropTerm also releases a final screen retained at the executor. A live
+// program already sent term.close through Stop before we waited for its exit.
+func (s *Server) dropTerm(t *term.Terminal) {
+	s.terms.Drop(t.ID)
+	s.termsChanged()
+	if far, ok := t.Backend().(*farTerm); ok {
+		far.stop.Do(far.closeRemote)
+	}
 }
 
 // termError answers what kept a terminal from opening or being typed to.
@@ -739,6 +751,7 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: s.opener(c), Limited: c.Limited, Session: c.session}
 	// An agent's (its command line, its shell): nothing pages in it.
 	agent := line != "" || s.agentAsks(c)
+	in.Agent, in.Changed = agent, s.termsChanged
 	if computer == "" {
 		env := term.Env(s.m.ShellEnv(), in.ID, agent)
 		t := s.terms.Add(in, cols, rows)
@@ -785,15 +798,7 @@ func (s *Server) termOpened(t *term.Terminal, c caller) {
 		at = t.Computer
 	}
 	s.logf("term: %s opened %s (%s) at %s", c.Name, t.ID, what, at)
-	s.termWatch(t)
-}
-
-func (s *Server) termWatch(t *term.Terminal) {
 	s.termsChanged()
-	go func() {
-		<-t.Done()
-		s.termsChanged()
-	}()
 }
 
 // termMeta is what a terminal's executor keeps of it for this side (wire.TermOpen.Meta): who
@@ -823,6 +828,7 @@ type farTerm struct {
 	kick chan struct{}
 	end  chan struct{}
 	once sync.Once
+	stop sync.Once // term.close, for either a running process or its retained screen
 }
 
 func newFarTerm(s *Server, mc *remote.Machine, t *term.Terminal, old int64) *farTerm {
@@ -883,14 +889,18 @@ func (f *farTerm) Resize(cols, rows int) error {
 }
 
 func (f *farTerm) Stop() {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := f.mc.TermClose(ctx, f.t.ID); err != nil {
-			// Not reached, or it knows no such terminal: there is nothing to wait for.
+	f.stop.Do(func() { go f.closeRemote() })
+}
+
+func (f *farTerm) closeRemote() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := f.mc.TermClose(ctx, f.t.ID); err != nil {
+		// A disconnected executor expires an already ended screen on its own.
+		if ended, _, _ := f.t.Ended(); !ended {
 			f.Exit(wire.TermExit{Term: f.t.ID, Error: "it could not be ended there: " + err.Error()})
 		}
-	}()
+	}
 }
 
 // Out and Exit: remote.TermSink.
@@ -935,22 +945,25 @@ func (s *Server) termsSync(id string) {
 				continue
 			}
 			if far, ok := t.Backend().(*farTerm); ok {
-				_ = mc.TermAttach(ctx, st.Term, t.Offset(), far)
+				if err := mc.TermAttach(ctx, st.Term, t.Offset(), far); wire.IsCode(err, wire.CodeNotFound) {
+					delete(there, st.Term) // the shell exited between list and attach
+				}
 			}
 		case t == nil && st.Exit == nil:
 			var meta termMeta
 			_ = json.Unmarshal(st.Meta, &meta)
-			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Opener: meta.Opener, Limited: meta.Limited, Session: meta.Session, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
+			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Opener: meta.Opener, Limited: meta.Limited, Session: meta.Session, Agent: st.Agent, Changed: s.termsChanged, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
 			t.Pin(meta.Pinned)
 			far := newFarTerm(s, mc, t, st.End)
 			t.Start(far)
 			if err := mc.TermAttach(ctx, st.Term, st.Base, far); err != nil {
+				mc.TermForget(st.Term)
 				far.close()
 				s.terms.Drop(st.Term)
 				continue
 			}
 			s.logf("term: took up %s at %s again", st.Term, id)
-			s.termWatch(t)
+			s.termsChanged()
 		}
 	}
 	for _, t := range s.terms.List() {
