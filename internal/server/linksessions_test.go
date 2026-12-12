@@ -29,6 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
 // pairLink links a to b (a offers claude as login claude): b's app for a, once a has dialed b's
@@ -341,6 +342,58 @@ func TestFarMemberRole(t *testing.T) {
 	b.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Session: far}, &kept)
 	if kept.Persona != "loud" || kept.Model != "haiku" {
 		t.Fatalf("its role kept at B: %+v", kept)
+	}
+
+	// Local caller's recent use of A's role and kind is overlaid on GET internal/roles?node= and
+	// returned by GET internal/roles?used=kinds, isolated per caller.
+	var afterRoles []api.Role
+	b.want(200, "web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &afterRoles)
+	roleIdx := slices.IndexFunc(afterRoles, func(r api.Role) bool { return r.ID == role.ID })
+	otherIdx := slices.IndexFunc(afterRoles, func(r api.Role) bool { return r.ID == other.ID })
+	if roleIdx < 0 || afterRoles[roleIdx].Used <= 0 || (otherIdx >= 0 && afterRoles[otherIdx].Used != 0) {
+		t.Fatalf("overlaid role uses at B: %+v", afterRoles)
+	}
+	var kindUses map[string]int64
+	b.want(200, "web", "GET", "/v1/internal/roles?used=kinds", nil, &kindUses)
+	if kindUses[node+"/claude"] <= 0 {
+		t.Fatalf("far kind uses at B: %+v", kindUses)
+	}
+	// A second login that never started A's role or kind sees neither usage timestamp.
+	otherInfo, err := b.s.newPerson()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTok, _, err := b.s.web().LocalDevice(otherInfo.ID, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHdr := http.Header{"Cookie": {(&http.Cookie{Name: webapp.LocalLoginCookie, Value: otherTok}).String()}}
+	// Opening a peer role by its Name (not ID) still normalizes to canonical ID on write so
+	// GET internal/roles?node= overlays Used via the single ID key.
+	var namedRole api.Role
+	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Name: "Mio", Agent: api.AgentClaude, Persona: "calm"}, &namedRole)
+	var byName api.ChannelMembers
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Node: node, Agent: "claude", Role: namedRole.Name}, &byName)
+	var afterByName []api.Role
+	b.want(200, "web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &afterByName)
+	namedAfter := slices.IndexFunc(afterByName, func(r api.Role) bool { return r.ID == namedRole.ID })
+	if namedAfter < 0 || afterByName[namedAfter].Used <= 0 {
+		t.Fatalf("peer role opened by name did not record canonical ID usage: %+v", afterByName)
+	}
+
+	var otherRoles []api.Role
+	if code := b.doWith("bare-web", "GET", "/v1/internal/roles?node="+url.QueryEscape(node), nil, &otherRoles, otherHdr); code != 200 {
+		t.Fatalf("other login roles: %d", code)
+	}
+	if i := slices.IndexFunc(otherRoles, func(r api.Role) bool { return r.ID == role.ID }); i < 0 || otherRoles[i].Used != 0 {
+		t.Fatalf("other login saw caller's role use: %+v", otherRoles)
+	}
+	var otherKindUses map[string]int64
+	if code := b.doWith("bare-web", "GET", "/v1/internal/roles?used=kinds", nil, &otherKindUses, otherHdr); code != 200 {
+		t.Fatalf("other login kind uses: %d", code)
+	}
+	if otherKindUses[node+"/claude"] != 0 {
+		t.Fatalf("other login saw caller's kind use: %+v", otherKindUses)
 	}
 }
 

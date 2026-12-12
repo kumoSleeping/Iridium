@@ -335,7 +335,40 @@ func (s *Server) farMember(ctx context.Context, c caller, ch string, req api.New
 		s.farLeft(ctx, id)
 		return "", err
 	}
+	if who, ok := s.userOf(c, ""); ok && who != "" {
+		changed := false
+		if err := s.st.RoleUsed(who, "far:"+req.App+"/kind:"+req.Login); err != nil {
+			s.logf("server: far kind %s/%s used: %v", req.App, req.Login, err)
+		} else {
+			changed = true
+		}
+		if start.Role != "" {
+			if roleID := s.farRoleID(ctx, c, req.App, start.Role); roleID != "" {
+				if err := s.st.RoleUsed(who, "far:"+req.App+"/role:"+roleID); err != nil {
+					s.logf("server: far role %s/%s used: %v", req.App, roleID, err)
+				} else {
+					changed = true
+				}
+			}
+		}
+		if changed {
+			s.hub.Set("roles", s.rolesSeq.Add(1))
+		}
+	}
 	return id, nil
+}
+
+// farRoleID resolves ref (a peer role ID or name) to its canonical role ID on app.
+func (s *Server) farRoleID(ctx context.Context, c caller, app, ref string) string {
+	var rs []api.Role
+	if err := s.nodeGet(ctx, c, app, "/v1/internal/roles", &rs); err != nil {
+		return ""
+	}
+	r, ok := roleIn(rs, ref, func(r api.Role) (string, string) { return r.ID, r.Name })
+	if !ok {
+		return ""
+	}
+	return r.ID
 }
 
 // keepFar keeps session id as r's, and has the router know it.

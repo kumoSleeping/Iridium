@@ -17,33 +17,43 @@
 // A card's colour is a role's own (Role.color), else its face's: a picture's main colour, an
 // agent's mark's (hues.ts BRAND), else one its key gives; only nudged apart from one alike
 // (CARD_GAP; kumo, 2026-12-08). Pressed with a pointer, the composer keeps the keys: Enter sends the cards picked.
-import { useQueryClient } from "@tanstack/react-query";
-import { useQuery } from "../../api/query";
+import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery } from "../../api/query";
 import { Check, Pencil, Plus } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { api } from "../../api/client";
 import type { Agent, AgentChoices, ChannelMembers, Model, NewMember, Role, Session } from "../../api/types.gen";
 import { queryClient } from "../../api/client";
-import { agentsAt, useMe } from "../../data";
+import { agentsAt, manages, useApps, useMe } from "../../data";
 import { farNode, isFar } from "../../node";
 import { BRAND, CARD_GAP, cardTint, useHueNumbers } from "../../hues";
 import { t, useLang } from "../../i18n";
-import { effortName, roleModel, rolesBoardAhead, useRoles } from "../../roles";
+import { effortName, farKindsUsedQ, farRolesQ, roleModel, rolesBoardAhead, useRoles } from "../../roles";
 import { openRoles } from "../../rolesopen";
 import { errText, toast } from "../../toast";
-import { useList } from "../../store";
+import { useCarried, useList } from "../../store";
 import { agentName, AGENTS, cn, fine, Logo, PHONE, useMedia } from "../../ui";
 import { type At, choicesQ, draftDefault, draftEffort, HERE, knownModel, notePicked, pickedEffort } from "../choices";
 import { CardEffortLine, CardRunsLine, pickedKey, presetName } from "../meters";
 import { addingAt, pressAdd } from "./adding";
-import { wakeOn } from "./invite";
+import { farAt, farKind, farShared, wakeOn } from "./invite";
 import { joining } from "./joining";
 import { repick, toggle, undeal, useDealt, usePicks } from "./picks";
 import { memberError } from "./key";
 
 /** A card: what it shows, and who it brings in (a role, or a kind with its default model or, model
  *  set, with that one: its name). */
-export type Card = { key: string; name: string; agent: Agent; avatar?: string; role?: Role; model?: string; body: NewMember };
+export type Card = { key: string; name: string; agent: Agent; avatar?: string; role?: Role; model?: string; node?: { id: string; name: string }; body: NewMember };
+
+/** Online linked node's roles and shared kinds offered to a local empty channel's hand. */
+export type FarNodeHand = { id: string; name: string; roles: readonly Role[]; kinds: readonly Agent[] };
+
+/** Extra recency and linked-node inputs for handOf. */
+export type HandMore = {
+  used?: ReadonlyMap<Agent, number>;
+  far?: readonly FarNodeHand[];
+  farKindsUsed?: Readonly<Record<string, number>>;
+};
 
 /** What wakes card i of those brought in at once, as the + panel has it: the channel's first
  *  agent, the words of the one bringing it in; another, its @ alone. */
@@ -62,7 +72,7 @@ export function inviteOnly(ch: string, cards: Card[]) {
   cards.forEach((c, i) => {
     const p = chain.then(() =>
       api.addMember(ch, { ...c.body, on: ons[i], greet: true }).then(
-        (ms) => (queryClient.setQueryData<ChannelMembers>(["members", ch], ms), ""),
+        (ms) => (queryClient.setQueryData<ChannelMembers>(["members", ch], ms), void queryClient.invalidateQueries({ queryKey: ["roles"] }), ""),
         (e) => (toast(memberError(e), { error: true, description: errText(e) }), null),
       ),
     );
@@ -77,7 +87,7 @@ export function inviteOnly(ch: string, cards: Card[]) {
  *  in (joining.tsx); the send refused, they go. */
 export function sentWith(ch: string, cards: Card[], sent: Promise<unknown>) {
   for (const c of cards) joining(ch, c.name, sent.then(() => "", () => null));
-  sent.catch(() => undeal(ch));
+  void sent.then(() => void queryClient.invalidateQueries({ queryKey: ["roles"] }), () => undeal(ch));
 }
 
 /** The fewest cards a hand has, as far as the agents and their models go. */
@@ -122,10 +132,75 @@ function othersOf(asked: AgentChoices | undefined, taken: Set<string>): Model[] 
  *  in the kinds' order; named by name); fewer than LEAST, a kind again with another of its models
  *  (othersOf; asked: a kind's choices), each kind in turn, till there are LEAST; at most most
  *  (MOST, a phone's MOST_PHONE). Exported for its test. */
-export function handOf(roles: Role[], kinds: Agent[], asked: (k: Agent) => AgentChoices | undefined, name: (k: Agent) => string, most = MOST): Card[] {
-  const recent = [...roles].sort((a, b) => (b.used ?? 0) - (a.used ?? 0));
-  const out: Card[] = recent.map((r) => ({ key: `role:${r.id}`, name: r.name, agent: r.agent, avatar: r.avatar, role: r, body: { role: r.id } }));
-  for (const k of kinds) out.push({ key: `kind:${k}`, name: name(k), agent: k, body: { agent: k } });
+export function handOf(roles: Role[], kinds: Agent[], asked: (k: Agent) => AgentChoices | undefined, name: (k: Agent) => string, most = MOST, extra?: HandMore): Card[] {
+  type Entry = { card: Card; used: number; isRole: boolean; isFar: boolean; order: number };
+  const entries: Entry[] = [];
+  let order = 0;
+  for (const r of roles) {
+    entries.push({
+      card: { key: `role:${r.id}`, name: r.name, agent: r.agent, avatar: r.avatar, role: r, body: { role: r.id } },
+      used: r.used ?? 0,
+      isRole: true,
+      isFar: false,
+      order: order++,
+    });
+  }
+  for (const k of kinds) {
+    entries.push({
+      card: { key: `kind:${k}`, name: name(k), agent: k, body: { agent: k } },
+      used: extra?.used?.get(k) ?? 0,
+      isRole: false,
+      isFar: false,
+      order: order++,
+    });
+  }
+  for (const n of extra?.far ?? []) {
+    const shared = new Set(n.kinds);
+    for (const r of n.roles) {
+      if (!shared.has(r.agent)) continue;
+      entries.push({
+        card: {
+          key: `far:${n.id}:role:${r.id}`,
+          name: r.name,
+          agent: r.agent,
+          avatar: r.avatar,
+          role: r,
+          node: { id: n.id, name: n.name },
+          body: { node: n.id, agent: r.agent, role: r.id },
+        },
+        used: r.used ?? 0,
+        isRole: true,
+        isFar: true,
+        order: order++,
+      });
+    }
+    for (const k of n.kinds) {
+      entries.push({
+        card: {
+          key: `far:${n.id}:kind:${k}`,
+          name: name(k),
+          agent: k,
+          node: { id: n.id, name: n.name },
+          body: { node: n.id, agent: k },
+        },
+        used: extra?.farKindsUsed?.[`${n.id}/${k}`] ?? 0,
+        isRole: false,
+        isFar: true,
+        order: order++,
+      });
+    }
+  }
+  // Any recently used candidate (local or Link, role or bare kind) is mixed in descending order of
+  // last use first; unused candidates keep roles before bare kinds and local before Link.
+  entries.sort((a, b) => {
+    if (a.used > 0 || b.used > 0) {
+      if (b.used !== a.used) return b.used - a.used;
+    }
+    if (a.isRole !== b.isRole) return a.isRole ? -1 : 1;
+    if (a.isFar !== b.isFar) return a.isFar ? 1 : -1;
+    return a.order - b.order;
+  });
+  const out: Card[] = entries.map((e) => e.card);
   const more = kinds.map((k) => othersOf(asked(k), new Set(roles.filter((r) => r.agent === k && r.model).map((r) => r.model!))));
   for (let i = 0; out.length < LEAST && more.some((m) => i < m.length); i++)
     kinds.forEach((k, n) => {
@@ -137,16 +212,45 @@ export function handOf(roles: Role[], kinds: Agent[], asked: (k: Agent) => Agent
 
 /** The cards (handOf), fewer on a phone: the kinds' choices asked for only while they may be wanted. */
 function useCards(phone: boolean, channel: string, at: At): Card[] {
-  // A node's channel: that node's roles and kinds (docs/link.md "对方 agent 的操作").
+  const far = isFar(channel);
+  const me = useMe().data;
+  const full = manages(me);
+  const rolesVer = useCarried<number>("roles") ?? 0;
+  // A node's channel: that node's roles and kinds (one-hop boundary; docs/link.md "对方 agent 的操作").
   const roles = useRoles(farNode(channel));
   const info = useQuery(agentsAt(channel)).data;
   // The kinds detected, the one this person started last first.
-  const used = kindsUsed(useList(), useMe().data?.id);
+  const used = kindsUsed(useList(), me?.id);
   const kinds = AGENTS.filter((k) => (info ?? []).some((a) => a.agent === k && !a.missing)).sort((a, b) => (used.get(b) ?? 0) - (used.get(a) ?? 0));
-  const few = roles.length + kinds.length < LEAST;
+  // Local channel for managers: also mix in online linked Iridiums' offered roles and shared kinds.
+  const appsData = useApps().data;
+  const farNodes = !far && full ? (appsData?.apps ?? []).filter((a) => a.type === "iridium" && a.online && a.far) : [];
+  const farRoleResults = useQueries({
+    queries: farNodes.map((a) => ({ ...farRolesQ(a.id, undefined, rolesVer), placeholderData: keepPreviousData })),
+  });
+  const farKindsUsed = useQuery({ ...farKindsUsedQ(rolesVer), placeholderData: keepPreviousData, enabled: farNodes.length > 0 }).data;
+  const logins = appsData?.logins ?? [];
+  const farHand: FarNodeHand[] = farNodes.map((a, i) => ({
+    id: a.id,
+    name: a.name,
+    roles: farRoleResults[i]?.data ?? [],
+    kinds: farShared(a, logins).map(farKind).filter((k): k is Agent => !!k),
+  }));
+  const farCount = farHand.reduce((n, f) => {
+    const shared = new Set(f.kinds);
+    return n + f.kinds.length + f.roles.filter((r) => shared.has(r.agent)).length;
+  }, 0);
+  const few = roles.length + kinds.length + farCount < LEAST;
   // One query a kind, the kinds a fixed list: as many hooks at each draw.
   const asked = AGENTS.map((k) => useQuery({ ...choicesQ(k, at), enabled: few && kinds.includes(k) }).data);
-  return handOf(roles, kinds, (k) => (few ? asked[AGENTS.indexOf(k)] : undefined), (k) => (info ?? []).find((a) => a.agent === k)?.name || agentName(k), phone ? MOST_PHONE : MOST);
+  return handOf(
+    roles,
+    kinds,
+    (k) => (few ? asked[AGENTS.indexOf(k)] : undefined),
+    (k) => (info ?? []).find((a) => a.agent === k)?.name || agentName(k),
+    phone ? MOST_PHONE : MOST,
+    far ? undefined : { used, far: farHand, farKindsUsed },
+  );
 }
 
 /** The fan of all cards (the + card the last), cw wide each, on a strip at least w wide (kumo,
@@ -249,7 +353,8 @@ export function Hand({ channel, show: blank, bottom }: { channel: string; show: 
   // The card last pointed at or pressed: the + card's foot is it, small, to edit; while any is
   // picked, the one picked last, whatever is pointed at (kumo, 2026-12-07).
   const [pointed, setNear] = useState<Card | null>(null);
-  const near = picked.length ? picked[picked.length - 1]! : pointed;
+  const pickedLocal = picked.filter((c) => !c.node);
+  const near = pickedLocal.length ? pickedLocal[pickedLocal.length - 1]! : pointed && !pointed.node ? pointed : null;
   // The fan's room: the pane's width, read as it changes (the cards closer as it narrows).
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
@@ -315,9 +420,9 @@ export function Hand({ channel, show: blank, bottom }: { channel: string; show: 
       >
         <div className={cn("relative h-full", phone && "g-drift")} style={{ width: fan.track, "--drift-amp": "6px" } as CSSProperties}>
           {cards.map((c, i) => (
-            <CardKey key={c.key} c={c} at={where} hue={hues.get(c.key) ?? 250} on={picked.some((x) => x.key === c.key)} style={at(i)} phone={phone} near={() => setNear(c)} press={(as, pointer) => show && (setNear(c), toggle(channel, as), toward(i), pointer && keysToComposer(channel))} retune={(as) => repick(channel, as)} />
+            <CardKey key={c.key} c={c} at={where} hue={hues.get(c.key) ?? 250} on={picked.some((x) => x.key === c.key)} style={at(i)} phone={phone} near={() => setNear(c.node ? null : c)} press={(as, pointer) => show && (setNear(c.node ? null : c), toggle(channel, as), toward(i), pointer && keysToComposer(channel))} retune={(as) => repick(channel, as)} />
           ))}
-          <MoreCard style={at(n)} phone={phone} channel={channel} near={near && cards.some((c) => c.key === near.key) ? near : null} hue={near ? (hues.get(near.key) ?? 250) : 250} />
+          <MoreCard style={at(n)} phone={phone} channel={channel} near={near && !near.node && cards.some((c) => c.key === near.key) ? near : null} hue={near ? (hues.get(near.key) ?? 250) : 250} />
         </div>
       </div>
     </div>
@@ -352,7 +457,8 @@ function CardKey({ c, at, hue, on, style, phone, near, press, retune }: { c: Car
   const qc = useQueryClient();
   // The level set on its chip (kumo, 2026-12-08: the chip dragged): what this card starts at.
   const [over, setOver] = useState("");
-  const models = useQuery(choicesQ(c.agent, at)).data;
+  const cardAt = c.node ? farAt(c.node.id, c.agent) : at;
+  const models = useQuery(choicesQ(c.agent, cardAt)).data;
   // What runs it, a line each: the agent, its model, its effort; no "·" between (kumo,
   // 2026-12-07). A model not known (pi's "unknown/unknown"): none said.
   const def = draftDefault(models).def;
@@ -366,7 +472,7 @@ function CardKey({ c, at, hue, on, style, phone, near, press, retune }: { c: Car
   // level last picked for its model, as the + panel keeps it. Picked already: picked as it is now.
   const setEffort = (level: string) => {
     setOver(level);
-    if (!c.role) notePicked(qc, c.agent, value, level);
+    if (!c.role && !c.node) notePicked(qc, c.agent, value, level);
     if (on) retune(withEffort(level));
   };
   const entry = value ? models?.models.find((m) => m.value === value || m.resolved === value) : def;
@@ -416,7 +522,7 @@ function CardKey({ c, at, hue, on, style, phone, near, press, retune }: { c: Car
       <span className="relative block shrink-0 truncate text-[15px] leading-5 font-semibold">{c.name}</span>
       <small className="relative mt-0.5 flex min-w-0 items-center gap-1 text-[11.5px] leading-4 text-ink-3">
         <Logo agent={c.agent} size={11} className="shrink-0" />
-        <span className="truncate">{agentName(c.agent)}</span>
+        <span className="truncate">{c.node ? `${c.node.name}/${agentName(c.agent)}` : agentName(c.agent)}</span>
       </small>
       <CardRunsLine text={model && knownModel(model) ? model : ""} more={mode} className="min-h-4 text-[11.5px] leading-4 text-ink-3" />
       <CardEffortLine level={effort} levels={entry?.efforts ?? models?.efforts} name={(l) => effortName(l, entry)} set={setEffort} mark={key} small={phone} className="min-h-4 text-[11.5px] leading-4 text-ink-3" />

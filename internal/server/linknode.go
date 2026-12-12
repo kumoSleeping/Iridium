@@ -429,6 +429,10 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, sub string)
 // (?channel= with ?node=) reads it as this one's own would: what it sees there it may add
 // (memberAdd, nonGuestAt). False: neither names another Iridium.
 func (s *Server) nodeAsk(w http.ResponseWriter, r *http.Request, path string) bool {
+	return s.nodeAskFix(w, r, path, nodeJSON)
+}
+
+func (s *Server) nodeAskFix(w http.ResponseWriter, r *http.Request, path string, fix func(n nodeIDs, raw []byte) []byte) bool {
 	q := r.URL.Query()
 	app, _, ok := s.remoteID(q.Get("channel"))
 	send := s.nodeSend
@@ -456,7 +460,7 @@ func (s *Server) nodeAsk(w http.ResponseWriter, r *http.Request, path string) bo
 	if !ok {
 		return false
 	}
-	send(w, r, app, path, nil, nodeJSON)
+	send(w, r, app, path, nil, fix)
 	return true
 }
 

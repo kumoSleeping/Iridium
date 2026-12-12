@@ -123,7 +123,10 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
   const addFar = (app: string, login: string, who: string, model = "", effort = "", preset = "", attach = "", as?: RoleAs) => {
     const at = addingAt(id);
     const pick = as ?? { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) };
-    return put(who, as ? `far:${app}/role:${as.role}` : `far:${app}/${login}`, { node: app, agent: login as Agent, ...(at?.node === app ? { cwd: nodeArg(app, at.cwd) } : {}), ...pick, ...(attach ? { attach } : {}) }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
+    return put(who, as ? `far:${app}/role:${as.role}` : `far:${app}/${login}`, { node: app, agent: login as Agent, ...(at?.node === app ? { cwd: nodeArg(app, at.cwd) } : {}), ...pick, ...(attach ? { attach } : {}) }, () => {
+      void qc.invalidateQueries({ queryKey: ["apps"] });
+      void qc.invalidateQueries({ queryKey: ["roles"] });
+    });
   };
   return { busy, add, addFar };
 }
@@ -290,7 +293,7 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
 
 /** A login another Iridium shares named as a kind of agent is that kind offered (its mark, its
  *  name); any other is a role of it. */
-const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) : undefined);
+export const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) : undefined);
 
 /** An Iridium linked, its tab in the + panel (kumo, 2026-12-05): its roles (asked of it, as
  *  Iridium's own tab has them: RoleRow) and then the kinds of agent it shares here, as Iridium's

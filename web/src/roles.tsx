@@ -27,23 +27,32 @@ export function useRoles(node?: string, channel?: string): Role[] {
   const v = useCarried<number>("roles") ?? 0;
   // A non-guest's (docs/api.md "身份"): none for a guest.
   const full = useManages();
-  const q = useQuery({ ...(node ? farRolesQ(node, channel) : rolesQ(v)), placeholderData: keepPreviousData, enabled: full });
+  const q = useQuery({ ...(node ? farRolesQ(node, channel, v) : rolesQ(v)), placeholderData: keepPreviousData, enabled: full });
   return (full && q.data) || NONE;
 }
 
 /** The roles as asked for, by the carried "roles" count. */
 const rolesQ = (v: number) => ({ queryKey: ["roles", v], staleTime: 30_000, ...keptQuery("roles", () => api.roles().catch((e) => (missing(e) ? [] : Promise.reject(e)))) });
 /** A node's roles, by its app's ID (and channel when read through another node's channel). */
-const farRolesQ = (node: string, channel?: string) => ({
-  queryKey: channel ? ["roles", "at", channel, node] : ["roles", "at", node],
+export const farRolesQ = (node: string, channel?: string, v = 0) => ({
+  queryKey: channel ? ["roles", "at", channel, node] : ["roles", v, "at", node],
   staleTime: 30_000,
   queryFn: () => api.roles(node, channel).catch((e) => (missing(e) ? [] : Promise.reject(e))),
+});
+/** Caller's last-used timestamps for linked nodes' agent kinds ("<node>/<agent>" -> ms). */
+export const farKindsUsedQ = (v: number) => ({
+  queryKey: ["roles", v, "used", "kinds"],
+  staleTime: 30_000,
+  queryFn: () => api.farKindsUsed().catch((e) => (missing(e) ? {} : Promise.reject(e))),
 });
 
 /** The roles asked for ahead (kumo, 2026-11-16: a row that comes after the "+" opened pushes
  *  the popover; docs/前端设计规范.md "后到的不撑开"): once the page is idle, and as the "+"
  *  is pointed at or pressed. node: another Iridium's, its roles. */
-export const prefetchRoles = (node?: string, channel?: string) => void queryClient.prefetchQuery(node ? farRolesQ(node, channel) : rolesQ(getCarried<number>("roles") ?? 0));
+export const prefetchRoles = (node?: string, channel?: string) => {
+  const v = getCarried<number>("roles") ?? 0;
+  void queryClient.prefetchQuery(node ? farRolesQ(node, channel, v) : rolesQ(v));
+};
 const NONE: Role[] = [];
 
 /** 存为角色, wherever it is asked (编辑资料, an agent's menu, a session's row's menu; docs/前端设计规范.md

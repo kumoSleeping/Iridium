@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -54,25 +55,77 @@ func (s *Server) roleOut(r store.Role) api.Role {
 	return out
 }
 
+// roleIn finds the role ref names in rs: exact ID first, then case-insensitive Name.
+func roleIn[T any](rs []T, ref string, key func(T) (id, name string)) (T, bool) {
+	for _, r := range rs {
+		if id, _ := key(r); id == ref {
+			return r, true
+		}
+	}
+	for _, r := range rs {
+		if _, name := key(r); strings.EqualFold(name, ref) {
+			return r, true
+		}
+	}
+	var zero T
+	return zero, false
+}
+
 // roleBy is the role ref names: its id, or its name.
 func (s *Server) roleBy(ref string) (store.Role, bool) {
 	rs, _ := s.st.Roles()
-	for _, r := range rs {
-		if r.ID == ref {
-			return r, true
-		}
-	}
-	for _, r := range rs {
-		if strings.EqualFold(r.Name, ref) {
-			return r, true
-		}
-	}
-	return store.Role{}, false
+	return roleIn(rs, ref, func(r store.Role) (string, string) { return r.ID, r.Name })
 }
 
 func (s *Server) rolesGet(w http.ResponseWriter, r *http.Request) {
-	// Another Iridium's channel's (?channel=): its roles, to add one there.
-	if s.nodeAsk(w, r, "/v1/internal/roles") {
+	c := callerOf(r)
+	q := r.URL.Query()
+	if q.Get("used") == "kinds" {
+		uses, err := s.st.RoleUses(s.memberOf(c))
+		if err != nil {
+			s.fault(w, err)
+			return
+		}
+		out := map[string]int64{}
+		for k, at := range uses {
+			rest, ok := strings.CutPrefix(k, "far:")
+			if !ok {
+				continue
+			}
+			node, kind, ok := strings.Cut(rest, "/kind:")
+			if ok && node != "" && kind != "" && at > out[node+"/"+kind] {
+				out[node+"/"+kind] = at
+			}
+		}
+		reply(w, http.StatusOK, out)
+		return
+	}
+	// Another Iridium's roles for a local channel (?node= without ?channel=): overlay this
+	// caller's local usage timestamps recorded when they opened sessions on that node.
+	if q.Get("channel") == "" && q.Get("node") != "" {
+		uses, err := s.st.RoleUses(s.memberOf(c))
+		if err != nil {
+			s.fault(w, err)
+			return
+		}
+		if s.nodeAskFix(w, r, "/v1/internal/roles", func(n nodeIDs, raw []byte) []byte {
+			raw = nodeJSON(n, raw)
+			var rs []api.Role
+			if json.Unmarshal(raw, &rs) != nil {
+				return raw
+			}
+			for i := range rs {
+				rs[i].Used = max(rs[i].Used, uses["far:"+n.app+"/role:"+rs[i].ID])
+			}
+			if b, err := json.Marshal(rs); err == nil {
+				return b
+			}
+			return raw
+		}) {
+			return
+		}
+	} else if s.nodeAsk(w, r, "/v1/internal/roles") {
+		// Another Iridium's channel's (?channel=): its roles, to add one there.
 		return
 	}
 	rs, err := s.st.Roles()
@@ -81,7 +134,7 @@ func (s *Server) rolesGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Each with the caller's own last use of it (the empty channel's hand: the one used last first).
-	uses, err := s.st.RoleUses(s.memberOf(callerOf(r)))
+	uses, err := s.st.RoleUses(s.memberOf(c))
 	if err != nil {
 		s.fault(w, err)
 		return

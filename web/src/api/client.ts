@@ -420,6 +420,8 @@ export const api = {
     const qs = q.toString();
     return get<Role[]>(`/v1/internal/roles${qs ? `?${qs}` : ""}`);
   },
+  /** When the caller last started each linked node's agent kind ("<node>/<agent>" -> ms). */
+  farKindsUsed: () => get<Record<string, number>>("/v1/internal/roles?used=kinds"),
   patchRole: (id: string, p: RolePatch) => write<Role>("PATCH", `/v1/internal/roles/${enc(id)}`, p),
   /** A role made from what is given (the roles page's + card, roleboard.tsx): its name and agent at least. */
   newRole: (p: Omit<NewRole, "id" | "session" | "over">) => write<Role>("POST", "/v1/internal/roles", p),
