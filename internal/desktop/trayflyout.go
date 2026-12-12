@@ -83,7 +83,7 @@ func (u *ui) buildTrayPanel(c Config) trayPanelState {
 	st := trayPanelState{
 		pal:     pal,
 		version: version.Short(version.Version),
-		todo:    todoN(),
+		todo:    u.todoN(),
 	}
 	if u.upd != nil {
 		st.update = u.upd.view()
@@ -127,11 +127,11 @@ func (u *ui) buildTrayPanel(c Config) trayPanelState {
 	}
 
 	sideUp := map[string]bool{}
-	sideFeed.Lock()
-	for addr, at := range sideFeed.sides {
+	u.side.Lock()
+	for addr, at := range u.side.sides {
 		sideUp[addr] = at.Up
 	}
-	sideFeed.Unlock()
+	u.side.Unlock()
 
 	order := u.railOrder(c)
 	for _, addr := range order {

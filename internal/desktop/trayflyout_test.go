@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
 )
 
 func TestBuildTrayPanelAndFlyoutOpts(t *testing.T) {
@@ -14,26 +13,6 @@ func TestBuildTrayPanelAndFlyoutOpts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("IRIDIUM_CONFIG", cfgPath)
-
-	trayTodo.Lock()
-	wasN := trayTodo.n
-	trayTodo.n = 3
-	trayTodo.Unlock()
-	t.Cleanup(func() {
-		trayTodo.Lock()
-		trayTodo.n = wasN
-		trayTodo.Unlock()
-	})
-
-	sideFeed.Lock()
-	sideInit()
-	sideFeed.sides["https://b.example"] = sideAt{Up: true}
-	sideFeed.Unlock()
-	t.Cleanup(func() {
-		sideFeed.Lock()
-		delete(sideFeed.sides, "https://b.example")
-		sideFeed.Unlock()
-	})
 
 	c := Config{
 		Theme:   "light",
@@ -48,6 +27,8 @@ func TestBuildTrayPanelAndFlyoutOpts(t *testing.T) {
 		lamps: map[string]railLamps{
 			"https://b.example": {Running: true, Asks: 2, Unread: true},
 		},
+		side: sideState{sides: map[string]sideAt{"https://b.example": {Up: true}}},
+		todo: trayTodoState{n: 3},
 	}
 	st := u.buildTrayPanel(c)
 	if !st.localOn || st.publicURL != "https://ir.example.com" || st.todo != 3 {
@@ -59,7 +40,6 @@ func TestBuildTrayPanelAndFlyoutOpts(t *testing.T) {
 	if !st.servers[0].local || st.servers[1].url != "https://b.example" || !st.servers[1].active || !st.servers[1].running || st.servers[1].asks != 2 || st.servers[2].loggedIn {
 		t.Fatalf("server rows: %+v", st.servers)
 	}
-
 
 	c.NoServer = true
 	stopped := u.buildTrayPanel(c)

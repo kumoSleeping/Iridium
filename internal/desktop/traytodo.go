@@ -18,7 +18,7 @@ import (
 // them), a row 待办 N at the top of the tray's menu, an amber dot at it, and a dot on the tray's
 // icon; pressed, the main window with 待办 open. Nothing needing me: neither.
 
-var trayTodo struct {
+type trayTodoState struct {
 	sync.Mutex
 	n      int
 	base   []byte               // the tray's icon without the dot
@@ -31,18 +31,18 @@ var trayTodo struct {
 var todoAmber = color.NRGBA{242, 166, 53, 255}
 
 // todoN is the count as the tray has it now.
-func todoN() int {
-	trayTodo.Lock()
-	defer trayTodo.Unlock()
-	return trayTodo.n
+func (u *ui) todoN() int {
+	u.todo.Lock()
+	defer u.todo.Unlock()
+	return u.todo.n
 }
 
 // todoCount is what needs me across the Iridiums the app reads.
-func todoCount() int {
-	sideFeed.Lock()
-	defer sideFeed.Unlock()
+func (u *ui) todoCount() int {
+	u.side.Lock()
+	defer u.side.Unlock()
 	n := 0
-	for _, s := range sideFeed.sides {
+	for _, s := range u.side.sides {
 		n += s.Side.Asks + len(s.Side.Needs)
 	}
 	return n
@@ -51,17 +51,17 @@ func todoCount() int {
 // todoTell takes the count again: the menu drawn again and the icon's dot put on or off as it
 // changed.
 func (u *ui) todoTell() {
-	n := todoCount()
-	trayTodo.Lock()
-	was := trayTodo.n
-	trayTodo.n = n
-	base, tmpl := trayTodo.base, trayTodo.tmpl
+	n := u.todoCount()
+	u.todo.Lock()
+	was := u.todo.n
+	u.todo.n = n
+	base, tmpl := u.todo.base, u.todo.tmpl
 	on := n > 0
-	icon := base != nil && trayTodo.dotted != on
+	icon := base != nil && u.todo.dotted != on
 	if icon {
-		trayTodo.dotted = on
+		u.todo.dotted = on
 	}
-	trayTodo.Unlock()
+	u.todo.Unlock()
 	u.mu.Lock()
 	t := u.tray
 	u.mu.Unlock()
@@ -79,10 +79,10 @@ func (u *ui) todoTell() {
 }
 
 // trayIconSet keeps the tray's icon as it was made (no dot): todoTell puts the dot on it.
-func trayIconSet(icon []byte, tmpl bool) {
-	trayTodo.Lock()
-	trayTodo.base, trayTodo.tmpl, trayTodo.dotted = icon, tmpl, false
-	trayTodo.Unlock()
+func (u *ui) trayIconSet(icon []byte, tmpl bool) {
+	u.todo.Lock()
+	u.todo.base, u.todo.tmpl, u.todo.dotted = icon, tmpl, false
+	u.todo.Unlock()
 }
 
 // dotted is icon (a PNG) with a dot at its top right, a ring cut out round it so that it stands
@@ -158,29 +158,29 @@ func (u *ui) openInbox() {
 		u.show()
 		return
 	}
-	trayTodo.Lock()
-	if trayTodo.due == nil {
-		trayTodo.due = map[string]time.Time{}
+	u.todo.Lock()
+	if u.todo.due == nil {
+		u.todo.due = map[string]time.Time{}
 	}
-	trayTodo.due[at] = time.Now()
-	trayTodo.Unlock()
+	u.todo.due[at] = time.Now()
+	u.todo.Unlock()
 	u.showServerThen(at, "", func(p *mygo.Page) {
 		if pn := u.paneOf(p); pn != nil && pn.loading.Load() {
 			return // told as it greets
 		}
-		trayTodo.Lock()
-		delete(trayTodo.due, at)
-		trayTodo.Unlock()
+		u.todo.Lock()
+		delete(u.todo.due, at)
+		u.todo.Unlock()
 		reply(p, map[string]any{"inbox": true})
 	})
 }
 
 // todoGreeted: address's page has loaded (ir:hello): 待办 opened there if it was asked for lately.
-func todoGreeted(p *mygo.Page, address string) {
-	trayTodo.Lock()
-	at, ok := trayTodo.due[address]
-	delete(trayTodo.due, address)
-	trayTodo.Unlock()
+func (u *ui) todoGreeted(p *mygo.Page, address string) {
+	u.todo.Lock()
+	at, ok := u.todo.due[address]
+	delete(u.todo.due, address)
+	u.todo.Unlock()
 	if ok && time.Since(at) < 30*time.Second {
 		reply(p, map[string]any{"inbox": true})
 	}

@@ -36,16 +36,19 @@ var assets embed.FS
 // ui is the windowed app: one window on the Iridium shown, a tray icon with the joins' states and
 // the app's own controls.
 type ui struct {
-	win  *mygo.Window
-	tray *mygo.Tray
-	joins     *Joins
-	icon      []byte // the windows' own (Linux, Windows; a Mac's is its bundle's)
+	win   *mygo.Window
+	tray  *mygo.Tray
+	joins *Joins
+	icon  []byte // the windows' own (Linux, Windows; a Mac's is its bundle's)
 
 	here        localState // this computer's own Iridium (local.go)
 	cookieWatch sync.Once  // the window's cookie looked at again while the app runs (recookie)
 
-	upd       *selfUpdate   // the app's own update (selfupdate.go)
-	approving approvalQueue // approvals waiting their turn (approve.go)
+	upd         *selfUpdate                 // the app's own update (selfupdate.go)
+	approving   approvalQueue               // approvals waiting their turn (approve.go)
+	side        sideState                   // cross-server inbox/favorites state (side.go)
+	todo        trayTodoState               // tray todo badge count and icon state (traytodo.go)
+	pageCookies func(address string) string // nil: defaultPageCookies (mygo.Cookies.List)
 
 	mu        sync.Mutex
 	waiting   bool                  // this computer's Iridium is waited for: shown once it runs
@@ -57,8 +60,9 @@ type ui struct {
 	lamps     map[string]railLamps  // what each Iridium's page last said for the rail (rail.go)
 	nameNote  map[string]string     // why this computer's name was last not taken at an Iridium (its 名字 row)
 	nwin      int
-	toldReady bool // the Iridiums' pages told an update is ready (updateChanged)
-	quitting  bool // the app quits: its windows of their own are opened again at the next start
+	toldReady bool      // the Iridiums' pages told an update is ready (updateChanged)
+	quitting  bool      // the app quits: its windows of their own are opened again at the next start
+	facesAt   time.Time // when the faces were fetched last (syncFacesSoon)
 }
 
 func gui(o Options) int {
@@ -109,7 +113,13 @@ func gui(o Options) int {
 		u.quitting = false
 		u.mu.Unlock()
 	})
-	mygo.App.OnQuit(func() { u.joins.Stop() }) // the window's record; the runtime runs on
+	mygo.App.OnQuit(func() {
+		u.mu.Lock()
+		u.quitting = true
+		u.mu.Unlock()
+		u.joins.Stop()
+		u.sideSync()
+	}) // the window's record; the runtime runs on
 
 	c, err := loadConfig()
 	if err != nil {
@@ -160,7 +170,7 @@ func gui(o Options) int {
 		if err != nil {
 			logf("tray: %v", err)
 		}
-		trayIconSet(icon, tmpl)
+		u.trayIconSet(icon, tmpl)
 		u.mu.Lock()
 		u.tray = t
 		u.mu.Unlock()
@@ -558,7 +568,7 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		reply(p, u.hello(c, server))
 		u.sideFresh(p) // loaded (again): it has none
 		u.sideTell()
-		todoGreeted(p, server)
+		u.todoGreeted(p, server)
 	case "joincode":
 		// The page, logged in there, got its login a join code (POST internal/computers/code):
 		// this computer comes in as that login's own, nobody asked (kumo, 2026-12-04). The code is
@@ -1281,7 +1291,7 @@ func (u *ui) drawMenu(c Config) {
 	// rail does not): 打开 Iridium, 设置… (授权操作, 此电脑's service and whether the rail lists it are
 	// there); the update; 退出. The version is in 设置.
 	var m []*item
-	if n := todoN(); n > 0 {
+	if n := u.todoN(); n > 0 {
 		m = append(m, &item{ID: "todo", Label: fmt.Sprintf("%s %d", say("待办"), n), Click: click(func() { go u.openInbox() })}, mygo.Separator())
 	}
 	m = append(m,

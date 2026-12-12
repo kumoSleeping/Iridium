@@ -796,9 +796,9 @@ func railTip(c *mui.Context, at mui.Element, label string, p railPalette) {
 // syncFaces fetches each Iridium's face in the background and refreshes the rail and favorites if
 // any changed (since the app opens straight into an Iridium without opening the built-in page).
 func (u *ui) syncFaces() {
-	facesAt.Lock()
-	facesAt.t = time.Now()
-	facesAt.Unlock()
+	u.mu.Lock()
+	u.facesAt = time.Now()
+	u.mu.Unlock()
 	c, _ := loadConfig()
 	if _, changed := refreshFaces(c); changed {
 		u.railRefresh()
@@ -807,19 +807,13 @@ func (u *ui) syncFaces() {
 	}
 }
 
-// facesAt: when the faces were fetched last (syncFacesSoon).
-var facesAt struct {
-	sync.Mutex
-	t time.Time
-}
-
 // syncFacesSoon is syncFaces unless done in the last 20 s: as an Iridium's stream comes up (one
 // added, logged in to, or back), its face had then, not at the app's next start (otae-c #577: a
 // server added kept its letter in the rail).
 func (u *ui) syncFacesSoon() {
-	facesAt.Lock()
-	recent := time.Since(facesAt.t) < 20*time.Second
-	facesAt.Unlock()
+	u.mu.Lock()
+	recent := time.Since(u.facesAt) < 20*time.Second
+	u.mu.Unlock()
 	if !recent {
 		u.syncFaces()
 	}
