@@ -184,25 +184,33 @@ func (t *Tail) Offset() int64 { return t.start }
 
 // Read gives the lines completed since the last call; none while the file does not exist yet.
 func (t *Tail) Read() ([]Line, error) {
+	var lines []Line
+	err := t.ReadLines(func(l Line) { lines = append(lines, l) })
+	return lines, err
+}
+
+// ReadLines delivers each complete line before reading another block. A long
+// replay needs only the read buffer and the current line.
+func (t *Tail) ReadLines(yield func(Line)) error {
 	if t.f == nil {
 		// The log is append-only. While idle, reopen only for new bytes, even
 		// if the last read ended partway through a line (pos > Offset()).
 		if st, err := os.Stat(t.path); err == nil && st.Size() <= t.pos {
-			return nil, nil
+			return nil
 		}
 		f, err := os.Open(t.path)
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		t.f = f
 	}
 	if t.buf == nil {
 		t.buf = make([]byte, 256<<10)
 	}
-	var lines []Line
+
 	for {
 		n, err := t.f.ReadAt(t.buf, t.pos)
 		chunk := t.buf[:n]
@@ -220,16 +228,16 @@ func (t *Tail) Read() ([]Line, error) {
 			if !t.skip {
 				l.Data = t.partial
 			}
-			lines = append(lines, l)
 			t.partial, t.skip = nil, false
 			t.start = end + 1
+			yield(l)
 			chunk = chunk[i+1:]
 		}
 		if err != nil && err != io.EOF {
-			return lines, err
+			return err
 		}
 		if err == io.EOF || n == 0 {
-			return lines, nil
+			return nil
 		}
 	}
 }
@@ -247,6 +255,7 @@ func (t *Tail) add(b []byte) {
 
 // Close releases the reader. Read resumes at pos with any partial line intact.
 func (t *Tail) Close() error {
+	t.buf = nil
 	if t.f == nil {
 		return nil
 	}

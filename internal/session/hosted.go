@@ -83,8 +83,9 @@ func (h *Hosted) findTranscript() (string, error) {
 // seenMeta: the daemon had read process Proc's output up to Offset in out.log. What comes after
 // it a daemon taken up there has not seen: it is handled as it comes, not replayed.
 type seenMeta struct {
-	Proc   int   `json:"proc"`
-	Offset int64 `json:"offset"`
+	Proc       int   `json:"proc"`
+	Offset     int64 `json:"offset"`
+	LastActive int64 `json:"lastActive,omitempty"`
 }
 
 // procMeta: proc goes up by one each start; outStart is where its output begins in out.log.
@@ -152,9 +153,8 @@ type Hosted struct {
 	errText    string
 	failed     string // why the driver gave the process up: the error once it has ended
 	lastActive time.Time
-	// shownAt: when the session last did something, as the list says (UpdatedAt): a turn begun or
-	// ended, a process started. Unlike lastActive, not a daemon's restart taking it up, nor the
-	// output replayed then (the user, 2026-11-06: every session read "just now" after a deploy).
+	// shownAt is the list time. Giving an input also postpones idle reaping
+	// (lastActive) but does not change the list time until its turn starts.
 	shownAt  time.Time
 	lastFrom string // who sent the last message: whose turn an agent's own turn is counted to
 	// lastLogin: the login of lastFrom's it came from, if one said (store.Input.Login).
@@ -512,21 +512,21 @@ func (h *Hosted) adopt() error {
 			shown = st.ModTime()
 		}
 	}
-	h.mu.Lock()
-	h.in, h.live, h.lastActive, h.ready = in, true, time.Now(), ready
-	h.shownAt = shown
-	h.mu.Unlock()
-	h.drv.Attach(in.WriteLine, pm.Proc)
-	// The output before where the last daemon had read is replayed to bring the driver's state
-	// back; what it wrote while no daemon read it (a turn's end, its usage) is new. A daemon
-	// that saved no offset is taken to have read it all.
 	replay := hold.OutSize(h.dir)
+	active := time.Now()
 	var seen seenMeta
 	if b, err := os.ReadFile(filepath.Join(h.dir, fileSeen)); err == nil && json.Unmarshal(b, &seen) == nil &&
 		seen.Proc == pm.Proc && seen.Offset >= pm.OutStart && seen.Offset <= replay {
 		replay = seen.Offset
+		if seen.LastActive > 0 {
+			active = time.UnixMilli(seen.LastActive)
+		}
 	}
-	h.caught.Store(replay <= pm.OutStart)
+	h.mu.Lock()
+	h.in, h.live, h.lastActive, h.ready = in, true, active, ready
+	h.shownAt = shown
+	h.mu.Unlock()
+	h.drv.Attach(in.WriteLine, pm.Proc)
 	h.m.wg.Add(1)
 	go h.loop(pm.Proc, pm.OutStart, replay)
 	go h.attached(ready)
@@ -562,26 +562,27 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 	tail := hold.NewTail(filepath.Join(h.dir, hold.FileOutLog), outStart, agents.MaxLine)
 	defer tail.Close()
 	feed := func() (int, bool) {
-		lines, err := tail.Read()
-		if err != nil {
-			h.logf("reading out.log: %v", err)
-		}
-		for _, l := range lines {
+		n := 0
+		err := tail.ReadLines(func(l hold.Line) {
+			n++
 			if l.Data == nil {
 				h.logf("skipping a line of %d bytes at %d", l.Len, l.Off)
-				continue
+				return
 			}
 			if n, ok := skippedLine(l.Data); ok {
 				h.fed.Store(l.Off + l.Len)
 				h.skipped(n, l.Off < replay)
-				continue
+				return
 			}
 			h.replaying.Store(l.Off < replay)
 			h.fed.Store(l.Off + l.Len)
 			h.drv.Feed(l.Data, l.Off < replay)
-		}
+		})
 		h.replaying.Store(false)
-		return len(lines), err == nil
+		if err != nil {
+			h.logf("reading out.log: %v", err)
+		}
+		return n, err == nil
 	}
 	// How far the output was read, saved now and then and as the daemon goes (seenMeta).
 	// Saved too once the output is quiet: a turn's end read and not saved would be read again as
@@ -590,25 +591,28 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 	savedAt := int64(-1)
 	save := func() {
 		off := tail.Offset()
-		if err := writeJSON(filepath.Join(h.dir, fileSeen), seenMeta{Proc: proc, Offset: off}); err != nil {
+		h.mu.Lock()
+		active := h.lastActive.UnixMilli()
+		h.mu.Unlock()
+		if err := writeJSON(filepath.Join(h.dir, fileSeen), seenMeta{Proc: proc, Offset: off, LastActive: active}); err != nil {
 			h.logf("saving how far out.log was read: %v", err)
 		}
 		saved, savedAt = time.Now(), off
 	}
 	// Caught up with what an earlier daemon saw: a message sent meanwhile, queued behind the turn
 	// the replay had running, goes now if that turn ended (a replayed end releases nothing).
-	caught := replay <= outStart
+	caught := h.caught.Load()
 	told := false // NoticeCaught, once caught and nothing more to read now
 	var looked, read time.Time
 	for {
 		n, readOK := feed()
-		if !caught && tail.Offset() >= replay {
+		if !caught && readOK && tail.Offset() >= replay {
 			caught = true
 			h.caught.Store(true)
 			h.mu.Lock()
 			idle := h.live && h.turn == agent.Idle
 			h.mu.Unlock()
-			if idle {
+			if idle && replay > outStart {
 				go func() {
 					ctx, cancel := context.WithTimeout(h.m.ctx, time.Minute)
 					defer cancel()
@@ -867,7 +871,7 @@ func (h *Hosted) waitingLocked() []string {
 func (h *Hosted) idleSince() (bool, time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.idleLocked(), h.lastActive
+	return h.caught.Load() && h.idleLocked(), h.lastActive
 }
 
 func (h *Hosted) idleLocked() bool {
@@ -1003,8 +1007,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.turnBegunLocked(e.Input, replay) // whose it is (payer.go)
 		h.draftN++
 		h.toolDraft = ""
-		h.lastActive = time.Now()
 		if !replay {
+			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
 		}
 		h.hadTurn, h.turnSeen, h.unborn = true, true, false
@@ -1058,8 +1062,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.takenLocked(note)
 		}
 		h.turn = e.State
-		h.lastActive = time.Now()
 		if !replay {
+			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
 		}
 		list = true
@@ -1069,8 +1073,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.logf("turn ended (process %d)", proc)
 			h.turnEnds++
 		}
-		h.lastActive = time.Now()
 		if !replay {
+			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
 		}
 		h.hadTurn = false
