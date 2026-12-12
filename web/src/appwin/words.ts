@@ -20,6 +20,8 @@ const EN: Record<string, string> = {
   无法连接应用: "Can't reach the app",
   添加服务器: "Add server",
   设置: "Settings",
+  客户端设置: "App Settings",
+  返回服务器: "Back to server",
   头像: "Avatar",
   名字: "Name",
   开始: "Start",

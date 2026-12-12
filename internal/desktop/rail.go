@@ -241,14 +241,22 @@ func (p railPalette) theme() *mui.Theme {
 	return t
 }
 
+// railPickedSurface applies the lifted paper card style (matching web g-picked: hairline + soft
+// shadow) used by active rail items, rail keys, and highlighted menu rows.
+func railPickedSurface(el mui.Element, p railPalette) {
+	hair, near, far := mui.RGBA(0, 0, 0, 0.1), mui.RGBA(0, 0, 0, 0.06), mui.RGBA(0, 0, 0, 0.08)
+	if p.dark {
+		hair, near, far = mui.RGBA(255, 255, 255, 0.08), mui.RGBA(0, 0, 0, 0.3), mui.RGBA(0, 0, 0, 0)
+	}
+	el.Background(p.picked).Shadow(0, 0, 0, 0.5, hair).Shadow(0, 1, 2, 0, near).Shadow(0, 2, 5, -2, far)
+}
+
 // railMenu is the look of a rail item's menu (web/src/ui.tsx MENU_ITEM in a PopSurface): 8 points
 // round, 6 inside, the float's shadow; rows 32 high, 6 round, the one under the pointer lifted as
 // the pages' (g-picked-in).
 func railMenu(p railPalette) mui.PopoverMenuOptions {
-	hair, near, far := mui.RGBA(0, 0, 0, 0.1), mui.RGBA(0, 0, 0, 0.06), mui.RGBA(0, 0, 0, 0.08)
 	floatNear, floatFar := mui.RGBA(0, 0, 0, 0.05), mui.RGBA(0, 0, 0, 0.08)
 	if p.dark {
-		hair, near, far = mui.RGBA(255, 255, 255, 0.08), mui.RGBA(0, 0, 0, 0.3), mui.RGBA(0, 0, 0, 0)
 		floatNear, floatFar = mui.RGBA(0, 0, 0, 0.25), mui.RGBA(0, 0, 0, 0.35)
 	}
 	return mui.PopoverMenuOptions{
@@ -259,7 +267,7 @@ func railMenu(p railPalette) mui.PopoverMenuOptions {
 		Item: func(item mui.Element) {
 			item.Height(32).Padding(0, 10).Radius(6)
 			if item.Highlighted() {
-				item.Background(p.picked).Shadow(0, 0, 0, 0.5, hair).Shadow(0, 1, 2, 0, near).Shadow(0, 2, 5, -2, far)
+				railPickedSurface(item, p)
 			}
 		},
 	}
@@ -565,8 +573,8 @@ var (
 	// irLetters: web/src/ui.tsx IrMark's "Ir", in the text's color, on the 64 of its square.
 	irLetters = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M20 18h6v28h-6zM32 28h5.6v3.2c1.4-2.4 3.6-3.6 6.4-3.6v5.8c-3.8 0-6.2 1.6-6.2 6V46H32z" fill="currentColor"/></svg>`))
 	iconPlus  = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
-	// iconSettings: lucide Settings, the app's settings at the rail's foot (Neon-ir #266, otae-c 2026-12-07).
-	iconSettings = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>`))
+	// iconSettings: lucide SlidersHorizontal, visually distinct from the web sidebar's server Settings gear (#462-4.1).
+	iconSettings = mui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>`))
 )
 
 // pageFoot is the height of an Iridium's page's sidebar foot (web/src/sidebar.tsx Foot, h-14), at
@@ -590,7 +598,7 @@ func (m *mainWin) railView(c *mui.Context, u *ui, r *railState) {
 		}
 		m.railKey(c.Key("add"), u, r, iconPlus, say("添加服务器"), "add")
 		mui.Spacer(c).Grow(1)
-		m.railKey(c.Key("local"), u, r, iconSettings, say("设置"), "local")
+		m.railKey(c.Key("local"), u, r, iconSettings, say("客户端设置"), "local")
 	})
 	mui.Box(c).Width(1).Background(p.edge)
 }
@@ -603,40 +611,35 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 	hover := slot.Hovered()
 	square := shown || it.away || hover
 	radius := slot.Animate("r", map[bool]float32{true: 12, false: railIcon / 2}[square], 140*time.Millisecond)
-	bar := float32(0)
-	switch {
-	case shown:
-		bar = 30
-	case hover:
-		bar = 16
-	case it.unread:
-		bar = 8
-	}
-	bar = slot.Animate("bar", bar, 140*time.Millisecond)
 	top := float32(railSlot-railIcon) / 2
 	left := float32(railW-railIcon) / 2
 	slot.Children(func() {
-		if bar > 0.5 {
-			mui.Box(c).Absolute().Left(0).Top((railSlot-bar)/2).Size(4, bar).Radius(0, 2, 2, 0).Background(p.ink)
-		}
 		if it.away {
 			// Framed again behind it: in a window of its own.
 			frame := p.ink3
 			if it.awayFront {
-				frame = p.ink
+				frame = p.ink2
 			}
 			mui.Box(c).Absolute().Left(left+4).Top(top-4).Size(railIcon, railIcon).Radius(12).Border(1.5, frame)
+		}
+		if shown {
+			card := mui.Box(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius)
+			railPickedSurface(card, p)
 		}
 		icon := mui.Column(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius).Clip().
 			AlignItems(mui.Center).Justify(mui.Center)
 		if it.face == nil {
-			bg, fg := p.fill2, p.ink2
-			if shown {
-				bg, fg = p.ink, p.paper
-			} else if hover {
+			fg := p.ink2
+			switch {
+			case shown:
 				fg = p.ink
+			case hover:
+				icon.Background(p.fill2)
+				fg = p.ink
+			default:
+				icon.Background(p.fill)
 			}
-			icon.Background(bg).TextColor(fg)
+			icon.TextColor(fg)
 		} else {
 			icon.Background(p.paper)
 		}
@@ -663,6 +666,10 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		if !it.loggedIn {
 			mui.Box(c).Absolute().Left(left-3).Top(top-3).Size(railIcon+6, railIcon+6).Radius(radius+3).
 				Border(1.2, p.ink3).BorderStyle(mui.BorderDashed)
+		}
+		if it.unread && !shown && it.asks == 0 {
+			mui.Box(c).Absolute().Left(left+railIcon-8).Top(top-2).Size(9, 9).Radius(4.5).
+				Background(p.ink3).Border(2, p.bg)
 		}
 		if it.running && it.asks == 0 {
 			mui.Box(c).Absolute().Left(left+railIcon-10).Top(top+railIcon-10).Size(12, 12).Radius(6).
@@ -758,16 +765,14 @@ func (m *mainWin) railKey(c *mui.Context, u *ui, r *railState, icon *mui.SVG, la
 	left := float32(railW-railIcon) / 2
 	top := float32(railSlot-railIcon) / 2
 	slot.Children(func() {
-		if on {
-			mui.Box(c).Absolute().Left(0).Top((railSlot-30)/2).Size(4, 30).Radius(0, 2, 2, 0).Background(p.ink)
-		}
 		key := mui.Column(c).Absolute().Left(left).Top(top).Size(railIcon, railIcon).Radius(radius).
 			AlignItems(mui.Center).Justify(mui.Center).TextColor(p.ink2)
 		switch {
 		case on:
-			key.Background(p.ink).TextColor(p.paper)
+			railPickedSurface(key, p)
+			key.TextColor(p.ink)
 		case hover:
-			key.Background(p.fill2).TextColor(p.ink)
+			key.Background(p.fill).TextColor(p.ink)
 		}
 		key.Children(func() { mui.Icon(c, icon).Size(18, 18) })
 	})

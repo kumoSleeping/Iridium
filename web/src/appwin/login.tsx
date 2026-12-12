@@ -84,6 +84,16 @@ type State = {
   zoom?: number; // the pages' zoom
   version?: string; // the app's
 };
+
+/** Returns the server the client settings header should jump back to (current first, then first logged-in). */
+export function backServerOf(st: Pick<State, "current" | "servers"> | null): Server | null {
+  if (!st || st.servers.length === 0) return null;
+  if (st.current) {
+    const cur = st.servers.find((s) => s.url === st.current && (s.loggedIn || s.local));
+    if (cur) return cur;
+  }
+  return st.servers.find((s) => s.loggedIn || s.local) ?? null;
+}
 /** The app's own update, left of the close key: nothing, 下载中 37%, 重启以更新到 v…, or 更新失败
  *  (pressed: looked for again). */
 function UpdateKey({ st }: { st: State }) {
@@ -216,6 +226,11 @@ export function Login() {
       (setBusy(""), setNote({ text: w("无法连接应用"), error: true }));
   };
   const keepMe = (m: Me) => (setMe(m), ask("ir:me:" + JSON.stringify(m)));
+  const inSettings = !!part && part !== "who" && part !== "add";
+  const backServer = inSettings ? backServerOf(st) : null;
+  const backLabel = backServer
+    ? backServer.title || (backServer.local ? w("此电脑") : backServer.host)
+    : "";
 
   return (
     <div className="h-full bg-paper text-ink select-none [&_*:focus-visible]:outline-none">
@@ -227,13 +242,24 @@ export function Login() {
         className="fixed inset-x-0 top-0 z-10 flex h-12 items-center gap-1.5 bg-paper pr-2 pl-4 text-sm font-semibold tracking-tight"
       >
         {part === "who" && <IrMark size={15} className="text-ink" />}
+        {backServer && (
+          <button
+            type="button"
+            onClick={() => ask("ir:open:" + backServer.url)}
+            className="g-press -ml-1.5 flex h-7 min-w-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-ink-2 hover:g-picked hover:text-ink focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-ink"
+          >
+            <ChevronLeft size={15} aria-hidden="true" />
+            <span className="sr-only">{w("返回服务器")} </span>
+            <span className="max-w-36 truncate">{backLabel}</span>
+          </button>
+        )}
         <span className="flex-1">
           {part === "who"
             ? "Iridium"
             : part === "add"
               ? w("添加服务器")
               : part
-                ? w("设置")
+                ? w("客户端设置")
                 : ""}
         </span>
         {st && <UpdateKey st={st} />}

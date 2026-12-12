@@ -1286,7 +1286,7 @@ func (u *ui) drawMenu(c Config) {
 	}
 	m = append(m,
 		&item{Label: say("打开 Iridium"), Click: click(func() { go u.show() })},
-		&item{Label: say("设置…"), Click: click(func() { go u.showHome("local") })},
+		&item{Label: say("客户端设置…"), Click: click(func() { go u.showHome("local") })},
 	)
 	switch v := u.upd.view(); v.Phase {
 	case "ready":
