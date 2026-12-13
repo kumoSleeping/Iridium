@@ -20,11 +20,16 @@ func TestDesktopLinkConfirmation(t *testing.T) {
 			return
 		}
 		if r.Method == "GET" {
+			code := r.URL.Query().Get("code")
 			who := me.ID
-			if r.URL.Query().Get("code") != "private" {
+			if code != "private" && code != "twoway" {
 				who = "source/other"
 			}
-			if err := json.NewEncoder(w).Encode(api.LinkConfirmation{By: api.PairLogin{ID: who}}); err != nil {
+			view := api.LinkConfirmation{By: api.PairLogin{ID: who}}
+			if code == "twoway" {
+				view.Back = &api.LinkScope{}
+			}
+			if err := json.NewEncoder(w).Encode(view); err != nil {
 				t.Error(err)
 			}
 			return
@@ -44,7 +49,11 @@ func TestDesktopLinkConfirmation(t *testing.T) {
 		}
 		var result any = me
 		if r.URL.Path == "/v1/internal/serverlinks" {
-			result = []api.ServerLink{{ID: "link", URL: target.URL, Code: "private", Confirm: target.URL + "/_ir/link?code=private"}, {ID: "other", URL: target.URL, Code: "other", Confirm: target.URL + "/_ir/link?code=other"}}
+			result = []api.ServerLink{
+				{ID: "link", URL: target.URL, Code: "private", Confirm: target.URL + "/_ir/link?code=private"},
+				{ID: "twoway", URL: target.URL, Code: "twoway", Confirm: target.URL + "/_ir/link?code=twoway"},
+				{ID: "other", URL: target.URL, Code: "other", Confirm: target.URL + "/_ir/link?code=other"},
+			}
 		}
 		if err := json.NewEncoder(w).Encode(result); err != nil {
 			t.Error(err)
@@ -57,8 +66,9 @@ func TestDesktopLinkConfirmation(t *testing.T) {
 	confirmDesktopLink(cfg, source.URL, "link", pageCookies)
 	cookies[target.URL] = "login=b"
 	confirmDesktopLink(cfg, source.URL, "other", pageCookies)
+	confirmDesktopLink(cfg, source.URL, "twoway", pageCookies)
 	if posted.Load() != 0 {
-		t.Fatal("confirmed without matching logins")
+		t.Fatal("confirmed without matching logins or on two-way Link")
 	}
 	confirmDesktopLink(cfg, source.URL, "link", pageCookies)
 	if posted.Load() != 1 {

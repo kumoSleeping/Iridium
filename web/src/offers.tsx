@@ -80,5 +80,5 @@ export function useOffers(scope?: LinkScope, save?: (offers:ServerLinkOffer[])=>
     </div>
   );
   const picker = <GroupPicker picked={groups} set={setGroups} />;
-  return { chosen, groups, rows, picker };
+  return { chosen, groups, setGroups, rows, picker };
 }

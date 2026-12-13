@@ -52,7 +52,7 @@ func (s *Server) confirmLink(w http.ResponseWriter, r *http.Request) {
 	ps.mu.Unlock()
 	if !submit {
 		view := api.LinkConfirmation{Name: v.pair.Name, By: v.by, Back: v.back, Admin: s.panel(c), Login: c.Name}
-		if view.Admin && view.Back != nil {
+		if view.Admin {
 			groups, err := s.st.Workspaces()
 			if err != nil {
 				s.error(w, err)
@@ -69,7 +69,7 @@ func (s *Server) confirmLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { ps.mu.Lock(); v.busy = false; ps.mu.Unlock() }()
-	if req.Back != nil && (v.back == nil || !s.panel(c)) {
+	if req.Back != nil && !s.panel(c) {
 		forbid(w, errApprove)
 		return
 	}

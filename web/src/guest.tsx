@@ -128,6 +128,98 @@ export function GroupPicker({ picked, set, options }: { options?: Shown[]; picke
   return <GrantPicker label={t("guest.folders")} none={t("guest.noFolders")} options={folderGrants(options ?? groups, list, { guilds: [...picked], channels: [] })} picked={picked.map((g) => `g:${g}`)} set={(ids) => set(givenOf(ids).guilds)} />;
 }
 
+/** Single-row Link group selector combining "All groups", specific groups, and "Not shared". */
+export function LinkGroupsPicker({ all, picked, onChange }: { all: boolean; picked: readonly number[]; onChange: (next: { all: boolean; groups: number[] }) => void }) {
+  const list = useList() ?? [];
+  const groups = useShownGroups();
+  const options = folderGrants(groups, list, { guilds: [...picked], channels: [] });
+  const [open, setOpen] = useState(false);
+  const [allNow, setAllNow] = useState(all);
+  const [now, setNow] = useState<string[]>([]);
+  const key = useRef<HTMLButtonElement>(null);
+  const pickedIds = picked.map((g) => `g:${g}`);
+  const names = options.filter((o) => pickedIds.includes(o.id)).map((o) => o.name);
+  const summary = all ? t("link.all") : names.length ? names.join("  ") : t("link.notShared");
+  const flipGroup = (id: string) => {
+    if (allNow) {
+      setAllNow(false);
+      setNow([id]);
+      return;
+    }
+    setNow((n) => (n.includes(id) ? n.filter((x) => x !== id) : [...n, id]));
+  };
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          setAllNow(all);
+          setNow(pickedIds);
+        }
+        setOpen(o);
+      }}
+    >
+      <Popover.Trigger
+        render={
+          <button ref={key} type="button" className={cn(FIELD_LINE, "data-popup-open:g-picked-row")}>
+            <span className="min-w-0 max-w-[60%] shrink-0 truncate text-sm">{t("guest.folders")}</span>
+            <span className={cn("min-w-0 flex-1 truncate text-right text-sm", all || names.length ? "text-ink-2" : "text-ink-3")}>{summary}</span>
+            <ChevronRight size={15} className="shrink-0 text-ink-4" />
+          </button>
+        }
+      />
+      <PopSurface anchor={key.current} align="end" className="flex max-h-[min(calc(420px*var(--s)),var(--available-height))] w-[min(calc(300px*var(--s)),calc(100vw-16px))] flex-col p-1">
+        <div role="group" aria-label={t("guest.folders")} className="no-bar min-h-0 flex-1 overflow-y-auto">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={allNow}
+            onClick={() => (setAllNow((v) => !v), setNow([]))}
+            className={cn(MENU_ITEM, "w-full text-left font-medium hover:g-picked-in focus-visible:g-picked-in")}
+          >
+            {check(allNow)}
+            <span className="min-w-0 flex-1 truncate">{t("link.all")}</span>
+          </button>
+          {options.length > 0 && <div className="my-1 border-t border-edge" />}
+          {options.length ? (
+            options.map((o) => {
+              const on = !allNow && now.includes(o.id);
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={on}
+                  onClick={() => flipGroup(o.id)}
+                  className={cn(MENU_ITEM, "w-full text-left hover:g-picked-in focus-visible:g-picked-in", allNow && "opacity-50")}
+                >
+                  {check(on)}
+                  {o.face}
+                  <span className={cn("min-w-0 flex-1 truncate", o.gone && "text-ink-3")}>{o.name}</span>
+                </button>
+              );
+            })
+          ) : (
+            <p className="m-0 flex h-8 items-center px-2.5 text-sm text-ink-3">{t("guest.noFolders")}</p>
+          )}
+        </div>
+        <div className="mt-1 flex shrink-0 justify-end border-t border-edge pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              onChange({ all: allNow, groups: allNow ? [] : givenOf(now).guilds });
+              setOpen(false);
+            }}
+            className={cn(MENU_ITEM, "w-fit font-medium hover:g-picked-in focus-visible:g-picked-in")}
+          >
+            {t("guest.pick")}
+          </button>
+        </div>
+      </PopSurface>
+    </Popover.Root>
+  );
+}
+
 /** The channels offered (offered), as the picker's rows. */
 export const channelGrants = (list: Session[], picked: readonly string[]): Grant[] => offered(list, picked).map((s) => ({ id: s.id, name: titleOf(s), face: <ChannelMark s={s} size={18} />, gone: !grantable(s) || !!s.archived }));
 

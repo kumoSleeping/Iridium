@@ -187,13 +187,15 @@ describe("Settings v3 (S2)", () => {
     const linkSection = el.querySelector('section[aria-label="Link"]')!;
     expect(linkSection.querySelectorAll('[aria-label="StarFX-GServ"]')).toHaveLength(1);
 
-    // Single page shows both top "我共享给 StarFX-GServ" and bottom "StarFX-GServ 共享给本机".
+    // Single page shows Connection, "共享给 StarFX-GServ" and "来自 StarFX-GServ".
+    expect(el.textContent).toContain(t("link.connection"));
     expect(el.textContent).toContain(t("link.sharingTo", { name: "StarFX-GServ" }));
     expect(el.textContent).toContain(t("link.sharedFrom", { name: "StarFX-GServ" }));
     expect(el.textContent).toContain("Iridium 开发");
     expect(el.textContent).not.toContain("Master");
+    expect(el.textContent).not.toContain("/*");
 
-    // Toggle "对方所有人 (StarFX-GServ/*)" switch ON -> PUT /v1/internal/machines/link:lk1/access/ir_starfx/*.
+    // Toggle "StarFX-GServ 全体成员" switch ON -> PUT /v1/internal/machines/link:lk1/access/ir_starfx/*.
     const wildLabel = t("link.peerEveryone", { node: "StarFX-GServ" });
     const wildSwitch = el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${wildLabel}"]`)!;
     await click(wildSwitch);
@@ -208,17 +210,20 @@ describe("Settings v3 (S2)", () => {
     // Add individual peer member via embedded LinkRoster -> PUT /v1/internal/machines/link:lk1/access/ir_starfx/alice.
     const addBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("machines.addUser")))!;
     await click(addBtn);
-    const loginInput = el.querySelector<HTMLInputElement>(`input[aria-label="${t("machines.login")}"]`)!;
+    // Link member editor exposes two-tier access (全部共享 / 仅群组) without admin or host-access jargon.
+    expect(el.textContent).not.toContain(t("access.admin"));
+    expect(el.textContent).not.toContain(t("access.bash"));
+    const loginInput = el.querySelector<HTMLInputElement>(`input[aria-label="${t("link.peerAccount")}"]`)!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(loginInput, "alice");
       loginInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const saveBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("manage.save"))!;
     await click(saveBtn);
-    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", { admin: undefined, bash: true, guilds: undefined });
+    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", { bash: true });
   });
 
-  test("New Link form drops both name inputs, labels two-way Link and all groups, and submits without name/as", async () => {
+  test("New Link form shows one-way/two-way mode with description line and unified group picker", async () => {
     const newLink = vi.spyOn(api, "newLink").mockResolvedValue({ ...OUT_LINK, id: "lk2", pairing: "pending" });
     const el = await draw(<SettingsWindow theme="auto" setTheme={() => {}} />);
 
@@ -226,14 +231,25 @@ describe("Settings v3 (S2)", () => {
     // Neither "名字" nor "在对方的名字" input exists in the simplified form.
     expect(el.querySelector(`input[aria-label="${t("term.name")}"]`)).toBeNull();
     expect(el.querySelector(`input[aria-label="${t("link.as")}"]`)).toBeNull();
+    // Default one-way description shown; switching to two-way updates the description line.
+    expect(el.textContent).toContain(t("link.oneWayDesc"));
 
     const urlInput = el.querySelector<HTMLInputElement>(`input[aria-label="${t("manage.endpoint")}"]`)!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(urlInput, "peer.example");
       urlInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click(el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("link.back")}"]`)!);
-    await click(el.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("link.all")}"]`)!);
+    const twoWayBtn = [...el.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find((b) => b.textContent?.trim() === t("link.twoWay"))!;
+    await click(twoWayBtn);
+    expect(el.textContent).toContain(t("link.twoWayDesc"));
+
+    // Unified group picker selects "全部群组" in one row.
+    const groupTrigger = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(t("guest.folders")))!;
+    await click(groupTrigger);
+    const allCheckbox = [...document.body.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]')].find((b) => b.textContent?.trim() === t("link.all"))!;
+    await click(allCheckbox);
+    const okBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("guest.pick"))!;
+    await click(okBtn);
 
     const createBtn = [...el.querySelectorAll<HTMLButtonElement>("button[type='submit']")].find((b) => b.textContent?.trim() === t("manage.create"))!;
     await click(createBtn);

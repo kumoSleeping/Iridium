@@ -68,17 +68,17 @@ afterEach(() => {
 
 describe("a Link's 共享", () => {
   test("none shared at first: the groups' line under the kinds, every group offered unchecked; picked, sent at once", async () => {
-    const patch = vi.spyOn(api, "patchLink").mockResolvedValue({ ...LINK, groups: [1] });
+    const patch = vi.spyOn(api, "patchLink").mockResolvedValue({ ...LINK, all: false, groups: [1] });
     const el = await draw(<LinkDetail l={LINK} peer={BEE} />);
     // Shown directly while sharing is enabled (no nested 共享 fold).
-    expect(line(el)!.textContent).toBe(`${t("guest.folders")}${t("manage.none")}`);
+    expect(line(el)!.textContent).toBe(`${t("guest.folders")}${t("link.notShared")}`);
     await click(line(el));
-    // Groups alone: no channel by itself.
-    expect(rows().map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["proj", "false"], ["side", "false"]]);
+    // First row is "全部群组", followed by each group: no channel by itself.
+    expect(rows().map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([[t("link.all"), "false"], ["proj", "false"], ["side", "false"]]);
     await click(rowOf("proj"));
     expect(patch).not.toHaveBeenCalled();
     await click(keyOf(document.body, t("guest.pick")));
-    expect(patch).toHaveBeenLastCalledWith("l1", { groups: [1] });
+    expect(patch).toHaveBeenLastCalledWith("l1", { all: false, groups: [1] });
     expect(line(el)!.textContent).toBe(`${t("guest.folders")}proj`);
   });
 

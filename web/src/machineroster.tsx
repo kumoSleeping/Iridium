@@ -10,9 +10,10 @@ import { isSeat } from "./chat/channel/setup";
 import { who } from "./who";
 import { MainKey, SecondKey } from "./card";
 import { useApps, useMe } from "./data";
-import { AccessFields } from "./guest";
+import { AccessFields, GroupPicker } from "./guest";
 import { t } from "./i18n";
 import { FIELD_LINE, Field, Unfold } from "./rows";
+import { SEG_BOX, SEG_KEY, SEG_ON } from "./segmented";
 import { errText, toast } from "./toast";
 import { useCarried } from "./store";
 import { AGENTS, cn, MENU_ITEM, MenuPortal, SureKey, Switch } from "./ui";
@@ -128,9 +129,90 @@ export function MachineMaster({ machine, node, current, name, candidates, clear 
   );
 }
 
-/** Concise human-readable rights summary shared across host and Link rosters. */
+/** Concise human-readable rights summary for host rosters. */
 export function grantSummary(r: MachineGrant) {
   return [r.admin ? t("access.admin") : "", r.bash ? t("access.bash") : r.guilds?.length ? t("guest.folders") + " · " + r.guilds.length : ""].filter(Boolean).join(" · ");
+}
+
+/** Human-readable two-tier rights summary for Link rosters: full access or groups only. */
+export function linkGrantSummary(r: MachineGrant) {
+  if (r.bash) return t("link.fullAccess");
+  if (r.guilds?.length) return `${t("link.groupsOnly")} · ${r.guilds.length}`;
+  return t("manage.none");
+}
+
+function LinkGrantEditor({
+  who,
+  existing,
+  showRemove = true,
+  draft,
+  setDraft,
+  canBash,
+  groups,
+  busy,
+  onSave,
+  onRemove,
+}: {
+  who: string;
+  existing: boolean;
+  showRemove?: boolean;
+  draft: MachineGrant;
+  setDraft: (g: MachineGrant) => void;
+  canBash: boolean;
+  groups: { id: number; name: string }[];
+  busy: boolean;
+  onSave: () => void;
+  onRemove: () => void;
+}) {
+  const full = !!draft.bash;
+  const hasRight = full || !!draft.guilds?.length;
+  return (
+    <div className="px-2">
+      <Field label={t("link.accessLevel")}>
+        {canBash ? (
+          <div role="radiogroup" aria-label={t("link.accessLevel")} className={cn(SEG_BOX, "bg-fill")}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={full}
+              onClick={() => setDraft({ bash: true })}
+              className={cn(SEG_KEY, "px-2.5 text-xs", full ? SEG_ON : "text-ink-3 hover:text-ink")}
+            >
+              {t("link.fullAccess")}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!full}
+              onClick={() => setDraft({ bash: false, guilds: draft.guilds ?? [] })}
+              className={cn(SEG_KEY, "px-2.5 text-xs", !full ? SEG_ON : "text-ink-3 hover:text-ink")}
+            >
+              {t("link.groupsOnly")}
+            </button>
+          </div>
+        ) : (
+          <span className="text-sm text-ink-2">{t("link.groupsOnly")}</span>
+        )}
+      </Field>
+      <Unfold open={!full} bleed>
+        {groups.length > 0 ? (
+          <GroupPicker options={groups} picked={draft.guilds ?? []} set={(guilds) => setDraft({ bash: false, guilds })} />
+        ) : (
+          <p className="m-0 px-2 py-1 text-xs text-ink-3">{t("link.needGroupsFirst")}</p>
+        )}
+      </Unfold>
+      <div className="flex min-h-12 items-center justify-end gap-2">
+        {existing && showRemove && (
+          <SureKey className="size-9" label={t("machines.remove")} sure={t("term.revokeSure")} run={onRemove}>
+            <Trash2 size={15} />
+          </SureKey>
+        )}
+        <MainKey busy={busy} disabled={!who || !hasRight} onClick={onSave}>
+          {t("manage.save")}
+        </MainKey>
+      </div>
+    </div>
+  );
 }
 
 function GrantEditor({
@@ -291,7 +373,7 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
 
   const openEditor = (who: string, g: MachineGrant = {}) => {
     setEditing(who);
-    setDraft({ admin: g.admin, bash: g.bash, guilds: g.guilds });
+    setDraft({ bash: g.bash, guilds: g.guilds });
   };
   const toggleWildcard = (on: boolean) => {
     if (!manages) return;
@@ -304,7 +386,7 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
     } else if (allowedGroups.length) {
       save.mutate(() => api.setAccess(machine, wildcard, { guilds: allowedGroups.map((g) => g.id) }));
     } else {
-      openEditor(wildcard, {});
+      openEditor(wildcard, { bash: false, guilds: [] });
     }
   };
 
@@ -312,40 +394,50 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
   const targetWho = typed ? (typed.includes("/") ? typed : node + "/" + typed) : "";
   const validNew = !!targetWho && targetWho.startsWith(node + "/") && targetWho !== wildcard && !memberRows.some((r) => r.who === targetWho) && isPersonLogin(node, targetWho.slice(node.length + 1));
 
-  const renderEditor = (who: string, existing: boolean) => (
-    <GrantEditor
+  const renderEditor = (who: string, existing: boolean, showRemove = true) => (
+    <LinkGrantEditor
       who={who}
       existing={existing}
+      showRemove={showRemove}
       draft={draft}
       setDraft={setDraft}
-      canAdmin={owns && who !== wildcard}
       canBash={mayBash}
       groups={allowedGroups}
       busy={save.isPending}
       onRemove={() => save.mutate(() => api.revokeAccess(machine, who), { onSuccess: () => setEditing("") })}
-      onSave={() =>
-        save.mutate(() => api.setAccess(machine, who, draft), {
+      onSave={() => {
+        const next: MachineGrant = draft.bash ? { bash: true } : { bash: false, guilds: draft.guilds };
+        save.mutate(() => api.setAccess(machine, who, next), {
           onSuccess: () => {
             setEditing("");
             setInput("");
           },
-        })
-      }
+        });
+      }}
     />
   );
 
   return (
     <section className="py-2" aria-label={t("link.whoUses")}>
       <div className="px-2 py-1 text-xs text-ink-3">{t("link.whoUses")}</div>
-      <Field label={t("link.peerEveryone", { node: peerName })}>
-        {manages ? (
-          <Switch label={t("link.peerEveryone", { node: peerName })} on={!!wild} onChange={toggleWildcard} />
-        ) : (
-          <span className={wild ? "" : "text-ink-3"}>{wild ? t("manage.on") : t("manage.off")}</span>
-        )}
-      </Field>
-      {wild && manages && !mayBash && (
-        <Unfold open={editing === wildcard}>{renderEditor(wildcard, true)}</Unfold>
+      <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Field
+            label={t("link.peerEveryone", { node: peerName })}
+            open={editing === wildcard}
+            onClick={wild && manages ? () => openEditor(editing === wildcard ? "" : wildcard, wild) : undefined}
+          >
+            {wild ? (
+              <span className="truncate text-ink-3">{linkGrantSummary(wild)}</span>
+            ) : !manages ? (
+              <span className="text-ink-3">{t("manage.off")}</span>
+            ) : null}
+          </Field>
+        </div>
+        {manages && <Switch label={t("link.peerEveryone", { node: peerName })} on={!!wild} onChange={toggleWildcard} />}
+      </div>
+      {manages && (
+        <Unfold open={editing === wildcard}>{renderEditor(wildcard, !!wild, false)}</Unfold>
       )}
       {memberRows.map((r) => {
         const editable = manages && (owns || !r.admin);
@@ -353,7 +445,7 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
         return (
           <div key={r.who}>
             <Field label={label(r.who)} onClick={editable ? () => openEditor(selected ? "" : r.who, r) : undefined} open={selected}>
-              <span className="truncate text-ink-3">{grantSummary(r)}</span>
+              <span className="truncate text-ink-3">{linkGrantSummary(r)}</span>
             </Field>
             {selected && editable && renderEditor(r.who, true)}
           </div>
@@ -368,8 +460,8 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
             <div className="flex items-center gap-2 px-2 py-1">
               <input
                 className={box}
-                aria-label={t("machines.login")}
-                placeholder={t("machines.login")}
+                aria-label={t("link.peerAccount")}
+                placeholder={t("link.peerAccount")}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 autoCapitalize="none"
@@ -377,7 +469,7 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
                 autoComplete="off"
                 spellCheck={false}
               />
-              {menuChoices.length > 0 && <LoginMenu label={t("machines.login")} choices={menuChoices} pick={setInput} />}
+              {menuChoices.length > 0 && <LoginMenu label={t("link.peerAccount")} choices={menuChoices} pick={setInput} />}
             </div>
             {renderEditor(validNew ? targetWho : "", false)}
           </Unfold>

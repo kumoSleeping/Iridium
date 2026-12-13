@@ -26,7 +26,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { grantSummary, LinkRoster, linkAccessQ, MachineMaster, MachineRoster } from "./machineroster";
+import { linkGrantSummary, LinkRoster, linkAccessQ, MachineMaster, MachineRoster } from "./machineroster";
 import { ask } from "./irapp";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
@@ -59,7 +59,8 @@ import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
 import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PHONE, ServerFace, SureKey, Switch, Tip, useMedia } from "./ui";
 import { useQuery } from "./api/query";
-import { AccessFields, GrantPicker, GroupPicker, LoginAccess } from "./guest";
+import { AccessFields, GrantPicker, LinkGroupsPicker, LoginAccess } from "./guest";
+import { SEG_BOX, SEG_KEY, SEG_ON } from "./segmented";
 import { Row as ListRow } from "./sidebar";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -1274,7 +1275,7 @@ function NewLink({ done }: { done: (row?: string) => void }) {
   const qc = useQueryClient();
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const { chosen, groups, rows: offerRows, picker } = useOffers();
+  const { chosen, groups, setGroups, rows: offerRows } = useOffers();
   const [back, setBack] = useState(false);
   const [all, setAll] = useState(false);
   const ready = !!hostOf(url);
@@ -1305,20 +1306,38 @@ function NewLink({ done }: { done: (row?: string) => void }) {
         void make();
       }}
     >
-      <Block>
+      <Block title={t("link.connection")}>
         <Field label={t("manage.endpoint")}>
           <input autoFocus={fine()} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={FIELD_BOX} />
         </Field>
-        <Field label={t("link.back")}>
-          <Switch label={t("link.back")} on={back} onChange={setBack} />
+        <Field label={t("link.mode")}>
+          <div role="radiogroup" aria-label={t("link.mode")} className={cn(SEG_BOX, "bg-fill")}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!back}
+              onClick={() => setBack(false)}
+              className={cn(SEG_KEY, "px-2.5 text-xs", !back ? SEG_ON : "text-ink-3 hover:text-ink")}
+            >
+              {t("link.oneWay")}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={back}
+              onClick={() => setBack(true)}
+              className={cn(SEG_KEY, "px-2.5 text-xs", back ? SEG_ON : "text-ink-3 hover:text-ink")}
+            >
+              {t("link.twoWay")}
+            </button>
+          </div>
         </Field>
+        <p className="m-0 min-h-6 px-2 pb-1 text-xs leading-5 text-ink-3">{back ? t("link.twoWayDesc") : t("link.oneWayDesc")}</p>
       </Block>
-      <Block title={t("manage.shared")}>
+      <Block title={t("link.shareToPeer")}>
+        <div className="px-2 py-1 text-xs text-ink-3">{t("manage.agents")}</div>
         <div className="px-2">{offerRows}</div>
-        <Field label={t("link.all")}>
-          <Switch label={t("link.all")} on={all} onChange={setAll} />
-        </Field>
-        {!all && picker}
+        <LinkGroupsPicker all={all} picked={groups} onChange={(next) => (setAll(next.all), setGroups(next.groups))} />
       </Block>
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey onClick={() => done()}>{t("me.cancel")}</SecondKey>
@@ -1408,9 +1427,10 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
   const people = logins.filter(ofWeb);
   const localLabel = (id: string) => {
     if (!me) return id;
-    if (id === me.node + "/*") return t("machines.everyone");
+    if (id === me.node + "/*") return t("link.localEveryone");
     return people.find((x) => me.node + "/" + x.id === id)?.name ?? id;
   };
+  const showSync = !!(peer && bash && source);
 
   return (
     <div className="flex flex-1 flex-col">
@@ -1439,54 +1459,58 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
       {face.crop}
       {face.input}
 
-      {l && scope && (
-        <Block title={t("link.sharingTo", { name: peerName })}>
-          <Field label={t("manage.endpoint")}>
-            {l.url ? <span className="min-w-0 truncate select-all">{l.url}</span> : <span className="text-ink-3">{t("link.dialsIn")}</span>}
-          </Field>
-          {l.confirm ? (
-            <Field label={t("link.confirm")}>
-              <a href={l.confirm} target="_blank" rel="noopener noreferrer" className="truncate text-sm underline">
-                {hostOf(l.confirm)}
-              </a>
-              <CopyKey text={l.confirm} />
-            </Field>
-          ) : (
-            l.code && (
-              <Field label={t("manage.pairCode")}>
-                <span className="font-mono text-xl">{l.code}</span>
-              </Field>
-            )
-          )}
-          <Unfold open={ended}>
-            <Field label={t("manage.pairing")}>
-              <LinkState l={l} peer={peer} />
-              <IconKey label={t("public.retry")} onClick={again} className="size-8">
-                <RefreshCw size={15} />
-              </IconKey>
-            </Field>
-            {nameConflict && (
-              <Field label={t("link.as")}>
-                <AsBox value={as} set={setAs} hint={l.as} />
-              </Field>
-            )}
-            {l.pairing === "refused" && !nameConflict && l.error && <p className="m-0 px-2 text-xs break-words text-err">{l.error}</p>}
-          </Unfold>
-          {!l.pairing && (
+      {(l || showSync) && (
+        <Block title={t("link.connection")}>
+          {l && (
             <>
-              <Field label={t("machines.on")}>
-                <Switch label={t("machines.on")} on={scope.on} onChange={(on) => patch({ on })} />
+              <Field label={t("manage.endpoint")}>
+                {l.url ? <span className="min-w-0 truncate select-all">{l.url}</span> : <span className="text-ink-3">{t("link.dialsIn")}</span>}
               </Field>
-              <Unfold open={scope.on}>
-                <div className="px-2">{offerRows}</div>
-                <Field label={t("link.all")}>
-                  <Switch label={t("link.all")} on={!!scope.all} onChange={(all) => patch({ all })} />
+              {l.confirm ? (
+                <Field label={t("link.confirm")}>
+                  <a href={l.confirm} target="_blank" rel="noopener noreferrer" className="truncate text-sm underline">
+                    {hostOf(l.confirm)}
+                  </a>
+                  <CopyKey text={l.confirm} />
                 </Field>
-                {!scope.all && <GroupPicker picked={scope.groups ?? []} set={(groups) => patch({ groups })} />}
-                <LinkRoster link={scope} peerName={peerName} candidates={peerLogins} />
+              ) : (
+                l.code && (
+                  <Field label={t("manage.pairCode")}>
+                    <span className="font-mono text-xl">{l.code}</span>
+                  </Field>
+                )
+              )}
+              <Unfold open={ended}>
+                <Field label={t("manage.pairing")}>
+                  <LinkState l={l} peer={peer} />
+                  <IconKey label={t("public.retry")} onClick={again} className="size-8">
+                    <RefreshCw size={15} />
+                  </IconKey>
+                </Field>
+                {nameConflict && (
+                  <Field label={t("link.as")}>
+                    <AsBox value={as} set={setAs} hint={l.as} />
+                  </Field>
+                )}
+                {l.pairing === "refused" && !nameConflict && l.error && <p className="m-0 px-2 text-xs break-words text-err">{l.error}</p>}
               </Unfold>
             </>
           )}
+          {showSync && <SyncSwitch app={peer.id} />}
+        </Block>
+      )}
+
+      {l && scope && !l.pairing && (
+        <Block title={t("link.sharingTo", { name: peerName })}>
+          <Field label={t("machines.on")}>
+            <Switch label={t("machines.on")} on={scope.on} onChange={(on) => patch({ on })} />
+          </Field>
+          <Unfold open={scope.on}>
+            <div className="px-2 pt-2 pb-1 text-xs text-ink-3">{t("manage.agents")}</div>
+            <div className="px-2">{offerRows}</div>
+            <LinkGroupsPicker all={!!scope.all} picked={scope.groups ?? []} onChange={(next) => patch({ all: next.all, groups: next.groups })} />
+            <LinkRoster link={scope} peerName={peerName} candidates={peerLogins} />
+          </Unfold>
         </Block>
       )}
 
@@ -1505,7 +1529,7 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
             ) : received.folders?.length ? (
               <span className="truncate">{received.folders.map((g) => g.name).join(" · ")}</span>
             ) : (
-              <span className="text-ink-3">{t("manage.none")}</span>
+              <span className="text-ink-3">{t("link.notShared")}</span>
             )}
           </Field>
           {received.users.length > 0 ? (
@@ -1513,7 +1537,7 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
               <div className="px-2 py-1 text-xs text-ink-3">{t("link.localUsers")}</div>
               {received.users.map((r) => (
                 <Field key={r.who} label={localLabel(r.who)}>
-                  <span className="truncate text-ink-3">{grantSummary(r)}</span>
+                  <span className="truncate text-ink-3">{linkGrantSummary(r)}</span>
                 </Field>
               ))}
             </section>
@@ -1522,13 +1546,6 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
               <span className="text-ink-3">{t("manage.none")}</span>
             </Field>
           )}
-          {bash && !!source && <SyncSwitch app={peer.id} />}
-        </Block>
-      )}
-
-      {peer && !received && bash && !!source && (
-        <Block>
-          <SyncSwitch app={peer.id} />
         </Block>
       )}
 

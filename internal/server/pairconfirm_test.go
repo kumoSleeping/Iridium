@@ -10,10 +10,10 @@ import (
 
 func TestPrivateLinkPair(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		back, admin bool
+		name               string
+		back, admin, optIn bool
 	}{
-		{"OneWay", false, false}, {"Immediate", true, true}, {"Requested", true, false},
+		{"OneWay", false, false, false}, {"OneWayAdminOptIn", false, true, true}, {"Immediate", true, true, false}, {"Requested", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b := start(t), start(t)
@@ -59,7 +59,7 @@ func TestPrivateLinkPair(t *testing.T) {
 				t.Fatalf("preview: %d", code)
 			}
 			answer := api.ConfirmLink{Code: made.Code}
-			if tc.admin {
+			if tc.admin && (tc.back || tc.optIn) {
 				answer.Back = &api.LinkScope{Offered: []api.ServerLinkOffer{{Agent: api.AgentClaude}}}
 			}
 			if code := b.asLogin(b.s.webToken, receiver, "POST", path, answer, nil); code != 200 {
@@ -97,7 +97,7 @@ func TestPrivateLinkPair(t *testing.T) {
 						b.want(200, "socket", "POST", "/v1/internal/needs/"+ns[0].ID, api.NeedAnswer{Allow: true, All: true}, nil)
 						l, _ = b.s.links.Get(l.ID)
 					}
-					if tc.back {
+					if tc.back || tc.optIn {
 						if !l.On || l.All == tc.admin {
 							t.Fatal("wrong return scope")
 						}
@@ -114,7 +114,7 @@ func TestPrivateLinkPair(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			if !tc.back {
+			if !tc.back && !tc.optIn {
 				testReturnVisit(t, a, b, made.ID, source, receiver)
 			}
 		})
