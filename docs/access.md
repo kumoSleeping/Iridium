@@ -2,9 +2,9 @@
 
 ## 词
 
-- **机器**按接入记录区分。本机和每台 Computer 各有唯一的 Master（界面称“机主”）和名单；每条单向 Link 不设 Master，由提供方管理员直接维护名单。
+- **机器**按接入记录区分。本机有唯一的 Master（界面称“机主”）和名单；每条单向 Link 不设 Master，由提供方管理员直接维护名单；每台个人电脑（Computer）严格锁定到配对时的单个登录，不设共享名单，也不可转让或解绑归属。
 - **单向 Link** 由 A 把本机的部分能力给 B。记录和名单保存在 A，由 A 判权。拨号方向取决于哪一方有公网地址。
-- **Computer** 是私人单向机器。沿用电脑连接，`offered = []`，不运行 Agent，只提供已开放的 shell、文件和文件夹。
+- **Computer** 是绑定到单个用户的原生轻量连接脚本（Linux/macOS 由服务端下发 `/connect.sh` + `/connect.py`，Windows 下发 `/connect.ps1`；连接时自动停止同机遗留的 `iridium computer` 进程/服务）。不运行 Agent，仅提供该用户本人的交互式终端（PTY/ConPTY）、shell 和文件访问。
 - **Master** 是机器唯一的主人，拥有该机器范围内的全部权限。其余成员是 user。
 - **权限**分三种。`admin` 管成员、邀请和连接列表，`bash` 使用机器开放的全部能力，`guild[x]` 在指定组内沿用原访客权限。
 
@@ -117,11 +117,10 @@ A 给 B 后，A 上对该 Link 有 `bash` 的登录可以进入 B 上有 A 的 A
 2. 单向 Link（`0.3.0-link-access`、`0.3.0-drop-link-master`）
    - `0.3.0-link-access`：每条原记录保留 `offered` 和 `groups`，设置 `on=true`，并在 `link:<ID>` 名单中给 `<对面节点>/*` 写入 `bash=1`。原有双向连接按两个方向分别迁移，未完成的回连继续交付。
    - `0.3.0-drop-link-master`：将 `links.json` 中残余的非空 `master` 写入 `access`（`machine='link:<ID>'`、`who=<master>`、`bash=1`），随后重写 `links.json` 清除 `master` / `masterName` 字段。
-3. Computer
-   - 每台 Computer 原地升级，保留应用 ID、TOKEN 和原有连接配置，无需重新配对。Master 取 `apps.owner` 对应的本机登录，保留 `ownerManual:<应用 ID>` 的手动归属设置。原来没有主人的电脑保留空值，认领前无人可用。
-   - 默认仅主人使用。从 `meta` 的 `computerUsers:<应用 ID>` 读取明确共享的本机登录 ID，逐个写入 `access`。`machine` 为原应用 ID，`who` 为 `<本机节点>/<登录 ID>`，`bash=1`、`admin=0`、`guilds=[]`。不写主人或通配项。写入与删除对应旧键在同一事务内完成，重跑不重复授权。
-   - 保留原文件夹组及 `workspaces.path` 中的 `<应用 ID>:<路径>`，仍用 `<电脑名>@<节点>:<路径>` 访问。频道、历史会话和用量记录的 ID、机器归属和计费归属不变。
-   - 只接入 Computer 时，保留这一条私人连接，`offered = []`。同一登录还连接了这台设备的 Iridium 时，Agent 和共享组归 `link:<ID>`，电脑路径和历史记录仍归原电脑应用 ID。
+3. Computer（`0.3.0-personal-computers`）
+   - 个人电脑不再在设置左侧保留独立“接入电脑”分组，全部收归至用户个人页（设置 → 「你」），通过服务端下发的原生脚本（`/connect.sh`、`/connect.ps1`）连接并自动停掉同机遗留的 `iridium computer`。
+   - 个人电脑严格锁定到配对时的单个本机登录，不可转让、不可清空归属、不可共享给其他成员，仅归属人本人及其发起的回合可用且可见；删除登录时一并撤销其名下个人电脑。
+   - `0.3.0-personal-computers`：删除所有无主或归属登录已失效的个人电脑，清空其余有主个人电脑在 `access` 表中的旧共享记录，保留原文件夹组、历史会话和用量记录。
 4. Bot 仍只进点名允许它的频道。
 
 ## 提交顺序

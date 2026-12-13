@@ -50,7 +50,10 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 		s.logf("server: access for %s: %v", machine, err)
 		return store.Access{}
 	}
-	if machine != store.Host && m.Master == "" {
+	if machine != store.Host {
+		if m.Master != "" && id.ID() == m.Master {
+			return store.Access{Admin: true, Bash: true}
+		}
 		return store.Access{}
 	}
 	who := id.ID()

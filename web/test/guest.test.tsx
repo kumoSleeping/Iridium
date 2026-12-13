@@ -242,18 +242,18 @@ const ENTRIES: Entry[] = [
   },
 ];
 
-test("the machine group ends with Add, and only host admins and bash users see this computer", async () => {
-  queryClient.setQueryData(["apps"], { apps: [{ id: "host", host: true, name: "home" }], logins: [], invites: [] });
+test("settings sidebar omits the Connected Computers section; personal computers live under Me", async () => {
+  const login = (m: Me): Login => ({ app: m.app, id: m.login!, name: m.name, online: true, usedToday: 0 });
   for (const me of [GUEST, { ...FULL, admin: false }, { ...FULL, bash: false }]) {
     as(me);
+    queryClient.setQueryData(["apps"], { apps: [{ id: "host", host: true, name: "home" }], logins: [login(me)], invites: [] });
     const el = await draw(
       <Dialog.Root open>
         <SettingsWindow theme="auto" setTheme={() => {}} />
       </Dialog.Root>,
     );
-    const group = el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)!;
-    const names = [...group.querySelectorAll("[aria-label]")].map((x) => x.getAttribute("aria-label"));
-    expect(names).toEqual(me.admin || me.bash ? [t("app.local"), t("manage.addComputer")] : [t("manage.addComputer")]);
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
+    expect(el.querySelector(`[data-flip="item:computer-add:${me.login}"]`)).not.toBeNull();
   }
 });
 

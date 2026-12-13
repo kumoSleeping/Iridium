@@ -228,10 +228,17 @@ func TestTerminalAtAComputer(t *testing.T) {
 		}
 	}
 	pc := join("pc", executor.Options{Shell: true})
-	pcExe := last
 	join("old", executor.Options{Shell: true, NoTerm: true})
 	join("closed", executor.Options{})
-	l.want(200, "socket", "PUT", "/v1/internal/apps/pc/owner", api.SetOwner{Login: "kumo"}, nil)
+	var kumoMe api.Me
+	if st := kumo.do("GET", "/v1/internal/me", nil, &kumoMe); st != 200 {
+		t.Fatalf("kumo me: %d", st)
+	}
+	if _, err := l.s.gate().SetOwner(pc, kumoMe.Login); err != nil {
+		t.Fatal(err)
+	}
+	// Personal computers are locked to their single owner: owner transfer via API is rejected.
+	l.want(400, "socket", "PUT", "/v1/internal/apps/pc/owner", api.SetOwner{Login: "kumo"}, nil)
 
 	var sc api.TermScreen
 	sc = api.TermScreen{}
@@ -266,69 +273,47 @@ func TestTerminalAtAComputer(t *testing.T) {
 	}
 	p, _ := dialTerm(t, l.base, id, own)
 	p.until("go on? ")
-	// Shared with another login, its page draws it too; unshared, that socket ends at once, its
-	// owner's goes on.
+	// Personal computers cannot be shared with another login; non-owners cannot attach or open shells.
 	var friend api.Me
 	if code := otae.do("GET", "/v1/internal/me", nil, &friend); code != 200 {
 		t.Fatalf("otae: %d", code)
 	}
 	users := grantPath(pc, friend.ID)
-	if code := kumo.do("PUT", users, api.MachineGrant{Bash: true}, nil); code != 200 {
-		t.Fatalf("share: %d", code)
+	if code := kumo.do("PUT", users, api.MachineGrant{Bash: true}, nil); code != 400 {
+		t.Fatalf("share: %d, want 400", code)
 	}
 	theirs := *own
 	theirs.HTTPHeader = http.Header{"Origin": own.HTTPHeader["Origin"], "Cookie": {webapp.CookieName + "=" + otae.cookie}}
-	shared, code := dialTerm(t, l.base, id, &theirs)
-	if code != 101 {
-		t.Fatalf("shared, its socket: %d", code)
+	if _, code := dialTerm(t, l.base, id, &theirs); code != 403 && code != 422 {
+		t.Fatalf("non-owner socket: %d, want 403/422", code)
 	}
-	shared.until("go on? ")
 	var shell api.Term
-	if code := otae.do("POST", "/v1/internal/terms", api.NewTerm{Computer: atRef("pc")}, &shell); code != 200 {
-		t.Fatalf("shared shell: %d", code)
-	}
-	started := s.terms.Get(shell.ID)
-	if started == nil {
-		t.Fatal("missing shared terminal")
-	}
-	if code := kumo.do("DELETE", users, nil, nil); code != 200 {
-		t.Fatalf("unshare: %d", code)
-	}
-	end := time.After(5 * time.Second)
-	for open := true; open; {
-		select {
-		case _, open = <-shared.out:
-		case <-end:
-			t.Fatal("unshared, its socket is open still")
-		}
-	}
-	select {
-	case <-started.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("shared shell survived revocation")
+	if code := otae.do("POST", "/v1/internal/terms", api.NewTerm{Computer: atRef("pc")}, &shell); code != 403 {
+		t.Fatalf("non-owner shell: %d, want 403", code)
 	}
 	p.typeIn("y\r")
 	if x := p.told("exit"); x["exit"] != float64(3) {
 		t.Fatalf("the page was told %+v", x)
 	}
 	// The connection made again: the terminal runs on there, and is heard from where it left. An
-	// agent here runs at pc in a turn of pc's owner: pc is this machine's own login's again.
-	l.mine(pc)
+	// agent here runs at pc2 in a turn of pc2's owner (this machine's own login).
+	pc2 := join("pc2", executor.Options{Shell: true})
+	pcExe := last
 	sc = api.TermScreen{}
-	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc"), Line: `printf '1? '; read a; printf '2? '; read b; echo "end $a$b"`}, &sc)
+	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc2"), Line: `printf '1? '; read a; printf '2? '; read b; echo "end $a$b"`}, &sc)
 	if !sc.Running || sc.Text != "1?" {
-		t.Fatalf("at pc: %+v", sc)
+		t.Fatalf("at pc2: %+v", sc)
 	}
 	id = sc.Term
-	was, _ := hub.Machine(pc).Conn()
+	was, _ := hub.Machine(pc2).Conn()
 	pcExe.Drop()
 	<-was.Done()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if c, err := hub.Machine(pc).Conn(); err == nil && c != was {
+		if c, err := hub.Machine(pc2).Conn(); err == nil && c != was {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("pc did not come back")
+			t.Fatal("pc2 did not come back")
 		}
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -343,10 +328,10 @@ func TestTerminalAtAComputer(t *testing.T) {
 	}
 	// This Iridium started again: what runs there is taken up as it was, by whom it was opened.
 	l.s.terms = term.NewRegistry()
-	l.s.termsSync(pc)
+	l.s.termsSync(pc2)
 	var tm api.Term
 	l.want(200, "socket", "GET", "/v1/internal/terms/"+id, nil, &tm)
-	if tm.Session != "one" || tm.Computer != pc || !strings.Contains(tm.Line, "read b") || tm.Ended != 0 {
+	if tm.Session != "one" || tm.Computer != pc2 || !strings.Contains(tm.Line, "read b") || tm.Ended != 0 {
 		t.Fatalf("taken up: %+v", tm)
 	}
 	sc = api.TermScreen{}
@@ -363,7 +348,7 @@ func TestTerminalAtAComputer(t *testing.T) {
 	// the executor independently of the host's registry, including after adoption.
 	checkScreen := func(id string, want bool) {
 		t.Helper()
-		list, err := hub.Machine(pc).TermList(t.Context())
+		list, err := hub.Machine(pc2).TermList(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +373,7 @@ func TestTerminalAtAComputer(t *testing.T) {
 	checkScreen(id, false)
 
 	sc = api.TermScreen{}
-	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc"), Line: "echo finished"}, &sc)
+	l.want(200, "agent-in:one", "POST", "/v1/internal/terms/run", api.TermRun{Computer: atRef("pc2"), Line: "echo finished"}, &sc)
 	if sc.Running {
 		t.Fatalf("missing ended command: %+v", sc)
 	}
@@ -402,9 +387,9 @@ func TestTerminalAtAComputer(t *testing.T) {
 	checkScreen(id, false)
 
 	// One known here that is not there any more (that Iridium started again) has ended.
-	lost := l.s.terms.Add(term.Info{ID: "t-ffff", Computer: pc}, 80, 24)
-	lost.Start(newFarTerm(l.s, hub.Machine(pc), lost, -1))
-	l.s.termsSync(pc)
+	lost := l.s.terms.Add(term.Info{ID: "t-ffff", Computer: pc2}, 80, 24)
+	lost.Start(newFarTerm(l.s, hub.Machine(pc2), lost, -1))
+	l.s.termsSync(pc2)
 	if ended, x, _ := lost.Ended(); !ended || x.Error == "" {
 		t.Fatalf("one not there any more: ended %v %+v", ended, x)
 	}

@@ -300,52 +300,12 @@ func (s *Server) machineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/external/adopt", s.bashPerson(s.adoptExternal))
 }
 
-// putOwner is PUT /v1/internal/apps/{id}/owner: whose computer app {id} is (api.SetOwner).
+// putOwner is PUT /v1/internal/apps/{id}/owner: personal computers are locked to the login that
+// connected them and cannot be transferred or unclaimed.
 func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
-	info, ok := s.computerInfo(r.PathValue("id"))
-	if !ok {
+	if _, ok := s.computerInfo(r.PathValue("id")); !ok {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
 		return
 	}
-	var req api.SetOwner
-	if !readJSON(w, r, &req) {
-		return
-	}
-	login := ""
-	switch c := callerOf(r); {
-	case req.Clear:
-	case req.Login != "":
-		for _, e := range s.gate().Access().Endpoints {
-			if e.Kind == gate.KindPanel && (e.ID == req.Login || s.personID(e.ID) == req.Login || strings.EqualFold(e.Name, req.Login)) {
-				login = e.ID
-				break
-			}
-		}
-		if login == "" {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person: "+req.Login)
-			return
-		}
-	case c.Web():
-		login = c.Login
-	default:
-		refuse(w, http.StatusUnprocessableEntity, "no_login", "name the login it is (login), or clear")
-		return
-	}
-	s.assignComputer(w, callerOf(r), info, login)
-}
-
-// Recheck the same owner under the gate lock when writing, so two
-// simultaneous claims cannot turn the second one into a transfer.
-func (s *Server) assignComputer(w http.ResponseWriter, c caller, info gate.EndpointInfo, login string) {
-	if info.Owner != "" && !s.ownComputer(c, info.ID) || info.Owner == "" && !s.panel(c) {
-		forbid(w, errNotOwner)
-		return
-	}
-	if _, err := s.gate().SetManualOwner(info.ID, info.Owner, login); err != nil {
-		s.gateDone(w, err)
-		return
-	}
-	s.logf("server: %s made %s's owner %q", c.Name, info.ID, login)
-	s.terminalsChanged()
-	reply(w, 200, map[string]bool{"ok": true})
+	fail(w, http.StatusBadRequest, "a personal computer is locked to its owner")
 }

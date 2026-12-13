@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/connectscript"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
@@ -92,8 +93,8 @@ func openPath(r *http.Request) bool {
 		return true
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/internal/pair/"):
 		return true
-	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (joinscript.Path(r.URL.Path) || joinscript.BinaryPath(r.URL.Path)):
-		return true // the script that installs ir on another computer, and the release's files through here: nothing secret in them
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (joinscript.Path(r.URL.Path) || joinscript.BinaryPath(r.URL.Path) || connectscript.Path(r.URL.Path)):
+		return true // the connect/install scripts and release files through here: nothing secret in them
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/v1/internal/face":
 		return true // this Iridium's face: the desktop app shows it before logging in (serverface.go)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/events":
@@ -111,6 +112,9 @@ func (s *Server) pairRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/computers/code", s.joinCodeMake)
 	for _, p := range joinscript.Paths {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { joinscript.Serve(w, r, requestOrigin(r)) })
+	}
+	for _, p := range connectscript.Paths {
+		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { connectscript.Serve(w, r, requestOrigin(r)) })
 	}
 	mux.HandleFunc("GET "+joinscript.BinaryPrefix+"{file}", s.binaries().Serve)
 }

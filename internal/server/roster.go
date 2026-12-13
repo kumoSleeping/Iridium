@@ -114,12 +114,12 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	var next *store.Access
 	if r.Method == http.MethodPut {
-		var a store.Access
-		if !readJSON(w, r, &a) {
+		if target.link == nil && m != store.Host {
+			fail(w, 400, "a personal computer is locked to its owner and cannot be shared")
 			return
 		}
-		if target.link == nil && m != store.Host && (a.Admin || !a.Bash || len(a.Guilds) != 0) {
-			fail(w, 400, "a Computer shares bash only")
+		var a store.Access
+		if !readJSON(w, r, &a) {
 			return
 		}
 		if user == target.node+"/*" && a.Admin {
@@ -185,13 +185,11 @@ func (s *Server) rosterLogin(t roster, who string, wildcard bool) bool {
 }
 
 func (s *Server) setMaster(w http.ResponseWriter, r *http.Request, c caller, t roster) {
-	switch {
-	case t.machine == store.Host:
-		if !c.Host() {
-			forbid(w, access.ErrManage)
-			return
-		}
-	case !s.panel(c) && !s.ownComputer(c, t.machine):
+	if t.machine != store.Host {
+		fail(w, 400, "a personal computer is locked to its owner")
+		return
+	}
+	if !c.Host() {
 		forbid(w, access.ErrManage)
 		return
 	}
@@ -209,28 +207,15 @@ func (s *Server) setMaster(w http.ResponseWriter, r *http.Request, c caller, t r
 		refuse(w, 422, "no_such_login", "name one login on the target node")
 		return
 	}
-	var err error
-	switch {
-	case t.machine == store.Host:
-		if who == "" {
-			fail(w, 400, "name a host login")
-			return
-		}
-		err = s.st.SetHostMaster(who)
-	default:
-		info, ok := s.gate().Endpoint(t.machine)
-		if !ok {
-			s.gateDone(w, gate.ErrNotFound)
-			return
-		}
-		s.assignComputer(w, c, info, strings.TrimPrefix(who, s.self+"/"))
+	if who == "" {
+		fail(w, 400, "name a host login")
 		return
 	}
-	if err != nil {
+	if err := s.st.SetHostMaster(who); err != nil {
 		s.error(w, err)
 		return
 	}
-	if t.machine == store.Host && t.Master != "" {
+	if t.Master != "" {
 		s.watching.again(strings.TrimPrefix(t.Master, s.self+"/"))
 	}
 	s.accessUpdated(t.machine, t.Master)

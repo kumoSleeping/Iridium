@@ -36,9 +36,9 @@ import { Code } from "./chat/hl";
 import { Segmented } from "./me";
 import { Crop } from "./profile";
 import { Disc, ItemRow } from "./itemrow";
-import { Group, Item } from "./rows";
+import { Group } from "./rows";
 import { errText, nameError, toast, toasts } from "./toast";
-import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, fine, SureKey, MenuPortal, MENU_ROW } from "./ui";
+import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Tip, useLongPress, useMenuAt, usePointAnchor, fine, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
 
 export const systems: Record<string, string> = {
@@ -113,24 +113,28 @@ export function irLine(os: JoinOS, at: string, code: string, proxy = false): str
   return ["ir", ...joinArgs(at, code, proxy)].map((w) => word(os, w)).join(" ");
 }
 
+/** Single-user native script line (connect.sh on macOS/Linux, connect.ps1 on Windows). */
+export function connectLine(os: JoinOS, at: string, code: string): string {
+  const base = at.replace(/\/+$/, "");
+  const url = os === "win" ? `${base}/connect.ps1` : `${base}/connect.sh`;
+  return os === "win"
+    ? `powershell -c "& ([scriptblock]::Create((irm ${word(os, url)}))) ${word(os, base)} ${word(os, code)}"`
+    : `curl -fsSL ${word(os, url)} | sh -s -- ${word(os, base)} ${word(os, code)}`;
+}
+
 /** A join code of this Iridium for the caller (POST /v1/internal/computers/code): asked for
  *  ahead of the page that shows it (joinCodeAhead), again before it runs out, and once it was
  *  used (a computer came). */
 export const joinCodeQ = { queryKey: ["joincode"], queryFn: () => api.joinCode(), staleTime: 8 * 60_000, refetchInterval: 8 * 60_000, gcTime: 8 * 60_000 };
 export const joinCodeAhead = () => void queryClient.prefetchQuery(joinCodeQ);
 
-/** 添加电脑, a page: the line to run on the computer, for its system; in it a code made for who
- *  reads this, by which that computer is theirs at once (kumo, 2026-12-04: no options, no
- *  pairing card). Two lines, each with its copy key in its title's row, one line high, scrolled
- *  sideways (to its end at first): for a computer without ir (the install script, then ir) and
- *  for one with it. What that computer may do is set on its own detail afterwards. */
-/** onBack none: drawn in place (the settings' 添加电脑 unfolding), no page of its own. */
+/** Personal computer script connector: one single-user command per OS (sh+python3 or PowerShell
+ *  with ConPTY), automatically stopping legacy `iridium computer` processes. */
 export function AddComputer({ onBack }: { onBack?: () => void }) {
   const qc = useQueryClient();
   const [os, setOs] = useState<JoinOS>(
     /Win/.test(navigator.platform) ? "win" : "unix",
   );
-  const [proxy, setProxy] = useState(false);
   const at = location.origin;
   const code = useQuery(joinCodeQ).data?.code ?? "";
   // A computer came (or went): the code may be spent, a new one for the next.
@@ -145,8 +149,7 @@ export function AddComputer({ onBack }: { onBack?: () => void }) {
     label,
     icon: <span className="px-1 text-xs">{label}</span>,
   });
-  const line = installLine(os, at, joinArgs(at, code, proxy), proxy);
-  const has = irLine(os, at, code, proxy);
+  const line = connectLine(os, at, code);
   const body = (
     <>
       <Segmented
@@ -155,16 +158,9 @@ export function AddComputer({ onBack }: { onBack?: () => void }) {
         onChange={(v) => setOs(v as JoinOS)}
         items={[system("unix", "macOS / Linux"), system("win", "Windows")]}
       />
-      <div className="flex flex-col">
-        <Item label={t("apps.joinProxy")}>
-          <Switch label={t("apps.joinProxy")} on={proxy} onChange={setProxy} />
-        </Item>
-      </div>
-      <Group title={t("apps.joinLine")} action={<CopyKey text={line} />}>
+      <Group title={t("apps.connectScript")} action={<CopyKey text={line} />}>
         <Line text={line} lang={os === "win" ? "powershell" : "sh"} />
-      </Group>
-      <Group title={t("apps.joinHasIr")} action={<CopyKey text={has} />}>
-        <Line text={has} lang={os === "win" ? "powershell" : "sh"} />
+        <p className="m-0 pt-2 text-xs leading-5 text-ink-3">{t("apps.connectHint")}</p>
       </Group>
     </>
   );

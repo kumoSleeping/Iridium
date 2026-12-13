@@ -251,6 +251,17 @@ func (s *Server) revoked(id string) {
 	if s.st == nil {
 		return
 	}
+	// Personal computers are locked to a single login: removing a login revokes its computers too.
+	for _, e := range s.gate().Access().Endpoints {
+		if s.isComputer(e) && e.Owner == id {
+			if err := s.gate().Revoke(e.ID); err != nil {
+				s.logf("server: revoking %s's computer %s: %v", id, e.ID, err)
+			}
+		}
+	}
+	if err := s.st.DropAccess(id); err != nil {
+		s.logf("server: dropping %s's access: %v", id, err)
+	}
 	if err := s.st.ForgetMachine(id); err != nil {
 		s.logf("server: forgetting %s's machine: %v", id, err)
 	}

@@ -88,6 +88,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-link-access", (*Server).upgradeLinkAccess},
 	{"0.3.0-drop-link-master", (*Server).upgradeDropLinkMaster},
 	{"0.3.0-ir-places", (*Server).upgradeIrPlaces},
+	{"0.3.0-personal-computers", (*Server).upgradePersonalComputers},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -1200,6 +1201,38 @@ func (s *Server) upgradeDropLinkMaster() error {
 	}
 	if n > 0 {
 		s.logf("server: upgrade: %d Link Masters moved to access roster", n)
+	}
+	return nil
+}
+
+// upgradePersonalComputers locks remaining computers strictly to their single owner: any computer
+// without a valid panel login owner is deleted, and any shared access rows on owned computers are
+// removed.
+func (s *Server) upgradePersonalComputers() error {
+	deleted, unshared := 0, 0
+	for _, e := range s.gate().Access().Endpoints {
+		if !s.isComputer(e) {
+			continue
+		}
+		o, ok := s.gate().Endpoint(e.Owner)
+		if e.Owner == "" || !ok || o.Kind != gate.KindPanel {
+			if err := s.gate().Revoke(e.ID); err != nil {
+				return err
+			}
+			_ = s.st.DropAccess(e.ID)
+			_ = s.st.ForgetMachine(e.ID)
+			deleted++
+			continue
+		}
+		if m, err := s.st.AccessList(e.ID); err == nil && len(m.Users) > 0 {
+			if err := s.st.DropAccess(e.ID); err != nil {
+				return err
+			}
+			unshared += len(m.Users)
+		}
+	}
+	if deleted > 0 || unshared > 0 {
+		s.logf("server: upgrade: deleted %d unowned computers, cleared %d shared computer grants", deleted, unshared)
 	}
 	return nil
 }

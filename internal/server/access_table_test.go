@@ -924,18 +924,12 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 			t.Fatalf("%s: apps %d: %v", name, code, err)
 		}
 		i := slices.IndexFunc(apps.Apps, func(a api.App) bool { return a.ID == b.id })
-		visible := allow || strings.IndexByte("HMD", k) >= 0
+		visible := allow
 		if (i >= 0) != visible {
 			t.Errorf("%s: connection visible=%v, want %v", name, i >= 0, visible)
 		}
 		if i >= 0 && (apps.Apps[i].Computer == nil || len(apps.Apps[i].Computer.Agents) != 0) {
 			t.Errorf("%s: expected a Computer with no agents", name)
-		}
-		if i >= 0 && !allow && apps.Apps[i].Computer != nil {
-			pc := apps.Apps[i].Computer
-			if pc.Home != "" || len(pc.Roots) != 0 {
-				t.Errorf("%s: private folders in connection details", name)
-			}
 		}
 		want := 403
 		if allow {
@@ -976,27 +970,31 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 	}
 	check('M', "owner", !tc.unowned)
 	if tc.shared {
-		// An owner's agent may use this Computer, but cannot share or unshare it.
+		// Personal computers cannot be shared; owner agent is refused as well.
 		for method, user := range map[string]string{"PUT": w.login('N'), "DELETE": w.guest} {
 			if code, _ := w.do('A', method, grantPath(b.id, s.personID(user)), []byte(`{"bash":true}`), ""); code != 403 {
 				t.Errorf("owner agent %s: %d", method, code)
 			}
 		}
+		if code, _ := w.do('M', "PUT", grantPath(b.id, s.personID(w.guest)), []byte(`{"bash":true}`), ""); code != 400 {
+			t.Errorf("owner share personal computer: %d, want 400", code)
+		}
 	}
-	check('G', "shared", tc.shared)
+	// Personal computers are locked to their single owner; legacy shared rows grant no access.
+	check('G', "shared", false)
 	check('N', "unshared", false)
 	check('D', "admin", false)
 	check('H', "host", false)
 	if !tc.unowned {
 		for _, k := range []byte("DH") {
 			for _, who := range []string{s.personID(w.login('D')), ""} {
-				if code, _ := w.do(k, "PUT", "/v1/internal/machines/"+b.id+"/master", []byte(fmt.Sprintf(`{"who":%q}`, who)), ""); code != 403 {
-					t.Errorf("master change by %c: %d, want 403", k, code)
+				if code, _ := w.do(k, "PUT", "/v1/internal/machines/"+b.id+"/master", []byte(fmt.Sprintf(`{"who":%q}`, who)), ""); code != 400 {
+					t.Errorf("master change by %c: %d, want 400", k, code)
 				}
 			}
 			for _, body := range []string{`{}`, `{"clear":true}`} {
-				if code, _ := w.do(k, "PUT", "/v1/internal/apps/"+b.id+"/owner", []byte(body), ""); code != 403 {
-					t.Errorf("owner change by %c: %d, want 403", k, code)
+				if code, _ := w.do(k, "PUT", "/v1/internal/apps/"+b.id+"/owner", []byte(body), ""); code != 400 {
+					t.Errorf("owner change by %c: %d, want 400", k, code)
 				}
 			}
 		}

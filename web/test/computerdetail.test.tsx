@@ -71,68 +71,41 @@ describe("a computer's page", () => {
     expect(deleteKey(el)).toBeTruthy();
   });
 
-  test("the owner can transfer or release a computer through a single owner row", async () => {
+  test("a personal computer is locked to its single owner: no transfer, release, or sharing controls", async () => {
     as(OWNER);
     queryClient.setQueryData(["apps"], { apps: [MAC], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
-    const set = vi.spyOn(api, "setMaster").mockResolvedValue({ ok: true });
     const el = await draw(<ComputerDetail a={MAC} />);
-    const owner = [...el.querySelectorAll("button")].filter((b) => b.textContent?.startsWith(t("manage.owner")));
-    expect(owner).toHaveLength(1);
-    expect(keyOf(el, t("apps.notMine"))).toBeTruthy();
-    await act(async () => owner[0]!.click());
-    await act(async () => el.querySelector<HTMLButtonElement>(`button[aria-label="${t("machines.login")}"]`)!.click());
-    await act(async () => keyOf(document.body, OTHER.name)!.click());
-    const transfer = el.querySelector<HTMLButtonElement>(`button[aria-label="${t("access.master")}"]`)!;
-    await act(async () => transfer.click());
-    expect(set).not.toHaveBeenCalled();
-    await act(async () => transfer.click());
-    expect(set).toHaveBeenCalledExactlyOnceWith(MAC.id, OTHER.id);
-  });
-
-  test("a connection admin can remove the connection but cannot open folders, grant a shell or share it", async () => {
-    as(ADMIN);
-    const el = await draw(<ComputerDetail a={MAC} />);
-    expect(deleteKey(el)).toBeTruthy();
-    expect(shellSwitch(el)).toBeNull();
-    expect(foldersLine(el)).toBeUndefined();
     expect(sharedLine(el)).toBeUndefined();
+    expect(keyOf(el, t("apps.notMine"))).toBeUndefined();
+    expect(el.querySelector(`button[aria-label="${t("machines.login")}"]`)).toBeNull();
+    expect(el.querySelector(`button[aria-label="${t("access.master")}"]`)).toBeNull();
   });
 
-  test("anyone else: text, nothing to press", async () => {
-    as(OTHER);
-    const shared = { ...MAC, users: [OTHER.login!] };
-    queryClient.setQueryData(["apps"], { apps: [shared], logins: [loginOf(OTHER)], invites: [] });
-    const el = await draw(<ComputerDetail a={shared} />);
-    expect(sharedLine(el)).toBeUndefined();
-    expect(el.textContent).toContain(OTHER.name);
-    expect(faceKey(el)).toBeNull();
-    expect(shellSwitch(el)).toBeNull();
-    expect(foldersLine(el)).toBeUndefined();
-    expect(deleteKey(el)).toBeUndefined();
-    expect(el.textContent).toContain(t("manage.on"));
-    expect(el.textContent).toContain(t("grant.allFolders"));
+  test("anyone other than the owner (including admins) has no controls on another user's personal computer", async () => {
+    for (const viewer of [ADMIN, OTHER]) {
+      as(viewer);
+      const el = await draw(<ComputerDetail a={MAC} />);
+      expect(faceKey(el)).toBeNull();
+      expect(shellSwitch(el)).toBeNull();
+      expect(foldersLine(el)).toBeUndefined();
+      expect(sharedLine(el)).toBeUndefined();
+      expect(deleteKey(el)).toBeUndefined();
+    }
   });
 
-  test("its owner, a guest: 电脑 in 设置, shared there with the logins it sees", async () => {
+  test("personal computers live under Me (not a top-level Computers sidebar section) with no sharing picker", async () => {
     as(OWNER);
-    // One shared with that the guest does not see stays shared.
-    const hidden = "outside-channel";
-    const unrelated = { ...MAC, id: "unrelated", owner: { id: "elsewhere", name: "someone else" } };
-    queryClient.setQueryData(["apps"], { apps: [{ ...MAC, users: [hidden] }, unrelated], logins: [loginOf(OWNER), loginOf(OTHER), { ...loginOf(ADMIN), app: "another-app" }], invites: [] });
-    const share = vi.spyOn(api, "setAccess").mockResolvedValue({ who: OTHER.id, admin: false, bash: true });
+    queryClient.setQueryData(["apps"], { apps: [MAC], logins: [loginOf(OWNER), loginOf(OTHER)], invites: [] });
     const el = await draw(<Dialog.Root open><SettingsWindow tab="computers" theme="auto" setTheme={() => {}} /></Dialog.Root>);
-    const row = el.querySelector<HTMLElement>(`[aria-label="${MAC.name}"]`)!;
-    expect(row.matches('[aria-current="true"],[aria-selected="true"]')).toBe(true);
-    expect(el.querySelectorAll(`[aria-label="${MAC.name}"]`)).toHaveLength(1);
-    expect(el.querySelector(`[aria-label="${t("nav.back")}"]`)).toBeNull();
-    await act(async () => sharedLine(el)!.click());
-    const rows = [...document.body.querySelectorAll<HTMLButtonElement>('[role="group"] button[role="checkbox"]')];
-    expect(rows.length).toBe(1);
-    expect(rows[0].textContent).toContain(OTHER.name);
-    expect(document.body.textContent).not.toContain(hidden);
-    await act(async () => rows[0].click());
-    await act(async () => keyOf(document.body, t("guest.pick"))!.click());
-    expect(share).toHaveBeenCalledExactlyOnceWith("mac", OTHER.id, { bash: true });
+    // Connected Computers sidebar section is completely removed.
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
+    // Clicking the owner's computer inside Me opens its detail with owner controls and no sharing picker.
+    const row = el.querySelector<HTMLElement>(`[data-flip="item:computer:${MAC.id}"]`)!;
+    expect(row).toBeTruthy();
+    await act(async () => row.click());
+    expect(shellSwitch(el)?.getAttribute("aria-checked")).toBe("true");
+    expect(sharedLine(el)).toBeUndefined();
+    expect(deleteKey(el)).toBeTruthy();
   });
 
   test("an incoming Link shows its received summary as read-only independently of a computer with the same name", async () => {
@@ -152,9 +125,8 @@ describe("a computer's page", () => {
         <SettingsWindow tab="machines" theme="auto" setTheme={() => {}} />
       </Dialog.Root>,
     );
-    const compGroup = el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)!;
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
     const linkGroup = el.querySelector('section[aria-label="Link"]')!;
-    expect(compGroup.querySelector(`[aria-label="${MAC.name}"]`)).not.toBeNull();
     const peer = linkGroup.querySelector<HTMLElement>(`[aria-label="${MAC.name}"]`)!;
     await act(async () => peer.click());
     expect(peer.matches('[aria-current="true"],[aria-selected="true"]')).toBe(true);

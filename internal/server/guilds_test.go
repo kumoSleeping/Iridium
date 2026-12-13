@@ -129,10 +129,11 @@ func TestCreateGuild(t *testing.T) {
 	if code := pad.do("GET", "/v1/internal/me", nil, &guest); code != 200 {
 		t.Fatalf("guest login: %d", code)
 	}
-	if code := kumo.do("PUT", grantPath(mac, guest.ID), api.MachineGrant{Bash: true}, nil); code != 200 {
-		t.Fatalf("sharing: %d", code)
+	// Personal computers cannot be shared with other users.
+	if code := kumo.do("PUT", grantPath(mac, guest.ID), api.MachineGrant{Bash: true}, nil); code != 400 {
+		t.Fatalf("sharing: %d, want 400", code)
 	}
-	for who, b := range map[string]*browser{"another login": otae, "a shared guest": pad} {
+	for who, b := range map[string]*browser{"another login": otae, "a guest": pad} {
 		if code := b.do("POST", route, api.NewGuild{Path: atComputer("mac", there)}, nil); code != 403 {
 			t.Errorf("at mac, by %s: %d, want 403", who, code)
 		}

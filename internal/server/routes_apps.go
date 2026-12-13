@@ -313,12 +313,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	visible := out.Apps[:0]
 	for _, a := range out.Apps {
 		if !a.Host && (a.Computer != nil || a.Type == api.TypeComputer) && !s.can(c.Identity, a.ID).Bash {
-			if !manages {
-				continue
-			}
-			if pc := a.Computer; pc != nil {
-				pc.Home, pc.Roots = "", nil
-			}
+			continue
 		}
 		if a.Type == linkAppType && (c.Web() || c.Host()) {
 			s.receivedView(c, &a)
@@ -399,19 +394,9 @@ func (s *Server) allApps() (api.Apps, error) {
 				app.Type = api.TypeComputer
 			}
 		}
-		// Whose computer it is, from its pairing on (before its executor first said hello).
+		// Whose personal computer it is, locked strictly to that single login (never shared).
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
-			grants, err := s.st.AccessList(e.ID)
-			if err != nil {
-				return api.Apps{}, err
-			}
-			for who, a := range grants.Users {
-				if login, ok := strings.CutPrefix(who, s.self+"/"); ok && a.Bash {
-					app.Users = append(app.Users, login)
-				}
-			}
-			slices.Sort(app.Users)
 		}
 		if app.Type == linkAppType {
 			// Reached as the links say (nodeOnline: their connection, whichever side dialed it), not by

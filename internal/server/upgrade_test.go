@@ -772,3 +772,87 @@ func TestUpgradeDropLinkMaster(t *testing.T) {
 		t.Fatalf("second upgradeDropLinkMaster: %v", err)
 	}
 }
+
+// 0.3.0-personal-computers deletes unowned or orphaned personal computers and strips any legacy
+// shared access rows on owned personal computers, leaving non-computer apps and links untouched.
+func TestUpgradePersonalComputers(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	g := b.s.gate()
+
+	alice := b.addPanel("alice")
+	bob := b.addPanel("bob")
+
+	// (a) Unowned computer -> deleted.
+	unowned, _, err := g.CreateApp("unowned-pc", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// (b) Computer whose owner login was later deleted -> deleted on upgrade.
+	charlie := b.addPanel("charlie")
+	orphaned, _, err := g.CreateApp("orphan-pc", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SetOwner(orphaned.ID, charlie); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Revoke(charlie); err != nil {
+		t.Fatal(err)
+	}
+	// (c) Owned computer with valid owner + legacy shared access row -> kept, shares cleared.
+	owned, _, err := g.CreateApp("alice-mac", api.TypeComputer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SetOwner(owned.ID, alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.st.ChangeAccess(owned.ID, b.s.personID(bob), b.s.personID(alice), &store.Access{Bash: true}); err != nil {
+		t.Fatal(err)
+	}
+	// (d) Non-computer bot and Link apps -> untouched.
+	bot, _, err := g.CreateApp("my-bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _, err := g.CreateApp("east", linkAppType)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.s.st.Keep(upgradePrefix+"0.3.0-personal-computers", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+	if b.s.st.Kept(upgradePrefix+"0.3.0-personal-computers") == "" {
+		t.Fatal("0.3.0-personal-computers did not complete")
+	}
+
+	if _, ok := g.Endpoint(unowned.ID); ok {
+		t.Errorf("unowned computer %s still exists", unowned.ID)
+	}
+	if _, ok := g.Endpoint(orphaned.ID); ok {
+		t.Errorf("orphaned computer %s still exists", orphaned.ID)
+	}
+	if info, ok := g.Endpoint(owned.ID); !ok || info.Owner != alice {
+		t.Errorf("owned computer = %+v (ok=%v), want owner %q", info, ok, alice)
+	}
+	if list, err := b.s.st.AccessList(owned.ID); err != nil || len(list.Users) != 0 {
+		t.Errorf("owned computer shared access not cleared: %+v (err=%v)", list, err)
+	}
+	if _, ok := g.Endpoint(bot.ID); !ok {
+		t.Errorf("bot app %s was deleted", bot.ID)
+	}
+	if _, ok := g.Endpoint(peer.ID); !ok {
+		t.Errorf("link app %s was deleted", peer.ID)
+	}
+
+	// Idempotent second run.
+	if err := b.s.upgradePersonalComputers(); err != nil {
+		t.Fatalf("second upgradePersonalComputers: %v", err)
+	}
+	if info, ok := g.Endpoint(owned.ID); !ok || info.Owner != alice {
+		t.Errorf("owned computer after second run = %+v (ok=%v)", info, ok)
+	}
+}

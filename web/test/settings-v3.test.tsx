@@ -142,7 +142,8 @@ describe("Settings v3 (S2)", () => {
     expect(el.querySelector("[data-settings-dock]")).toBeNull();
     expect(el.querySelector(`button[aria-label="${t("nav.back")}"]`)).toBeNull();
     expect(el.textContent).not.toContain("私人电脑");
-    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).not.toBeNull();
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
+    expect(el.querySelector('section[aria-label="Link"]')).not.toBeNull();
 
     // Tap a Link row -> flips to Link detail inside the same panel with ‹ back key.
     const peerBtn = el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="StarFX-GServ"]')!;
@@ -267,12 +268,9 @@ describe("Settings v3 (S2)", () => {
     });
   });
 
-  test("replaces Master terminology with 机主 across MembersList and host ComputerDetail", async () => {
+  test("replaces Master terminology with 机主 in MembersList and omits Connected Computers sidebar", async () => {
     const el = await draw(<SettingsWindow tab="members" theme="auto" setTheme={() => {}} />);
-    expect(el.textContent).toContain("机主");
-    expect(el.textContent).not.toContain("Master");
-
-    await click(el.querySelector<HTMLElement>(`section[aria-label="${t("manage.connectedComputers")}"] [aria-label="${t("app.local")}"]`)!);
+    expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
     expect(el.textContent).toContain("机主");
     expect(el.textContent).not.toContain("Master");
   });
@@ -286,11 +284,13 @@ describe("Settings v3 (S2)", () => {
     expect(el.querySelector(`button[role="switch"][aria-label="${t("machines.on")}"]`)).toBeNull();
   });
 
-  test("deleting a computer works in two immediate clicks without 1s lock and never falls back to MeDetail/SignOut", async () => {
+  test("deleting a personal computer from Me works in two immediate clicks without 1s lock, and deleting a Link never falls back to SignOut", async () => {
     const revoke = vi.spyOn(api, "revoke").mockResolvedValue({} as never);
+    const removeLink = vi.spyOn(api, "removeLink").mockResolvedValue({} as never);
     const el = await draw(<SettingsWindow theme="auto" setTheme={() => {}} />);
 
-    await click(el.querySelector<HTMLElement>(`section[aria-label="${t("manage.connectedComputers")}"] [aria-label="kumodeMac"]`)!);
+    // Open personal computer from MeDetail.
+    await click(el.querySelector<HTMLElement>('[data-flip="item:computer:mac"]')!);
     const delBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("apps.deleteComputer"))!;
     expect(delBtn).toBeTruthy();
 
@@ -303,10 +303,14 @@ describe("Settings v3 (S2)", () => {
     await click(delBtn);
     expect(revoke).toHaveBeenCalledWith("mac");
 
-    // Once the computer is removed from apps, settings lands on the remaining computer (not "me"/SignOut).
-    act(() => queryClient.setQueryData(["apps"], { apps: [HOST, PEER], logins: LOGINS, invites: [], links: [OUT_LINK] }));
+    // Removing a top-level Link falls back to Looks instead of MeDetail/SignOut.
+    await click(el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="StarFX-GServ"]')!);
+    const delLink = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("apps.delete"))!;
+    await click(delLink);
+    await click(delLink);
+    expect(removeLink).toHaveBeenCalledWith("lk1");
+    act(() => queryClient.setQueryData(["apps"], { apps: [HOST], logins: LOGINS, invites: [], links: [] }));
     await flush();
     expect(el.textContent).not.toContain(t("me.logout"));
-    expect(el.textContent).toContain("Iridium");
   });
 });

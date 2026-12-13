@@ -361,8 +361,8 @@ func TestFarAgentCallersFiles(t *testing.T) {
 		r.call(who)
 		code, raw := r.ir("GET", "/v1/internal/apps", nil)
 		pc, pids := asPerson(who)
-		// Only the admin in person may see the connection. The agent sees usable computers.
-		if ids := computers(raw); code != 200 || pc != 200 || slices.Contains(ids, r.g.id) || !slices.Contains(ids, api.HostID) || slices.Contains(pids, r.g.id) != (who == r.other) {
+		// Personal computers are visible and usable strictly to their single owner.
+		if ids := computers(raw); code != 200 || pc != 200 || slices.Contains(ids, r.g.id) || !slices.Contains(ids, api.HostID) || slices.Contains(pids, r.g.id) {
 			t.Fatalf("%s's turn, its computers: %d %v; theirs: %d %v", who, code, ids, pc, pids)
 		}
 		ts = nil

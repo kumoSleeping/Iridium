@@ -13,7 +13,6 @@ import {
   Inbox,
   KeyRound,
   Link2,
-  Monitor,
   Palette,
   PencilLine,
   Plus,
@@ -25,12 +24,12 @@ import {
 } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { agentsAhead } from "./agentsopen";
-import { linkGrantSummary, LinkRoster, linkAccessQ, MachineMaster, MachineRoster } from "./machineroster";
+import { linkGrantSummary, LinkRoster, linkAccessQ, MachineRoster } from "./machineroster";
 import { ask } from "./irapp";
 import { install, useInstall } from "./install";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, MachineGrant, Need, PendingInvite, ServerLink } from "./api/types.gen";
-import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, shareComputer, setOwner, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
 import { useOffers } from "./offers";
@@ -58,7 +57,7 @@ import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
 import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PHONE, ServerFace, SureKey, Switch, Tip, useMedia } from "./ui";
 import { useQuery } from "./api/query";
-import { AccessFields, GrantPicker, LinkGroupPicker, LoginAccess } from "./guest";
+import { AccessFields, LinkGroupPicker, LoginAccess } from "./guest";
 import { Row as ListRow } from "./sidebar";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -168,13 +167,6 @@ export function SettingsWindow({
   if (bash) tops.push("roles", "agents", "secrets");
   if (manages) tops.push("members");
 
-  const computerRows: { key: string; name: string; icon: LucideIcon; sub?: string }[] = [];
-  for (const a of computers) {
-    if (a.host) computerRows.push({ key: "c:" + a.id, name: t("app.local"), icon: Server });
-    else computerRows.push({ key: "c:" + a.id, name: a.name, icon: Monitor, sub: a.owner ? undefined : t("manage.unowned") });
-  }
-  computerRows.push({ key: NEW_COMPUTER, name: t("manage.addComputer"), icon: Plus });
-
   // Merge outgoing and incoming Links for the same peer node into a single entry.
   const linkRows: { key: string; name: string; icon: LucideIcon; prefetch?: () => void }[] = [];
   for (const l of links) {
@@ -191,10 +183,9 @@ export function SettingsWindow({
   }
   if (manages) linkRows.push({ key: NEW_LINK, name: t("link.add"), icon: Plus });
 
-  tops.push(...computerRows.map((m) => m.key), ...linkRows.map((m) => m.key));
-  const addAhead = useAhead(joinCodeAhead, []);
+  tops.push(...linkRows.map((m) => m.key));
   const pathOf = (x?: SettingsTab): string[] => {
-    if (x === "machines" || x === "computers") return computerRows[0] ? [computerRows[0].key] : [];
+    if (x === "machines" || x === "computers") return ["me"];
     if (x === "links") return linkRows[0] ? [linkRows[0].key] : [];
     return x && tops.includes(x) ? [x] : [];
   };
@@ -219,10 +210,9 @@ export function SettingsWindow({
     } else if (!wide) {
       setPath([]);
     } else {
-      // Never fall back to "me" after deleting a top-level computer/Link (avoids landing on SignOut).
-      const nextComputer = computerRows.find((r) => r.key !== NEW_COMPUTER && r.key !== cur)?.key;
+      // Never fall back to "me" after deleting a top-level Link (avoids landing on SignOut).
       const nextLink = linkRows.find((r) => r.key !== NEW_LINK && r.key !== cur)?.key;
-      const fallback = k === "c" ? (nextComputer ?? "looks") : k === "k" || k === "p" ? (nextLink ?? nextComputer ?? "looks") : "looks";
+      const fallback = k === "k" || k === "p" ? (nextLink ?? "looks") : "looks";
       setPath([fallback]);
     }
   } else if (path?.length && me && !tops.includes(path[0])) setPath([]);
@@ -238,7 +228,7 @@ export function SettingsWindow({
     const label = typeof item === "string" ? item : item.name;
     const sub = typeof item === "string" ? undefined : item.sub;
     const selected = lit === x;
-    const props = { icon: iconEl, onClick: () => pick(x), extra: x === NEW_COMPUTER ? addAhead : more ? ahead(more) : undefined };
+    const props = { icon: iconEl, onClick: () => pick(x), extra: more ? ahead(more) : undefined };
     const aria = sub ? label + " · " + sub : label;
     return (
       <ListRow
@@ -317,9 +307,6 @@ export function SettingsWindow({
           {row("apps", icon(Bot, "apps"), t("settings.apps"), n(apps.length))}
         </Group>
       )}
-      <Group title={t("manage.connectedComputers")} open={!folded.computers} onToggle={() => toggleGroup("computers")}>
-        {computerRows.map((m) => row(m.key, icon(m.icon, "machines"), m))}
-      </Group>
       {linkRows.length > 0 && (
         <Group title="Link" open={!folded.links} onToggle={() => toggleGroup("links")}>
           {linkRows.map((m) => row(m.key, icon(m.icon, "machines"), m, undefined, m.prefetch))}
@@ -330,7 +317,7 @@ export function SettingsWindow({
 
   const page =
     cur === "me" ? (
-      <MeDetail own={own} computers={own && !manages && !bash ? computers : []} add={!!own && !manages && !bash} />
+      <MeDetail own={own} computers={own ? ownedBy(own.id) : []} add={!!own} />
     ) : cur === "looks" ? (
       <LooksPage theme={theme} setTheme={setTheme} />
     ) : cur === "cache" ? (
@@ -981,6 +968,7 @@ function AppsList({ apps, appLogins }: { apps: App[]; appLogins: (id: string) =>
  *  is a public address). */
 function MembersList({ logins, invites, invite }: { logins: Login[]; invites: PendingInvite[]; invite: boolean }) {
   const nav = useContext(Nav);
+  const me = useMe().data;
   return (
     <div className="flex flex-col">
       <Head name={t("manage.members")} />
@@ -1006,6 +994,11 @@ function MembersList({ logins, invites, invite }: { logins: Login[]; invites: Pe
         ))}
         {invite && <AddItemRow id="invite-new" label={t("manage.invite")} onClick={() => nav.open(NEW_INVITE)} />}
       </Block>
+      {me?.admin && (
+        <Block>
+          <MachineRoster machine="host" />
+        </Block>
+      )}
     </div>
   );
 }
@@ -1864,8 +1857,7 @@ function ComputerFace({ a, size }: { a: App; size: number }) {
 export function ComputerDetail({ a }: { a: App }) {
   const qc = useQueryClient();
   const me = useMe().data;
-  const { logins, joined } = useApps().data ?? {};
-  const owner = logins?.find((l) => ofWeb(l) && l.id === a.owner?.id);
+  const { joined } = useApps().data ?? {};
   const grant = useGrant(a);
   const [folders, setFolders] = useState(false);
   // Command lines as asked, till what the computer says comes back (a yes there takes a while).
@@ -1873,12 +1865,9 @@ export function ComputerDetail({ a }: { a: App }) {
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   const hostFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   const m = a.computer;
-  // Who may change it: its owner, or who manages (the routes' own test, owncomputer.go), whether
-  // it is connected now or not (kumo, 2026-12-08: one's own computer drawn as text when it was
-  // away, nothing to press); away, a press says so.
+  // Personal computers are strictly locked to their single owner.
   const owns = !!me?.login && a.owner?.id === me.login;
-  const may = !a.host && (managesApps(me) || owns);
-  const shared = !!me?.login && a.users?.includes(me.login);
+  const may = !a.host && owns;
   const roots = m?.roots?.length ? m.roots.join("、") : t("grant.allFolders");
   const setShell = async (on: boolean) => {
     setShellAsked(on);
@@ -1912,8 +1901,6 @@ export function ComputerDetail({ a }: { a: App }) {
             )}
             {m?.latency ? <span>{m.latency} ms</span> : null}
             <span>{osName(m)}</span>
-            {/* Its executor older than this Iridium (api.Computer.stale): it follows as what runs
-                there ends; one before v0.2.91 with no terminal never does. */}
             {m?.stale && <span>{t("computer.stale", { v: m.stale })}</span>}
           </>
         }
@@ -1930,17 +1917,11 @@ export function ComputerDetail({ a }: { a: App }) {
             ))}
           </AgentLines>
         )}
-        {!a.host && m && (
-          <Field label={t("apps.shell")}>
-            {owns ? (
-              <Switch label={t("apps.shell")} on={shellAsked ?? !!m.shell} onChange={(on) => void setShell(on)} />
-            ) : (
-              <span className={m.shell ? "" : "text-ink-3"}>{m.shell ? t("manage.on") : t("manage.off")}</span>
-            )}
-          </Field>
-        )}
         {!a.host && m && owns && (
           <>
+            <Field label={t("apps.shell")}>
+              <Switch label={t("apps.shell")} on={shellAsked ?? !!m.shell} onChange={(on) => void setShell(on)} />
+            </Field>
             <Field label={t("manage.folders")} onClick={() => setFolders((o) => !o)} open={folders}>
               <span className="min-w-0 truncate">{roots}</span>
             </Field>
@@ -1949,48 +1930,18 @@ export function ComputerDetail({ a }: { a: App }) {
             </Unfold>
           </>
         )}
-        {!a.host && m && shared && (
-          <Field label={t("manage.folders")}>
-            <span className="min-w-0 truncate">{roots}</span>
-          </Field>
-        )}
       </Block>
-      {/* Its terminals (docs/term.md): a shell opened where command lines run, by who may. */}
       <TermRows computer={a.id} may={mayShell(a, me)} />
-      <Block>
-        {owns && me ? (
-          <MachineMaster machine={a.id} node={me.node} current={me.id} name={owner?.name ?? a.owner?.name} candidates={(logins ?? []).filter(ofWeb)} clear={() => void setOwner(qc, a.id, { clear: true })} />
-        ) : (
-          !a.host && (
-            <Field label={t("manage.owner")}>
-              <span className="min-w-0 truncate">{a.owner ? (owner?.name ?? a.owner.name) : <span className="text-ink-3">{t("manage.none")}</span>}</span>
-              {me?.login && !a.owner && may && <SecondKey onClick={() => void setOwner(qc, a.id, {})}>{t("apps.mine")}</SecondKey>}
-            </Field>
-          )
-        )}
-        {a.host && me?.admin && <MachineRoster machine="host" />}
-        {a.host && <JoinedRows list={joined ?? []} />}
-        {!a.host && a.owner && <ComputerUsers a={a} logins={logins ?? []} may={owns} />}
-      </Block>
+      {a.host && (
+        <Block>
+          {me?.admin && <MachineRoster machine="host" />}
+          <JoinedRows list={joined ?? []} />
+        </Block>
+      )}
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
       )}
     </div>
-  );
-}
-
-/** The owner edits individual grants. Other viewers see names only. */
-function ComputerUsers({ a, logins, may }: { a: App; logins: Login[]; may: boolean }) {
-  const qc = useQueryClient();
-  const node = useMe().data?.node;
-  const users = a.users ?? [];
-  const options = logins.filter((l) => ofWeb(l) && l.id !== a.owner?.id).map((l) => ({ id: l.id, name: l.name, face: <Avatar src={l.avatar} name={l.name} size={18} /> }));
-  if (may && node) return <GrantPicker label={t("share.with")} none={t("share.none")} options={options} picked={users} set={(ids) => void shareComputer(qc, a, node, ids)} />;
-  const names = options.filter((o) => users.includes(o.id)).map((o) => o.name);
-  return (
-    <Field label={t("share.with")}>
-      <span className={cn("min-w-0 truncate", !names.length && "text-ink-3")}>{names.length ? names.join("  ") : t("manage.none")}</span>
-    </Field>
   );
 }
 
