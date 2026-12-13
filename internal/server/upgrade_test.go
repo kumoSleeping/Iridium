@@ -772,3 +772,45 @@ func TestUpgradeDropLinkMaster(t *testing.T) {
 		t.Fatalf("second upgradeDropLinkMaster: %v", err)
 	}
 }
+
+// 0.3.0-host-master assigns the earliest registered non-guest admin login as host Master when none
+// is set yet, leaving an existing Master untouched.
+func TestUpgradeHostMaster(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	for _, e := range b.s.gate().Access().Endpoints {
+		if e.Kind == gate.KindPanel {
+			if err := b.s.st.ChangeAccess(store.Host, b.s.personID(e.ID), "", &store.Access{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = b.addGuest("guest-first")
+	first := b.addPanel("alice")
+	second := b.addPanel("bob")
+	if got, err := b.s.st.AccessList(store.Host); err != nil || got.Master != "" {
+		t.Fatalf("initial host access = %+v (err=%v)", got, err)
+	}
+	if err := b.s.st.Keep(upgradePrefix+"0.3.0-host-master", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.s.upgrade(gatedUpgrades)
+	if b.s.st.Kept(upgradePrefix+"0.3.0-host-master") == "" {
+		t.Fatal("0.3.0-host-master did not complete")
+	}
+	got, err := b.s.st.AccessList(store.Host)
+	want := b.s.personID(first)
+	if err != nil || got.Master != want {
+		t.Fatalf("upgraded host Master = %q, want %q (err=%v)", got.Master, want, err)
+	}
+	other := b.s.personID(second)
+	if err := b.s.st.SetHostMaster(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.upgradeHostMaster(); err != nil {
+		t.Fatalf("second upgradeHostMaster: %v", err)
+	}
+	if got, err := b.s.st.AccessList(store.Host); err != nil || got.Master != other {
+		t.Fatalf("existing host Master overwritten: %q, want %q (err=%v)", got.Master, other, err)
+	}
+}

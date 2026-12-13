@@ -190,14 +190,22 @@ describe("Settings v3 (S2)", () => {
     });
     const el = await draw(<SettingsWindow tab="links" theme="auto" setTheme={() => {}} />);
 
-    // Exactly ONE row for StarFX-GServ in the Link section (no separate Outgoing/Incoming rows).
+    // Exactly ONE row for StarFX-GServ in the Link section with bidirectional arrow tooltip.
     const linkSection = el.querySelector('section[aria-label="Link"]')!;
     expect(linkSection.querySelectorAll('[aria-label="StarFX-GServ"]')).toHaveLength(1);
+    expect(linkSection.querySelector(`[aria-label="${t("link.dirBoth", { name: "StarFX-GServ" })}"]`)).not.toBeNull();
 
-    // Single page splits cleanly into Connection, Shared with peer, and From peer.
-    expect(el.textContent).toContain(t("link.connection"));
-    expect(el.textContent).toContain(t("link.sharingTo", { name: "StarFX-GServ" }));
-    expect(el.textContent).toContain(t("link.sharedFrom", { name: "StarFX-GServ" }));
+    // Single page separates resource blocks from member-permission blocks cleanly.
+    const headings = [...el.querySelectorAll("section")]
+      .filter((s) => s.querySelector(":scope > .settings-group"))
+      .map((s) => s.firstElementChild?.textContent?.trim());
+    expect(headings).toEqual([
+      t("link.connection"),
+      t("link.sharingTo", { name: "StarFX-GServ" }),
+      t("link.whoUses"),
+      t("link.sharedFrom", { name: "StarFX-GServ" }),
+      t("link.localUsers"),
+    ]);
     expect(el.textContent).toContain("Iridium 开发");
     expect(el.textContent).toContain(t("link.grantFull"));
     expect(el.textContent).not.toContain("Master");

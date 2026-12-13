@@ -88,6 +88,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-link-access", (*Server).upgradeLinkAccess},
 	{"0.3.0-drop-link-master", (*Server).upgradeDropLinkMaster},
 	{"0.3.0-ir-places", (*Server).upgradeIrPlaces},
+	{"0.3.0-host-master", (*Server).upgradeHostMaster},
 }
 
 // upgrade runs each step of list not yet done, in order.
@@ -1201,5 +1202,38 @@ func (s *Server) upgradeDropLinkMaster() error {
 	if n > 0 {
 		s.logf("server: upgrade: %d Link Masters moved to access roster", n)
 	}
+	return nil
+}
+
+// upgradeHostMaster assigns the earliest registered non-guest admin login as host Master on
+// upgraded instances where no host Master is set yet.
+func (s *Server) upgradeHostMaster() error {
+	host, err := s.st.AccessList(store.Host)
+	if err != nil || host.Master != "" {
+		return err
+	}
+	var best gate.EndpointInfo
+	found := false
+	for _, e := range s.gate().Access().Endpoints {
+		if e.Kind != gate.KindPanel {
+			continue
+		}
+		a := host.Users[s.personID(e.ID)]
+		if !a.Admin || !a.Bash {
+			continue
+		}
+		if !found || e.CreatedAt.Before(best.CreatedAt) || (e.CreatedAt.Equal(best.CreatedAt) && e.ID < best.ID) {
+			best = e
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	who := s.personID(best.ID)
+	if err := s.st.SetHostMaster(who); err != nil {
+		return err
+	}
+	s.logf("server: upgrade: default host Master %s (%s)", best.Name, who)
 	return nil
 }

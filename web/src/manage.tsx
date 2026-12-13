@@ -3,6 +3,9 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
   Bot,
   ChevronLeft,
   ChevronRight,
@@ -33,7 +36,7 @@ import type { Agent, App, Computer, ExecAgent, Joined, Login, MachineGrant, Need
 import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, shareComputer, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
-import { useOffers } from "./offers";
+import { AgentOfferRows, useOffers } from "./offers";
 import { SecretsPane } from "./credentials";
 import { isComputer, manages as managesApps, NO_ME, secretsQ, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
 import { modeName } from "./modes";
@@ -175,19 +178,32 @@ export function SettingsWindow({
   }
   computerRows.push({ key: NEW_COMPUTER, name: t("manage.addComputer"), icon: Plus });
 
-  // Merge outgoing and incoming Links for the same peer node into a single entry.
-  const linkRows: { key: string; name: string; icon: LucideIcon; prefetch?: () => void }[] = [];
+  // Merge outgoing and incoming Links for the same peer node into a single entry with a directional
+  // arrow icon showing the capability flow relative to this machine (→ out, ← in, ↔ both).
+  const linkDir = (l?: ServerLink, p?: App): { icon: LucideIcon; tip?: string } => {
+    const name = p?.name || l?.name || "";
+    const outOn = !!l && !l.pairing && l.on !== false;
+    const inOn = !!p?.received?.on || (!l && !!p && p.received === undefined);
+    if (outOn && inOn) return { icon: ArrowLeftRight, tip: t("link.dirBoth", { name }) };
+    if (outOn) return { icon: ArrowRight, tip: t("link.dirOut", { name }) };
+    if (inOn) return { icon: ArrowLeft, tip: t("link.dirIn", { name }) };
+    return { icon: Link2 };
+  };
+  const linkRows: { key: string; name: string; icon: LucideIcon; tip?: string; prefetch?: () => void }[] = [];
   for (const l of links) {
     const p = peerOf(l, allApps);
+    const dir = linkDir(l, p);
     linkRows.push({
       key: "k:" + l.id,
       name: p?.name || l.name,
-      icon: Link2,
+      icon: dir.icon,
+      tip: dir.tip,
       prefetch: l.app && !l.pairing ? () => void qc.prefetchQuery(linkAccessQ(l.id)) : undefined,
     });
   }
   for (const a of incomingPeers) {
-    linkRows.push({ key: "p:" + a.id, name: a.name, icon: Link2 });
+    const dir = linkDir(undefined, a);
+    linkRows.push({ key: "p:" + a.id, name: a.name, icon: dir.icon, tip: dir.tip });
   }
   if (manages) linkRows.push({ key: NEW_LINK, name: t("link.add"), icon: Plus });
 
@@ -322,7 +338,23 @@ export function SettingsWindow({
       </Group>
       {linkRows.length > 0 && (
         <Group title="Link" open={!folded.links} onToggle={() => toggleGroup("links")}>
-          {linkRows.map((m) => row(m.key, icon(m.icon, "machines"), m, undefined, m.prefetch))}
+          {linkRows.map((m) =>
+            row(
+              m.key,
+              m.tip ? (
+                <Tip label={m.tip}>
+                  <span className="inline-flex shrink-0" aria-label={m.tip}>
+                    {icon(m.icon, "machines")}
+                  </span>
+                </Tip>
+              ) : (
+                icon(m.icon, "machines")
+              ),
+              m,
+              undefined,
+              m.prefetch,
+            ),
+          )}
         </Group>
       )}
     </div>
@@ -1570,7 +1602,7 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
   const people = logins.filter(ofWeb);
   const localLabel = (id: string) => {
     if (!me) return id;
-    if (id === me.node + "/*") return t("machines.everyone");
+    if (id === me.node + "/*") return t("link.localEveryone");
     return people.find((x) => me.node + "/" + x.id === id)?.name ?? id;
   };
 
@@ -1643,56 +1675,58 @@ export function LinkDetail({ l, peer, peerLogins = [] }: { l?: ServerLink; peer?
       )}
 
       {l && scope && !l.pairing && (
-        <Block title={t("link.sharingTo", { name: peerName })}>
-          <Field label={t("machines.on")}>
-            <Switch label={t("machines.on")} on={scope.on} onChange={(on) => patch({ on })} />
-          </Field>
-          <Unfold open={scope.on}>
-            <div className="px-2 pt-1 text-xs text-ink-3">{t("manage.agents")}</div>
-            <div className="px-2">{offerRows}</div>
-            <LinkGroupPicker
-              all={!!scope.all}
-              picked={scope.groups ?? []}
-              onChange={(next) => patch({ all: next.all, groups: next.groups })}
-            />
-            <LinkRoster link={scope} peerName={peerName} candidates={peerLogins} />
-          </Unfold>
-        </Block>
+        <>
+          <Block title={t("link.sharingTo", { name: peerName })}>
+            <Field label={t("machines.on")}>
+              <Switch label={t("machines.on")} on={scope.on} onChange={(on) => patch({ on })} />
+            </Field>
+            <Unfold open={scope.on}>
+              <div className="px-2 pt-1 text-xs text-ink-3">{t("manage.agents")}</div>
+              <div className="px-2">{offerRows}</div>
+              <LinkGroupPicker
+                all={!!scope.all}
+                picked={scope.groups ?? []}
+                onChange={(next) => patch({ all: next.all, groups: next.groups })}
+              />
+            </Unfold>
+          </Block>
+          {scope.on && (
+            <Block title={t("link.whoUses")}>
+              <LinkRoster link={scope} peerName={peerName} candidates={peerLogins} headless />
+            </Block>
+          )}
+        </>
       )}
 
       {peer && received && (
-        <Block title={t("link.sharedFrom", { name: peer.name })}>
-          <Field label={t("manage.agents")}>
-            {received.offered?.length ? (
-              <span className="truncate">{received.offered.map((id) => agentName(id as Agent)).join(" · ")}</span>
-            ) : (
-              <span className="text-ink-3">{t("manage.none")}</span>
-            )}
-          </Field>
-          <Field label={t("link.groups")}>
-            {received.all ? (
-              <span>{t("link.groupsAll")}</span>
-            ) : received.folders?.length ? (
-              <span className="truncate">{received.folders.map((g) => g.name).join(" · ")}</span>
-            ) : (
-              <span className="text-ink-3">{t("link.groupsNone")}</span>
-            )}
-          </Field>
-          {received.users.length > 0 ? (
-            <section className="py-1" aria-label={t("link.localUsers")}>
-              <div className="px-2 py-1 text-xs text-ink-3">{t("link.localUsers")}</div>
-              {received.users.map((r) => (
+        <>
+          <Block title={t("link.sharedFrom", { name: peer.name })}>
+            <div className="px-2 pt-1 text-xs text-ink-3">{t("manage.agents")}</div>
+            <div className="px-2">
+              <AgentOfferRows agents={(received.offered ?? []) as Agent[]} />
+            </div>
+            <Field label={t("link.groups")}>
+              {received.all ? (
+                <span>{t("link.groupsAll")}</span>
+              ) : received.folders?.length ? (
+                <span className="truncate">{received.folders.map((g) => g.name).join(" · ")}</span>
+              ) : (
+                <span className="text-ink-3">{t("link.groupsNone")}</span>
+              )}
+            </Field>
+          </Block>
+          <Block title={t("link.localUsers")}>
+            {received.users.length > 0 ? (
+              received.users.map((r) => (
                 <Field key={r.who} label={localLabel(r.who)}>
                   <span className="truncate text-ink-3">{linkGrantSummary(r)}</span>
                 </Field>
-              ))}
-            </section>
-          ) : (
-            <Field label={t("link.localUsers")}>
-              <span className="text-ink-3">{t("manage.none")}</span>
-            </Field>
-          )}
-        </Block>
+              ))
+            ) : (
+              <div className="px-2 py-2 text-sm text-ink-3">{t("manage.none")}</div>
+            )}
+          </Block>
+        </>
       )}
 
       {l ? (

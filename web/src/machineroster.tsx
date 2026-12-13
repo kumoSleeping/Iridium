@@ -338,7 +338,7 @@ export const linkAccessQ = (id: string) => ({
 
 /** Provider-side roster for an outgoing Link (link:<id>): toggle wildcard access for everyone on
  *  the peer node, or add/edit/remove individual peer logins directly in the provider access table. */
-export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; peerName: string; candidates: Login[] }) {
+export function LinkRoster({ link, peerName, candidates, headless }: { link: ServerLink; peerName: string; candidates: Login[]; headless?: boolean }) {
   const me = useMe().data;
   const machine = "link:" + link.id;
   const node = link.app ?? "";
@@ -412,8 +412,8 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
   );
 
   return (
-    <section className="py-2" aria-label={t("link.whoUses")}>
-      <div className="px-2 py-1 text-xs text-ink-3">{t("link.whoUses")}</div>
+    <section className={headless ? undefined : "py-2"} aria-label={t("link.whoUses")}>
+      {!headless && <div className="px-2 py-1 text-xs text-ink-3">{t("link.whoUses")}</div>}
       <Field label={t("link.peerEveryone", { node: peerName })}>
         {wild && manages && (allowedGroups.length > 0 || !mayBash) ? (
           <button
