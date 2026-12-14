@@ -730,7 +730,7 @@ export const en: Dict = {
   "profile.personaNone": "None",
   "profile.personaHint": "Its own alone",
   "profile.personaImport": "Import",
-  "managed.title": "Manage agents",
+  "managed.title": "Agents",
   "managed.active": "Active",
   "managed.archived": "Archived",
   "managed.working": "Running",

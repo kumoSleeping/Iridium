@@ -730,7 +730,7 @@ export const zh = {
   "profile.personaNone": "无",
   "profile.personaHint": "只给它自己",
   "profile.personaImport": "导入",
-  "managed.title": "Agent 管理",
+  "managed.title": "Agents",
   "managed.active": "未归档",
   "managed.archived": "已归档",
   "managed.working": "正在运行",
