@@ -740,11 +740,13 @@ function AgentKind({ a, missing, modes, at, program }: { program?: import("./pro
     );
   return (
     <Block>
-      <div className="flex min-h-11 min-w-0 items-center gap-2 px-2 text-sm font-medium">
-        <Logo agent={a} size={16} className="shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{agentName(a)}</span>
-        <span className="shrink-0 text-xs font-normal text-ink-3 tabular-nums">{missing ? t("home.notInstalled") : (a !== "dsh" && program?.version) || at?.version || t("home.installed")}</span>
-      </div>
+      <Field label={<span className="flex items-center gap-2 font-medium"><Logo agent={a} size={16} />{agentName(a)}</span>}>
+        <span className="truncate tabular-nums">
+          {a !== "dsh" && program?.source
+            ? program.version || t(program.path ? "home.installed" : "home.notInstalled")
+            : missing ? t("home.notInstalled") : at?.version || t("home.installed")}
+        </span>
+      </Field>
       {me?.bash && program && <ProgramRow row={program} />}
       {me?.bash && s && modes.length > 1 && (
         <Field label={t("manage.approval")}>

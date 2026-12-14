@@ -5,6 +5,7 @@ import { useQuery } from "./api/query";
 import { t } from "./i18n";
 import { programsPath, programsQ, type Action, type Program } from "./programs";
 import { errText, toast } from "./toast";
+import { Field } from "./rows";
 import { useSure } from "./ui";
 
 export function usePrograms(enabled: boolean) {
@@ -26,41 +27,65 @@ function Command({ action, row, run }: { action: Action; row: Program; run: () =
   const safe = action === "check" || (!row.idle && (action === "install" || action === "upgrade"));
   const { armed, disarm, press } = useSure(run, safe, row.idle);
   const label = t(`pkg.${action}`);
-  return <button type="button" className={`g-press rounded-md px-2 py-1.5 hover:g-picked ${armed || action === "uninstall" ? "text-err" : "text-ink"}`}
+  return <button type="button" className={`g-press min-h-8 rounded-md px-2 py-1.5 text-sm hover:bg-ink/6 pointer-coarse:min-h-10 ${armed || action === "uninstall" ? "text-err" : "text-ink"}`}
     onClick={press} onBlur={disarm}>{armed ? t(row.idle ? "pkg.stop" : "pkg.confirm", { action: label, n: row.idle }) : label}</button>;
 }
 
+const progress = {
+  detect: "pkg.detect", check: "pkg.checking", install: "pkg.installing", upgrade: "pkg.upgrading",
+  reinstall: "pkg.reinstalling", uninstall: "pkg.uninstalling",
+} as const;
+
 export function ProgramRow({ row }: { row: Program }) {
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<Action>();
   const qc = useQueryClient();
   const run = async (action: Action) => {
-    setPending(true);
+    setPending(action);
     try {
-      await write("POST", programsPath, { agent: row.agent, action, stopIdle: action !== "check" && row.idle > 0 });
+      const job = await write<Program>("POST", programsPath, { agent: row.agent, action, stopIdle: action !== "check" && row.idle > 0 });
+      // An older poll must not overwrite the accepted job. Counts come from GET only.
+      await qc.cancelQueries({ queryKey: programsQ.queryKey });
+      qc.setQueryData<Program[]>(programsQ.queryKey, (rows) =>
+        rows?.map((p) => p.agent === job.agent ? { ...job, idle: p.idle, busy: p.busy } : p));
       await qc.invalidateQueries({ queryKey: programsQ.queryKey });
     } catch (e) {
       toast(t(`pkg.${action}`), { error: true, description: errText(e) });
-    } finally { setPending(false); }
+    } finally {
+      setPending(undefined);
+    }
   };
-  const source = row.source === "native" ? t("pkg.native") : row.source === "manual" ? t("pkg.manual") : row.source;
-  return <div className="min-w-0 px-2 pb-2 text-xs text-ink-3">
-    {row.agent === "dsh" && <div>{t("pkg.desktop")}</div>}
-    <div className="flex flex-wrap items-center gap-x-3">
-      <span>{source} {row.version}</span>
-      {row.latest && <span>{t("pkg.latest")} {row.latest}</span>}
-      {row.latest && row.version && row.latest !== row.version &&
-        <span className="rounded-md bg-ink px-1.5 py-0.5 text-[11px] font-medium text-paper">{t("pkg.available")}</span>}
-      {row.idle > 0 && <span>{t("pkg.idle", { n: row.idle })}</span>}
+  const running = pending ?? row.running;
+  const stage = row.running && row.running === running ? row.log?.at(-1) : undefined;
+  const source = row.source === "native" ? t("pkg.native") : row.source === "manual" ? t("pkg.manual") :
+    row.source === "brew" ? "Homebrew" : row.source;
+  const current = !!row.version && row.version === row.latest;
+  const actions = row.actions?.filter((a) => a !== "upgrade" || !current) ?? [];
+  return <>
+    {row.agent === "dsh" && <Field label={t("pkg.standalone")}>{row.version || (row.path ? t("home.installed") : t("home.notInstalled"))}</Field>}
+    {row.path && <>
+      <Field label={t("pkg.source")}>{source}</Field>
+      <Field label={t("pick.path")}><span className="min-w-0 select-text truncate text-xs text-ink-3" title={row.path}>{row.path}</span></Field>
+    </>}
+    {!running && row.latest && <Field label={t("pkg.update")}>
+      {current ? t("app.upToDate") : <>
+        {row.version && actions.includes("upgrade") && <span className="font-medium text-ink">{t("pkg.available")}</span>}
+        <span className="truncate tabular-nums">{row.latest}</span>
+      </>}
+    </Field>}
+    <div className="flex min-h-10 flex-wrap items-center justify-end gap-1 px-2.5 py-1">
+      {running ? <span role="status" className="text-sm text-ink-2">
+        {t(progress[running])}
+        {(stage === "preflight" || stage === "verify") && <span className="ml-2 text-xs text-ink-3">{t(`pkg.${stage}`)}</span>}
+      </span> : <>
+        <Command row={row} action="check" run={() => void run("check")} />
+        {!row.busy && actions.map((a) => <Command key={a} row={row} action={a} run={() => void run(a)} />)}
+      </>}
     </div>
-    {row.path && <div className="select-text break-all">{row.path}</div>}
-    {row.agent === "claude" && row.source === "native" && <div>{t("pkg.keep")}</div>}
-    {row.busy > 0 && <div>{t("pkg.busy", { n: row.busy })}</div>}
-    {row.running || pending ? <div className="py-2">{row.running && t(`pkg.${row.running}`)}</div> :
-      <div className="-mx-2 flex flex-wrap text-sm">
-        {(["check", ...(row.busy ? [] : row.actions ?? [])] as Action[]).map((a) =>
-          <Command key={a} row={row} action={a} run={() => void run(a)} />)}
-      </div>}
-    {row.log?.map((stage) => t(`pkg.${stage}`)).join(" → ")}
-    {row.error && <div className="select-text break-words text-err">{row.error}</div>}
-  </div>;
+    {!running && <div className="flex flex-col gap-1 px-2.5 text-xs leading-5 text-ink-3 empty:hidden">
+      {row.error && <div role="alert" className="select-text break-all text-err">{row.error}</div>}
+      {row.busy > 0 ? <span>{t("pkg.busy", { n: row.busy })}</span> : row.idle > 0 && <span>{t("pkg.idle", { n: row.idle })}</span>}
+      {row.agent === "dsh" && <span>{t("pkg.desktop")}</span>}
+      {row.agent === "claude" && row.source === "native" && <span>{t("pkg.keep")}</span>}
+    </div>}
+  </>;
 }

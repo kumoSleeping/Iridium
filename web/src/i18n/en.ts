@@ -1,6 +1,14 @@
 import type { Dict } from "./zh";
 
 export const en: Dict = {
+  "pkg.source": "Installed via",
+  "pkg.checking": "Checking for updates",
+  "pkg.installing": "Installing",
+  "pkg.upgrading": "Upgrading",
+  "pkg.reinstalling": "Reinstalling",
+  "pkg.uninstalling": "Uninstalling",
+  "pkg.update": "Updates",
+  "pkg.standalone": "Standalone CLI",
   "pkg.available": "Update available",
   "space.both": "Iridium and native history",
   "space.reviewRepair": "Review sessions to archive",

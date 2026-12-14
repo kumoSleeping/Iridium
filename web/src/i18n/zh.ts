@@ -1,6 +1,14 @@
 // The source of truth for UI strings; en.ts must have exactly these keys. Little text: most of
 // these are tooltips and aria-labels behind icons.
 export const zh = {
+  "pkg.source": "安装来源",
+  "pkg.checking": "检查更新中",
+  "pkg.installing": "安装中",
+  "pkg.upgrading": "升级中",
+  "pkg.reinstalling": "重装中",
+  "pkg.uninstalling": "卸载中",
+  "pkg.update": "更新",
+  "pkg.standalone": "独立 CLI",
   "pkg.available": "可升级",
   "space.both": "Iridium 和原生记录",
   "space.reviewRepair": "查看待归档会话",
