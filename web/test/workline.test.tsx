@@ -80,6 +80,44 @@ test("pressed: the recorded span determines the rows even if the live tool count
   expect(isOpen("c2", 5)).toBe(false);
 });
 
+test("messages sharing a record start each show only the steps through their own end", () => {
+  const session = "shared";
+  seedSpans([{ session, from: 10, to: 30, brief: true, blocks: [
+    { at: "10.0", kind: "tool", id: "a", name: "Read" },
+    { at: "15.0", kind: "tool", id: "b", name: "Edit" },
+    { at: "20.0", kind: "tool", id: "c", name: "Bash", input: '{"command":"go test"}' },
+  ] }]);
+  const host = draw(
+    <>
+      <section><WorkLine channel="shared" n={1} session={session} span={{ from: 10, to: 20 }} may /></section>
+      <section><WorkLine channel="shared" n={2} session={session} span={{ from: 10, to: 30 }} may /></section>
+    </>,
+  );
+  const earlier = host.firstElementChild!;
+  const later = host.lastElementChild!;
+  act(() => earlier.querySelector("button")!.click());
+  act(() => later.querySelector("button")!.click());
+  expect(earlier.textContent).toContain("Edit");
+  expect(earlier.textContent).not.toContain("go test");
+  expect(later.textContent).toContain("Edit");
+  expect(later.textContent).toContain("go test");
+});
+
+test("extending a completed span includes steps clipped from the last page", async () => {
+  knowMe({ id: "home/a", app: "home", login: "a" });
+  const blocks = [
+    { at: "10.0", kind: "tool", id: "a", name: "Read" },
+    { at: "20.0", kind: "tool", id: "b", name: "Edit" },
+  ];
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    const start = Number(JSON.parse(String(init.body)).next);
+    return Response.json({ data: [], _data: { start, end: 30, brief: true, blocks: blocks.filter((b) => parseInt(b.at) >= start) } });
+  });
+  await readSteps("extending", 10, 20);
+  const longer = await readSteps("extending", 10, 30);
+  expect(allStepsOf(longer.blocks, false).map((s) => s.name)).toEqual(["Read", "Edit"]);
+});
+
 test("step spans persist via collectSpans/restoreSpans and draw without refetching", async () => {
   knowMe({ id: "home/a", app: "home", login: "a" });
   let fetches = 0;

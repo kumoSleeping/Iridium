@@ -35,7 +35,8 @@ export const spanKey = (session: string, from: number) => `${session} ${from}`;
 export const spanBlocks = (session: string, from: number): Block[] | undefined => spans.get(spanKey(session, from))?.blocks;
 export const spanWhole = (session: string, from: number, to?: number) => {
   const sp = spans.get(spanKey(session, from));
-  return !!sp?.whole && (to === undefined || sp.to === to);
+  // Messages can share a start. WorkLine clips the shared record at each message's end.
+  return !!sp?.whole && (to === undefined || (sp.to !== undefined && sp.to >= to));
 };
 export const spanBrief = (session: string, from: number) => !!spans.get(spanKey(session, from))?.brief;
 export const spansVersion = () => spanVer;
@@ -47,7 +48,9 @@ export function readSteps(session: string, from: number, to?: number, want?: num
   let sp = spans.get(k);
   if (!sp) spans.set(k, (sp = { blocks: [], next: from, whole: false }));
   const it = sp;
-  if (to !== undefined && to !== it.to) {
+  if (to !== undefined && (it.to === undefined || to > it.to)) {
+    // The last page may have extended past the end we kept. Resume at the first omitted line.
+    if (it.to !== undefined) it.next = Math.min(it.next, it.to);
     it.to = to;
     it.whole = it.next >= to;
     if (it.whole) {
@@ -175,22 +178,23 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
   let changed = false;
   for (const item of items) {
     if (!item.session || typeof item.from !== "number") continue;
-    const ended = typeof item.to === "number" && item.to > item.from;
-    if (!item.blocks.length && !ended) continue;
+    const end = typeof item.to === "number" && item.to > item.from ? item.to : undefined;
+    if (!item.blocks.length && end === undefined) continue;
     const k = spanKey(item.session, item.from);
     const cur = spans.get(k);
     const isBrief = item.brief ?? false;
     // The first screen can fill in a result (including its pictures) without
-    // adding a step. Keep a complete span over an unfinished one.
-    if (cur && (!cur.brief || cur.blocks.length > item.blocks.length || (cur.whole && !ended))) continue;
-    if (cur && cur.whole && ended && !cur.blocks.length && !item.blocks.length) continue;
+    // adding a step. Keep the longest completed range even when step counts tie.
+    if (cur && (!cur.brief || cur.blocks.length > item.blocks.length)) continue;
+    if (cur?.whole && (end === undefined || (cur.to !== undefined && cur.to > end))) continue;
+    if (cur?.whole && cur.to === end && !cur.blocks.length && !item.blocks.length) continue;
     const last = item.blocks.at(-1);
-    const next = Math.max(ended ? item.to! : 0, last ? lineOf(last) + 1 : item.from);
+    const next = Math.max(end ?? 0, last ? lineOf(last) + 1 : item.from);
     spans.set(k, {
       blocks: item.blocks,
       next,
-      ...(ended ? { to: item.to } : {}),
-      whole: ended,
+      ...(end !== undefined ? { to: end } : {}),
+      whole: end !== undefined,
       brief: isBrief,
     });
     changed = true;
