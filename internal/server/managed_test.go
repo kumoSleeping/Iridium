@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ident"
@@ -147,6 +148,56 @@ func TestManagedAgents(t *testing.T) {
 
 // POST /v1/internal/channels/archive archives and restores channels in one batch
 // and enforces channel management permissions before any write.
+func TestArchiveChannelMembers(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	s := l.s
+	create := func() string {
+		ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
+		l.waitReply("web", ch, "ok: first")
+		return ch
+	}
+	a, b := create(), create()
+	own, shared := l.agentOf(a), l.agentOf(b)
+	child, err := s.m.Create(t.Context(), api.NewSession{Cwd: l.work, Caller: own}, "ir:"+own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.want(200, "web", "POST", "/v1/internal/channels/"+a+"/members", api.NewMember{Session: shared}, nil)
+	patch := func(ch string, on bool) {
+		l.wantSat(200, "web", "channel.update", patchBody(ch, api.SessionPatch{Archived: &on}), nil)
+	}
+	patch(b, true)
+	if st, err := s.ss.State(shared); err != nil || st.Archived || !st.Live || len(s.ch.Of(shared)) != 2 {
+		t.Fatalf("shared agent: %+v %v", st, err)
+	}
+	patch(a, true)
+	// Archive requests a stop; Live clears when the holder reports its exit.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st, err := s.ss.State(own)
+		if err != nil || !st.Archived || s.ch.In(a, own) || time.Now().After(deadline) {
+			t.Fatalf("owned agent: %+v %v", st, err)
+		}
+		if !st.Live {
+			break
+		}
+	}
+	if st, err := s.ss.State(shared); err != nil || st.Archived || !s.ch.In(a, shared) {
+		t.Fatalf("borrowed agent: %+v %v", st, err)
+	}
+	if st, err := s.ss.State(child); err != nil || !st.Archived {
+		t.Fatalf("launched child: %+v %v", st, err)
+	}
+	patch(a, false)
+	if ms := s.archivedOf(a); len(ms) != 1 || ms[0].Session != own {
+		t.Fatalf("recoverable agents: %+v", ms)
+	}
+	l.want(200, "web", "POST", "/v1/internal/channels/"+a+"/archived/"+ident.AgentOf(s.self, own), nil, nil)
+	if st, err := s.ss.State(own); err != nil || st.Archived || !s.ch.In(a, own) {
+		t.Fatalf("restored agent: %+v %v", st, err)
+	}
+}
+
 func TestArchiveChannelsBatch(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
@@ -169,11 +220,17 @@ func TestArchiveChannelsBatch(t *testing.T) {
 	if st, err := s.ss.State(w.a); err != nil || st.Archived {
 		t.Fatalf("partial archive on error: %+v %v", st, err)
 	}
-	// Batch archive both channels at once.
+	// Batch archive both channels at once, including an agent shared only between them.
+	w.l.want(200, "socket", "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Session: w.helperA}, nil)
 	call('T', 200, true, w.a, w.b)
 	for _, ch := range []string{w.a, w.b} {
 		if st, err := s.ss.State(ch); err != nil || !st.Archived {
 			t.Fatalf("channel %s not archived: %+v %v", ch, st, err)
+		}
+	}
+	for _, id := range []string{w.helperA, w.helperA2, w.helperB} {
+		if st, err := s.ss.State(id); err != nil || !st.Archived || len(s.ch.Of(id)) != 0 {
+			t.Fatalf("batch member %s: %+v %v", id, st, err)
 		}
 	}
 	// Batch restore both channels at once.

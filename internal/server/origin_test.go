@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,7 +89,9 @@ func (r *restartRig) up() (*live, func()) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", r.cfg.SocketPath())
 	}}}}
 	l := &live{t: t, s: srv, cfg: r.cfg, work: r.work, base: "http://" + tcp.Addr().String(), web: stateClient(r.cfg.StatePath()), sock: sock}
-	return l, func() { cancel(); <-done; srv.Close(); m.Close() }
+	stop := sync.OnceFunc(func() { cancel(); <-done; srv.Close(); m.Close() })
+	t.Cleanup(stop)
+	return l, stop
 }
 
 // asWeb is method path (/v1/…) by login of this node on l: the status, the answer into out.

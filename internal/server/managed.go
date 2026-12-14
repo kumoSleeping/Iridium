@@ -195,12 +195,99 @@ func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "channels and archived are required")
 		return
 	}
-	if err := s.m.ArchiveBatch(r.Context(), ids, *req.Archived); err != nil {
+	if err := s.archiveChannelSet(r.Context(), c, ids, *req.Archived); err != nil {
 		s.memberFault(w, err)
 		return
 	}
-	s.membersChanged()
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// A channel owns only agents started for it. A subscription elsewhere (including
+// a peer holding a local session) must never lose its agent as a side effect.
+// Restore the channel alone: its archived members are individually recoverable.
+func (s *Server) archiveChannelSet(ctx context.Context, c caller, channels []string, on bool) error {
+	var refresh []string
+	defer func() { s.membersChanged(refresh...) }()
+	if !on || !s.nonGuest(c) || c.byAgent() || !c.person() {
+		return s.m.ArchiveBatch(ctx, channels, on)
+	}
+	vis, err := s.st.Visibility()
+	if err != nil {
+		return err
+	}
+	held, err := s.st.KeptUnder(session.HeldKey)
+	if err != nil {
+		return err
+	}
+	shared := make(map[string]bool)
+	for key, value := range held {
+		if id, _, ok := session.ParseHeldKey(key); ok {
+			if _, valid := session.ParseHeldValue(value); valid {
+				shared[id] = true
+			}
+		}
+	}
+	selected := make(map[string]bool, len(channels))
+	for _, ch := range channels {
+		selected[ch] = true
+	}
+	var roots []string
+	leave := map[string][]string{}
+	for _, ch := range channels {
+		for _, id := range s.ch.Agents(ch) {
+			if sp := s.spawnedOf(id); sp == nil || sp.Channel != ch {
+				continue
+			}
+			chs := s.ch.Of(id)
+			if slices.ContainsFunc(chs, func(other string) bool {
+				row, ok := vis.Row("", other)
+				return !selected[other] && (!ok || row.Shown)
+			}) {
+				continue
+			}
+			if shared[id] {
+				continue
+			}
+			roots = append(roots, id)
+			for _, other := range chs {
+				if selected[other] {
+					leave[id] = append(leave[id], other)
+				}
+			}
+		}
+	}
+	if len(roots) == 0 {
+		return s.m.ArchiveBatch(ctx, channels, true)
+	}
+	rows, err := s.m.AgentRows(ctx)
+	if err != nil {
+		return err
+	}
+	// A child with memberships must qualify in its own right. Do not cross
+	// a shared launcher into its subtree, even for a channel-less grandchild.
+	for i, row := range rows {
+		if row.Launcher == "" || leave[row.ID] != nil {
+			continue
+		}
+		if shared[row.ID] || len(s.ch.Of(row.ID)) > 0 {
+			rows[i].Launcher = ""
+		}
+	}
+	agents := session.ArchiveIDs(rows, roots, true)
+	all := append(slices.Clone(channels), agents...)
+	if err := s.archiveSessionsBatch(ctx, all, true); err != nil {
+		return err
+	}
+	refresh = slices.DeleteFunc(all, func(id string) bool { return s.far.Far(id) != "" })
+	for _, id := range agents {
+		for _, ch := range leave[id] {
+			if err := s.leaveAgent(c, ch, id, true, false); err != nil {
+				return err
+			}
+		}
+		s.farLeft(ctx, id)
+	}
+	return nil
 }
 
 // archiveSessionsBatch archives or restores local IDs in one store transaction
@@ -337,28 +424,35 @@ func (s *Server) removeAgents(ctx context.Context, c caller, ids []string, only 
 		}
 	}()
 	for _, id := range uniq {
-		member := ident.AgentOf(s.self, id)
 		touched[id] = true
 		for _, ch := range byID[id] {
-			was, ok := s.memberRow(ch, member)
-			if !ok {
-				return nil, channel.ErrNoMember
-			}
-			if err := s.ch.Leave(ch, member); err != nil {
+			if err := s.leaveAgent(c, ch, id, archive, !autoArchiveCh[ch] && !alreadyArchivedCh[ch]); err != nil {
 				return nil, err
 			}
-			if app := s.far.Far(id); app != "" {
-				s.sat.AgentLeft(ch, id, app)
-			}
 			touched[ch] = true
-			if archive {
-				s.keepArchived(ch, was)
-			}
-			if !autoArchiveCh[ch] && !alreadyArchivedCh[ch] {
-				s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})
-			}
 		}
 		s.farLeft(ctx, id)
 	}
 	return archivedChList, nil
+}
+
+func (s *Server) leaveAgent(c caller, ch, id string, archive, announce bool) error {
+	member := ident.AgentOf(s.self, id)
+	was, ok := s.memberRow(ch, member)
+	if !ok {
+		return channel.ErrNoMember
+	}
+	if err := s.ch.Leave(ch, member); err != nil {
+		return err
+	}
+	if app := s.far.Far(id); app != "" {
+		s.sat.AgentLeft(ch, id, app)
+	}
+	if archive {
+		s.keepArchived(ch, was)
+	}
+	if announce {
+		s.tellMembers(c, ch, fmt.Sprintf("@%s 离开了频道", was.Shown()), channel.Event{Type: "leave", Member: member, Nick: was.Shown()})
+	}
+	return nil
 }

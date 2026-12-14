@@ -213,6 +213,8 @@ func (s *Server) keepFarState(st api.SessionState) {
 	}
 	s.farSaved.at[st.ID] = time.Now()
 	s.farSaved.mu.Unlock()
+	// A push queued before Leave can arrive after it. Membership is local.
+	st.In = s.ch.Of(st.ID)
 	st.Offline = false
 	b, err := json.Marshal(st)
 	if err == nil {
@@ -414,7 +416,23 @@ func (s *Server) farOf(id string) (farRow, bool) {
 // last state saying so, to be brought back.
 func (s *Server) farLeft(ctx context.Context, id string) {
 	r, ok := s.farOf(id)
-	if !ok || len(s.ch.Of(id)) > 0 {
+	if !ok {
+		return
+	}
+	// Archive's state push precedes Leave. Replace that snapshot even within
+	// the throttle window, serialized with incoming state and dropFar.
+	s.farSaved.updates.Lock()
+	if st, _ := s.far.FarLast(id); st != nil {
+		s.farHere(st)
+		st.Node = r.App
+		s.farSaved.mu.Lock()
+		delete(s.farSaved.at, id)
+		s.farSaved.mu.Unlock()
+		s.keepFarState(*st)
+		s.hub.Set("session:"+id, *st)
+	}
+	s.farSaved.updates.Unlock()
+	if len(s.ch.Of(id)) > 0 {
 		return
 	}
 	if err := s.far.Remote(r.App).Close(ctx, id); err != nil {

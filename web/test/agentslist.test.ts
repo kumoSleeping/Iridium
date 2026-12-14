@@ -1,12 +1,19 @@
 import { describe, expect, test } from "vitest";
 import type { ManagedAgent } from "../src/api/types.gen";
-import { affectedAgents, agentGroups, agentSections, olderFromGroup, olderFromRow, olderPickedSet, pickRange, toggleBatch } from "../src/agentslist";
+import { affectedAgents, agentGroups, agentSections, chunkAgents, olderFromGroup, olderFromRow, olderPickedSet, pickRange, toggleBatch } from "../src/agentslist";
 
 const row = (id: string, date: string, more: Partial<ManagedAgent> = {}): ManagedAgent => ({
   id, name: id, status: "idle", agent: "claude", updatedAt: new Date(date).getTime(), ...more,
 });
 
 describe("managed agents", () => {
+  test("a bridge keeps whole channels together even above the chunk target", () => {
+    const a = { id: "a", name: "A" }, b = { id: "b", name: "B" };
+    const rows = [row("one", "2026-01-01", { in: [a] }), row("two", "2026-01-01", { in: [b] }),
+      row("bridge", "2026-01-01", { in: [a, b] })];
+    expect(chunkAgents(["one", "other", "two", "bridge"], rows, 2)).toEqual([["one", "bridge", "two"], ["other"]]);
+  });
+
   test("recent calendar days take precedence across New Year, each row appears once", () => {
     const rows = [
       row("old", "2024-01-01T12:00"),

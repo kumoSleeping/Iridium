@@ -312,6 +312,12 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	// rest is done.
 	color := p.Color
 	p.Color = nil
+	if _, channel := s.ch.Channel(id); channel && p.Archived != nil {
+		if err := s.archiveChannelSet(ctx, cl, []string{id}, *p.Archived); err != nil {
+			return err
+		}
+		p.Archived = nil
+	}
 	err := s.patch(ctx, id, p)
 	if errors.Is(err, errPatchManager) {
 		return errors.Unwrap(err)

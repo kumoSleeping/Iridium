@@ -25,6 +25,18 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// Direct holders start in a separate session. A test binary killed by a
+	// timeout cannot run Cleanup; ask the holder to shut down its agent too.
+	if len(os.Args) > 1 && os.Args[1] == "hold" {
+		go func(parent int) {
+			for parent != 1 && os.Getppid() == parent {
+				time.Sleep(time.Second)
+			}
+			if self, err := os.FindProcess(os.Getpid()); err == nil {
+				_ = self.Signal(os.Interrupt)
+			}
+		}(os.Getppid())
+	}
 	if code, ok := testagent.Main(); ok {
 		os.Exit(code)
 	}
