@@ -1004,8 +1004,16 @@ func TestFarAgentCard(t *testing.T) {
 	nick := b.s.ch.ShownIn(ch, far)
 	b.send("web", ch, api.Send{Text: "@" + nick + " back"})
 	b.waitSaid("web", ch, "ok: #", `<at name="`+nick+`" platform="east"/> back`)
+	// An old archived subscription must not keep the peer alive.
+	old := b.create(200, "web", api.NewSession{Cwd: atHost(b.work)})
+	b.want(200, "web", "POST", "/v1/internal/channels/"+old+"/members", api.NewMember{Session: far}, nil)
 	on := true
-	b.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{ch}, Archived: &on}, nil)
+	for _, id := range []string{old, ch} {
+		b.want(200, "web", "POST", "/v1/internal/channels/archive", api.ArchiveChannels{Channels: []string{id}, Archived: &on}, nil)
+	}
+	if b.s.ch.In(old, far) || len(b.s.archivedOf(old)) != 1 {
+		t.Fatal("archived subscription not moved to recoverable members")
+	}
 	checkSnapshot()
 	if a.s.remoteHolder(far) != "" || b.s.ch.In(ch, far) {
 		t.Fatal("channel archive did not release the peer")

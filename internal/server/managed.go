@@ -231,7 +231,7 @@ func (s *Server) archiveChannelSet(ctx context.Context, c caller, channels []str
 	for _, ch := range channels {
 		selected[ch] = true
 	}
-	var roots []string
+	var roots, extra []string
 	leave := map[string][]string{}
 	for _, ch := range channels {
 		for _, id := range s.ch.Agents(ch) {
@@ -249,9 +249,10 @@ func (s *Server) archiveChannelSet(ctx context.Context, c caller, channels []str
 				continue
 			}
 			roots = append(roots, id)
+			leave[id] = chs
 			for _, other := range chs {
-				if selected[other] {
-					leave[id] = append(leave[id], other)
+				if !selected[other] {
+					extra = append(extra, other)
 				}
 			}
 		}
@@ -278,7 +279,7 @@ func (s *Server) archiveChannelSet(ctx context.Context, c caller, channels []str
 	if err := s.archiveSessionsBatch(ctx, all, true); err != nil {
 		return err
 	}
-	refresh = slices.DeleteFunc(all, func(id string) bool { return s.far.Far(id) != "" })
+	refresh = append(slices.DeleteFunc(all, func(id string) bool { return s.far.Far(id) != "" }), extra...)
 	for _, id := range agents {
 		for _, ch := range leave[id] {
 			if err := s.leaveAgent(c, ch, id, true, false); err != nil {
