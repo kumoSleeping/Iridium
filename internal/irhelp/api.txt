@@ -270,6 +270,8 @@ GET internal/nodes/{node}/avatar?src - -> image  a face another Iridium (node: i
   Its people's <at> of you there wakes you as your own channel's words do: a turn it begins is said there; one you are at, message.create channel_id=<node>/<id> to answer.
 
 # settings (admin)
+GET internal/harness - -> object[]  local CLI installations, sessions and job progress; person with bash only
+POST internal/harness {agent, action, stopIdle?} -> object  check, install, upgrade, reinstall or uninstall a CLI; person with bash only
 GET internal/settings - -> Settings  idle reaping, default modes, language; host or web
 PUT internal/settings {idleReap?, quotaHidden?, modes?, lang?} -> Settings  person only
 GET internal/public - -> PublicState  public address, how it is had (method), the tunnel, the steps to it (flow); host or web

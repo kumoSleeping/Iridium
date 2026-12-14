@@ -14,6 +14,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { BarChart3, Ellipsis, Gamepad2, IdCard, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { queryClient } from "./api/client";
+import { programsQ } from "./programs";
 import type { Need, Workspace } from "./api/types.gen";
 import { firstScreen, mayPrefetch} from "./chats";
 import { NewHere } from "./create";
@@ -149,7 +150,10 @@ const loadPanels = () => {
   for (const p of [SettingsPanel, SettingsWindow, UsagePage, Jump]) void p.load().catch(() => {});
   const me = queryClient.getQueryData<Me>(["me"]);
   // The quota, which the window's kinds of agent show (a non-guest's).
-  if (canUseHost(me)) void queryClient.prefetchQuery(quotaQ);
+  if (canUseHost(me)) {
+    void queryClient.prefetchQuery(quotaQ);
+    void queryClient.prefetchQuery(programsQ);
+  }
   if (me?.local && me?.admin) void queryClient.prefetchQuery(publicQ);
   // The cache's figures, which the window's 这个浏览器 shows.
   void import("./device/state").then((m) => m.ahead());

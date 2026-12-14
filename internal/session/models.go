@@ -83,6 +83,10 @@ func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, start bool) ([]a
 	key := string(a)
 	mark := m.LoginMark(a)
 	m.probeMu.Lock()
+	if _, locked := m.maintaining.Load(a); locked {
+		m.probeMu.Unlock()
+		return nil, nil, "", errMaintaining
+	}
 	p := m.probes[key]
 	fails := 0
 	if p != nil && p.mark != mark {

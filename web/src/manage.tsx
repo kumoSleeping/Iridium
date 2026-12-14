@@ -54,6 +54,7 @@ import { GitHubFold, GitHubWho, githubQ } from "./github";
 import { t, useLang } from "./i18n";
 import { PublicAccessView, PublicLine, publicQ, usePublic } from "./publicaccess";
 import { Field, SureFoot, Unfold } from "./rows";
+import { ProgramRow, usePrograms } from "./programrow";
 import { ahead, useAhead } from "./prefetch";
 import type { SettingsTab } from "./route";
 import { rolesBoardAhead, useRoles } from "./roles";
@@ -661,6 +662,7 @@ function AgentsPage({ computers }: { computers: App[] }) {
   const s = useSettings().data;
   const kinds = useAgents().data ?? [];
   const host = computers.find((a) => a.host)?.computer?.agents;
+  const programs = usePrograms(!!me?.bash);
   const idle = s?.idleReap ?? "1h";
   const setIdle = (v: string) =>
     void api.putSettings({ idleReap: v }).then(
@@ -678,14 +680,14 @@ function AgentsPage({ computers }: { computers: App[] }) {
         </Block>
       )}
       {kinds.map((x) => (
-        <AgentKind key={x.agent} a={x.agent} missing={x.missing} modes={x.modes} at={host?.find((y) => y.agent === x.agent)} />
+        <AgentKind key={x.agent} program={programs?.find((p) => p.agent === x.agent)} a={x.agent} missing={x.missing} modes={x.modes} at={host?.find((y) => y.agent === x.agent)} />
       ))}
     </div>
   );
 }
 
 /** A kind of agent on the Agent page: its line, then what is set of it here. */
-function AgentKind({ a, missing, modes, at }: { a: Agent; missing?: boolean; modes: string[]; at?: ExecAgent }) {
+function AgentKind({ a, missing, modes, at, program }: { program?: import("./programs").Program; a: Agent; missing?: boolean; modes: string[]; at?: ExecAgent }) {
   const qc = useQueryClient();
   const me = useMe().data;
   const s = useSettings().data;
@@ -700,8 +702,9 @@ function AgentKind({ a, missing, modes, at }: { a: Agent; missing?: boolean; mod
       <div className="flex min-h-11 min-w-0 items-center gap-2 px-2 text-sm font-medium">
         <Logo agent={a} size={16} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate">{agentName(a)}</span>
-        <span className="shrink-0 text-xs font-normal text-ink-3 tabular-nums">{missing ? t("home.notInstalled") : at?.version || t("home.installed")}</span>
+        <span className="shrink-0 text-xs font-normal text-ink-3 tabular-nums">{missing ? t("home.notInstalled") : (a !== "dsh" && program?.version) || at?.version || t("home.installed")}</span>
       </div>
+      {me?.bash && program && <ProgramRow row={program} />}
       {me?.bash && s && modes.length > 1 && (
         <Field label={t("manage.approval")}>
           {/* Its choices wrap onto a second line where they do not fit, none cut off (kumo, 2026-12-08). */}

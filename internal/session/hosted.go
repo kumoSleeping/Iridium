@@ -356,6 +356,9 @@ func (m *Manager) SetCwd(ctx context.Context, id, cwd string) error {
 func (h *Hosted) start(ctx context.Context) error {
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
+	if _, locked := h.m.maintaining.Load(h.meta.Agent); locked && h.meta.Machine == "" {
+		return errMaintaining
+	}
 	if err := h.stopped(ctx); err != nil {
 		return err
 	}

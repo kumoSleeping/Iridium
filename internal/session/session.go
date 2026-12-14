@@ -152,8 +152,9 @@ type Manager struct {
 	// it (readEnded).
 	ended0 []*Hosted
 
-	probeMu sync.Mutex
-	probes  map[string]*modelProbe // ProbeModels', by agent and machine
+	maintaining sync.Map // api.Agent -> struct{} while replacing a local program
+	probeMu     sync.Mutex
+	probes      map[string]*modelProbe // ProbeModels', by agent and machine
 	// marker: LoginMark's, made at its first use (its key kept in the store).
 	markerOnce sync.Once
 	marker     *agentlogin.Marker
