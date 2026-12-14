@@ -835,7 +835,23 @@ func (h *Hosted) takenLocked(note func(Notice)) {
 }
 
 func (h *Hosted) stop(ctx context.Context) error {
+	return h.requestStop(ctx, false)
+}
+
+// An idle-only stop must commit the stop request under the same locks
+// that exclude input delivery and changes to the current turn.
+func (h *Hosted) requestStop(ctx context.Context, idleOnly bool) error {
+	if idleOnly {
+		if !h.qmu.TryLock() {
+			return errors.New("session receiving input")
+		}
+		defer h.qmu.Unlock()
+	}
 	h.mu.Lock()
+	if idleOnly && !h.maintenanceIdleLocked() {
+		h.mu.Unlock()
+		return errors.New("session became busy")
+	}
 	// The launcher can finish before the holder reports the exit. An archive
 	// reaching the same child twice only needs one stop request.
 	if !h.live || h.stopAsked {

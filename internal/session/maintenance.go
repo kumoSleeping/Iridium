@@ -36,7 +36,7 @@ func (m *Manager) ProgramUse(a api.Agent) (busy int, idle []*Hosted) {
 		}
 		h.mu.Lock()
 		if h.live || h.starting {
-			if h.caught.Load() && h.idleLocked() && len(h.queue) == 0 && !h.stopAsked && time.Since(h.givenAt) >= givenFor {
+			if h.maintenanceIdleLocked() {
 				idle = append(idle, h)
 			} else {
 				busy++
@@ -47,6 +47,10 @@ func (m *Manager) ProgramUse(a api.Agent) (busy int, idle []*Hosted) {
 		h.qmu.Unlock()
 	}
 	return
+}
+
+func (h *Hosted) maintenanceIdleLocked() bool {
+	return h.caught.Load() && h.idleLocked() && len(h.queue) == 0 && !h.stopAsked && time.Since(h.givenAt) >= givenFor
 }
 
 // Maintain excludes new starts (including queued input) until the command
@@ -75,10 +79,7 @@ func (m *Manager) Maintain(ctx context.Context, a api.Agent, stopIdle bool, run 
 		return fmt.Errorf("idle sessions: %d; confirmation required", len(idle))
 	}
 	for _, h := range idle {
-		if ok, _ := h.idleSince(); !ok {
-			return errors.New("session became busy")
-		}
-		if err := h.stop(ctx); err != nil {
+		if err := h.requestStop(ctx, true); err != nil {
 			return err
 		}
 	}

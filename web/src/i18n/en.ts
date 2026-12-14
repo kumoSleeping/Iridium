@@ -1,6 +1,7 @@
 import type { Dict } from "./zh";
 
 export const en: Dict = {
+  "pkg.available": "Update available",
   "space.both": "Iridium and native history",
   "space.reviewRepair": "Review sessions to archive",
   "space.title": "Storage and maintenance",

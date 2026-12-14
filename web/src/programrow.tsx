@@ -26,7 +26,7 @@ function Command({ action, row, run }: { action: Action; row: Program; run: () =
   const safe = action === "check" || (!row.idle && (action === "install" || action === "upgrade"));
   const { armed, disarm, press } = useSure(run, safe, row.idle);
   const label = t(`pkg.${action}`);
-  return <button type="button" className={`g-press rounded-md px-2 py-1.5 hover:g-picked ${armed || action === "uninstall" ? "text-err" : "text-accent"}`}
+  return <button type="button" className={`g-press rounded-md px-2 py-1.5 hover:g-picked ${armed || action === "uninstall" ? "text-err" : "text-ink"}`}
     onClick={press} onBlur={disarm}>{armed ? t(row.idle ? "pkg.stop" : "pkg.confirm", { action: label, n: row.idle }) : label}</button>;
 }
 
@@ -48,6 +48,8 @@ export function ProgramRow({ row }: { row: Program }) {
     <div className="flex flex-wrap items-center gap-x-3">
       <span>{source} {row.version}</span>
       {row.latest && <span>{t("pkg.latest")} {row.latest}</span>}
+      {row.latest && row.version && row.latest !== row.version &&
+        <span className="rounded-md bg-ink px-1.5 py-0.5 text-[11px] font-medium text-paper">{t("pkg.available")}</span>}
       {row.idle > 0 && <span>{t("pkg.idle", { n: row.idle })}</span>}
     </div>
     {row.path && <div className="select-text break-all">{row.path}</div>}

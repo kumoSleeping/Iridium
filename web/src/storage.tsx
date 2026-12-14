@@ -23,7 +23,7 @@ type Report = {
 };
 const path = "/v1/internal/storage";
 export const storageQ = { queryKey: ["disk-space"], queryFn: () => get<Report>(path), staleTime: 5000 };
-const key = "g-press rounded-md px-2 py-1.5 text-sm text-accent hover:g-picked disabled:opacity-40";
+const key = "g-press rounded-md px-2 py-1.5 text-sm text-ink hover:g-picked disabled:opacity-40";
 const input = "w-24 rounded-md bg-transparent px-2 py-1 text-right tabular-nums focus:ring-1";
 const note = "px-2.5 py-1 text-xs leading-5 text-ink-3";
 const amount = (v: Volume) => v.count + " / " + bytes(v.bytes);

@@ -1,8 +1,10 @@
 package session
 
 import (
-	"github.com/kumoSleeping/iridium/internal/api"
 	"testing"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/api"
 )
 
 func TestProgramMaintenance(t *testing.T) {
@@ -14,6 +16,24 @@ func TestProgramMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "idle holder", func() bool { _, idle := r.m.ProgramUse(api.AgentClaude); return len(idle) == 1 })
+	// Idle at preview time, but a fresh input arrived before the stop.
+	h, _ := r.m.get(id)
+	h.mu.Lock()
+	h.givenAt = time.Now()
+	h.mu.Unlock()
+	if err := h.requestStop(ctx, true); err == nil {
+		t.Fatal("stopped after delivery")
+	}
+	h.mu.Lock()
+	h.givenAt = time.Time{}
+	h.queue = append(h.queue, api.Queued{Paused: true})
+	h.mu.Unlock()
+	if err := h.requestStop(ctx, true); err == nil {
+		t.Fatal("stopped with queued input")
+	}
+	h.mu.Lock()
+	h.queue = nil
+	h.mu.Unlock()
 	run := func() error {
 		if st, err := r.m.State(id); err != nil || st.Live {
 			t.Fatal("not stopped", err)
