@@ -55,6 +55,7 @@ import { t, useLang } from "./i18n";
 import { PublicAccessView, PublicLine, publicQ, usePublic } from "./publicaccess";
 import { Field, SureFoot, Unfold } from "./rows";
 import { ProgramRow, usePrograms } from "./programrow";
+import { StorageRows, storageQ } from "./storage";
 import { ahead, useAhead } from "./prefetch";
 import type { SettingsTab } from "./route";
 import { rolesBoardAhead, useRoles } from "./roles";
@@ -414,7 +415,9 @@ export function SettingsWindow({
     ) : cur === "names" ? (
       <NamePoolPage close={onClose} />
     ) : cur === "agents" ? (
-      <AgentsPage computers={all} />
+      <AgentsPage computers={all} storage={() => open("storage")} />
+    ) : cur === "storage" && bash ? (
+      <div className="flex flex-col"><Head name={t("space.title")} /><StorageRows Block={Block} /></div>
     ) : cur === "managed" ? (
       <ManagedAgentsPage close={onClose} />
     ) : cur === "requests" ? (
@@ -656,7 +659,7 @@ const idleName = (v: string) => (v === "0" ? t("manage.off") : v === "30m" ? t("
  *  未安装, and under it what is set of it here: the approval a new session starts in (this
  *  machine's own way in), at Iridium's computer syncing new sessions and its install folder. A kind
  *  with nothing to set is its line alone. */
-function AgentsPage({ computers }: { computers: App[] }) {
+function AgentsPage({ computers, storage }: { computers: App[]; storage: () => void }) {
   const qc = useQueryClient();
   const me = useMe().data;
   const s = useSettings().data;
@@ -672,6 +675,7 @@ function AgentsPage({ computers }: { computers: App[] }) {
   return (
     <div className="flex flex-col">
       <Head name="Harness" />
+      {me?.bash && <Block><Field label={t("space.title")} onClick={storage} extra={{ onPointerEnter: () => void qc.prefetchQuery(storageQ), onPointerDown: () => void qc.prefetchQuery(storageQ) }}><HardDrive size={16} /></Field></Block>}
       {me?.bash && s && (
         <Block>
           <Field label={t("manage.idle")}>

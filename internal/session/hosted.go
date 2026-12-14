@@ -111,8 +111,9 @@ type Hosted struct {
 	unit string
 	drv  agent.Driver
 
-	startMu   sync.Mutex // one start at a time
-	pubMu     sync.Mutex // serializes state snapshot + hub.Set so older publishes cannot overwrite newer ones
+	removed   atomic.Bool // retired by permanent deletion
+	startMu   sync.Mutex  // one start at a time
+	pubMu     sync.Mutex  // serializes state snapshot + hub.Set so older publishes cannot overwrite newer ones
 	replaying atomic.Bool
 	// caught: the driver caught up with what an earlier daemon saw (the replay is over): what
 	// it says of the turn going on is so.
@@ -356,6 +357,9 @@ func (m *Manager) SetCwd(ctx context.Context, id, cwd string) error {
 func (h *Hosted) start(ctx context.Context) error {
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
+	if h.removed.Load() {
+		return ErrNotFound
+	}
 	if _, locked := h.m.maintaining.Load(h.meta.Agent); locked && h.meta.Machine == "" {
 		return errMaintaining
 	}
@@ -1662,6 +1666,10 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 func (h *Hosted) publish() {
 	h.tellIdle()
 	h.pubMu.Lock()
+	if h.removed.Load() {
+		h.pubMu.Unlock()
+		return
+	}
 	s := h.state(h.m.o.Store.Overlay(h.id), !h.shown())
 	h.m.o.Hub.Set("session:"+h.id, s)
 	h.mu.Lock()

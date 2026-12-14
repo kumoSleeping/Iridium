@@ -75,6 +75,7 @@ type Service struct {
 	dims      map[sumKey][2]int
 	uploads   map[string]*upload
 	loaded    bool
+	linkWrite sync.Mutex                   // serialize publication with orphan copy cleanup
 	links     map[string]link              // id → record, as read (links.go)
 	seenViz   map[string]seenVisualization // session NUL path → what its marker gave (visualization.go)
 	snapshots map[string]*snapshotJob      // link id → its snapshot being taken

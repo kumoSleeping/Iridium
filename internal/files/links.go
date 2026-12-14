@@ -51,6 +51,25 @@ type link struct {
 
 func (s *Service) linkDir() string { return filepath.Join(s.o.State, "links") }
 
+// Unlinked rejects even malformed metadata: it may be the only reference.
+func (s *Service) Unlinked(id string) bool {
+	if !linkID.MatchString(id) {
+		return false
+	}
+	s.mu.Lock()
+	_, cached := s.links[id]
+	pending := s.snapshots[id] != nil
+	s.mu.Unlock()
+	_, err := os.Lstat(filepath.Join(s.linkDir(), id+".json"))
+	return !cached && !pending && os.IsNotExist(err)
+}
+
+func (s *Service) CleanOrphans(clean func() error) error {
+	s.linkWrite.Lock()
+	defer s.linkWrite.Unlock()
+	return clean()
+}
+
 // given is where link l's file is read: its copy, or the file attached if it has not changed.
 func (s *Service) given(l link) (string, error) {
 	if l.Copied {
@@ -174,6 +193,8 @@ func (s *Service) sameLink(session, path string, size, mtime int64) (link, bool)
 // newLink makes the link of the file at path (here, or a place elsewhere when src is given: then
 // copied whatever its size, src's bytes being size).
 func (s *Service) newLink(session, path, name string, size, mtime int64, src io.Reader) (link, error) {
+	s.linkWrite.Lock()
+	defer s.linkWrite.Unlock()
 	l := link{
 		ID: s.linkIDOf(session, path, size, mtime), Session: session, Path: path,
 		Name: name, Size: size, Mtime: mtime, At: time.Now().UnixMilli(),

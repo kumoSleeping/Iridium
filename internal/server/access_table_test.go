@@ -284,6 +284,8 @@ var accessTable = map[string]accessRow{
 	"POST internal/needs/{id}":                        {who: "HMDS", body: `{"allow":false}`},
 	"POST internal/pair":                              {who: "HMDSGNAPLKR", body: `{"name":""}`}, // always open (kumo, 2026-12-02): past the guards, a bad name
 	"GET internal/pair/{request}":                     {who: "HMDSGNAPLKR"},
+	"GET internal/storage":                            {who: "HMS"},
+	"POST internal/storage":                           {who: "HMS"},
 	"GET internal/harness":                            {who: "HMS", skip: true},
 	"POST internal/harness":                           {who: "HMS"},
 	"GET internal/settings":                           {who: "HMS"},

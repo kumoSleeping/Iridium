@@ -95,7 +95,12 @@ func (m *Manager) restore(ids []string) error {
 	for _, h := range hosted {
 		h.shownMu.Lock()
 	}
-	_, err := m.o.Store.ShowAll(keys)
+	var err error
+	if slices.ContainsFunc(hosted, func(h *Hosted) bool { return h.removed.Load() }) {
+		err = ErrNotFound
+	} else {
+		_, err = m.o.Store.ShowAll(keys)
+	}
 	for _, h := range hosted {
 		if err == nil {
 			h.hidProc.Store(0)
@@ -117,7 +122,7 @@ func (h *Hosted) shownLater() {
 		h.shownMu.Lock()
 		// Archived since this was asked: that is the later word (a session archived right as its
 		// first message went came back out of the archive).
-		changed := h.hidSeq.Load() == seq && h.show()
+		changed := !h.removed.Load() && h.hidSeq.Load() == seq && h.show()
 		h.shownMu.Unlock()
 		if changed {
 			h.publish()

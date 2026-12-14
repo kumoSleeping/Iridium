@@ -311,6 +311,8 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET`、`PATCH /v1/internal/members/{who}` | 一个成员的资料卡 |
 | `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡。改工作目录可传 `cwd`，或用 `channel.update` 的 `_data.cwd`。本频道新建且仍沿用原目录的本机 Agent 随之切换。单独改会话目录用 `PATCH /v1/internal/sessions/{id}`。运行中的进程下一轮收到新目录提示，下次启动时切换进程目录。 |
 | `POST /v1/internal/recall` | 跨频道搜消息 |
+| `GET /v1/internal/storage` | 本机存储快照、任务状态、可清理条数和体积。仅有本机使用权的人。 |
+| `POST /v1/internal/storage` | 同上权限。`{action:"scan",agent?,days?,keep?}` 异步统计（默认全部、30 天、保留 3 份），202 后轮询 GET。清理传快照的 `plan` 和 `action`（`thumbs/backups/logs/links/vacuum/repair/purge`），15 分钟内限本人一次。`purge` 另传 `confirm:"DELETE"`，限明确归档且停用、无人持有的本机托管会话；私有存储只删 Iridium 记录。 |
 | `GET /v1/internal/harness` | 本机 CLI 的安装来源、版本、可用操作、运行数、任务阶段和错误。仅有本机使用权的人。 |
 | `POST /v1/internal/harness` | 同上权限。传 `{agent, action, stopIdle?}`，操作为 `check/install/upgrade/reinstall/uninstall`。202 后轮询 GET；同种不能并行。操作程序时不可有回合或审批；停空闲进程须明确 `stopIdle:true`。不改 Desktop、配置或会话。 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |

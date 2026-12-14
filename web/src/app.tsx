@@ -153,6 +153,7 @@ const loadPanels = () => {
   if (canUseHost(me)) {
     void queryClient.prefetchQuery(quotaQ);
     void queryClient.prefetchQuery(programsQ);
+    void import("./storage").then(({ storageQ }) => queryClient.prefetchQuery(storageQ));
   }
   if (me?.local && me?.admin) void queryClient.prefetchQuery(publicQ);
   // The cache's figures, which the window's 这个浏览器 shows.

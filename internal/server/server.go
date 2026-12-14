@@ -50,6 +50,7 @@ import (
 
 type Server struct {
 	programs programJobs
+	space    spaceJob
 	loginMu  sync.Mutex // serialize login profile changes and their events
 	botFaces sync.Map   // botFaceKey to the current botFaceData
 
@@ -406,6 +407,8 @@ func (s *Server) Close() {
 // Handler is the API. local: requests come from the unix socket, from the local ir.
 func (s *Server) Handler(local bool) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/internal/storage", s.maintenance(s.spaceStatus))
+	mux.HandleFunc("POST /v1/internal/storage", s.maintenance(s.spaceAction))
 	mux.HandleFunc("GET /v1/internal/harness", s.maintenance(s.programList))
 	mux.HandleFunc("POST /v1/internal/harness", s.maintenance(s.programAction))
 	mux.HandleFunc("GET /v1/internal/agents", func(w http.ResponseWriter, r *http.Request) {
