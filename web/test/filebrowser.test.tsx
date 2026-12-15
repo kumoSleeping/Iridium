@@ -135,6 +135,38 @@ test("pick mode locks computer switcher, replaces New here with Choose this fold
   expect(picked).toEqual([{ machine: "", path: "/top" }]);
 });
 
+test("pick mode computer switcher popup sits above the folder window", async () => {
+  const mac = { id: "mac1", name: "kumo-mac", type: "computer", online: true, usedToday: 0, computer: { os: "darwin", home: "/Users/kumo", sep: "/", agents: [], seenAt: 0 } };
+  const listing: DirListing = { path: "/top", open: true, entries: [] };
+  vi.spyOn(api, "browseFiles").mockResolvedValue(listing);
+  queryClient.setQueryData(["me"], LOCAL_ME);
+  queryClient.setQueryData(["apps"], { apps: [mac] });
+  queryClient.setQueryData(folderKey("/top"), listing);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Dialog.Root open>
+          <FileWindow above>
+            <FileBrowser machine="" path="/top" pick={{ label: t("group.bind"), onPick: () => {} }} />
+          </FileWindow>
+        </Dialog.Root>
+      </QueryClientProvider>,
+    ),
+  );
+  expect(document.querySelector('[role="dialog"]')?.className).toContain("z-70");
+  const trigger = button(document, t("device.computer"));
+  act(() => trigger.click());
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 50));
+  });
+  const popup = document.querySelector('[role="listbox"]');
+  expect(popup).not.toBeNull();
+  expect(popup?.parentElement?.className).toContain("z-80");
+});
+
 test("directory menu offers New group only on this host, not on another computer", async () => {
   const mac = { id: "mac1", name: "kumo-mac", type: "computer", online: true, usedToday: 0, computer: { os: "darwin", home: "/Users/kumo", sep: "/", agents: [], seenAt: 0 } };
   const local = draw("/top", { "/top": [entry("proj", "dir")] }, [mac]);
