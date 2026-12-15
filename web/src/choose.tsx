@@ -24,7 +24,8 @@ export function Choose({ value, options, onChange, label, disabled, className }:
         </Select.Icon>
       </Select.Trigger>
       <SelectPortal>
-        <Select.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} alignItemWithTrigger={false} className="z-50">
+        {/* Above the folder picker's window (file-window.tsx FileWindow above, z-70): the picker opens over a group's popup. */}
+        <Select.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} alignItemWithTrigger={false} className="z-80">
           <Select.Popup className="g-unfold glass thick float no-bar max-h-(--available-height) min-w-(--anchor-width) overflow-y-auto overscroll-contain rounded-lg p-1.5 text-ink outline-none">
             {options.map((o) => (
               <Select.Item key={o.value} value={o.value} disabled={o.disabled} className={MENU_ROW}>

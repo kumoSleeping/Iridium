@@ -610,7 +610,8 @@ function FolderContents({ machine, dir, top, folders, selected, onFolder, onFile
       </div>
       <Menu.Root modal={false} open={at !== null} onOpenChange={(open) => !open && setAt(null)}>
         <MenuPortal>
-          <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
+          {/* Above the picker's window when it opens over a group's popup (file-window.tsx FileWindow above, z-70). */}
+          <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-80">
             <MenuItems
               items={items}
               label={target?.entry.name}
