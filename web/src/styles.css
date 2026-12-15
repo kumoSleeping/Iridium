@@ -777,6 +777,40 @@ body {
 .steps-scroll:hover::-webkit-scrollbar-thumb {
   background: var(--fill-2);
 }
+/* Chrome and Safari draw a bar of scrollbar-width and scrollbar-color as the system's: where the
+   system's bars stay (macOS's 始终显示滚动条, a mouse), a track and a dark hairline down its left
+   edge (kumo #29). There (html.classic-bars, main.tsx) the bars are ::-webkit-scrollbar's (it
+   counts only while both are auto): no track, no line, the thumb alone. Bars that come and go
+   (a trackpad's, a phone's) and Firefox keep the two above. */
+@supports selector(::-webkit-scrollbar) {
+  :where(.classic-bars) *,
+  :where(.classic-bars) .thin-bar,
+  :where(.classic-bars) .steps-scroll,
+  :where(.classic-bars) .steps-scroll[data-over],
+  :where(.classic-bars) .steps-scroll:hover {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  :where(.classic-bars) ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    background: transparent;
+  }
+  :where(.classic-bars) ::-webkit-scrollbar-track,
+  :where(.classic-bars) ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  :where(.classic-bars) ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--fill-2) padding-box;
+  }
+  /* Their own thumbs fill their narrower bars. */
+  .thin-bar::-webkit-scrollbar-thumb,
+  .steps-scroll::-webkit-scrollbar-thumb {
+    border: 0;
+  }
+}
 
 /* a tool kind's icon in the chat */
 .k-tint {

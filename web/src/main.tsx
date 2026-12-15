@@ -16,6 +16,7 @@ import { watchInstall } from "./install";
 import "./styles.css";
 import { watchUpgrade } from "./upgrade";
 import { watchOver } from "./keepover";
+import { watchScrollbars } from "./scrollbars";
 
 langNow();
 watchUpgrade();
@@ -26,6 +27,7 @@ restoreTint();
 restoreFaceShapes();
 watchInstall();
 applyChatSizes();
+watchScrollbars();
 // The sidebar and the faces as this device last had them, in the first frame (device/first.ts).
 restore();
 watch();
