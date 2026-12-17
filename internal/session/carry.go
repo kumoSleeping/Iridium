@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
+	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/harness"
@@ -232,14 +233,15 @@ func (h *Hosted) refreshQuota() {
 // refreshBalance reads the account's money, for a driver that has it (dsh); true if it did. Not
 // for a session that ran at another computer.
 func (h *Hosted) refreshBalance(ctx context.Context) bool {
-	if !h.caps().Balance || h.meta.Machine != "" {
+	info, _ := agents.Get(h.meta.Agent)
+	if !info.Caps.Balance || h.meta.Machine != "" {
 		return false
 	}
 	got, err := h.drv.Balance(ctx)
 	if err != nil || len(got) == 0 {
 		return false
 	}
-	h.setQuota("", nil, got)
+	h.setQuota(info.BalanceProvider, nil, got)
 	return true
 }
 
@@ -354,6 +356,29 @@ func UpgradeQuota(state string) (int, error) {
 	return n, writeJSON(path, kept)
 }
 
+// UpgradeBalanceProviders names the provider of balances kept before provider quotas.
+func UpgradeBalanceProviders(state string) error {
+	path := filepath.Join(state, fileQuota)
+	var saved []keptQuota
+	if err := readJSONFile(path, &saved); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	changed := false
+	for i, q := range saved {
+		if info, _ := agents.Get(q.Agent); q.Provider == "" && info.BalanceProvider != "" {
+			saved[i].Provider = info.BalanceProvider
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeJSON(path, saved)
+}
+
 // Quota gives each agent's windows and balances by provider, live when a process of the
 // login runs. Of the accounts kept per provider, the one the agent is logged in to now
 // (kumo, 2026-12-09: Antigravity's four accounts were sixteen rows): the newest read under its
@@ -426,11 +451,11 @@ func compareBool(a, b bool) int {
 	return -1
 }
 
-// QuotaFor selects the current login's quota for model. A pi model names its provider
-// before the first slash. Without a match it has no quota to show.
+// QuotaFor selects the current login's quota for model. Where quotas are per provider,
+// the model names it before the first slash. Without a match there is no quota to show.
 func (m *Manager) QuotaFor(a api.Agent, model string) *api.AgentQuota {
 	provider := ""
-	if a == api.AgentPi {
+	if info, _ := agents.Get(a); info.QuotaByProvider {
 		var ok bool
 		provider, _, ok = strings.Cut(model, "/")
 		if !ok || provider == "" {

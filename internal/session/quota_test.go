@@ -80,6 +80,34 @@ func TestPiProviderQuota(t *testing.T) {
 	}
 }
 
+// A native balance refresh belongs to the same provider as the plugin's DeepSeek
+// balance, even when the running session uses a DeepSeek model through Mistral.
+func TestDshProviderQuota(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	m := &Manager{o: Options{Config: cfg, Logf: t.Logf}, hosted: map[string]*Hosted{}, quota: map[string]keptQuota{}}
+	h := &Hosted{m: m, id: "d", meta: meta{Agent: api.AgentDsh}, live: true, model: "mistral/deepseek-flash",
+		drv: &balancer{balance: []api.Balance{{Currency: "CNY", Total: 9}}}}
+	m.hosted[h.id] = h
+	h.onEvent(agent.ProviderQuotas{Providers: []agent.ProviderQuota{
+		{Provider: "mistral", Windows: []api.QuotaWindow{{Group: "vibe", Percent: 31}}},
+		{Provider: "deepseek-official", Balance: []api.Balance{{Currency: "CNY", Total: 10}}},
+	}})
+	if !h.refreshBalance(t.Context()) || len(m.Quota().Agents) != 2 {
+		t.Fatalf("after balance refresh: %+v", m.Quota())
+	}
+	if q, err := m.QuotaOf(h.id); err != nil || q == nil || len(q.Windows) != 1 || q.Windows[0].Percent != 31 || len(q.Balance) != 0 {
+		t.Fatalf("Mistral quota: %+v %v", q, err)
+	}
+	if q := m.QuotaFor(api.AgentDsh, "deepseek-official/deepseek-flash"); q == nil || len(q.Balance) != 1 || q.Balance[0].Total != 9 {
+		t.Fatalf("DeepSeek balance: %+v", q)
+	}
+	if q := m.QuotaFor(api.AgentDsh, "deepseek/deepseek-flash"); q != nil {
+		t.Fatalf("unreported provider: %+v", q)
+	}
+}
+
 // Of the accounts kept of an agent, the one it is logged in to now is given (kumo, 2026-12-09:
 // Antigravity's four accounts were sixteen rows), however recently the others were read; its
 // account not read yet, the one read last.

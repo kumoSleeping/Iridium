@@ -143,9 +143,9 @@ func TestUpgradeGitHubReseal(t *testing.T) {
 	}
 }
 
-// 0.2.121-quota-machines: the quota an earlier Iridium kept of another computer's login is
-// dropped from quota.json before the sessions load; this computer's stays.
-func TestUpgradeQuotaMachines(t *testing.T) {
+// Before quota.json is loaded, drop other computers' quotas and attribute
+// the local DeepSeek balance to its provider.
+func TestUpgradeQuota(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()
 	cfg := config.Config{StateDir: state, UnitPrefix: "iridium-test-"}
@@ -158,15 +158,29 @@ func TestUpgradeQuotaMachines(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`[{"agent":"codex","windows":[]},{"agent":"codex","machine":"m1","windows":[]}]`), 0o600); err != nil {
+	const old = `[
+		{"agent":"codex","windows":[]},
+		{"agent":"codex","machine":"m1","account":"remote","windows":[]},
+		{"agent":"dsh","balance":[{"currency":"CNY","total":8}]}
+	]`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	BeforeLoad(cfg, st, &stops{}, t.Logf)
-	var got []map[string]any
-	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &got) != nil || len(got) != 1 || got[0]["machine"] != nil {
-		t.Fatalf("quota.json: %s %v", got, err)
+	var got []api.AgentQuota
+	if err := readJSONFile(path, &got); err != nil || len(got) != 2 {
+		t.Fatalf("quota.json: %+v %v", got, err)
 	}
-	if st.Kept(upgrade.Prefix+"0.2.121-quota-machines") == "" {
-		t.Error("not marked done")
+	if !slices.ContainsFunc(got, func(q api.AgentQuota) bool {
+		return q.Agent == api.AgentCodex && q.Account == "" && q.Provider == ""
+	}) || !slices.ContainsFunc(got, func(q api.AgentQuota) bool {
+		return q.Agent == api.AgentDsh && q.Provider == "deepseek-official" && len(q.Balance) == 1 && q.Balance[0].Total == 8
+	}) {
+		t.Fatalf("upgraded quotas: %+v", got)
+	}
+	for _, step := range []string{"0.2.121-quota-machines", "0.3.2-quota-providers"} {
+		if st.Kept(upgrade.Prefix+step) == "" {
+			t.Errorf("%s not marked done", step)
+		}
 	}
 }

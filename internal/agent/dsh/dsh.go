@@ -1294,6 +1294,11 @@ func (d *Driver) notification(f *frame) {
 
 func (d *Driver) event(e *event) {
 	switch e.Type {
+	case "iridium/quota":
+		var quotas agent.ProviderQuotas
+		if json.Unmarshal(e.Data, &quotas) == nil && len(quotas.Providers) > 0 {
+			d.EmitLocked(quotas)
+		}
 	case "permission/preset":
 		var v struct {
 			Preset string `json:"preset"`

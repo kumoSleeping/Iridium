@@ -386,6 +386,22 @@ func states(h *harness) []string {
 	return out
 }
 
+// The SDK forwards the quota plugin's session event without a transcript entry.
+func TestProviderQuotas(t *testing.T) {
+	h := &harness{t: t}
+	d := New(Options{Emit: h.record})
+	d.Feed([]byte(`{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"S","event":{"type":"iridium/quota","data":{"providers":[{"provider":"mistral","planType":"EDU","windows":[{"group":"vibe","percent":30.7,"resetsAt":1798761600000},{"group":"api","percent":100}]},{"provider":"deepseek-official","balance":[{"currency":"CNY","total":0.85,"granted":0,"toppedUp":0.85}]}]}}}}`), false)
+	want := []agent.ProviderQuota{
+		{Provider: "mistral", PlanType: "EDU", Windows: []api.QuotaWindow{
+			{Group: "vibe", Percent: 30.7, ResetsAt: 1798761600000}, {Group: "api", Percent: 100},
+		}},
+		{Provider: DefaultProvider, Balance: []api.Balance{{Currency: "CNY", Total: 0.85, ToppedUp: 0.85}}},
+	}
+	if got := find[agent.ProviderQuotas](h); len(got) != 1 || !reflect.DeepEqual(got[0].Providers, want) {
+		t.Fatalf("provider quotas: %+v", got)
+	}
+}
+
 func TestTurn(t *testing.T) {
 	h := replay(t, "turn", newSetup("5f0c1d2e-0001-4000-8000-000000000001"))
 	want := []string{"Started", "Hello", "TurnStart", "StateChange:running", "Taken", "MessageDone", "ToolStart", "ToolDone", "MessageDone", "TurnUsage", "StateChange:idle", "TurnEnd"}

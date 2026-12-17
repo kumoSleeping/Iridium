@@ -40,6 +40,10 @@ type Info struct {
 	Name  string
 	// Caps: what its driver can do beyond what every driver does.
 	Caps agent.Caps
+	// QuotaByProvider: the model's provider selects the quota shown for a session.
+	QuotaByProvider bool
+	// BalanceProvider names the provider whose account Driver.Balance reads.
+	BalanceProvider string
 	// Presets: it takes an agent preset (SpawnOptions.Preset), at launch only (dsh's tools and
 	// prompt); which, those it registers where it runs (session.Manager.Presets).
 	Presets bool
@@ -125,6 +129,7 @@ var all = []Info{
 	},
 	{
 		Agent: api.AgentPi, Name: "pi",
+		QuotaByProvider: true,
 		Caps: agent.Caps{
 			Modes: pi.Modes, DefaultMode: pi.DefaultMode, ModeSwitch: "restart", Efforts: pi.Levels, ModelEfforts: true,
 			Effort: true,
@@ -142,6 +147,7 @@ var all = []Info{
 		// dsh --profile sdk (0.2.2-rc.1): mode at once (/permission, /plan); model, effort and
 		// preset only at launch (the driver says agent.ErrRestart, the host restarts it).
 		Agent: api.AgentDsh, Name: "DeepSeek Harness",
+		QuotaByProvider: true, BalanceProvider: dsh.DefaultProvider,
 		Caps: agent.Caps{
 			Modes: dsh.Modes, DefaultMode: dsh.DefaultMode, ModeSwitch: "now", ModelEfforts: true,
 			Effort: true, Balance: true,

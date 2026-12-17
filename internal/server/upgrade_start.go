@@ -35,6 +35,7 @@ func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf fu
 			}
 			return err
 		}},
+		{Name: "0.3.2-quota-providers", Run: func() error { return session.UpgradeBalanceProviders(cfg.StatePath()) }},
 	}, logf)
 }
 

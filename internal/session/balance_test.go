@@ -10,12 +10,13 @@ import (
 
 type balancer struct {
 	agent.Driver
-	asked bool
+	asked   bool
+	balance []api.Balance
 }
 
 func (b *balancer) Balance(context.Context) ([]api.Balance, error) {
 	b.asked = true
-	return nil, nil
+	return b.balance, nil
 }
 
 // A session at another machine reads no balance here: that would take its key and read its files
