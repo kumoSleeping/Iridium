@@ -8,7 +8,7 @@ import { useMe } from "./data";
 import { LocalLogin } from "./locallogin";
 import { WelcomeMount } from "./welcomemount";
 import { applyChatSizes } from "./chat/size";
-import { restore, watch } from "./device/first";
+import { RESTORE_WAIT, restore, watch } from "./device/first";
 import { restoreFaceShapes } from "./faceshape";
 import { restoreTint } from "./tint";
 import { restoreFun } from "./fun";
@@ -29,8 +29,9 @@ restoreFaceShapes();
 watchInstall();
 applyChatSizes();
 watchScrollbars();
-// The sidebar and the faces as this device last had them, in the first frame (device/first.ts).
-restore();
+// The sidebar and the faces as this device last had them, in the first frame (device/first.ts):
+// read from the device's database, waited for at most RESTORE_WAIT before the page is drawn.
+const restoring = restore();
 watch();
 // The chats' copies read from the first press: their code here before it (device/chats.ts).
 void import("./device/chats").catch(() => {});
@@ -46,12 +47,14 @@ function Page() {
   return me?.local && !me.login ? <LocalLogin /> : <App />;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <Page />
-      {/* Observe the first me response even when its cached login initially shows LocalLogin. */}
-      <WelcomeMount />
-    </QueryClientProvider>
-  </StrictMode>,
+void Promise.race([restoring, new Promise((r) => setTimeout(r, RESTORE_WAIT))]).then(() =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <Page />
+        {/* Observe the first me response even when its cached login initially shows LocalLogin. */}
+        <WelcomeMount />
+      </QueryClientProvider>
+    </StrictMode>,
+  ),
 );

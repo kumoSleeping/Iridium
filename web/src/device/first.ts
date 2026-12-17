@@ -4,12 +4,49 @@
 // draws the rows with their faces at once (their versions known, the pictures the cache's), not
 // after the stream's four round trips. The stream's own replace them as they come. The sessions
 // ("list", "guilds") only while chats are kept (the 缓存 page); the faces' versions always.
+//
+// Kept in the device's database (store.ts "conf", key "first"), not localStorage (2026-12-18): the
+// macOS WebKit keeps every localStorage write in its WAL till the app is opened again (it never
+// checkpoints one while open), and this snapshot, megabytes rewritten every few seconds, grew one
+// Mac's to 20 GB in two days. The database there checkpoints as any SQLite does.
 import { getCarried, onCarried, setCarried } from "../store";
+import { asked, db, done } from "./store";
 
-const KEY = "ir-first";
+/** Its key in the database's "conf" store. */
+const KEY = "first";
+/** Where it was kept before 2026-12-18: moved into the database at the next start, and let go. */
+const LEGACY = "ir-first";
 const CHATS = "ir-first-chats";
 const FACES = ["faces", "avatars"];
 const ROWS = ["list", "guilds", "noderows"];
+
+/** Where the snapshot is kept, as JSON: the device's database; a test puts its own. */
+export type Shelf = { get(): Promise<string | undefined>; put(raw: string): Promise<void>; drop(): Promise<void> };
+const deviceShelf: Shelf = {
+  async get() {
+    const d = await db();
+    if (!d) return undefined;
+    const row = await asked(d.transaction("conf").objectStore("conf").get(KEY) as IDBRequest<{ raw?: unknown } | undefined>);
+    return typeof row?.raw === "string" ? row.raw : undefined;
+  },
+  async put(raw) {
+    const d = await db();
+    if (!d) return;
+    const t = d.transaction("conf", "readwrite");
+    t.objectStore("conf").put({ key: KEY, raw });
+    await done(t);
+  },
+  async drop() {
+    const d = await db();
+    if (!d) return;
+    const t = d.transaction("conf", "readwrite");
+    t.objectStore("conf").delete(KEY);
+    await done(t);
+  },
+};
+let shelf = deviceShelf;
+/** The shelf used from now on (tests). */
+export const setShelf = (s: Shelf) => void (shelf = s);
 
 const chatsKept = () => {
   try {
@@ -18,6 +55,17 @@ const chatsKept = () => {
     return false;
   }
 };
+
+/** What localStorage still has from before, taken out of it. */
+function takeLegacy(): string | undefined {
+  try {
+    const raw = localStorage.getItem(LEGACY);
+    if (raw !== null) localStorage.removeItem(LEGACY);
+    return raw ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 // The list and remote node rows as put back, till the stream's own take their place.
 let restored: unknown;
@@ -28,45 +76,53 @@ export const listFromDevice = () => restored !== undefined && getCarried("list")
 /** Whether carried "noderows" is still this device's restored copy, not yet from the server stream. */
 export const nodeRowsFromDevice = () => restoredNodeRows !== undefined && getCarried("noderows") === restoredNodeRows;
 
+/** How long the first frame waits for the snapshot (main.tsx): read from the device's database in
+ *  a few milliseconds; past this the page is drawn from the stream, and the snapshot put in as it
+ *  comes for what the stream has not brought yet. */
+export const RESTORE_WAIT = 150;
+
 /** Puts back what was kept, before the page is first drawn; a state already there is left. */
-export function restore() {
+export async function restore() {
+  const legacy = takeLegacy();
+  let raw: string | undefined;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw !== null) lastSaved = raw;
-    const kept = JSON.parse(raw ?? "null") as Record<string, unknown> | null;
+    raw = await shelf.get();
+  } catch {
+    // Not readable (a private window, a broken database): drawn from the stream as before.
+  }
+  if (raw === undefined && legacy !== undefined) {
+    raw = legacy;
+    void shelf.put(legacy).catch(() => {});
+  }
+  if (raw === undefined || gone) return;
+  try {
+    const kept = JSON.parse(raw) as Record<string, unknown> | null;
     if (!kept) return;
+    lastSaved ??= raw;
     for (const k of chatsKept() ? [...FACES, ...ROWS] : FACES) if (kept[k] !== undefined && getCarried(k) === undefined) setCarried(k, kept[k]);
     if (getCarried("list") === kept.list) restored = kept.list;
     if (getCarried("noderows") === kept.noderows) restoredNodeRows = kept.noderows;
   } catch {
-    // Not readable (private mode, a broken entry): drawn from the stream as before.
+    // A broken entry: drawn from the stream as before.
   }
 }
 
 /** How long to wait before persisting sidebar state (docs/plan.md "本机缓存": 2s after changes,
- *  and immediately on pagehide / beforeunload / visibilitychange). */
+ *  and as the page hides or unloads). */
 export const SAVE_DELAY = 2_000;
-/** Sidebar rows truncate last.text to a single line: cap the stored preview so hundreds of
- *  sessions with long prompts never overflow localStorage's 5 MB quota and drop faces/rows. */
+/** Sidebar rows truncate last.text to a single line: the stored preview is capped, so hundreds of
+ *  sessions with long prompts are not kept whole. */
 const MAX_LAST_TEXT = 200;
 
-function slimList(list: unknown, activeOnly = false): unknown {
+function slimList(list: unknown): unknown {
   if (!Array.isArray(list)) return list;
   let changed = false;
   const next: unknown[] = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") {
-      next.push(item);
-      continue;
-    }
-    const s = item as { archived?: boolean; subagent?: boolean; last?: { text?: unknown } };
-    if (activeOnly && (s.archived || s.subagent)) {
+    const s = item as { last?: { text?: unknown } } | null;
+    if (s && typeof s === "object" && s.last && typeof s.last.text === "string" && s.last.text.length > MAX_LAST_TEXT) {
       changed = true;
-      continue;
-    }
-    if (s.last && typeof s.last.text === "string" && s.last.text.length > MAX_LAST_TEXT) {
-      changed = true;
-      next.push({ ...item, last: { ...s.last, text: s.last.text.slice(0, MAX_LAST_TEXT) } });
+      next.push({ ...s, last: { ...s.last, text: s.last.text.slice(0, MAX_LAST_TEXT) } });
     } else {
       next.push(item);
     }
@@ -74,10 +130,10 @@ function slimList(list: unknown, activeOnly = false): unknown {
   return changed ? next : list;
 }
 
-function slimNodeRows(nr: unknown, activeOnly = false): unknown {
+function slimNodeRows(nr: unknown): unknown {
   if (!nr || typeof nr !== "object") return nr;
   const channels = (nr as { channels?: unknown }).channels;
-  const slim = slimList(channels, activeOnly);
+  const slim = slimList(channels);
   return slim === channels ? nr : { ...(nr as Record<string, unknown>), channels: slim };
 }
 
@@ -95,9 +151,8 @@ export function flushFirst() {
 function save() {
   due = undefined;
   if (gone) return;
-  const keepRows = chatsKept();
   const out: Record<string, unknown> = {};
-  for (const k of keepRows ? [...FACES, ...ROWS] : FACES) {
+  for (const k of chatsKept() ? [...FACES, ...ROWS] : FACES) {
     const v = getCarried(k);
     if (v !== undefined) out[k] = k === "list" ? slimList(v) : k === "noderows" ? slimNodeRows(v) : v;
   }
@@ -108,56 +163,9 @@ function save() {
     return;
   }
   if (raw === lastSaved) return;
-  try {
-    localStorage.setItem(KEY, raw);
-    lastSaved = raw;
-  } catch {
-    // Quota tight: first drop archived/subagent rows so active sidebar & favorite rows survive;
-    // only if even active rows do not fit fall back to faces and guilds alone.
-    if (!keepRows || (out.list === undefined && out.noderows === undefined)) return;
-    try {
-      const compact: Record<string, unknown> = { ...out };
-      if (compact.list !== undefined) compact.list = slimList(compact.list, true);
-      if (compact.noderows !== undefined) compact.noderows = slimNodeRows(compact.noderows, true);
-      const activeRaw = JSON.stringify(compact);
-      localStorage.setItem(KEY, activeRaw);
-      lastSaved = activeRaw;
-      return;
-    } catch {}
-    try {
-      const { list: _list, noderows: _nr, ...essential } = out;
-      const fallback = JSON.stringify(essential);
-      localStorage.setItem(KEY, fallback);
-      lastSaved = fallback;
-    } catch {}
-  }
-}
-
-/** Trims an oversized ir-first entry in localStorage so small essential keys (e.g. favorites)
- *  can always be persisted even when localStorage is near its 5 MB quota. */
-export function shrinkFirst(): boolean {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return false;
-    const kept = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!kept || (kept.list === undefined && kept.noderows === undefined)) return false;
-    const compact: Record<string, unknown> = { ...kept };
-    if (compact.list !== undefined) compact.list = slimList(compact.list, true);
-    if (compact.noderows !== undefined) compact.noderows = slimNodeRows(compact.noderows, true);
-    const activeRaw = JSON.stringify(compact);
-    if (activeRaw.length < raw.length) {
-      localStorage.setItem(KEY, activeRaw);
-      lastSaved = activeRaw;
-      return true;
-    }
-    const { list: _list, noderows: _nr, ...essential } = kept;
-    const fallback = JSON.stringify(essential);
-    localStorage.setItem(KEY, fallback);
-    lastSaved = fallback;
-    return true;
-  } catch {
-    return false;
-  }
+  lastSaved = raw;
+  // Not written (the database full or closed): the next change writes it again; a start waits for the stream.
+  void shelf.put(raw).catch(() => lastSaved === raw && (lastSaved = undefined));
 }
 
 /** Keeps them as they change: written 2s after (not at each of a turn's many), and as the
@@ -185,7 +193,6 @@ export function forgetFirst() {
   gone = true;
   lastSaved = undefined;
   if (due !== undefined) clearTimeout(due), (due = undefined);
-  try {
-    localStorage.removeItem(KEY);
-  } catch {}
+  takeLegacy();
+  void shelf.drop().catch(() => {});
 }

@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Block, Session } from "../src/api/types.gen";
 import { DB, DB_VERSION, DEFAULTS, IMAGES, plan, type Entry } from "../src/device/store";
 import { KEY_DB } from "../src/devicekey";
@@ -252,50 +252,71 @@ describe("service worker picture cache (sw.js)", () => {
 });
 
 describe("first-screen sidebar snapshot (device/first.ts)", async () => {
-  const { SAVE_DELAY, flushFirst, restore } = await import("../src/device/first");
+  const { SAVE_DELAY, flushFirst, forgetFirst, restore, setShelf } = await import("../src/device/first");
   const { getCarried, setCarried } = await import("../src/store");
-
-  test("persists within 2s budget, trims huge preview lines without mutating memory, and keeps faces on quota overflow", () => {
-    expect(SAVE_DELAY).toBe(2_000);
+  // The device's database, in memory: what was put, and each write.
+  let kept: string | undefined;
+  const puts: string[] = [];
+  setShelf({
+    get: async () => kept,
+    put: async (raw) => void (puts.push(raw), (kept = raw)),
+    drop: async () => void (kept = undefined),
+  });
+  const reset = () => {
     localStorage.clear();
-    const huge = "x".repeat(2_000);
-    const liveList = [{ id: "s1", last: { role: "assistant", text: huge } }];
+    for (const k of ["faces", "avatars", "guilds", "list", "noderows"]) setCarried(k, undefined);
+  };
+
+  test("kept in the device's database within 2s, huge preview lines trimmed there and not in memory, an unchanged one not written again", () => {
+    expect(SAVE_DELAY).toBe(2_000);
+    reset();
+    const liveList = [{ id: "s1", last: { role: "assistant", text: "x".repeat(2_000) } }];
     setCarried("faces", { s1: "v1234567890ab" });
     setCarried("guilds", { guilds: [{ id: 1, name: "G", path: "/g" }] });
     setCarried("list", liveList);
 
     flushFirst();
     expect(liveList[0]!.last.text.length).toBe(2_000);
-    const saved = JSON.parse(localStorage.getItem("ir-first")!) as { faces: Record<string, string>; list: { last: { text: string } }[] };
+    const saved = JSON.parse(kept!) as { faces: Record<string, string>; list: { last: { text: string } }[] };
     expect(saved.faces.s1).toBe("v1234567890ab");
     expect(saved.list[0]!.last.text.length).toBe(200);
+    // Never in localStorage: the macOS WebKit keeps each write there in its WAL till the app restarts.
+    expect(localStorage.getItem("ir-first")).toBeNull();
 
-    // Simulate localStorage quota overflow when list is included: faces and guilds still persist.
-    const origSet = localStorage.setItem.bind(localStorage);
-    let calls = 0;
-    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((k: string, v: string) => {
-      calls++;
-      if (k === "ir-first" && v.includes('"list"')) throw new DOMException("quota", "QuotaExceededError");
-      origSet(k, v);
-    });
-    try {
-      setCarried("faces", { s1: "v999999999999" });
-      flushFirst();
-      expect(calls).toBeGreaterThanOrEqual(2);
-      const fallback = JSON.parse(localStorage.getItem("ir-first")!) as Record<string, unknown>;
-      expect(fallback.faces).toEqual({ s1: "v999999999999" });
-      expect(fallback.guilds).toBeDefined();
-      expect(fallback.list).toBeUndefined();
+    const n = puts.length;
+    flushFirst();
+    expect(puts.length).toBe(n);
+    reset();
+  });
 
-      setCarried("faces", undefined);
-      restore();
-      expect(getCarried("faces")).toEqual({ s1: "v999999999999" });
-    } finally {
-      spy.mockRestore();
-      localStorage.clear();
-      setCarried("faces", undefined);
-      setCarried("guilds", undefined);
-      setCarried("list", undefined);
-    }
+  test("put back from the database; one left in localStorage by an older build moved in and taken out", async () => {
+    reset();
+    kept = JSON.stringify({ faces: { s1: "vdb" } });
+    await restore();
+    expect(getCarried("faces")).toEqual({ s1: "vdb" });
+
+    reset();
+    kept = undefined;
+    localStorage.setItem("ir-first", JSON.stringify({ faces: { s1: "vold" } }));
+    await restore();
+    expect(getCarried("faces")).toEqual({ s1: "vold" });
+    expect(localStorage.getItem("ir-first")).toBeNull();
+    expect(JSON.parse(kept!)).toEqual({ faces: { s1: "vold" } });
+    reset();
+  });
+
+  // Last: once let go nothing is written again till the page loads anew.
+  test("let go with the login, from the database and from localStorage", async () => {
+    reset();
+    kept = JSON.stringify({ faces: { s1: "v" } });
+    localStorage.setItem("ir-first", "{}");
+    forgetFirst();
+    await Promise.resolve();
+    expect(kept).toBeUndefined();
+    expect(localStorage.getItem("ir-first")).toBeNull();
+    setCarried("faces", { s1: "w" });
+    flushFirst();
+    expect(kept).toBeUndefined();
+    reset();
   });
 });

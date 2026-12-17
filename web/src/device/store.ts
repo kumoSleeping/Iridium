@@ -2,7 +2,7 @@
 // (public/sw.js: faces, a session's pictures, thumbnails) and the chats' latest pages (chats.ts),
 // each written down in one database with its kind, size and last use. Swept by how long since it
 // was used and by the whole's size, at start and once a day; let go whole as the login ends.
-// Loaded after the first screen, never in it.
+// Opened before the first screen only for its snapshot (first.ts, store "conf"); the rest after it.
 
 /** The database and its stores, as public/sw.js has them. */
 export const DB = "ir-device";

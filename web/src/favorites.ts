@@ -7,7 +7,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api, missing, queryClient } from "./api/client";
 import type { Color, Favorites, FavoritesPatch, Session } from "./api/types.gen";
 import { useQuery } from "./api/query";
-import { shrinkFirst } from "./device/first";
 import { t } from "./i18n";
 import { useCarried } from "./store";
 import { errText, toast } from "./toast";
@@ -36,24 +35,6 @@ const STORED = "favorites";
 const STORED_ROWS = "ir-fav-rows";
 const MAX_FAV_TEXT = 200;
 
-/** Persists a small favorites entry to localStorage; if quota is tight due to an oversized
- *  ir-first snapshot, shrinks ir-first and retries once so favorites never silently drop. */
-function keepFavItem(key: string, value: string | null) {
-  if (value === null) {
-    keep(key, null);
-    return;
-  }
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    if (shrinkFirst()) {
-      try {
-        localStorage.setItem(key, value);
-      } catch {}
-    }
-  }
-}
-
 const stored = (): Favorites | undefined => {
   try {
     const f = JSON.parse(kept(STORED) ?? "null") as Favorites | null;
@@ -65,7 +46,7 @@ const stored = (): Favorites | undefined => {
 /** f into the cache, and kept on the device. */
 const known = (f: Favorites) => {
   queryClient.setQueryData(KEY, f);
-  keepFavItem(STORED, JSON.stringify(f));
+  keep(STORED, JSON.stringify(f));
 };
 
 let cachedRowsRaw: string | null | undefined;
@@ -95,7 +76,7 @@ export const keptFavoriteRow = (id: string): Session | undefined => favRowsMap()
 
 export function keepFavoriteRows(rows: readonly Session[]) {
   if (!rows.length) {
-    if (kept(STORED_ROWS) !== null) keepFavItem(STORED_ROWS, null);
+    if (kept(STORED_ROWS) !== null) keep(STORED_ROWS, null);
     cachedRowsRaw = null;
     cachedRowsMap = new Map();
     return;
@@ -112,7 +93,7 @@ export function keepFavoriteRows(rows: readonly Session[]) {
     return;
   }
   if (raw === kept(STORED_ROWS)) return;
-  keepFavItem(STORED_ROWS, raw);
+  keep(STORED_ROWS, raw);
   cachedRowsRaw = kept(STORED_ROWS);
   cachedRowsMap = new Map(slim.map((s) => [s.id, s]));
 }
@@ -129,7 +110,7 @@ const favQ = {
   queryKey: KEY,
   queryFn: () =>
     api.favorites().then(
-      (f) => (keepFavItem(STORED, JSON.stringify(f)), f),
+      (f) => (keep(STORED, JSON.stringify(f)), f),
       (e) => (missing(e) ? EMPTY : Promise.reject(e)),
     ),
   initialData: stored,
@@ -188,7 +169,7 @@ function patchFavorites(p: FavoritesPatch, shown: Partial<Favorites>) {
   const next = { ...was, ...shown };
   void queryClient.cancelQueries({ queryKey: KEY });
   queryClient.setQueryData<Favorites>(KEY, next);
-  keepFavItem(STORED, JSON.stringify(next));
+  keep(STORED, JSON.stringify(next));
   void api.patchFavorites(p).then(
     (f) => known(f),
     (e: unknown) => {
@@ -205,7 +186,7 @@ const now = () => mine ?? queryClient.getQueryData<Favorites>(KEY)?.channels ?? 
 export function put(list: string[]) {
   const was = queryClient.getQueryData<Favorites>(KEY) ?? stored() ?? EMPTY;
   mine = list;
-  keepFavItem(STORED, JSON.stringify({ ...was, channels: list }));
+  keep(STORED, JSON.stringify({ ...was, channels: list }));
   emit();
   void queryClient.cancelQueries({ queryKey: KEY });
   queue = queue.then(() =>
@@ -215,7 +196,7 @@ export function put(list: string[]) {
         if (mine === list) (mine = null), emit();
       },
       (e: unknown) => {
-        if (mine === list) (mine = null), keepFavItem(STORED, JSON.stringify(was)), emit();
+        if (mine === list) (mine = null), keep(STORED, JSON.stringify(was)), emit();
         toast(t("err.action"), { error: true, description: errText(e) });
       },
     ),
