@@ -809,9 +809,20 @@ func (s *Server) termPlaces(ctx context.Context, c caller) string {
 	return "Yours to use: " + strings.Join(names, ", ")
 }
 
-// localPlaces are the computers here c may use, host first, each as it is listed.
+// localPlaces are the Link hosts and Lite Bash connections here c may use, host first, each as it is listed.
 func (s *Server) localPlaces(c caller) []string {
 	var names []string
+	if !s.viaLink(c) && s.calledAt(c) == "" && !s.isLinkCaller(c) {
+		for _, e := range s.gate().Access().Endpoints {
+			if !isNode(e) || s.readsShared(c, e.ID) != nil {
+				continue
+			}
+			if grant, known := s.receivedGrant(c, e.ID); known && !grant.Bash {
+				continue
+			}
+			names = append(names, farLabel(place.At(place.Host, e.Name), s.receivedLinkOS(e.ID), !s.nodeOnline(e.ID)))
+		}
+	}
 	for id, m := range s.computers() {
 		info, ok := s.gate().Endpoint(id)
 		if !ok || !s.isComputer(info) || !s.can(c.Identity, info.ID).Bash {

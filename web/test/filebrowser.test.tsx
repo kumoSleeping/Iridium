@@ -171,7 +171,7 @@ test("pick mode computer switcher popup sits above the folder window", async () 
     ),
   );
   expect(document.querySelector('[role="dialog"]')?.className).toContain("z-70");
-  const trigger = button(document, t("device.computer"));
+  const trigger = button(document, t("browse.location"));
   act(() => trigger.click());
   await act(async () => {
     await new Promise((done) => setTimeout(done, 50));

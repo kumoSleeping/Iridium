@@ -650,11 +650,11 @@ func TestComputersTold(t *testing.T) {
 	g.channel("c1", 0, "a")
 	f := g.withFacts("a")
 	f.comps["u1"], f.comps["u2"] = []assemble.Computer{{Name: "mac", OS: "darwin"}}, nil
-	const mine = "u1's computers: mac (macOS)"
+	const mine = "u1's Lite Bash: mac (macOS)"
 	if got := g.call("c1", "a", "one"); !strings.HasPrefix(got, "<iridium>\n"+mine+"\n</iridium>") {
 		t.Fatalf("first:\n%s", got)
 	}
-	if got := g.call("c1", "a", "two"); strings.Contains(got, "computers") {
+	if got := g.call("c1", "a", "two"); strings.Contains(got, "Lite Bash") {
 		t.Errorf("told twice:\n%s", got)
 	}
 	// Another person's call: theirs (none); the first one's not again after it.
@@ -669,26 +669,26 @@ func TestComputersTold(t *testing.T) {
 		g.wait("given", func() bool { return len(g.ss.given("a")) > n })
 		return g.last("a")
 	}
-	if got := by("u2", "three"); strings.Contains(got, "computer") || strings.Contains(got, mine) {
+	if got := by("u2", "three"); strings.Contains(got, "Lite Bash") || strings.Contains(got, mine) {
 		t.Errorf("another person with no computers should omit computers line:\n%s", got)
 	}
-	if got := g.call("c1", "a", "four"); strings.Contains(got, "computers") {
+	if got := g.call("c1", "a", "four"); strings.Contains(got, "Lite Bash") {
 		t.Errorf("the first person again:\n%s", got)
 	}
 	// Changed (one joined, one went offline): told again, as they are.
 	f.comps["u1"] = []assemble.Computer{{Name: "mac", OS: "darwin", Offline: true}, {Name: "win", OS: "windows"}}
-	if got := g.call("c1", "a", "five"); !strings.Contains(got, "u1's computers: mac (macOS, not connected), win (Windows)") {
+	if got := g.call("c1", "a", "five"); !strings.Contains(got, "u1's Lite Bash: mac (macOS, not connected), win (Windows)") {
 		t.Errorf("changed:\n%s", got)
 	}
 	// Compacted: told again at the next input of each person's (omitted when none).
 	g.notice("a", "", session.Notice{Kind: session.NoticeCompacted})
-	if got := g.call("c1", "a", "six"); !strings.Contains(got, "u1's computers: mac") {
+	if got := g.call("c1", "a", "six"); !strings.Contains(got, "u1's Lite Bash: mac") {
 		t.Errorf("after compaction:\n%s", got)
 	}
-	if got := by("u2", "seven"); strings.Contains(got, "computer") {
+	if got := by("u2", "seven"); strings.Contains(got, "Lite Bash") {
 		t.Errorf("after compaction, another person with no computers:\n%s", got)
 	}
-	if got := g.call("c1", "a", "eight"); strings.Contains(got, "computers") {
+	if got := g.call("c1", "a", "eight"); strings.Contains(got, "Lite Bash") {
 		t.Errorf("told twice after compaction:\n%s", got)
 	}
 	// No one's (a subscription's, a script's words): none.
@@ -697,7 +697,7 @@ func TestComputersTold(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.wait("given", func() bool { return len(g.ss.given("a")) > n })
-	if got := g.last("a"); strings.Contains(got, "computer") {
+	if got := g.last("a"); strings.Contains(got, "Lite Bash") {
 		t.Errorf("no one's:\n%s", got)
 	}
 	// Joining a turn going on that stays u1's (as ir sh acts in it): u1's computers, as told
@@ -706,11 +706,11 @@ func TestComputersTold(t *testing.T) {
 	g.h.turns = map[string]gate.Identity{"a": web("u1")}
 	g.h.mu.Unlock()
 	f.comps["u2"] = []assemble.Computer{{Name: "pc", OS: "linux"}}
-	if got := by("u2", "nine"); strings.Contains(got, "computer") {
+	if got := by("u2", "nine"); strings.Contains(got, "Lite Bash") {
 		t.Errorf("joining u1's turn:\n%s", got)
 	}
 	f.comps["u1"] = []assemble.Computer{{Name: "mac", OS: "darwin"}}
-	if got := by("u2", "ten"); !strings.Contains(got, "u1's computers: mac (macOS)") || strings.Contains(got, "pc") {
+	if got := by("u2", "ten"); !strings.Contains(got, "u1's Lite Bash: mac (macOS)") || strings.Contains(got, "pc") {
 		t.Errorf("joining u1's turn, u1's changed:\n%s", got)
 	}
 }

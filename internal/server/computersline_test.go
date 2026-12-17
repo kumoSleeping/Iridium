@@ -1,13 +1,18 @@
 package server
 
 import (
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // The computers a person's turn is told (docs/inputs.md "电脑", kumo 2026-12-08): those its ir
@@ -56,16 +61,86 @@ func TestComputersOfPerson(t *testing.T) {
 		who, cs, ok := f.Computers("s1", o)
 		return assemble.ComputersLine(who, cs), ok
 	}
-	if got, ok := line(l.s.webWho(kumo.ID, "")); !ok || got != "kumo's computers: "+atRef("kumo-win")+" (Windows, not connected), "+atRef("kumodeMacBoo")+" (macOS, not connected)" {
+	if got, ok := line(l.s.webWho(kumo.ID, "")); !ok || got != "kumo's Lite Bash: "+atRef("kumo-win")+" (Windows, not connected), "+atRef("kumodeMacBoo")+" (macOS, not connected)" {
 		t.Errorf("kumo: %v %q", ok, got)
 	}
-	if got, ok := line(l.s.webWho(otae.ID, "Otae")); !ok || got != "otae's computers: "+atRef("otae-pc")+" (Linux, not connected)" {
+	if got, ok := line(l.s.webWho(otae.ID, "Otae")); !ok || got != "otae's Lite Bash: "+atRef("otae-pc")+" (Linux, not connected)" {
 		t.Errorf("otae: %v %q", ok, got)
 	}
 	// No one, an app's login, a person of another Iridium (its node's login): nothing to tell.
 	for _, o := range []gate.Identity{gate.HostIdentity, {App: api.SystemID}, {App: "node-east", Login: "kumo", Name: "kumo"}} {
 		if who, cs, ok := f.Computers("s1", o); ok {
 			t.Errorf("%+v told %s %+v", o, who, cs)
+		}
+	}
+}
+
+func TestComputersIncludesLinkHosts(t *testing.T) {
+	t.Parallel()
+	provider, client := start(t), start(t)
+	_, node := pairBoth(t, provider, client)
+	wantHost := place.At(place.Host, client.s.nodeName(node))
+	me := client.s.webWho(client.s.meID(), "")
+
+	waitUntil := func(desc string, fn func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if fn() {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	// With Bash grant on the Link, relayFacts.Computers injects host@<node> with OS and localPlaces lists it.
+	waitUntil("link OS and Bash grant", func() bool {
+		return client.s.receivedLinkOS(node) == hostOS
+	})
+	who, cs, ok := relayFacts{client.s}.Computers("s1", me)
+	if !ok {
+		t.Fatal("expected computers for local web user")
+	}
+	line := assemble.ComputersLine(who, cs)
+	if !strings.Contains(line, "'s links: "+wantHost+" (") || strings.Contains(line, "files only") || strings.Contains(line, "not connected") {
+		t.Fatalf("unexpected links line with Bash grant: %q (cs=%+v)", line, cs)
+	}
+	if places := client.s.localPlaces(caller{Identity: me, agent: true, session: "s1"}); !slices.Contains(places, wantHost) {
+		t.Fatalf("localPlaces missing Link host %q: %+v", wantHost, places)
+	}
+
+	// Revoke Bash on the provider's Link: prompt marks files only and localPlaces omits it.
+	lid, _ := provider.s.links.Of(client.s.self)
+	provider.want(200, "socket", "PUT", grantPath("link:"+lid, client.s.personID(client.s.meID())), api.MachineGrant{All: true}, nil)
+	waitUntil("files-only grant update", func() bool {
+		_, cs, _ := relayFacts{client.s}.Computers("s1", me)
+		for _, c := range cs {
+			if c.Name == wantHost && c.Link && c.FilesOnly {
+				return true
+			}
+		}
+		return false
+	})
+	who, cs, _ = relayFacts{client.s}.Computers("s1", me)
+	line = assemble.ComputersLine(who, cs)
+	if !strings.Contains(line, wantHost) || !strings.Contains(line, "files only") {
+		t.Fatalf("expected files only in links line: %q", line)
+	}
+	if places := client.s.localPlaces(caller{Identity: me, agent: true, session: "s1"}); slices.Contains(places, wantHost) {
+		t.Fatalf("localPlaces should omit files-only Link host %q: %+v", wantHost, places)
+	}
+
+	// A guest with no grant on the Link does not see host@<node>.
+	guest, err := client.s.gate().CreateWebLogin("guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.want(200, "socket", "PUT", grantPath(store.Host, client.s.personID(guest.ID)), api.MachineGrant{}, nil)
+	_, guestCS, _ := relayFacts{client.s}.Computers("s1", client.s.webWho(guest.ID, "guest"))
+	for _, c := range guestCS {
+		if c.Name == wantHost {
+			t.Fatalf("guest unexpectedly saw Link host: %+v", guestCS)
 		}
 	}
 }

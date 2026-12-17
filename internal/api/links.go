@@ -76,6 +76,7 @@ type ServerLinkPatch struct {
 }
 
 type LinkAccess struct {
+	OS      string      `json:"os,omitempty"` // darwin | linux | windows
 	Offered []string    `json:"offered"`
 	Folders []LinkGroup `json:"folders,omitempty"`
 	On      bool        `json:"on"`

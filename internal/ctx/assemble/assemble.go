@@ -356,7 +356,9 @@ func parseIridiumBlock(block, body string) PartSize {
 				}
 			}
 			todo = append(todo, strings.Join(buf, "\n"))
-		case strings.Contains(l, "'s computers: ") || strings.HasPrefix(l, "computers: "):
+		case strings.Contains(l, "'s computers: ") || strings.HasPrefix(l, "computers: ") ||
+			strings.Contains(l, "'s links: ") || strings.HasPrefix(l, "links: ") ||
+			strings.Contains(l, "'s Lite Bash: ") || strings.HasPrefix(l, "Lite Bash: "):
 			computers = append(computers, l)
 		default:
 			events = append(events, l)

@@ -111,13 +111,15 @@ Iridium 不是频道成员，不在频道里写消息（kumo，2026-12-07）：`
   - 4 里往自己当前回合的工作频道发：照发，回执末尾加 `posted-in-work` 一行（接在 `Unseen` 后面，旧的 `ir` 也会印出来）。
   - 上一个回合的工作频道和没说过的压缩次数记在会话的账上（`Work`、`Compacted`），重启后还在。另一台 Iridium 叫起的也给（kumo #180，2026-12-11：同原生）：工作频道按跑它的这台的写法记（`<那台的节点 ID>/<频道>`，调用的 `Ir` 是 Link 的编号，经 `callerApp` 换成节点 ID）；行里的频道 ID 按这个回合的 `ir` 认的写，那台的回合里那台自己的频道不带前缀（`relay.idAt`）。
 
-### 电脑
+### Link 节点与轻量 Bash 连接
 
-kumo 2026-12-08：agent 不用自己查这个人有哪些电脑、是什么系统。
+kumo 2026-12-08：agent 不用自己查这个人有哪些机器、是什么系统。
 
-- 一行，在 `<iridium>` 里（`iridium.tmpl` 的 `computers`，`testdata/computers.golden`）：`kumo's computers: kumodeMacBoo (macOS), kumo-win (Windows, not connected)`；一台没有：`kumo has no computer joined here.`
+- 在 `<iridium>` 里（`iridium.tmpl` 的 `computers`）：分别列出该成员有权访问的 Link 主机与轻量 Bash 连接，空项省略：
+  - `kumo's links: host@otae (Linux), host@macbook (macOS, files only)`
+  - `kumo's Lite Bash: kumodeMacBoo (macOS), kumo-win (Windows, not connected)`
 - 谁的：这份输入的人（`Delivery.Origin`：人发的话是他；agent 叫起的是那个 agent 回合的人）；插进正在跑的回合时，是这个回合的人（`JoinedOrigin`：一轮从开始到结束都算开它的那个人，别人的话插进来、访客的也一样，照常交给 agent，不改这一轮算谁的；kumo，2026-12-15），不是这份输入的人。只给 ir_web 的登录（本机登录的也算）；没人的（订阅、脚本、本机不登录）、应用的登录、别的 Ir 的人不给。时机 5（额度恢复、重启后接着做）不给。
-- 列哪些：和它的 `ir sh`/`ir cmd`/`ir ps`/`ir cp` 能用的一样（`usesComputer`、`termsAt`，同 422 `no_such_computer` 列的）；名字是这些命令认的名字，系统按 `<self os>` 的写法，没连上的写 `not connected`。`host`（这台 Iridium 自己）只给驱动在别的电脑上的 agent：在本机跑的 `<self os>` 里已有。
+- 列哪些：Link 节点列当前用户通过 `receivedGrant` 有权访问的 `host@<node>`（带对端 `LinkAccess.OS`、无 Bash 权时标 `files only`、离线标 `not connected`）；轻量 Bash 连接列和 `ir sh`/`ir cmd`/`ir ps`/`ir cp` 能用的一样（`usesComputer`、`termsAt`，同 422 `no_such_computer` 列的），系统按 `<self os>` 的写法，没连上的写 `not connected`。`host`（这台 Iridium 自己）只给驱动在别的机器上的 agent：在本机跑的 `<self os>` 里已有。
 - 什么时候：这个人在这个会话里的第一份输入（2、3 都算）；之后列表变了（加入、离开、改名、连上、断开）的下一份；压缩后的下一份。会话的账记着给过谁、给的那行的哈希（`Computers`），压缩清掉，重启后还在。
 - 系统提示里不再指向 `GET internal/apps`（`ir.tmpl` 的路由表、`ir api help` 里的指引）：给错了一看便知，不让它去查。路由还在，人和网页用。
 - 另一台 Iridium 叫起的回合：列这个人在那台能用的电脑和那台的主机，跑它的这台拼（`link.md`“告诉它”）。

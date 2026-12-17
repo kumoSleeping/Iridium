@@ -90,7 +90,7 @@ examples:
   ir app
 `,
 	"computer": `usage: ir computer join <address> [--name <name>] [--roots a,b] [--no-shell] [--proxy] | ls | leave <address>
-  join: this computer as a computer of that Iridium (its files and command lines there): it
+  join: connect this machine to that Iridium as a Lite Bash connection (files and shell only): it
   prints a code, a person there allows it; --name its name there (default: the host name),
   --roots the folders it gives, --no-shell no command lines, --proxy its updates through that
   Iridium. ls: the Iridiums joined. leave: not joined there any more.
@@ -101,7 +101,7 @@ examples:
   ir computer leave ir.example.com
 `,
 	"icu": `用法：icu（可视化电脑控制，当前版本仅支持 macOS）
-  仅支持本机或 Link 节点（host@<node>）内置的原生 cu；不支持电脑连接脚本（轻量 Bash 连接）。
+  仅支持本机或 Link 节点（host@<node>）内置的原生 cu；不支持轻量 Bash 连接。
   报错时会自动列出当前在线可用的 Link 节点。支持两种模式：
   1. 代理执行模式（icu proxy，适合多步骤常规界面操作）：
      传入 goal（任务目标）+ accept（验收边界）+ stop（紧急停止边界），

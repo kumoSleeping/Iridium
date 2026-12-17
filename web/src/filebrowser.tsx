@@ -236,7 +236,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
       : null;
   const locationSwitcher = (
     <Choose
-      label={t("device.computer")}
+      label={t("browse.location")}
       align="start"
       options={computers}
       value={machine}

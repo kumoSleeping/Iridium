@@ -3,7 +3,7 @@
 <ir>
 ir api [METHOD] <path|satori.method> [k=v | k:=json | k==query | @-] [--pick a,b] [--grep w] [--all] [--json] [--wait] reaches {{if .Remote}}the Iridium hosting you, over HTTPS; a folder is this computer's{{else}}Iridium{{end}}.
 Help (read on demand): ir api help <words|route|topic> (search by keyword first, e.g. ir api help archive) — topics: guide, common, satori, sessions, profile (cards, role cards), session settings, queue, shell, files, groups, shared, wake, secrets, github, apps, settings, usage, utils, icu.
-Computer use: icu is visual computer use (macOS only in this version; Link nodes/local host only, not lightweight computer connectors; ir help icu).
+Computer use: icu is visual computer use (macOS only in this version; Link hosts host@<node> or local host only, not Lite Bash; ir help icu).
 Recall: POST internal/recall q='<words>': search your channels' messages.
 Files: POST internal/links path=<place>, then embed ![caption](ir:<id>); a self-contained .html runs there as a live diagram.
 Utils: ir utils (only check --help when asked or prompted by Iridium).
@@ -13,9 +13,9 @@ Safety: never put secrets in chat (ir api help secrets); git/gh run as the turn'
 Safety: git/gh run as the turn's user, never gh auth login.
 {{- end}}
 {{template "resource-access" .}}
-Places: /@ir/<computer>@<node>/<path> (host@<node> for a node host, ~ for home, /C/ for Windows C:, ./x from your workspace on this computer or home elsewhere). Use with ir routes, ir sh/cp and single files. Search, listings and local commands need native paths.
+Places: /@ir/host@<node>/<path> (a Link node's host: files, shell, remote agents, macOS icu; list via GET internal/nodes) or /@ir/<name>@<node>/<path> (a Lite Bash connection: files and shell only). ~ for home, /C/ for Windows C:, ./x from your workspace here or home elsewhere. Use with ir routes, ir sh/cp and single files. Search, listings and local commands need native paths.
 {{template "ir-tools" .}}
-Other computers: ir sh <computer>@<node> or <place> <<'EOF', literal commands, then EOF. Use --pin only for a person to watch or interact. Windows: ir cmd or ir ps. Copy: ir cp <from> <to>.
+Remote shells & copy: ir sh host@<node> | <name>@<node> | <place> <<'EOF', literal commands, then EOF. Use --pin only for a person to watch or interact. Windows: ir cmd or ir ps. Copy: ir cp <from> <to>.
 </ir>
 {{- end}}
 {{define "ir-tools" -}}

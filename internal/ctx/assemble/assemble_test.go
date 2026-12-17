@@ -68,15 +68,24 @@ func TestMessagesBack(t *testing.T) {
 	}
 }
 
-// The computers of the person a turn is for: by the names ir sh takes, each one's system, one not
-// connected said so; first in <iridium>, the events after it. None: said so.
+// The Link hosts and Lite Bash connections of the person a turn is for: each one's system,
+// files-only / not connected status; first in <iridium>, the events after it. None: omitted.
 func TestComputers(t *testing.T) {
 	t.Parallel()
-	line := ComputersLine("kumo", []Computer{{Name: "host", OS: "linux"}, {Name: "kumodeMacBoo", OS: "darwin"}, {Name: "kumo-win", OS: "windows", Offline: true}, {Name: "box"}})
+	line := ComputersLine("kumo", []Computer{
+		{Name: "host@otae", OS: "linux", Link: true},
+		{Name: "host@mac", OS: "darwin", Link: true, FilesOnly: true},
+		{Name: "kumodeMacBoo", OS: "darwin"},
+		{Name: "kumo-win", OS: "windows", Offline: true},
+		{Name: "box"},
+	})
 	got := Of(IridiumPart(Iridium{Computers: line, Events: []string{Resumed("ir 问题")}})).String()
-	want := "<iridium>\nkumo's computers: host (Linux), kumodeMacBoo (macOS), kumo-win (Windows, not connected), box\nIridium restarted"
+	want := "<iridium>\nkumo's links: host@otae (Linux), host@mac (macOS, files only)\nkumo's Lite Bash: kumodeMacBoo (macOS), kumo-win (Windows, not connected), box\nIridium restarted"
 	if !strings.HasPrefix(got, want) {
-		t.Errorf("got:\n%s", got)
+		t.Errorf("got:\n%s\nwant prefix:\n%s", got, want)
+	}
+	if got := ComputersLine("kumo", []Computer{{Name: "host@otae", OS: "linux", Link: true, Offline: true}}); got != "kumo's links: host@otae (Linux, not connected)" {
+		t.Errorf("links only: %q", got)
 	}
 	if got := ComputersLine("a<b", nil); got != "" {
 		t.Errorf("none should be omitted: %q", got)
@@ -140,7 +149,7 @@ func TestAuthorPlatformRenderAndParse(t *testing.T) {
 func TestSystemPromptRemoteFilePassthrough(t *testing.T) {
 	t.Parallel()
 	claude := System(Self{Session: "s1", Name: "agent", Agent: "claude", IR: true}).String()
-	if !strings.Contains(claude, "/@ir/<computer>@<node>/<path>") || !strings.Contains(claude, "single-file read/edit/write") {
+	if !strings.Contains(claude, "/@ir/host@<node>/<path>") || !strings.Contains(claude, "/@ir/<name>@<node>/<path>") || !strings.Contains(claude, "single-file read/edit/write") {
 		t.Errorf("claude prompt:\n%s", claude)
 	}
 	agy := System(Self{Session: "s1", Name: "agent", Agent: "agy", IR: true}).String()

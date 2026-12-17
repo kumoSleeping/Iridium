@@ -63,36 +63,44 @@ func IridiumPart(w Iridium) Part {
 	return p
 }
 
-// Computer is a computer the person a turn is for may use: by the name ir sh takes (@<name> this
-// Iridium's host), its system ("linux", "darwin", "windows"; "" not known), not connected now.
+// Computer is a Link host or Lite Bash connection the person a turn is for may use.
 type Computer struct {
-	Name, OS string
-	Offline  bool
+	Name, OS  string
+	Link      bool // true: host@<node> Link host; false: Lite Bash connection
+	FilesOnly bool // Link host without Bash grant
+	Offline   bool
 }
 
-// ComputersLine is the line in <iridium> of the computers person (their name) may use, so that
-// the agent need not look them up (kumo, 2026-12-08): each by its name, its system, whether it is
-// not connected; empty when cs is empty.
+// ComputersLine renders the Link hosts and Lite Bash connections person may use, so that the agent
+// need not look them up (kumo, 2026-12-08): each by its name, its system, whether it is files-only
+// or not connected; empty when cs is empty.
 func ComputersLine(person string, cs []Computer) string {
 	if len(cs) == 0 {
 		return ""
 	}
-	var list []string
+	var links, liteBash []string
 	for _, c := range cs {
 		var about []string
 		if o := systems[c.OS]; o != "" {
 			about = append(about, o)
 		}
+		if c.FilesOnly {
+			about = append(about, "files only")
+		}
 		if c.Offline {
 			about = append(about, "not connected")
 		}
+		item := c.Name
 		if len(about) > 0 {
-			list = append(list, c.Name+" ("+strings.Join(about, ", ")+")")
+			item += " (" + strings.Join(about, ", ") + ")"
+		}
+		if c.Link {
+			links = append(links, item)
 		} else {
-			list = append(list, c.Name)
+			liteBash = append(liteBash, item)
 		}
 	}
-	return prompts.Must("computers", map[string]any{"Person": person, "List": list})
+	return prompts.Must("computers", map[string]any{"Person": person, "Links": links, "LiteBash": liteBash})
 }
 
 // The changes a person made, as a <changed> tells them: why, and the section now where it has one.
@@ -158,7 +166,7 @@ func NeedResolved(kind api.NeedKind, channel, outcome string) string {
 	name := "approval"
 	switch kind {
 	case api.NeedComputerGrant:
-		name = "computer access"
+		name = "Lite Bash access"
 	case api.NeedSecretSet:
 		name = "credential storage"
 	case api.NeedSecretUse:
@@ -168,7 +176,7 @@ func NeedResolved(kind api.NeedKind, channel, outcome string) string {
 	case api.NeedAppToken:
 		name = "app token renewal"
 	case api.NeedComputerJoin:
-		name = "computer join"
+		name = "Lite Bash join"
 	}
 	return prompts.Must("event-need-resolved", map[string]string{"Approval": name, "Channel": channel, "Outcome": outcome})
 }

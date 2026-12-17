@@ -119,7 +119,7 @@ func (s *Server) cuHostsHint(c caller) string {
 }
 
 func (s *Server) cuUnsupportedComputer(w http.ResponseWriter, c caller) {
-	msg := "cu only supports Link nodes (host@<node>) or a supported local host; computer connect scripts (Lite Bash) are not supported. " + s.cuHostsHint(c)
+	msg := "cu only supports Link hosts (host@<node>) or a supported local host; Lite Bash connections are not supported. " + s.cuHostsHint(c)
 	refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
 }
 
@@ -172,7 +172,7 @@ func (s *Server) cuLocal(w http.ResponseWriter, r *http.Request, c caller, req a
 		return
 	}
 	if s.cu.open == nil {
-		msg := "native cu requires macOS (this host runs " + runtime.GOOS + "); computer connect scripts (Lite Bash) are not supported, use a linked macOS node (host@<node>). " + s.cuHostsHint(c)
+		msg := "native cu requires macOS (this host runs " + runtime.GOOS + "); Lite Bash connections are not supported, use a linked macOS host (host@<node>). " + s.cuHostsHint(c)
 		refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
 		return
 	}

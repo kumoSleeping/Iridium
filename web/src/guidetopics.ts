@@ -275,7 +275,7 @@ const zh: GuideContent = {
             },
             {
               title: "群组与目录",
-              detail: "群组用于组织一组主题频道，可绑定本机或已接入电脑的工作目录（同一目录可建多个群组，也可不绑目录），支持一级子群组。",
+              detail: "群组用于组织一组主题频道，可绑定本机、Link 节点或轻量 Bash 连接的工作目录（同一目录可建多个群组，也可不绑目录），支持一级子群组。",
             },
             {
               title: "角色卡预设",
@@ -418,8 +418,8 @@ const zh: GuideContent = {
           title: "统一地点表示法",
           text: ["地点由机器名、节点名和路径组成。"],
           callouts: [
-            { code: "/@ir/<电脑>@<节点>/<路径>", note: "轻量 Bash 连接对应的文件或目录，家目录写作 ~" },
-            { code: "/@ir/host@<节点>/<路径>", note: "指向节点本身所在主机上的路径（Windows 盘符写作 /C/...）" },
+            { code: "/@ir/host@<节点>/<路径>", note: "Link 节点主机上的路径（家目录写作 ~，Windows 盘符写作 /C/...）" },
+            { code: "/@ir/<连接名>@<节点>/<路径>", note: "轻量 Bash 连接上的文件或目录" },
           ],
         },
       ],
@@ -493,10 +493,10 @@ const zh: GuideContent = {
         },
         {
           title: "指定工作位置",
-          text: ["可在群组中选取远程工作目录，或直接指定路径。把下方的电脑名换成连接列表中的名称。"],
+          text: ["可在群组中选取远程工作目录，或直接指定路径。把下方的连接名换成轻量 Bash 连接列表中的名称。"],
           callouts: [
-            { code: "/@ir/<电脑>@<节点>/<路径>", note: "读写文件，Windows 盘符写作 /C/…" },
-            { code: "ir sh <电脑>@<节点> <<'EOF' … EOF", note: "在目标电脑原样执行命令行（Windows 用 ir cmd / ir ps）" },
+            { code: "/@ir/<连接名>@<节点>/<路径>", note: "读写文件，Windows 盘符写作 /C/…" },
+            { code: "ir sh <连接名>@<节点> <<'EOF' … EOF", note: "在目标机原样执行命令行（Windows 用 ir cmd / ir ps）" },
             { code: "ir cp <来源> <目标>", note: "跨机器复制文件" },
           ],
         },
@@ -809,7 +809,7 @@ const en: GuideContent = {
             },
             {
               title: "Groups and folders",
-              detail: "Groups organize channels and optionally bind a folder on this host or a connected computer (multiple groups can share one folder, or stay unbound), with one level of subgroups.",
+              detail: "Groups organize channels and optionally bind a folder on this host, a Link node, or a Lite Bash connection (multiple groups can share one folder, or stay unbound), with one level of subgroups.",
             },
             {
               title: "Role cards",
@@ -952,8 +952,8 @@ const en: GuideContent = {
           title: "Place addressing",
           text: ["A place combines a machine name, a node name and a path."],
           callouts: [
-            { code: "/@ir/<computer>@<node>/<path>", note: "A file or directory on a Lite Bash connection (~ for home)" },
-            { code: "/@ir/host@<node>/<path>", note: "Targets the node's own host machine (Windows drives as /C/...)" },
+            { code: "/@ir/host@<node>/<path>", note: "Targets a Link node's own host machine (~ for home, Windows drives as /C/...)" },
+            { code: "/@ir/<name>@<node>/<path>", note: "A file or directory on a Lite Bash connection" },
           ],
         },
       ],
@@ -1026,10 +1026,10 @@ const en: GuideContent = {
         },
         {
           title: "Choose a working location",
-          text: ["Select a remote folder for the group or use a full path. Replace <computer> with the name in the connection list."],
+          text: ["Select a remote folder for the group or use a full path. Replace <name> with the name in the Lite Bash list."],
           callouts: [
-            { code: "/@ir/<computer>@<node>/<path>", note: "Read or write files. Use /C/… for Windows drives." },
-            { code: "ir sh <computer>@<node> <<'EOF' … EOF", note: "Run shell lines verbatim on the computer (ir cmd / ir ps on Windows)" },
+            { code: "/@ir/<name>@<node>/<path>", note: "Read or write files. Use /C/… for Windows drives." },
+            { code: "ir sh <name>@<node> <<'EOF' … EOF", note: "Run shell lines verbatim on the target machine (ir cmd / ir ps on Windows)" },
             { code: "ir cp <from> <to>", note: "Copy files between machines." },
           ],
         },

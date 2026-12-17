@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -199,11 +200,32 @@ func (f relayFacts) Computers(id string, o gate.Identity) (string, []assemble.Co
 		c.via, remote = st.Computer, true
 	}
 	var out []assemble.Computer
+	if !s.viaLink(c) {
+		var links []assemble.Computer
+		for _, e := range s.gate().Access().Endpoints {
+			if !isNode(e) || s.readsShared(c, e.ID) != nil {
+				continue
+			}
+			grant, known := s.receivedGrant(c, e.ID)
+			if known && !grant.Bash && !grant.All && len(grant.Guilds) == 0 {
+				continue
+			}
+			links = append(links, assemble.Computer{
+				Name:      place.At(place.Host, e.Name),
+				OS:        s.receivedLinkOS(e.ID),
+				Link:      true,
+				FilesOnly: known && !grant.Bash,
+				Offline:   !s.nodeOnline(e.ID),
+			})
+		}
+		slices.SortFunc(links, func(a, b assemble.Computer) int { return cmp.Compare(a.Name, b.Name) })
+		out = append(out, links...)
+	}
 	for _, x := range s.usable(c) {
 		out = append(out, assemble.Computer{Name: place.At(x.Name, s.ownName()), OS: x.OS, Offline: x.Offline})
 	}
 	if remote && s.termsAt(c, "") == nil {
-		out = append([]assemble.Computer{{Name: place.At("", s.ownName()), OS: hostOS}}, out...)
+		out = append([]assemble.Computer{{Name: place.At("", s.ownName()), OS: hostOS, Link: true}}, out...)
 	}
 	out = append(out, s.pairComputers(o)...)
 	who := o.Name

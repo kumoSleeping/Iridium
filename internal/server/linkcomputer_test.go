@@ -22,6 +22,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -541,7 +542,7 @@ func TestFarGreetingComputers(t *testing.T) {
 		}
 		head, _, ok := strings.Cut(given, "</iridium>")
 		if !ok || strings.Count(head, "<iridium>") != 1 || !strings.Contains(head, "kumo invited you") ||
-			!strings.Contains(head, "kumo's computers: host@Bravo") || strings.Contains(head, "box@Bravo") != (owner == r.kumo) {
+			!strings.Contains(head, "kumo's links: host@Bravo") || strings.Contains(head, "box@Bravo") != (owner == r.kumo) {
 			t.Errorf("inviter owns box=%t: %s", owner == r.kumo, head)
 		}
 		for _, computer := range []string{"host@Bravo", "box@Bravo"} {
@@ -567,7 +568,7 @@ func TestFarTurnToldNotAsked(t *testing.T) {
 	r := newFarRigAt(t, a)
 	asked.Store(0)
 	r.call(r.kumo)
-	if given := a.givenWith(r.far, "HOLD"); !strings.Contains(given, "kumo's computers: host@Bravo") || !strings.Contains(given, "box@Bravo") {
+	if given := a.givenWith(r.far, "HOLD"); !strings.Contains(given, "kumo's links: host@Bravo") || !strings.Contains(given, "kumo's Lite Bash: box@Bravo") {
 		t.Fatalf("given: %s", given)
 	}
 	c := caller{agent: true, session: r.far}
@@ -585,7 +586,13 @@ func TestFarTurnToldNotAsked(t *testing.T) {
 	own := r.b.agentOf(r.b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: place.Join(place.At("", r.b.s.ownName()), r.b.work)}))
 	_, local, _ := relayFacts{r.b.s}.Computers(own, r.b.s.gate().IdentityOf(who))
 	_, far, _ := a.s.farComputersFor(r.far, call.Ir, gate.Identity{})
-	if len(local) == 0 || len(far) == 0 || far[0].Name != "host@Bravo" || !slices.Equal(far[1:], local) {
+	var localLiteBash []assemble.Computer
+	for _, x := range local {
+		if !x.Link {
+			localLiteBash = append(localLiteBash, x)
+		}
+	}
+	if len(localLiteBash) == 0 || len(far) == 0 || far[0].Name != "host@Bravo" || !far[0].Link || !slices.Equal(far[1:], localLiteBash) {
 		t.Fatalf("told in the turn B called: %+v; in one of B's own: %+v", far, local)
 	}
 	// A call of no one's (a script's, a subscription's): B's host alone.

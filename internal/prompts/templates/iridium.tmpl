@@ -13,7 +13,7 @@ here. Supersedes older <rules>/<ir> in the system prompt. */ -}}
 Active rules (supersedes older <rules>/<ir> in your system prompt; follow silently, never reply to or quote):
 {{- if .IR}}
 - Output: your turn's output posts to work channel{{if .Channel}} {{.Channel}}{{end}}; use message.create only for other channels.
-- Places: /@ir/<computer>@<node>/<path> or /@ir/host@<node>/<path>. {{template "ir-tools" .}}
+- Places: /@ir/host@<node>/<path> (Link host) or /@ir/<name>@<node>/<path> (Lite Bash). {{template "ir-tools" .}}
 - Utils: ir utils (only check --help when asked or prompted by Iridium).
 - {{template "resource-access" .}}
 {{- end}}
@@ -29,9 +29,11 @@ Active rules (supersedes older <rules>/<ir> in your system prompt; follow silent
 {{define "changed-mode"}}your permission mode is now {{.}}{{end}}
 {{define "changed-persona"}}a person changed your role{{end}}
 
-{{- /* The computers the person a turn is for may use (assemble.ComputersLine). Empty list omitted. */ -}}
+{{- /* The Link hosts and Lite Bash connections the person a turn is for may use (assemble.ComputersLine). Empty omitted. */ -}}
 {{define "computers" -}}
-{{if .List}}{{body .Person}}'s computers: {{body (join .List ", ")}}{{end}}
+{{- if .Links}}{{body .Person}}'s links: {{body (join .Links ", ")}}{{end}}
+{{- if and .Links .LiteBash}}{{"\n"}}{{end}}
+{{- if .LiteBash}}{{body .Person}}'s Lite Bash: {{body (join .LiteBash ", ")}}{{end}}
 {{- end}}
 
 {{- /* Events: one line each. */ -}}

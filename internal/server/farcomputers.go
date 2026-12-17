@@ -204,7 +204,7 @@ func (s *Server) farComputersFor(id, ir string, o gate.Identity) (string, []asse
 			continue
 		}
 		for _, x := range c.Computers {
-			out = append(out, assemble.Computer{Name: place.At(x.Name, own), OS: x.OS, Offline: x.Offline})
+			out = append(out, assemble.Computer{Name: place.At(x.Name, own), OS: x.OS, Link: x.Name == "", Offline: x.Offline})
 		}
 		break
 	}

@@ -67,12 +67,20 @@ func (s *Server) receivedGrant(c caller, app string) (store.Access, bool) {
 	return wildcard, true
 }
 
+func (s *Server) receivedLinkOS(app string) string {
+	v, ok := s.receivedAccess.Load(app)
+	if !ok {
+		return ""
+	}
+	return v.(api.LinkAccess).OS
+}
+
 func (s *Server) linkAccess(l serverlink.Link) (api.LinkAccess, error) {
 	a, err := s.st.AccessList("link:" + l.ID)
 	if err != nil {
 		return api.LinkAccess{}, err
 	}
-	out := api.LinkAccess{On: l.On, All: l.All, Groups: l.Groups, Declined: l.Declined, Users: []api.MachineMember{}}
+	out := api.LinkAccess{OS: hostOS, On: l.On, All: l.All, Groups: l.Groups, Declined: l.Declined, Users: []api.MachineMember{}}
 	out.Offered = []string{}
 	for _, o := range l.Offered {
 		out.Offered = append(out.Offered, o.Login)

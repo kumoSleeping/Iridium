@@ -11,8 +11,8 @@ import (
 )
 
 func help(topic string) string {
-	const commands = "ir.bash(cmd, opts?), ir.sh(place, cmd, opts?) -> {code,stdout,stderr}. place is <computer>@<node> or /@ir/<computer>@<node>/<dir>. opts.stdin is literal text. For Windows use opts.with='ps' or 'cmd'."
-	const files = "ir.read(path, {offset,limit}?) -> text or image handle. ir.edit(path,old,new,replaceAll?), ir.write(path,content). Edit local files directly, even after shell writes. Read existing remote files (/@ir/<computer>@<node>/path) first."
+	const commands = "ir.bash(cmd, opts?), ir.sh(place, cmd, opts?) -> {code,stdout,stderr}. place is host@<node> (Link host), <name>@<node> (Lite Bash), or /@ir/<place>/<dir>. opts.stdin is literal text. For Windows use opts.with='ps' or 'cmd'."
+	const files = "ir.read(path, {offset,limit}?) -> text or image handle. ir.edit(path,old,new,replaceAll?), ir.write(path,content). Edit local files directly, even after shell writes. Read existing remote files (/@ir/host@<node>/path or /@ir/<name>@<node>/path) first."
 	const cu = "ir.cu(host, script, {session,no_zones,force}?) or ir.cu(host, {goal,accept,stop,window?,inputs?,max_steps?,engine?}) -> {text,image,localPath}. Targets the local host (\"\") or host@<linked node> (Lite Bash connections unsupported). Direct mode runs cu scripts; proxy mode delegates multi-step UI tasks to the configured low-cost proxy model (ir help icu proxy). localPath is temporary."
 	const images = "image(pathOrHandle) emits a picture (up to four). Handles expose .width, .height, .mimeType (also via ir.img.info(img)). ir.img.crop(img,x,y,w,h) (must stay within bounds), ir.img.resize(img,w,h) (pass 0 on one side to keep aspect ratio), ir.img.diff(a,b) (same size) return handles."
 	const extra = "ir.api(method,path,body?) -> JSON from the session's ir api (e.g. ir.api('GET','internal/apps') or ir.api('POST','message.list',{channel_id})). text(value), console.log/info/warn/error(...), store(key,json), load(key), exit()."

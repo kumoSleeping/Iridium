@@ -74,7 +74,7 @@ stop_legacy_ir() {
 	fi
 }
 
-echo "正在停止旧版 iridium 电脑连接进程（如有）..."
+echo "正在停止旧版 iridium 连接进程（如有）..."
 stop_legacy_ir
 
 state_dir="${XDG_DATA_HOME:-$HOME/.local/share}/iridium-connect"

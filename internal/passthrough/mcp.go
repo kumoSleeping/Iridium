@@ -59,7 +59,7 @@ func isMCPTool(tool string) bool {
 type object = map[string]any
 
 func tools(workspace bool) []object {
-	path := "/@ir/<computer>@<node>/<path>"
+	path := "/@ir/host@<node>/<path> or /@ir/<name>@<node>/<path>"
 	read := "Read a remote text or image file."
 	edit := "Replace exact text in a remote file read earlier."
 	write := "Create or overwrite a remote file. Read existing files first."
@@ -78,7 +78,7 @@ func tools(workspace bool) []object {
 	}
 	icuSpec := object{
 		"name": ToolICU,
-		"description": "Visual computer use ONLY on Link nodes (host@<node>) or a supported local host; computer connect scripts (Lite Bash) are NOT supported. " +
+		"description": "Visual computer use ONLY on Link hosts (host@<node>) or a supported local host; Lite Bash connections are NOT supported. " +
 			"Proxy mode (optional, for multi-step UI tasks): pass goal + accept + stop (optional window, inputs, max_steps, engine) to delegate execution to Iridium's globally configured low-cost proxy model (default qwen/qwen4-35b-a3b; optional Jev; details: ir help icu proxy). " +
 			"Direct mode: pass script (one cu command or multi-line script; zones A-F; zoom A..F only when dense). Never steal foreground with activate when occluded; use display up + display move.",
 		"inputSchema": object{
