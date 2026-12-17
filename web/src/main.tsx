@@ -15,6 +15,7 @@ import { restoreFun } from "./fun";
 import { langNow } from "./i18n";
 import { watchInstall } from "./install";
 import "./styles.css";
+import { loadUnread } from "./unread";
 import { watchUpgrade } from "./upgrade";
 import { watchOver } from "./keepover";
 import { watchScrollbars } from "./scrollbars";
@@ -29,9 +30,10 @@ restoreFaceShapes();
 watchInstall();
 applyChatSizes();
 watchScrollbars();
-// The sidebar and the faces as this device last had them, in the first frame (device/first.ts):
-// read from the device's database, waited for at most RESTORE_WAIT before the page is drawn.
-const restoring = restore();
+// The sidebar and the faces as this device last had them, in the first frame (device/first.ts),
+// and the unread counts (unread.ts): read from the device's database, waited for at most
+// RESTORE_WAIT before the page is drawn.
+const restoring = Promise.all([restore(), loadUnread()]);
 watch();
 // The chats' copies read from the first press: their code here before it (device/chats.ts).
 void import("./device/chats").catch(() => {});

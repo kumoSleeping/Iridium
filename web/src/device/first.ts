@@ -10,7 +10,7 @@
 // checkpoints one while open), and this snapshot, megabytes rewritten every few seconds, grew one
 // Mac's to 20 GB in two days. The database there checkpoints as any SQLite does.
 import { getCarried, onCarried, setCarried } from "../store";
-import { asked, db, done } from "./store";
+import { confShelf, takeLegacy, type Shelf } from "./store";
 
 /** Its key in the database's "conf" store. */
 const KEY = "first";
@@ -20,31 +20,7 @@ const CHATS = "ir-first-chats";
 const FACES = ["faces", "avatars"];
 const ROWS = ["list", "guilds", "noderows"];
 
-/** Where the snapshot is kept, as JSON: the device's database; a test puts its own. */
-export type Shelf = { get(): Promise<string | undefined>; put(raw: string): Promise<void>; drop(): Promise<void> };
-const deviceShelf: Shelf = {
-  async get() {
-    const d = await db();
-    if (!d) return undefined;
-    const row = await asked(d.transaction("conf").objectStore("conf").get(KEY) as IDBRequest<{ raw?: unknown } | undefined>);
-    return typeof row?.raw === "string" ? row.raw : undefined;
-  },
-  async put(raw) {
-    const d = await db();
-    if (!d) return;
-    const t = d.transaction("conf", "readwrite");
-    t.objectStore("conf").put({ key: KEY, raw });
-    await done(t);
-  },
-  async drop() {
-    const d = await db();
-    if (!d) return;
-    const t = d.transaction("conf", "readwrite");
-    t.objectStore("conf").delete(KEY);
-    await done(t);
-  },
-};
-let shelf = deviceShelf;
+let shelf = confShelf(KEY);
 /** The shelf used from now on (tests). */
 export const setShelf = (s: Shelf) => void (shelf = s);
 
@@ -55,17 +31,6 @@ const chatsKept = () => {
     return false;
   }
 };
-
-/** What localStorage still has from before, taken out of it. */
-function takeLegacy(): string | undefined {
-  try {
-    const raw = localStorage.getItem(LEGACY);
-    if (raw !== null) localStorage.removeItem(LEGACY);
-    return raw ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 // The list and remote node rows as put back, till the stream's own take their place.
 let restored: unknown;
@@ -83,7 +48,7 @@ export const RESTORE_WAIT = 150;
 
 /** Puts back what was kept, before the page is first drawn; a state already there is left. */
 export async function restore() {
-  const legacy = takeLegacy();
+  const legacy = takeLegacy(LEGACY);
   let raw: string | undefined;
   try {
     raw = await shelf.get();
@@ -193,6 +158,6 @@ export function forgetFirst() {
   gone = true;
   lastSaved = undefined;
   if (due !== undefined) clearTimeout(due), (due = undefined);
-  takeLegacy();
+  takeLegacy(LEGACY);
   void shelf.drop().catch(() => {});
 }

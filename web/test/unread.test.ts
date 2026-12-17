@@ -4,12 +4,20 @@ import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../src/api/client";
 import type { Session } from "../src/api/types.gen";
 import { setCarried } from "../src/store";
-import { attention, markAllRead, markRead, unreadOf, watchUnread } from "../src/unread";
+import { attention, loadUnread, markAllRead, markRead, setUnreadShelf, unreadOf, watchUnread } from "../src/unread";
 
 const s = (id: string, more: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd: "/w", status: "idle", hosted: true, live: true, updatedAt: 1, ...more });
 const me = { id: "web/kumo" };
 let w: ReturnType<typeof watchUnread> | undefined;
-afterEach(() => (w?.stop(), localStorage.clear(), setCarried("ats", null), setCarried("unread", null), vi.restoreAllMocks()));
+// The device's database, in memory: what was put last.
+let shelved: string | undefined;
+const shelf = () => {
+  shelved = undefined;
+  return { get: async () => shelved, put: async (raw: string) => void (shelved = raw), drop: async () => void (shelved = undefined) };
+};
+setUnreadShelf(shelf());
+afterEach(() => (w?.stop(), setUnreadShelf(shelf()), localStorage.clear(), setCarried("ats", null), setCarried("unread", null), vi.restoreAllMocks()));
+const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test("what is said off screen is counted, a turn's end once, yours never", () => {
   let chat = "b";
@@ -58,6 +66,48 @@ test("kept over a reload; said while no page was open counts one; a channel it i
   expect([unreadOf("a"), unreadOf("b")]).toEqual([1, 0]);
   w.take([s("a", { last: { role: "assistant", text: "y", at: 2 } }), s("b", { in: ["room"], last: { role: "assistant", text: "z", at: 6 } })], me);
   expect(unreadOf("b")).toBe(0);
+});
+
+test("kept in the device's database, not localStorage; an older build's copy moved in", async () => {
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  w.take([s("a", { last: { role: "assistant", text: "x", at: 1 } })], me);
+  w.take([s("a", { last: { role: "assistant", text: "y", at: 2 } })], me);
+  w.stop();
+  w = undefined;
+  expect(JSON.parse(shelved!)).toEqual({ n: { a: 1 }, at: { a: 2 } });
+  expect(localStorage.getItem("ir.unread")).toBeNull();
+
+  setUnreadShelf(shelf());
+  localStorage.setItem("ir.unread", JSON.stringify({ n: { b: 3 }, at: { b: 5 } }));
+  await loadUnread();
+  expect(localStorage.getItem("ir.unread")).toBeNull();
+  expect(JSON.parse(shelved!)).toEqual({ n: { b: 3 }, at: { b: 5 } });
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  expect(unreadOf("b")).toBe(3);
+});
+
+test("read after the watch began: its counts put in as they come", async () => {
+  shelved = JSON.stringify({ n: { a: 2 }, at: { a: 1, b: 1 } });
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  expect(unreadOf("a")).toBe(0);
+  await tick();
+  expect(unreadOf("a")).toBe(2);
+  // b's last line as kept: what it says next counts.
+  w.take([s("a", { last: { role: "assistant", text: "x", at: 1 } }), s("b", { last: { role: "assistant", text: "y", at: 4 } })], me);
+  expect(unreadOf("b")).toBe(1);
+});
+
+test("read in another tab of this browser: read here too", async () => {
+  await loadUnread();
+  w = watchUnread(() => ({ chat: "", visible: true, focused: true }));
+  w.take([s("a", { last: { role: "assistant", text: "x", at: 1 } })], me);
+  w.take([s("a", { last: { role: "assistant", text: "y", at: 2 } })], me);
+  expect(unreadOf("a")).toBe(1);
+  const other = new BroadcastChannel("ir-unread");
+  other.postMessage({});
+  other.close();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(unreadOf("a")).toBe(0);
 });
 
 test("a channel the daemon counts: its count on every device; a turn's end one here; read there, read here", async () => {

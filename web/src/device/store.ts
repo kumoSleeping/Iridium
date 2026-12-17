@@ -92,6 +92,43 @@ export function usageOf(es: Entry[]): Usage {
   return u;
 }
 
+/** Where a page's own state is kept as JSON, under key in the "conf" store (first.ts, unread.ts):
+ *  not localStorage, whose WAL the macOS WebKit never checkpoints while the app is open. A test
+ *  puts its own. */
+export type Shelf = { get(): Promise<string | undefined>; put(raw: string): Promise<void>; drop(): Promise<void> };
+export const confShelf = (key: string): Shelf => ({
+  async get() {
+    const d = await db();
+    if (!d) return undefined;
+    const row = await asked(d.transaction("conf").objectStore("conf").get(key) as IDBRequest<{ raw?: unknown } | undefined>);
+    return typeof row?.raw === "string" ? row.raw : undefined;
+  },
+  async put(raw) {
+    const d = await db();
+    if (!d) return;
+    const t = d.transaction("conf", "readwrite");
+    t.objectStore("conf").put({ key, raw });
+    await done(t);
+  },
+  async drop() {
+    const d = await db();
+    if (!d) return;
+    const t = d.transaction("conf", "readwrite");
+    t.objectStore("conf").delete(key);
+    await done(t);
+  },
+});
+/** What localStorage still has under key from an older build, taken out of it. */
+export function takeLegacy(key: string): string | undefined {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) localStorage.removeItem(key);
+    return raw ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function getConf(): Promise<Conf> {
   const d = await db();
   if (!d) return DEFAULTS;

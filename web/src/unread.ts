@@ -25,6 +25,7 @@ import { useSyncExternalStore } from "react";
 import { api } from "./api/client";
 import type { ChannelAt, ChannelAts, ChannelUnreads, LastSaid, Me, Session } from "./api/types.gen";
 import { onMove, route } from "./route";
+import { confShelf, takeLegacy, type Shelf } from "./device/store";
 import { getCarried, onCarried } from "./store";
 import { keep, kept, lampOf } from "./ui";
 
@@ -225,16 +226,55 @@ export function anothers(s: Session, me: Pick<Me, "id">, by: Map<string, Session
 const BUSY = new Set(["running", "compacting", "starting"]);
 
 // What is kept: {n: {id: count}, at: {id: when it last spoke}}, written a moment after a change.
-const KEPT_KEY = "ir.unread";
+// In the device's database (device/store.ts confShelf), not localStorage (2026-12-18): the macOS
+// WebKit never checkpoints a localStorage WAL while the app is open, and this, a few hundred KB
+// rewritten 1.5s after anything is said anywhere, stayed on disk whole each time. Read before the
+// first frame (main.tsx); another tab of this browser is told through a BroadcastChannel.
+const KEPT_KEY = "unread";
+/** Where it was kept before 2026-12-18: moved into the database once, and let go. */
+const LEGACY_KEPT = "ir.unread";
+const TABS = "ir-unread";
 type Kept = { n: Record<string, number>; at: Record<string, number> };
-const keptNow = (): Kept => {
+const parseKept = (raw: string | undefined): Kept => {
   try {
-    const k = JSON.parse(kept(KEPT_KEY) ?? "{}") as Partial<Kept>;
-    return { n: k.n ?? {}, at: k.at ?? {} };
+    const k = JSON.parse(raw ?? "{}") as Partial<Kept> | null;
+    return { n: k?.n ?? {}, at: k?.at ?? {} };
   } catch {
     return { n: {}, at: {} };
   }
 };
+let shelf: Shelf = confShelf(KEPT_KEY);
+/** What is kept, as last read or written here; undefined: not read yet. */
+let keptNow: Kept | undefined;
+let loading: Promise<void> | undefined;
+/** A watch started before it was read: told what was read as it comes. */
+let late: ((k: Kept) => void) | undefined;
+/** Reads what is kept (main.tsx, before the first frame), an older build's copy moved in. */
+export function loadUnread(): Promise<void> {
+  loading ??= (async () => {
+    const from = shelf;
+    const legacy = takeLegacy(LEGACY_KEPT);
+    let raw = await from.get().catch(() => undefined);
+    // Another shelf put in meanwhile (tests): this one's is not what is kept.
+    if (from !== shelf) return;
+    if (raw === undefined && legacy !== undefined) {
+      raw = legacy;
+      void from.put(legacy).catch(() => {});
+    }
+    const k = parseKept(raw);
+    keptNow ??= k;
+    late?.(k);
+    late = undefined;
+  })();
+  return loading;
+}
+/** The shelf used from now on, nothing read from it yet (tests). */
+export function setUnreadShelf(s: Shelf) {
+  shelf = s;
+  keptNow = undefined;
+  loading = undefined;
+  late = undefined;
+}
 
 /** Whether what was last said is my own: typed by me, here or at another page of mine. */
 const mine = (l: LastSaid, me: Pick<Me, "id">) => l.role === "user" && (!l.fromTerminal || l.fromTerminal === me.id);
@@ -244,31 +284,39 @@ const mine = (l: LastSaid, me: Pick<Me, "id">) => l.role === "user" && (!l.fromT
  *  Returns what stops it. */
 export function watchUnread(here: () => Here = page, read: (id: string, seq: number) => Promise<unknown> = (id, seq) => api.read(id, seq)) {
   const states = new Map<string, string>();
-  const before = keptNow();
-  const ats = new Map<string, number>(Object.entries(before.at));
-  for (const [id, n] of Object.entries(before.n)) if (n > 0) unread.set(id, n);
+  const ats = new Map<string, number>();
+  // What was kept: put in at once if read already (main.tsx reads it before the first frame); else
+  // as it comes, for those the list has not brought since (one that spoke meanwhile is not counted).
+  const seed = (k: Kept) => {
+    for (const [id, at] of Object.entries(k.at)) if (!ats.has(id)) ats.set(id, at);
+    for (const [id, n] of Object.entries(k.n)) if (n > 0 && !unread.has(id)) unread.set(id, n);
+  };
+  if (keptNow) seed(keptNow);
+  else {
+    late = (k) => (seed(k), look(), changed());
+    void loadUnread();
+  }
   // The channels each session is in beside its own, as the list last said.
   let inOf = new Map<string, string[]>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const save = () => {
-    timer = undefined;
-    keep(KEPT_KEY, JSON.stringify({ n: Object.fromEntries(unread), at: Object.fromEntries(ats) } satisfies Kept));
-  };
-  const later = () => void (timer ??= setTimeout(save, 1500));
   // Another tab of this browser read a chat: read here too. Each kept its own count and wrote
   // it over the other's, so one read in a tab was unread again after the other saved.
-  addEventListener("storage", (e) => {
-    if (e.key !== KEPT_KEY || !e.newValue) return;
-    let theirs: Kept;
-    try {
-      theirs = JSON.parse(e.newValue) as Kept;
-    } catch {
-      return;
-    }
-    let any = false;
-    for (const id of [...unread.keys()]) if (!(theirs.n?.[id] > 0)) any = unread.delete(id) || any;
-    if (any) changed();
-  });
+  const tabs = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(TABS);
+  if (tabs)
+    tabs.onmessage = (e: MessageEvent) => {
+      const theirs = e.data as Kept["n"] | null;
+      if (!theirs || typeof theirs !== "object") return;
+      let any = false;
+      for (const id of [...unread.keys()]) if (!(theirs[id]! > 0)) any = unread.delete(id) || any;
+      if (any) changed();
+    };
+  const save = () => {
+    timer = undefined;
+    keptNow = { n: Object.fromEntries(unread), at: Object.fromEntries(ats) };
+    void shelf.put(JSON.stringify(keptNow)).catch(() => {});
+    tabs?.postMessage(keptNow.n);
+  };
+  const later = () => void (timer ??= setTimeout(save, 1500));
   const front = (h: Here, id: string) => h.visible && !!h.chat && (h.chat === id || !!inOf.get(id)?.includes(h.chat));
   // The chat in front of me has read what names me in it: said once for each.
   const saw = new Set<string>();
@@ -371,6 +419,8 @@ export function watchUnread(here: () => Here = page, read: (id: string, seq: num
       unmove();
       document.removeEventListener("visibilitychange", look);
       if (timer) (clearTimeout(timer), save());
+      tabs?.close();
+      late = undefined;
       off();
       unread.clear();
       quiet.clear();
