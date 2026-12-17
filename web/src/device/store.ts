@@ -118,6 +118,13 @@ export const confShelf = (key: string): Shelf => ({
     await done(t);
   },
 });
+/** Every row of the "conf" store under prefix, as [the rest of its key, its JSON] (data.ts keptQuery). */
+export async function confRows(prefix: string): Promise<[string, string][]> {
+  const d = await db();
+  if (!d) return [];
+  const rows = await asked(d.transaction("conf").objectStore("conf").getAll(IDBKeyRange.bound(prefix, prefix + "\uffff")) as IDBRequest<{ key: string; raw?: unknown }[]>);
+  return rows.flatMap((r) => (typeof r.raw === "string" ? [[r.key.slice(prefix.length), r.raw] as [string, string]] : []));
+}
 /** What localStorage still has under key from an older build, taken out of it. */
 export function takeLegacy(key: string): string | undefined {
   try {

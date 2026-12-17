@@ -10,6 +10,7 @@ import { type AgentInfo, type App, type Apps, type LastSaid, type Me, type Sessi
 import type { Machine } from "./machines";
 import { sourceOf, type Who } from "./chat/refs";
 import { t } from "./i18n";
+import { confRows, confShelf } from "./device/store";
 import { useCarried, useList, useUpdateState } from "./store";
 import { setHome } from "./ui";
 import { useGuilds } from "./guilds";
@@ -97,17 +98,71 @@ function keep<T>(key: string, v: T): T {
   }
   return v;
 }
+// The queries kept in this browser (keptQuery): in the device's database, a row each ("conf",
+// key "q:<name>"), all read into answers before the first frame (main.tsx loadQueries) so a
+// query's first draw has its copy; a row written only when its answer changed. Not localStorage
+// (2026-12-18): the macOS WebKit never checkpoints a localStorage WAL while the app is open, and
+// these, some hundreds of KB asked again every few seconds, stayed on disk whole each time.
+const Q = "q:";
+/** Where they were kept before 2026-12-18: moved into the database once, and let go. */
+const LEGACY_Q = "ir:q1:";
+/** Each query's answer as last kept, JSON, by name. */
+const answers = new Map<string, string>();
+type QueryShelf = { all(): Promise<[string, string][]>; put(name: string, raw: string): Promise<void> };
+let queries: QueryShelf = { all: () => confRows(Q), put: (name, raw) => confShelf(Q + name).put(raw) };
+/** The shelf used from now on, nothing read from it yet (tests). */
+export function setQueryShelf(s: QueryShelf) {
+  queries = s;
+  answers.clear();
+}
+
+/** Reads what is kept (main.tsx, before the first frame), an older build's copies moved in; an
+ *  answer kept here meanwhile is left. */
+export async function loadQueries() {
+  const legacy: [string, string][] = [];
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith(LEGACY_Q)) continue;
+      const v = localStorage.getItem(k);
+      localStorage.removeItem(k);
+      if (v !== null) legacy.push([k.slice(LEGACY_Q.length), v]);
+    }
+  } catch {}
+  const from = queries;
+  const rows = await from.all().catch(() => []);
+  if (from !== queries) return;
+  for (const [name, raw] of rows) if (!answers.has(name)) answers.set(name, raw);
+  for (const [name, raw] of legacy) if (!answers.has(name)) (answers.set(name, raw), void from.put(name, raw).catch(() => {}));
+}
+
 /** A query kept in this browser too (kumo, 2026-11-27: 管理 and the usage drew empty, then filled
  *  as their answers came): drawn at once from the copy the page before kept, asked afresh at once
- *  all the same, the answer kept again. name: its place in the store. */
+ *  all the same, the answer kept again (when it changed). name: its place in the store. */
 export function keepQuery<T>(name: string, v: T): T {
-  return keep(`ir:q1:${name}`, v);
+  let raw: string | undefined;
+  try {
+    raw = JSON.stringify(v);
+  } catch {
+    return v;
+  }
+  if (raw === undefined || answers.get(name) === raw) return v;
+  answers.set(name, raw);
+  void queries.put(name, raw).catch(() => {});
+  return v;
 }
 export function keptQuery<T>(name: string, fn: () => Promise<T>) {
-  const key = `ir:q1:${name}`;
   return {
-    queryFn: async () => keep(key, await fn()),
-    initialData: () => kept<T>(key),
+    queryFn: async () => keepQuery(name, await fn()),
+    initialData: (): T | undefined => {
+      const raw = answers.get(name);
+      if (raw === undefined) return undefined;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return undefined;
+      }
+    },
     initialDataUpdatedAt: 0,
   };
 }

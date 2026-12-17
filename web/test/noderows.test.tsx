@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, knowMe, queryClient } from "../src/api/client";
+import { keepQuery } from "../src/data";
 import type { App, Session, Workspace } from "../src/api/types.gen";
 import { t } from "../src/i18n";
 import { zh } from "../src/i18n/zh";
@@ -170,13 +171,10 @@ describe("online node with offline snapshot", () => {
     knowMe(K1);
     queryClient.setQueryData(["me"], K1);
     queryClient.setQueryData(["apps"], { apps: [app("bee", true)], logins: [], invites: [] });
-    localStorage.setItem(
-      "ir:q1:noderows",
-      JSON.stringify({
-        guilds: [{ id: 1, name: "theirs", path: "", node: "bee" }],
-        channels: [S("bee/c1", 1, { cwd: "", node: "bee", offline: true })],
-      }),
-    );
+    keepQuery("noderows", {
+      guilds: [{ id: 1, name: "theirs", path: "", node: "bee" }],
+      channels: [S("bee/c1", 1, { cwd: "", node: "bee", offline: true })],
+    });
 
     let fetches = 0;
     let releaseFirst!: () => void;

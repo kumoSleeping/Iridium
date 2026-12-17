@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { queryClient } from "./api/client";
 import { App } from "./app";
-import { useMe } from "./data";
+import { loadQueries, useMe } from "./data";
 import { LocalLogin } from "./locallogin";
 import { WelcomeMount } from "./welcomemount";
 import { applyChatSizes } from "./chat/size";
@@ -31,9 +31,9 @@ watchInstall();
 applyChatSizes();
 watchScrollbars();
 // The sidebar and the faces as this device last had them, in the first frame (device/first.ts),
-// and the unread counts (unread.ts): read from the device's database, waited for at most
-// RESTORE_WAIT before the page is drawn.
-const restoring = Promise.all([restore(), loadUnread()]);
+// the unread counts (unread.ts) and the queries' copies (data.ts keptQuery): read from the
+// device's database, waited for at most RESTORE_WAIT before the page is drawn.
+const restoring = Promise.all([restore(), loadUnread(), loadQueries()]);
 watch();
 // The chats' copies read from the first press: their code here before it (device/chats.ts).
 void import("./device/chats").catch(() => {});
