@@ -15,7 +15,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/cu"
+	cu "github.com/kumoSleeping/iridium/icu"
 	"github.com/kumoSleeping/iridium/internal/place"
 )
 
@@ -58,7 +58,7 @@ func (b cuScreen) Capture(context.Context, cu.Display) (image.Image, error) { re
 
 func cuDisplay(img *image.RGBA) func(*Server, config.Config, string) {
 	return func(s *Server, _ config.Config, _ string) {
-		s.cu.open = func() (cu.Backend, error) { return cuScreen{img: img}, nil }
+		s.cu.open, s.cu.ready = func() (cu.Backend, error) { return cuScreen{img: img}, nil }, nil
 	}
 }
 
@@ -150,7 +150,7 @@ func TestCULink(t *testing.T) {
 func TestCUCallingNode(t *testing.T) {
 	t.Parallel()
 	r := newFarRig(t)
-	r.b.s.cu.open = func() (cu.Backend, error) { return cuScreen{}, nil }
+	r.b.s.cu.open, r.b.s.cu.ready = func() (cu.Backend, error) { return cuScreen{}, nil }, nil
 	req := api.CURun{Computer: "host@Bravo", Script: "version"}
 	r.call(r.kumo)
 	code, raw := r.ir("POST", cuEndpoint, req)

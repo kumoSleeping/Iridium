@@ -147,7 +147,7 @@ func TestApprovers(t *testing.T) {
 		"agent in web": {caller{Identity: web(owner).Identity, socket: true, agent: true, session: "s"}, false},
 		"owner":        {web(owner), true},
 		"kept":         {web(kept.ID), false},
-		"bash merged":  {web(guest.ID), true},
+		"bash alone":   {web(guest.ID), false}, // Bash without 管理成员 manages nothing (kumo #810)
 		"user only":    {web(user.ID), false},
 		"app":          {caller{Identity: gate.Identity{App: "app0000000000000", Name: "bot"}}, false},
 	} {

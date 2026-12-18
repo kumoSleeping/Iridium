@@ -16,7 +16,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/cucli"
+	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/desktop"
 	"github.com/kumoSleeping/iridium/internal/install"
 	"github.com/kumoSleeping/iridium/internal/irhelp"

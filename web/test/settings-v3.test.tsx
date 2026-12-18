@@ -152,11 +152,13 @@ describe("Settings v3 (S2)", () => {
     const backBtn = () => el.querySelector<HTMLButtonElement>(`button[aria-label="${t("nav.back")}"]`)!;
     expect(backBtn()).not.toBeNull();
 
-    // Back returns to overview list -> open Members -> drill into member detail -> back twice to list.
+    // Back returns to overview list -> open Local Members under 成员与 Bot -> drill into member detail -> back twice to list.
     await click(backBtn());
     expect(el.querySelector(`button[aria-label="${t("nav.back")}"]`)).toBeNull();
-    await click(el.querySelector<HTMLElement>(`[aria-label="${t("manage.members")}"]`)!);
-    await click(el.querySelector<HTMLElement>(`[data-flip^="item:roster:host:"][data-flip$="/k1"]`)!);
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:m:local"]')!);
+    const kumoCard = el.querySelector<HTMLElement>('[data-member$="/k1"]')!;
+    await click(kumoCard.querySelector<HTMLElement>('[role="button"]'));
+    await click([...kumoCard.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("members.detail"))));
     expect(backBtn()).not.toBeNull();
     await click(backBtn());
     expect(backBtn()).not.toBeNull();
@@ -165,15 +167,7 @@ describe("Settings v3 (S2)", () => {
   });
 
   test("same peer merges outgoing and incoming Links into one row and single page with direct link:<ID> roster", async () => {
-    const setAccess = vi.spyOn(api, "setAccess").mockImplementation(async (_m, who, g) => {
-      const entry = { who, admin: !!g.admin, bash: !!g.bash, guilds: g.guilds };
-      vi.spyOn(api, "access").mockResolvedValue({ master: "", users: [entry] });
-      return entry;
-    });
-    const revokeAccess = vi.spyOn(api, "revokeAccess").mockImplementation(async () => {
-      vi.spyOn(api, "access").mockResolvedValue({ master: "", users: [] });
-      return { ok: true };
-    });
+    const patchLink = vi.spyOn(api, "patchLink").mockImplementation(async (_id, p) => ({ ...OUT_LINK, ...p }) as typeof OUT_LINK);
     const el = await draw(<SettingsWindow tab="links" theme="auto" setTheme={() => {}} />);
 
     // Exactly ONE row for StarFX-GServ in the Link section with bidirectional arrow tooltip.
@@ -181,19 +175,34 @@ describe("Settings v3 (S2)", () => {
     expect(linkSection.querySelectorAll('[aria-label="StarFX-GServ"]')).toHaveLength(1);
     expect(linkSection.querySelector(`[aria-label="${t("link.dirBoth", { name: "StarFX-GServ" })}"]`)).not.toBeNull();
 
-    // Single page separates resource blocks from member-permission blocks cleanly.
+    // Streamlined LinkDetail separates connection, outbound summary, and inbound summary (account binding and member permissions live in 成员与 Bot).
     const headings = [...el.querySelectorAll("section[data-settings-block]")]
       .map((s) => s.firstElementChild?.textContent?.trim());
     expect(headings).toEqual([
       t("link.connection"),
-      // Not bound yet, there all the same, saying so (kumo #460).
-      t("bind.account"),
       t("link.dirOut", { name: "StarFX-GServ" }) + t("link.sharing"),
-      t("link.whoUses"),
       t("link.dirIn", { name: "StarFX-GServ" }) + t("link.sharedHere"),
     ]);
+    expect(el.textContent).toContain("Iridium 开发");
+    expect(el.textContent).toContain(t("access.admin"));
+    expect(el.textContent).not.toContain("Master");
+    expect(el.textContent).not.toContain("/*");
+
+    // Jump straight from LinkDetail to 成员与 Bot › StarFX-GServ for roster & sharing controls.
+    const cfgMembersBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("link.configInMembers")))!;
+    await click(cfgMembersBtn);
+
+    // Its 全部账号 card, open for good: what the Link shares, each account's default; a group pressed is sent at once.
+    expect(el.textContent).toContain(t("members.everyone", { node: "StarFX-GServ" }));
+    expect(el.textContent).not.toContain("/*");
+    const everyGroup = [...el.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)][0]!;
+    expect(everyGroup.textContent).toBe(t("members.all"));
+    await click(everyGroup);
+    expect(patchLink).toHaveBeenCalled();
+
+    // Account binding lives at the top of 成员与 Bot › 本机.
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:m:local"]')!);
     expect(el.textContent).toContain(t("bind.none", { node: "StarFX-GServ" }));
-    // 绑定: the peer's people in place, one picked going to 这是我's page (kumo #460).
     const bindKey = [...el.querySelectorAll("button")].find((b) => b.textContent === t("bind.start"))!;
     await act(async () => bindKey.click());
     await flush();
@@ -202,41 +211,6 @@ describe("Settings v3 (S2)", () => {
     await act(async () => (people[0] as HTMLElement).click());
     await flush();
     expect(document.body.textContent).toContain(t("bind.note"));
-    expect(el.textContent).toContain("Iridium 开发");
-    expect(el.textContent).toContain(t("access.admin"));
-    expect(el.textContent).not.toContain("Master");
-    expect(el.textContent).not.toContain("/*");
-
-    // The other node's 全体成员: its tier key, the same as every row's -> User (PUT …/ir_starfx/*).
-    const wildLabel = t("link.peerEveryone", { node: "StarFX-GServ" });
-    const wildKey = () => [...el.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((r) => r.textContent?.includes(wildLabel))!.querySelector<HTMLButtonElement>("button")!;
-    expect(wildKey().textContent).toBe(t("access.none"));
-    await click(wildKey());
-    const pickUser = () => [...document.body.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')].find((b) => b.textContent?.includes(t("access.user")) && !b.textContent?.includes(t("access.groupsOnly")))!;
-    await click(pickUser());
-    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/*", { admin: false, bash: false, all: true });
-
-    // Simulate server updating query cache, then take it off -> DELETE.
-    act(() => queryClient.setQueryData(linkAccessQ(OUT_LINK.id).queryKey, { master: "", users: [{ who: "ir_starfx/*", admin: false, bash: false, all: true }] }));
-    await flush();
-    expect(wildKey().textContent).toBe(t("access.user"));
-    await click(wildKey());
-    await click([...document.body.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].find((b) => b.textContent === t("machines.remove"))!);
-    expect(revokeAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/*");
-
-    // Add individual peer member via embedded LinkRoster -> immediate-apply AccessPopover.
-    const addBtn = [...el.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((b) => b.textContent?.includes(t("machines.addUser")))!;
-    await click(addBtn);
-    const loginInput = el.querySelector<HTMLInputElement>(`input[aria-label="${t("machines.login")}"]`)!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(loginInput, "alice");
-      loginInput.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const grantBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("link.grantMember")))!;
-    await click(grantBtn);
-    const userItem = [...document.body.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')].find((b) => b.textContent?.includes(t("access.user")) && !b.textContent?.includes(t("access.groupsOnly")))!;
-    await click(userItem);
-    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", { admin: false, bash: false, all: true });
   });
 
   test("New Link form drops both name inputs, uses one-way/two-way pills with descriptions and single-row group picker", async () => {
@@ -281,10 +255,10 @@ describe("Settings v3 (S2)", () => {
     });
   });
 
-  test("uses Master tier label in MembersList and omits Connected Computers sidebar", async () => {
+  test("crowns the Master's card among the members and omits Connected Computers sidebar", async () => {
     const el = await draw(<SettingsWindow tab="members" theme="auto" setTheme={() => {}} />);
     expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
-    expect(el.textContent).toContain(t("access.owner"));
+    expect(el.querySelector('[data-member$="/k1"] linearGradient')).toBeTruthy();
   });
 
   test("incoming-only Link renders read-only bottom block without outgoing controls", async () => {
@@ -329,18 +303,35 @@ describe("Settings v3 (S2)", () => {
     expect(el.textContent).not.toContain(t("me.logout"));
   });
 
-  test("desktop full-page settings keeps single-line rows, non-collapsible Link group, bottom-left return pill, and compact Guide", async () => {
+  test("desktop full-page settings uses 4 balanced groups, pure-expandable group rows, split storage, and bottom-left return pill", async () => {
     const onClose = vi.fn();
     const el = await draw(<SettingsWindow fullPage onClose={onClose} theme="auto" setTheme={() => {}} />);
     expect(el.querySelector('[data-settings-desktop]')).toBeTruthy();
 
-    // Roles entry uses the updated Roles & Decor label.
-    expect(el.querySelector('[data-flip="settings:roles"]')?.getAttribute("aria-label")).toBe(t("settings.roles"));
+    // Roles group expands to per-node child pages (local + peers).
+    const rolesGroup = el.querySelector<HTMLElement>('[data-flip="settings:group:roles"]')!;
+    expect(rolesGroup.getAttribute("aria-label")).toBe(t("settings.roles"));
+    expect(rolesGroup.getAttribute("aria-expanded")).toBe("false");
+    await click(rolesGroup);
+    expect(rolesGroup.getAttribute("aria-expanded")).toBe("true");
+    expect(el.querySelector('[data-flip="settings:r:local"]')).toBeTruthy();
 
-    // Link is a plain non-collapsible group (no collapse toggle button).
+    // Harness group expands to per-Harness child pages without mixed overview.
+    const harnessGroup = el.querySelector<HTMLElement>('[data-flip="settings:group:harness"]')!;
+    await click(harnessGroup);
+    expect(harnessGroup.getAttribute("aria-expanded")).toBe("true");
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:h:claude"]')!);
+    expect(el.textContent).toContain("Claude");
+    expect(el.textContent).toContain(t("harness.inMembers"));
+
+    // Server Storage (under Node) and Local Cache (under This Device) are cleanly separated.
+    expect(el.querySelector('[data-flip="settings:storage"]')).toBeTruthy();
+    expect(el.querySelector('[data-flip="settings:cache"]')).toBeTruthy();
+
+    // Link is an expandable group row carrying its peer children.
     const linkSection = el.querySelector('section[aria-label="Link"]')!;
     expect(linkSection).toBeTruthy();
-    expect(linkSection.querySelector("button[aria-expanded]:not([aria-haspopup])")).toBeNull();
+    expect(linkSection.querySelector('[data-flip="settings:group:link"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(linkSection.querySelector('[aria-label="StarFX-GServ"]')).toBeTruthy();
 
     // Desktop full-page sidebar keeps the bottom-left account pill with return control.

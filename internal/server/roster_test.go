@@ -48,7 +48,7 @@ func TestHostRoster(t *testing.T) {
 	call(master, "PUT", grant(admin), api.MachineGrant{Admin: true}, nil, 200)
 	// Member peers can grant Member (Admin/Bash) as well as Restricted/specific guilds.
 	call(admin, "PUT", grant(other), api.MachineGrant{Admin: true}, nil, 200)
-	call(admin, "PUT", grant(other), api.MachineGrant{Bash: true}, nil, 200)
+	call(admin, "PUT", grant(other), api.MachineGrant{Admin: true, Bash: true}, nil, 200)
 	// Admin covers all non-hidden groups and may grant User or specific guilds.
 	call(admin, "PUT", grant(other), api.MachineGrant{All: true}, nil, 200)
 	call(admin, "PUT", grant(other), api.MachineGrant{Guilds: []int64{second}}, nil, 200)
@@ -90,7 +90,7 @@ func TestHostRoster(t *testing.T) {
 	call(admin, "PUT", grant(member), api.MachineGrant{All: true}, nil, 200)
 	call(admin, "PUT", grant(member), api.MachineGrant{Admin: true}, nil, 200)
 	call(member, "PUT", grant(master), api.MachineGrant{All: true}, nil, 403)
-	call(member, "PUT", grant(other), api.MachineGrant{Bash: true}, nil, 200)
+	call(member, "PUT", grant(other), api.MachineGrant{Admin: true, Bash: true}, nil, 200)
 	call(other, "DELETE", grant(member), nil, nil, 200)
 	call(member, "GET", prefix+"access", nil, nil, 403)
 	l.want(200, "socket", "PUT", prefix+"master", api.SetMaster{Who: id(admin)}, nil)
@@ -98,7 +98,7 @@ func TestHostRoster(t *testing.T) {
 	if list.Master != id(admin) || listed(admin) || listed(master) || listed(member) {
 		t.Fatalf("new Master still listed: %+v", list)
 	}
-	call(master, "PUT", grant(other), api.MachineGrant{Bash: true}, nil, 403)
+	call(master, "PUT", grant(other), api.MachineGrant{Admin: true, Bash: true}, nil, 403)
 }
 
 func TestLinkRoster(t *testing.T) {
@@ -118,7 +118,7 @@ func TestLinkRoster(t *testing.T) {
 	machine := "link:" + link
 	base := "/v1/internal/machines/" + url.PathEscape(machine)
 	path := grantPath(machine, b.s.personID(reader))
-	grant := api.MachineGrant{Bash: true}
+	grant := api.MachineGrant{Admin: true, Bash: true}
 	callB := func(login, method, path string, body, out any, want int) {
 		t.Helper()
 		if code := b.asLogin(b.s.webToken, login, method, path, body, out); code != want {

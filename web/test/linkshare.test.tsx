@@ -10,7 +10,7 @@ import { api, queryClient } from "../src/api/client";
 import type { App, Me, Need, ServerLink, Session } from "../src/api/types.gen";
 import { ConfirmCard } from "../src/confirms";
 import { t } from "../src/i18n";
-import { LinkDetail } from "../src/manage";
+import { LinkDetail, LinkMembersPage } from "../src/manage";
 import { setCarried } from "../src/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,8 +39,8 @@ const click = async (el: Element | null | undefined) => {
   await act(async () => (el as HTMLElement).click());
 };
 const keyOf = (el: HTMLElement, words: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === words);
-// The Link's groups, flat (guest.tsx LinkGroupPicker): 全部 first, then each group.
-const chips = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("link.groups")}"] button[role="checkbox"]`)];
+// The Link's groups on its 全部账号 card (members.tsx LinkMembers): 全部 first, then each group.
+const chips = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)].slice(0, 3);
 const chipOf = (el: HTMLElement, name: string) => chips(el).find((b) => b.textContent === name);
 
 beforeEach(() => {
@@ -63,40 +63,13 @@ afterEach(() => {
 describe("a Link's 共享", () => {
   test("none shared at first: the groups flat as chips, 全部 first, every group unpicked; pressed, sent at once", async () => {
     const patch = vi.spyOn(api, "patchLink").mockResolvedValue({ ...LINK, all: false, groups: [1] });
-    const el = await draw(<LinkDetail l={LINK} peer={BEE} />);
-    expect(chips(el).map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([[t("link.groupsAll"), "false"], ["proj", "false"], ["side", "false"]]);
+    const el = await draw(<LinkMembersPage l={LINK} peer={BEE} peerLogins={[]} />);
+    expect(chips(el).map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([[t("members.all"), "false"], ["proj", "false"], ["side", "false"]]);
     await click(chipOf(el, "proj"));
     expect(patch).toHaveBeenLastCalledWith("l1", { all: false, groups: [1] });
     expect(chipOf(el, "proj")!.getAttribute("aria-checked")).toBe("true");
-    await click(chipOf(el, t("link.groupsAll")));
+    await click(chipOf(el, t("members.all")));
     expect(patch).toHaveBeenLastCalledWith("l1", { all: true, groups: [] });
-  });
-
-  test("single-row track with More button opens a vertical searchable checklist with stable height", async () => {
-    const patch = vi.spyOn(api, "patchLink").mockResolvedValue({ ...LINK, all: false, groups: [2] });
-    const el = await draw(<LinkDetail l={LINK} peer={BEE} />);
-    const track = el.querySelector<HTMLElement>(`[role="group"][aria-label="${t("link.groups")}"]`)!;
-    expect(track.className).toContain("flex-nowrap");
-    expect(track.className).toContain("no-bar");
-    const moreBtn = el.querySelector<HTMLButtonElement>("[data-link-groups-more]")!;
-    expect(moreBtn).not.toBeNull();
-    await click(moreBtn);
-    const pop = document.body.querySelector<HTMLElement>("[data-link-groups-pop]")!;
-    expect(pop).not.toBeNull();
-    expect(pop.className).toContain("no-bar");
-    const lockedHeight = pop.style.getPropertyValue("--list-h");
-    expect(lockedHeight).toMatch(/^\d+px$/);
-    const search = document.body.querySelector<HTMLInputElement>(`input[aria-label="${t("group.search")}"]`)!;
-    const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setVal.call(search, "sid");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(pop.style.getPropertyValue("--list-h")).toBe(lockedHeight);
-    const sideRow = [...pop.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]')].find((b) => b.textContent?.includes("side"))!;
-    expect(sideRow).toBeTruthy();
-    await click(sideRow);
-    expect(patch).toHaveBeenLastCalledWith("l1", { all: false, groups: [2] });
   });
 
   test("group chips show custom group avatar and folder colour tags via FolderMark", async () => {
@@ -107,7 +80,7 @@ describe("a Link's 共享", () => {
       ],
       folders: [{ path: "/s", color: "blue" }],
     });
-    const el = await draw(<LinkDetail l={LINK} peer={BEE} />);
+    const el = await draw(<LinkMembersPage l={LINK} peer={BEE} peerLogins={[]} />);
     const projRow = chipOf(el, "proj")!;
     const sideRow = chipOf(el, "side")!;
     expect(projRow.querySelector<HTMLImageElement>("img")?.getAttribute("src")).toBe("/v1/internal/guilds/1/avatar?v=1");

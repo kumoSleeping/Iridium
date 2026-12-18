@@ -276,7 +276,7 @@ export function argOf(t: { name?: string; input?: string }, cwd?: string): { arg
     const first = source.split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("// @options:") && !line.startsWith("```"));
     return { arg: first ?? "", code: true };
   }
-  if (kindOf(name) === "computer") return { arg: [str("computer"), str("input") === "system" && "--input system", str("script")?.split("\n")[0]].filter(Boolean).join(" · "), code: true };
+  if (kindOf(name) === "computer") return { arg: [str("computer"), str("script")?.split("\n")[0]].filter(Boolean).join(" · "), code: true };
   if (toolLabel(t.name) === "see" && Array.isArray(i.paths)) {
     const paths = i.paths.filter((p): p is string => typeof p === "string" && p !== "").map((p) => rel(p, cwd));
     if (paths.length) {

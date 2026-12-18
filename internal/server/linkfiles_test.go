@@ -77,7 +77,7 @@ func TestLinkHostFilesWithBash(t *testing.T) {
 	rm := pairLink(t, a, b)
 	link, _ := a.s.links.Of(b.s.self)
 	grant := grantPath("link:"+link, b.s.personID(b.s.meID()))
-	a.want(200, "socket", "PUT", grant, api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", grant, api.MachineGrant{Admin: true, Bash: true}, nil)
 
 	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "first"})
 	b.waitReply("web", ch, "ok: first")

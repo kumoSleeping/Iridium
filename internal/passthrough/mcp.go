@@ -69,15 +69,14 @@ type object = map[string]any
 func tools() []object {
 	icuSpec := object{
 		"name":        ToolICU,
-		"description": "Visual computer use on macOS or Linux X11/VNC (Link hosts host@<node> or local host only; Lite Bash is not supported). Pass a cu command or multi-line script; returns text and a compressed screenshot by default. Use windows, shot --window ID and screenshot coordinates. Prefer window input; never activate an app to work around occlusion.",
+		"description": "Visual computer use on macOS, Windows or Linux (X11/VNC/Wayland; Link hosts host@<node> or local host only; Lite Bash is not supported). Pass a cu command or multi-line script; returns text and a compressed screenshot by default. Use windows, shot --window ID and screenshot coordinates. Input goes to the target window alone, even a covered one, never to the person's mouse; never activate an app to work around occlusion. One script runs several steps in one go, e.g. click, then scroll, or down/move/up for a custom drag.",
 		"inputSchema": object{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": object{
-				"script":   object{"type": "string", "description": "cu command or multi-line script (status, windows, shot, zoom, click, hover, drag, scroll, type, key, wait, sleep, display)"},
+				"script":   object{"type": "string", "description": "cu command or multi-line script (status, windows, shot, zoom, click, hover, drag, down, move, up, scroll, type, key, wait, sleep, display)"},
 				"computer": object{"type": "string", "description": "Target host: omit or empty for local host, or host@<linked node>"},
 				"image":    object{"type": "boolean", "default": true, "description": "Return screenshot image in the tool result (default true; set false to skip)"},
-				"input":    object{"type": "string", "enum": []string{"window", "system"}, "description": "Prefer window (default): virtual pointer, no foreground activation. Choose system only when needed: takes over physical mouse and keyboard."},
 				"session":  object{"type": "string", "description": "ir-cu session name (default \"default\")"},
 				"no_zones": object{"type": "boolean", "description": "flat numeric marks 1..N instead of A-F zones"},
 				"force":    object{"type": "boolean", "description": "skip visual drift checks"},
@@ -189,7 +188,6 @@ type toolArgs struct {
 	Computer string   `json:"computer,omitempty"`
 	Script   string   `json:"script,omitempty"`
 	Image    *bool    `json:"image,omitempty"`
-	Input    string   `json:"input,omitempty"`
 	Session  string   `json:"session,omitempty"`
 	NoZones  bool     `json:"no_zones,omitempty"`
 	Force    bool     `json:"force,omitempty"`
@@ -214,7 +212,6 @@ func CallTool(name string, rawArgs json.RawMessage, run func(Request) (Result, e
 		Computer: a.Computer,
 		Script:   a.Script,
 		NoImage:  noImage,
-		Input:    a.Input,
 		Session:  a.Session,
 		NoZones:  a.NoZones,
 		Force:    a.Force,

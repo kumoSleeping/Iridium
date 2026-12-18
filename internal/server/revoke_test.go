@@ -142,7 +142,7 @@ func TestRevokeLimitedLink(t *testing.T) {
 		t.Fatal("no link")
 	}
 	path := grantPath("link:"+link, b.s.personID(user))
-	a.want(200, "socket", "PUT", path, api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", path, api.MachineGrant{Admin: true, Bash: true}, nil)
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if g, ok := b.s.receivedGrant(caller{Identity: b.s.webWho(user, "limited")}, node); ok && g.Bash {
 			break

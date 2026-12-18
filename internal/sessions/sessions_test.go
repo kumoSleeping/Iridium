@@ -197,7 +197,8 @@ func (p peer) Choices(ctx context.Context, login string) (api.AgentChoices, erro
 func (p peer) PeerSessions(context.Context) ([]api.Session, error)    { return nil, nil }
 func (p peer) PeerUsage(context.Context, UsageAsk) (api.Usage, error) { return api.Usage{}, nil }
 func (p peer) PeerQuota(context.Context, int) (api.Quota, error)      { return api.Quota{}, nil }
-func (p peer) PeerSync(context.Context, bool) error                   { return nil }
+func (p peer) PeerSync(context.Context, bool) error                                 { return nil }
+func (p peer) PeerGitHub(context.Context, string, bool) (api.GitHubPeer, error)     { return api.GitHubPeer{}, nil }
 func (p peer) Decline(context.Context, int64) error                   { return nil }
 func (p peer) From(_ string, c session.Call) string                   { return session.FromLogin("app", c.Who, "link") }
 func (p peer) Ir() string                                             { return "l1" }

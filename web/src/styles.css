@@ -1469,6 +1469,18 @@ html[data-slicing="1"] * {
   background-color: var(--picked);
   box-shadow: var(--picked-shadow);
 }
+/* A member's card its bound one's tag pressed points at (members.tsx BindTag): a ring of the
+   set's colour, gone in a second. */
+.member-flash {
+  animation: member-flash 1.1s var(--ease-out);
+}
+@keyframes member-flash {
+  0%,
+  40% {
+    background-color: var(--picked);
+    box-shadow: 0 0 0 1.5px var(--flash), var(--picked-shadow);
+  }
+}
 /* g-picked for a menu's item: its shadow within the menu's padding (--picked-in). */
 /* g-picked for a row of a list whose rows touch (the sidebar's): the paper drawn two pixels short of
    the row above and below, so the chosen row and the one under the pointer beside it are two

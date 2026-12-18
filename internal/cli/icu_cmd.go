@@ -47,7 +47,6 @@ func init() {
 type icuCLIOpts struct {
 	computer string
 	script   string
-	input    string
 	session  string
 	noZones  bool
 	force    bool
@@ -57,7 +56,7 @@ type icuCLIOpts struct {
 
 var cuCommands = map[string]bool{
 	"status": true, "windows": true, "shot": true, "zoom": true,
-	"click": true, "hover": true, "drag": true, "scroll": true,
+	"click": true, "hover": true, "drag": true, "down": true, "move": true, "up": true, "scroll": true,
 	"type": true, "key": true, "wait": true, "sleep": true, "display": true,
 }
 
@@ -79,7 +78,7 @@ func isICUTarget(arg string) bool {
 }
 
 func parseICUArgs(args []string, stdin io.Reader) (icuCLIOpts, error) {
-	o := icuCLIOpts{input: "window"}
+	var o icuCLIOpts
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -97,13 +96,6 @@ func parseICUArgs(args []string, stdin io.Reader) (icuCLIOpts, error) {
 				continue
 			case a == "--force":
 				o.force = true
-				continue
-			case a == "--input" && i+1 < len(args):
-				i++
-				o.input = args[i]
-				continue
-			case strings.HasPrefix(a, "--input="):
-				o.input = strings.TrimPrefix(a, "--input=")
 				continue
 			case a == "--session" && i+1 < len(args):
 				i++
@@ -151,9 +143,6 @@ func parseICUArgs(args []string, stdin io.Reader) (icuCLIOpts, error) {
 	if o.script == "" {
 		return o, errors.New("ir icu: empty script (pass a cu command or heredoc; see: ir help icu)")
 	}
-	if o.input != "window" && o.input != "system" {
-		return o, fmt.Errorf("ir icu: --input must be window or system (got %q)", o.input)
-	}
 	return o, nil
 }
 
@@ -176,7 +165,6 @@ func runICUCLIWith(
 	rep, err := callCU(api.CURun{
 		Computer: o.computer,
 		Script:   o.script,
-		Input:    cmp.Or(o.input, "window"),
 		Session:  strings.TrimSpace(o.session),
 		NoZones:  o.noZones,
 		Force:    o.force,

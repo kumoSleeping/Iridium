@@ -22,6 +22,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
+// fullAccess is the Master's, and this machine's own ir's: every right, every kind.
+var fullAccess = store.Access{Admin: true, Bash: true, All: true, Harness: []string{api.AllHarness}, ShareLink: true}
+
 // can resolves the rights of the login represented by the current turn.
 // The local entry is privileged only on the host. An unowned Computer
 // cannot be used until it has been claimed. A Computer's or a credential's
@@ -29,7 +32,7 @@ import (
 // person's login of this node.
 func (s *Server) can(id gate.Identity, machine string) store.Access {
 	if machine == store.Host && id.Host() {
-		return store.Access{Admin: true, Bash: true, All: true}
+		return fullAccess
 	}
 	linkID, link := strings.CutPrefix(machine, "link:")
 	if s.st == nil {
@@ -46,7 +49,7 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 	// its computers; personal computers also accept explicit remote <node>/<login> entries without
 	// binding (#295, #300), while credentials remain local/bound only.
 	bound := ""
-	isComputer := machine != store.Host && !strings.HasPrefix(machine, "secret:") && !store.IsAgentMachine(machine)
+	isComputer := machine != store.Host && !strings.HasPrefix(machine, "secret:")
 	if !id.Web() {
 		if id.Login == "" {
 			return store.Access{}
@@ -90,7 +93,7 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 		if id.Web() || bound != "" {
 			who := cmp.Or(bound, id.ID())
 			if m.Master != "" && who == m.Master {
-				return store.Access{Admin: true, Bash: true, All: true}
+				return fullAccess
 			}
 			if a, ok := m.Users[who]; ok {
 				best = access.Higher(best, api.MachineGrant(a))
@@ -108,10 +111,18 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 	}
 	who := id.ID()
 	if who == m.Master {
-		return store.Access{Admin: true, Bash: true, All: true}
+		return fullAccess
 	}
-	return s.boundHost(who, m.Users[who])
+	row, ok := m.Users[who]
+	if !ok && id.Web() {
+		row = hostDefault // a login of this node with no row: named into channels one by one
+	}
+	return s.boundHost(who, row)
 }
+
+// hostDefault is what the host gives a login of this node with no row of its own (docs/access.md
+// "成员"): every kind, as the kinds' everyone rows gave before, no group, no Bash.
+var hostDefault = store.Access{Harness: []string{api.AllHarness}}
 
 func (s *Server) hostMaster(who string) bool {
 	if s.st == nil || who == "" {
@@ -237,9 +248,9 @@ func (s *Server) restricted(ch string) bool {
 	return false
 }
 
-// Five-tier unified access across host and Link (Links have no Master):
-// Master > admin[bash] > admin > user > user[guilds].
-// nonGuest checks host bash (terminals, shell, secrets, tool approvals).
+// A member's rights (docs/access.md "成员"): admin (管理成员, with Bash and every group), bash
+// (Bash: terminals, files, secrets, tool approvals; within its groups, kumo #810), groups.
+// nonGuest checks host bash (terminals, shell, secrets, tool approvals); what it sees is its groups'.
 // hasAll checks full group/agent scope (Master, admin[bash], admin, user).
 // manager checks host admin; canAdmin checks host admin or Link admin (config writes).
 func (s *Server) nonGuestID(id gate.Identity) bool { return s.can(id, store.Host).Bash }
@@ -282,7 +293,7 @@ func (s *Server) needNonGuest(c caller) error {
 // mayWake: c may name and wake agent's session in channel ch: it sees ch, and agent is one of ch's
 // agents. A guest does not see the agent's session itself (seenBy).
 func (s *Server) mayWake(c caller, ch, agent string) bool {
-	if s.nonGuest(c) || s.ch == nil {
+	if s.ch == nil || s.nonGuest(c) && s.hasAll(c) {
 		return s.nonGuest(c)
 	}
 	st, err := s.ss.State(ch)
@@ -463,7 +474,7 @@ func (s *Server) sessionGuard(next http.Handler) http.Handler {
 
 // filterSessions keeps the sessions c sees (seenBy).
 func (s *Server) filterSessions(c caller, l []api.Session) []api.Session {
-	if s.nonGuest(c) {
+	if s.nonGuest(c) && s.hasAll(c) {
 		return l
 	}
 	out := make([]api.Session, 0, len(l))

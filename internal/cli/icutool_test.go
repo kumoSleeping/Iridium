@@ -40,7 +40,7 @@ func TestRunICUNativeScriptAndImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runICUWith: %v", err)
 	}
-	if got.Computer != "host@Alpha" || got.Session != "web" || got.Input != "window" || !got.NoZones || !got.Force || !strings.Contains(got.Script, "click B2") {
+	if got.Computer != "host@Alpha" || got.Session != "web" || !got.NoZones || !got.Force || !strings.Contains(got.Script, "click B2") {
 		t.Fatalf("unexpected CURun: %+v", got)
 	}
 	if res.MIME != "image/webp" || res.Image != "data:image/webp;base64,"+webpB64 {

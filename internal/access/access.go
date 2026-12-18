@@ -133,7 +133,18 @@ type Grant = api.MachineGrant
 // Higher is one person's grant of the two a machine gives it: each right either gives, the
 // groups of both.
 func Higher(a, b Grant) Grant {
-	out := Grant{Admin: a.Admin || b.Admin, Bash: a.Bash || b.Bash, All: a.All || b.All}
+	out := Grant{Admin: a.Admin || b.Admin, Bash: a.Bash || b.Bash, All: a.All || b.All, ShareLink: a.ShareLink || b.ShareLink}
+	switch {
+	case slices.Contains(a.Harness, api.AllHarness) || slices.Contains(b.Harness, api.AllHarness):
+		out.Harness = []string{api.AllHarness}
+	default:
+		out.Harness = slices.Clone(a.Harness)
+		for _, k := range b.Harness {
+			if !slices.Contains(out.Harness, k) {
+				out.Harness = append(out.Harness, k)
+			}
+		}
+	}
 	if !out.All {
 		out.Guilds = slices.Clone(a.Guilds)
 		for _, g := range b.Guilds {
@@ -150,7 +161,7 @@ func Higher(a, b Grant) Grant {
 // same tier (a Link has no Master).
 func FromHost(master bool, g Grant) Grant {
 	if master {
-		return Grant{Admin: true, Bash: true, All: true}
+		return Grant{Admin: true, Bash: true, All: true, Harness: []string{api.AllHarness}, ShareLink: true}
 	}
 	return g
 }
@@ -159,13 +170,14 @@ func FromHost(master bool, g Grant) Grant {
 // every group, host User), never admin or bash; a roster grant of some groups, those of them
 // the Link shares.
 func ToHost(g Grant, all bool, groups []int64) Grant {
+	h := slices.Clone(g.Harness)
 	switch {
 	case g.All && all:
-		return Grant{All: true}
+		return Grant{All: true, Harness: h}
 	case g.All:
-		return Grant{Guilds: slices.Clone(groups)}
+		return Grant{Guilds: slices.Clone(groups), Harness: h}
 	case all:
-		return Grant{Guilds: slices.Clone(g.Guilds)}
+		return Grant{Guilds: slices.Clone(g.Guilds), Harness: h}
 	}
 	var out []int64
 	for _, x := range g.Guilds {
@@ -173,7 +185,7 @@ func ToHost(g Grant, all bool, groups []int64) Grant {
 			out = append(out, x)
 		}
 	}
-	return Grant{Guilds: out}
+	return Grant{Guilds: out, Harness: h}
 }
 
 // Tier names a grant's tier as the page does: master, admin, user, guilds, "" none (#206).

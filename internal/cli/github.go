@@ -34,9 +34,20 @@ func githubCmd(e adminEnv, args []string, stdout, stderr io.Writer) int {
 			if b.Member == l.Turn {
 				mark = "*"
 			}
-			fmt.Fprintf(stdout, "%s %s\t@%s\n", mark, b.Name, b.Login)
+			if b.Node != "" {
+				fmt.Fprintf(stdout, "%s %s\t@%s\t[%s]\n", mark, b.Name, b.Login, b.Node)
+			} else {
+				fmt.Fprintf(stdout, "%s %s\t@%s\n", mark, b.Name, b.Login)
+			}
 		}
-		if l.Turn == "" {
+		switch {
+		case l.Revoked:
+			fmt.Fprintln(stdout, "this turn: permissions revoked (GitHub disabled)")
+		case len(l.Warnings) > 0:
+			fmt.Fprintf(stdout, "this turn: lookup incomplete (%s)\n", strings.Join(l.Warnings, "; "))
+		case l.Ambiguous:
+			fmt.Fprintln(stdout, "this turn: multiple GitHub accounts — set IR_GITHUB_USER=<name or @login>")
+		case l.Turn == "":
 			fmt.Fprintln(stdout, "this turn: the machine's own git and gh login")
 		}
 		return 0

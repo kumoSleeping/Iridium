@@ -120,7 +120,7 @@ function briefInputClient(b: Block): string | undefined {
   copy(240, "file_path", "notebook_path", "path", "place");
   copy(400, "command", "cmd");
   if (kindOf(b.name) === "code") copy(1000, "code");
-  if (kindOf(b.name) === "computer") copy(240, "computer", "script", "input");
+  if (kindOf(b.name) === "computer") copy(240, "computer", "script");
   if (kindOf(b.name) === "image") {
     copy(64, "crop");
     if (Array.isArray(i.paths)) {

@@ -197,9 +197,11 @@ const LINK_KEY = "g-press inline-flex h-8 shrink-0 items-center justify-center g
 export function AppDownloadPage({
   Head,
   Block,
+  pwa,
 }: {
   Head: ComponentType<SettingsHeadProps>;
   Block: ComponentType<SettingsBlockProps>;
+  pwa?: ReactNode;
 }) {
   useLang();
   const update = useUpdate().data;
@@ -259,11 +261,98 @@ export function AppDownloadPage({
           </code>
         </pre>
       </Block>
+      {pwa}
     </div>
   );
 }
 
-/** Main injected Desktop App settings page inside the unified Settings window. */
+/** Desktop client visual & rail-layout controls moved into Settings › Appearance & Flavor › Interface. */
+export function AppVisualFields({ app }: { app: AppState }) {
+  useLang();
+  const local = app.servers.find((s) => s.local);
+  return (
+    <>
+      <Field label={t("app.zoom")}>
+        <span className="flex items-center gap-1">
+          <IconKey label={t("app.zoomOut")} onClick={() => ask("zoom", "out")}>
+            <Minus size={15} />
+          </IconKey>
+          <button
+            type="button"
+            aria-label={t("app.zoomReset")}
+            onClick={() => ask("zoom", "reset")}
+            className="g-press w-11 rounded-md text-center text-sm text-ink-2 tabular-nums hover:text-ink"
+          >
+            {Math.round((app.zoom ?? 1) * 100)}%
+          </button>
+          <IconKey label={t("app.zoomIn")} onClick={() => ask("zoom", "in")}>
+            <Plus size={15} />
+          </IconKey>
+        </span>
+      </Field>
+      {app.railAt && (
+        <Field label={t("app.railAt")}>
+          <Segmented
+            label={t("app.railAt")}
+            value={app.railAt}
+            onChange={(v) => ask("railat", v)}
+            items={[
+              { v: "left", label: t("app.railLeft") },
+              { v: "top", label: t("app.railTop") },
+            ].map((it) => ({ ...it, icon: <span className="text-xs whitespace-nowrap">{it.label}</span> }))}
+          />
+        </Field>
+      )}
+      {app.railTilt && (
+        <Field label={t("app.railTilt")}>
+          <Segmented
+            label={t("app.railTilt")}
+            value={app.railTilt}
+            onChange={(v) => ask("railtilt", v)}
+            items={[
+              { v: "left", label: t("app.tiltLeft") },
+              { v: "straight", label: t("app.tiltStraight") },
+              { v: "right", label: t("app.tiltRight") },
+            ].map((it) => ({ ...it, icon: <span className="text-xs whitespace-nowrap">{it.label}</span> }))}
+          />
+        </Field>
+      )}
+      {(local || app.hasLocal) && (
+        <Field label={t("app.showLocalInRail")}>
+          <Switch label={t("app.showLocalInRail")} on={!app.hideLocal} onChange={(v) => ask("hidelocal", v ? "off" : "on")} />
+        </Field>
+      )}
+    </>
+  );
+}
+
+/** Local embedded Iridium daemon control moved from Desktop App Settings into Settings › Node › Iridium. */
+export function AppLocalServerField({ app }: { app: AppState }) {
+  useLang();
+  const local = app.servers.find((s) => s.local);
+  const localOn = !!local && app.server !== false;
+  const localStatusRaw = localOn ? (local?.status ?? "运行中") : "已停止";
+  const localStatus =
+    localStatusRaw === "运行中" ? t("app.running") : localStatusRaw === "启动中" ? t("app.starting") : localStatusRaw === "已停止" ? t("app.stopped") : localStatusRaw;
+  return (
+    <Field label={t("app.localServer")}>
+      <span className="flex items-center gap-2">
+        <span className="text-sm text-ink-2">
+          <Lamp color={!localOn ? DOT.none : localStatusRaw === "运行中" ? DOT.on : DOT.slow} />
+          {localStatus}
+        </span>
+        {localOn ? (
+          <WordKey label={t("app.stop")} sure={t("app.stopSure")} run={() => ask("server", "off")} />
+        ) : (
+          <WordKey label={t("app.start")} run={() => ask("server", "on")} />
+        )}
+      </span>
+    </Field>
+  );
+}
+
+/** Main injected Desktop App settings page inside the unified Settings window: client-shell only
+ *  (visual/rail controls live in Appearance & Flavor › Interface; local daemon control lives in Node › Iridium). */
 export function AppSettingsPage({
   app,
   openServer,
@@ -276,11 +365,6 @@ export function AppSettingsPage({
   Block: ComponentType<SettingsBlockProps>;
 }) {
   useLang();
-  const local = app.servers.find((s) => s.local);
-  const localOn = !!local && app.server !== false;
-  const localStatusRaw = localOn ? (local?.status ?? "运行中") : "已停止";
-  const localStatus =
-    localStatusRaw === "运行中" ? t("app.running") : localStatusRaw === "启动中" ? t("app.starting") : localStatusRaw === "已停止" ? t("app.stopped") : localStatusRaw;
   const shortcuts: AppShortcuts = app.shortcuts ?? { previous: "Ctrl+Shift+Tab", next: "Ctrl+Tab", digits: "primary" };
   const [looking, setLooking] = useState(false);
   useEffect(() => setLooking(false), [app]);
@@ -297,51 +381,6 @@ export function AppSettingsPage({
     <div className="@container flex flex-col">
       <Head name={t("app.settings")} figures={app.hostName ? <span>{app.hostName}</span> : undefined} />
       <Block>
-        <Field label={t("app.zoom")}>
-          <span className="flex items-center gap-1">
-            <IconKey label={t("app.zoomOut")} onClick={() => ask("zoom", "out")}>
-              <Minus size={15} />
-            </IconKey>
-            <button
-              type="button"
-              aria-label={t("app.zoomReset")}
-              onClick={() => ask("zoom", "reset")}
-              className="g-press w-11 rounded-md text-center text-sm text-ink-2 tabular-nums hover:text-ink"
-            >
-              {Math.round((app.zoom ?? 1) * 100)}%
-            </button>
-            <IconKey label={t("app.zoomIn")} onClick={() => ask("zoom", "in")}>
-              <Plus size={15} />
-            </IconKey>
-          </span>
-        </Field>
-        {app.railAt && (
-          <Field label={t("app.railAt")}>
-            <Segmented
-              label={t("app.railAt")}
-              value={app.railAt}
-              onChange={(v) => ask("railat", v)}
-              items={[
-                { v: "left", label: t("app.railLeft") },
-                { v: "top", label: t("app.railTop") },
-              ].map((it) => ({ ...it, icon: <span className="text-xs whitespace-nowrap">{it.label}</span> }))}
-            />
-          </Field>
-        )}
-        {app.railTilt && (
-          <Field label={t("app.railTilt")}>
-            <Segmented
-              label={t("app.railTilt")}
-              value={app.railTilt}
-              onChange={(v) => ask("railtilt", v)}
-              items={[
-                { v: "left", label: t("app.tiltLeft") },
-                { v: "straight", label: t("app.tiltStraight") },
-                { v: "right", label: t("app.tiltRight") },
-              ].map((it) => ({ ...it, icon: <span className="text-xs whitespace-nowrap">{it.label}</span> }))}
-            />
-          </Field>
-        )}
         <Field label={t("app.dnd")}>
           <Switch label={t("app.dnd")} on={!!app.dnd} onChange={(v) => ask("dnd", v ? "on" : "off")} />
         </Field>
@@ -379,24 +418,6 @@ export function AppSettingsPage({
         {app.os === "darwin" && (
           <Field label={t("app.accessibility")}>
             <WordKey label={t("toast.open")} run={() => ask("accessibility")} />
-          </Field>
-        )}
-        <Field label={t("app.localServer")}>
-          <span className="flex items-center gap-2">
-            <span className="text-sm text-ink-2">
-              <Lamp color={!localOn ? DOT.none : localStatusRaw === "运行中" ? DOT.on : DOT.slow} />
-              {localStatus}
-            </span>
-            {localOn ? (
-              <WordKey label={t("app.stop")} sure={t("app.stopSure")} run={() => ask("server", "off")} />
-            ) : (
-              <WordKey label={t("app.start")} run={() => ask("server", "on")} />
-            )}
-          </span>
-        </Field>
-        {(local || app.hasLocal) && (
-          <Field label={t("app.showLocalInRail")}>
-            <Switch label={t("app.showLocalInRail")} on={!app.hideLocal} onChange={(v) => ask("hidelocal", v ? "off" : "on")} />
           </Field>
         )}
         <Field label={<FieldLabel title={t("app.version")} sub={app.version} />}>

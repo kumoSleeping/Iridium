@@ -579,7 +579,7 @@ const zh: GuideContent = {
   compare: [
     { dim: "接入", computer: "在目标机运行脚本", link: "桌面应用或独立节点" },
     { dim: "文件与命令", computer: "按连接权限开放", link: "按 Link 名单开放" },
-    { dim: "屏幕控制", computer: "不支持", link: "支持已授权的 macOS 和 Linux X11 节点" },
+    { dim: "屏幕控制", computer: "不支持", link: "支持已授权的 macOS、Windows 和 Linux X11 节点" },
     { dim: "Agent", computer: "在当前节点运行", link: "可共享另一节点的 Agent 和群组" },
   ],
 };
@@ -1104,7 +1104,7 @@ const en: GuideContent = {
   compare: [
     { dim: "Setup", computer: "Run a script on the machine", link: "Desktop app or another node" },
     { dim: "Files and shell", computer: "Connection permissions", link: "Link access list" },
-    { dim: "Screen control", computer: "Unavailable", link: "Authorized macOS and Linux X11 nodes" },
+    { dim: "Screen control", computer: "Unavailable", link: "Authorized macOS, Windows and Linux X11 nodes" },
     { dim: "Agents", computer: "Run on this node", link: "Share agents and groups across nodes" },
   ],
 };

@@ -330,7 +330,15 @@ func (s *Server) watchList(ctx context.Context) {
 func (s *Server) satoriUser(c caller) satori.User {
 	switch {
 	case c.Login != "" && !c.Web():
-		return satori.User{ID: s.botUser(c.App, c.Login), Name: s.shownName(c.App, c.Login, c.Name)}
+		name := s.shownName(c.App, c.Login, c.Name)
+		// Another Iridium's person: by their own name, not the node's they came by (c.Name is
+		// the app's): every one of otae's was "otae" among those looking (kumo, 2026-12-18).
+		if s.isNodeApp(c.App) {
+			if l, ok, err := s.st.Login(c.App, c.Login); err == nil && ok && l.Name != "" {
+				name = l.Name
+			}
+		}
+		return satori.User{ID: s.botUser(c.App, c.Login), Name: name}
 	case c.Login != "":
 		return satori.User{ID: s.personID(c.Login), Name: c.Name}
 	}

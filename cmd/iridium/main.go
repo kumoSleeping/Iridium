@@ -22,7 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/apppair"
 	"github.com/kumoSleeping/iridium/internal/cli"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/cucli"
+	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/desktop"
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/dshhome"
@@ -76,6 +76,7 @@ func init() {
 }
 
 func main() {
+	cucli.Version = version.Version
 	switch programName {
 	case "ir-cu":
 		os.Exit(cucli.Main(os.Args[1:]))

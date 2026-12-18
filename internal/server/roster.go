@@ -17,7 +17,11 @@ import (
 )
 
 func accessMember(who string, a store.Access) api.MachineMember {
-	return api.MachineMember{Who: who, Admin: a.Admin, Bash: a.Bash, All: a.All, Guilds: a.Guilds}
+	h := a.Harness
+	if h == nil {
+		h = []string{}
+	}
+	return api.MachineMember{Who: who, Admin: a.Admin, Bash: a.Bash, All: a.All, Guilds: a.Guilds, Harness: h, ShareLink: a.ShareLink}
 }
 
 // rosterRole returns whether caller c owns machine (host, credentials, and outgoing links: the
@@ -25,7 +29,7 @@ func accessMember(who string, a store.Access) api.MachineMember {
 // machine.
 func (s *Server) rosterRole(c caller, machine string, list store.MachineAccess) (own bool, grant store.Access) {
 	who := c.ID()
-	if strings.HasPrefix(machine, "link:") || store.IsAgentMachine(machine) {
+	if strings.HasPrefix(machine, "link:") {
 		return s.isMasterCaller(c), s.can(c.Identity, store.Host)
 	}
 	host := machine == store.Host || strings.HasPrefix(machine, "secret:")
@@ -47,11 +51,6 @@ func (s *Server) canManageAccess(c caller, machine, user string, list store.Mach
 	own, grant := s.rosterRole(c, machine, list)
 	if machine == store.Host && user == c.ID() && !c.Host() {
 		return false
-	}
-	if store.IsAgentMachine(machine) {
-		// An Admin here that uses it gives and takes Use of one login; Link, and everyone's row,
-		// are the Master's (kumo #335, #307: Members do not change one another's).
-		return own || grant.Admin && !list.Users[user].Admin && user != ident.People(s.self) && s.can(c.Identity, machine).Bash
 	}
 	return own || grant.Admin
 }
@@ -102,15 +101,6 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 			s.gateDone(w, r, err)
 			return
 		}
-	case store.IsAgentMachine(m):
-		if !api.Agent(strings.TrimPrefix(m, "agent:")).Known() {
-			refuse(w, 422, "no_such_agent", "no such agent (GET internal/agents)")
-			return
-		}
-		if setMaster {
-			fail(w, 400, "an agent's Master is this Iridium's")
-			return
-		}
 	case m != store.Host:
 		if info, ok := s.gate().Endpoint(m); !ok || !s.isComputer(info) {
 			refuse(w, 422, "no_such_computer", "no such computer")
@@ -157,8 +147,6 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 			d.Need, d.Rule = access.NeedRule, "the Master's role on "+label+" cannot be changed here"
 		case m == store.Host && user == who:
 			d.Need, d.Rule = access.NeedRule, "ask another Member or the Master of "+s.ownName()+" to change your role"
-		case store.IsAgentMachine(m) && grant.Admin && (list.Users[user].Admin || user == ident.People(s.self)):
-			d.Need, d.Rule = access.NeedRule, "only the Master of "+s.ownName()+" can change Link access or the everyone row on "+label
 		}
 		s.forbid(w, r, d)
 		return
@@ -169,20 +157,39 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	var next *store.Access
 	if r.Method == http.MethodPut {
-		var a store.Access
-		if !readJSON(w, r, &a) {
+		// Harness and ShareLink not said: the row's own (a tier, an invite); said, the whole row.
+		var body struct {
+			store.Access
+			ShareLink *bool `json:"shareLink"`
+		}
+		if !readJSON(w, r, &body) {
 			return
+		}
+		a := body.Access
+		had, exists := target.Users[user]
+		if body.ShareLink != nil || a.Harness != nil {
+			if a.Harness == nil {
+				a.Harness = had.Harness
+				if !exists {
+					a.Harness = []string{api.AllHarness}
+				}
+			}
+			a.ShareLink = had.ShareLink
+			if body.ShareLink != nil {
+				a.ShareLink = *body.ShareLink
+			}
+			if err := s.checkHarness(&a, target.link); err != nil {
+				s.error(w, r, err)
+				return
+			}
 		}
 		switch {
 		case useRoster(m) && user == target.node+"/*" && a.Admin:
 			s.forbid(w, r, &access.Denied{What: "giving Manage to everyone on " + s.machineLabel(m), Rule: "a wildcard row on a computer or credential gives Use alone"})
 			return
-		case store.IsAgentMachine(m) && a.Admin && !own:
-			s.forbid(w, r, &access.Denied{What: "giving Link on " + s.machineLabel(m), Need: access.NeedRule, Rule: "only the Master of " + s.ownName() + " gives Link"})
-			return
 		case useRoster(m):
 			// A row uses it; admin manages its roster too.
-			a = store.Access{Admin: a.Admin, Bash: true}
+			a = store.Access{Admin: a.Admin, Bash: true, Harness: []string{}}
 		case user == target.node+"/*" && (a.Admin || a.Bash):
 			s.forbid(w, r, &access.Denied{What: "giving Member to all of an Iridium on " + s.machineLabel(m), Rule: "a wildcard row on a Link gives Restricted access alone"})
 			return
@@ -209,13 +216,13 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 // Three-tier model: Master > Admin (includes Bash) > User (#206, #208). The Master and an Admin
 // grant any tier (kumo, 2026-12-18: Members grant and change one another); another gives what it has.
 func (s *Server) checkGrant(a *store.Access, by store.Access, master bool, l *serverlink.Link) error {
-	if a.Admin || a.Bash {
-		a.Admin, a.Bash, a.All = true, true, true
+	if a.Admin {
+		a.Bash, a.All = true, true
 	}
 	master = master || by.Admin
 	if !master {
 		switch {
-		case a.Admin:
+		case a.Admin || a.Bash:
 			where := s.ownName()
 			if l != nil {
 				where = "Link " + cmp.Or(s.nodeName(l.App), l.Name, l.ID) + " on " + where
@@ -242,6 +249,33 @@ func (s *Server) checkGrant(a *store.Access, by store.Access, master bool, l *se
 		return fmt.Errorf("%w: %v", session.ErrBadRequest, err)
 	}
 	a.Guilds = gs
+	return nil
+}
+
+// checkHarness: a's Harness is known kinds, or "*" alone; on a Link, kinds it offers, and no
+// ShareLink (one of another Iridium offers nothing of this one's).
+func (s *Server) checkHarness(a *store.Access, l *serverlink.Link) error {
+	if slices.Contains(a.Harness, api.AllHarness) {
+		a.Harness = []string{api.AllHarness}
+	}
+	seen := map[string]bool{}
+	kinds := []string{}
+	for _, k := range a.Harness {
+		switch {
+		case seen[k]:
+			continue
+		case k != api.AllHarness && !api.Agent(k).Known():
+			return fmt.Errorf("%w: no such Harness %q (GET internal/agents)", session.ErrBadRequest, k)
+		case l != nil && k != api.AllHarness && !slices.Contains(offerKinds(l.Offered), api.Agent(k)):
+			return &access.Denied{What: "giving " + k + " on Link " + cmp.Or(s.nodeName(l.App), l.Name, l.ID), Rule: "a Link's member uses only the kinds the Link offers (its 全部账号)"}
+		}
+		seen[k] = true
+		kinds = append(kinds, k)
+	}
+	a.Harness = kinds
+	if l != nil {
+		a.ShareLink = false
+	}
 	return nil
 }
 
@@ -285,7 +319,7 @@ func (s *Server) rosterLogin(t roster, who string, wildcard bool) bool {
 		return ok && e.Kind == gate.KindPanel
 	}
 	// Personal computers accept explicit remote <node>/<login> entries without account binding (#295, #300).
-	if wildcard && t.machine != store.Host && !strings.HasPrefix(t.machine, "secret:") && !store.IsAgentMachine(t.machine) && ident.ValidNode(node) && node != s.self {
+	if wildcard && t.machine != store.Host && !strings.HasPrefix(t.machine, "secret:") && ident.ValidNode(node) && node != s.self {
 		return validRemote()
 	}
 	return false
@@ -363,9 +397,6 @@ func (s *Server) transferMaster(w http.ResponseWriter, r *http.Request, c caller
 
 func (s *Server) accessUpdated(machine, who string) {
 	switch {
-	case store.IsAgentMachine(machine):
-		// Asked as each starts or offers one: nothing running changes.
-		return
 	case strings.HasPrefix(machine, "secret:"):
 		// What it lets each one use is asked as each uses it; the needs waiting on it change.
 		if s.asks != nil {

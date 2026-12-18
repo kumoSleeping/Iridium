@@ -120,7 +120,7 @@ func loadConfig() (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	b, err := os.ReadFile(p)
+	b, err := readAppFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		c.RailMixed = true
 		return c, nil
@@ -180,7 +180,7 @@ func saveConfig(c Config) error {
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return replaceAppFile(tmp, p)
 }
 
 // update changes the config on disk under its lock.

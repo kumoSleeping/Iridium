@@ -485,7 +485,7 @@ func TestSharedFolderGrant(t *testing.T) {
 	if !ok {
 		t.Fatal("missing link")
 	}
-	a.want(200, "socket", "PUT", grantPath("link:"+lid, b.s.personID(login)), api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+lid, b.s.personID(login)), api.MachineGrant{Admin: true, Bash: true}, nil)
 	c := caller{Identity: b.s.webWho(login, "reader")}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if grant, ok := b.s.receivedGrant(c, node); ok && grant.Bash {

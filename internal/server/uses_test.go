@@ -77,7 +77,7 @@ func TestMachineAccessConsistencyTable(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Link at A for B")
 	}
-	a.want(200, "socket", "PUT", grantPath("link:"+lidAB, b.s.personID(linkBashGuestB)), api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+lidAB, b.s.personID(linkBashGuestB)), api.MachineGrant{Admin: true, Bash: true}, nil)
 
 	hostDirA := filepath.Join(a.work, "hostdir")
 	if err := os.MkdirAll(hostDirA, 0o755); err != nil {

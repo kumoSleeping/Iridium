@@ -355,7 +355,7 @@ export function useSaidLine() {
       const src = sourceOf(l.from, undefined, me, terminals, sessions, [], of);
       return src.kind === "letter" && src.name ? `${src.name}: ` : "";
     }
-    return yours(l) ? t("jump.you") : `${l.from}: `;
+    return yours(l) ? t("jump.you") : l.from ? `${l.from}: ` : "";
   };
   return (l?: LastSaid, of?: Pick<Session, "subagent" | "parent" | "workflow">) => l && `${l.role === "user" ? by(l, of) : ""}${l.text}`;
 }

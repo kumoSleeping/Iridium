@@ -124,7 +124,7 @@ func TestHomeIncludesFarUsage(t *testing.T) {
 	if err := a.s.st.DropAccess("link:" + id); err != nil {
 		t.Fatal(err)
 	}
-	a.want(200, "socket", "PUT", grantPath("link:"+id, me), api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+id, me), api.MachineGrant{Admin: true, Bash: true}, nil)
 	for _, on := range []bool{true, false} {
 		a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{On: &on}, nil)
 		var u api.Usage

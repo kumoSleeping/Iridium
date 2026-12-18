@@ -42,7 +42,6 @@ type Request struct {
 	Limit    int      `json:"limit,omitempty"`
 	Computer string   `json:"computer,omitempty"`
 	Script   string   `json:"script,omitempty"`
-	Input    string   `json:"input,omitempty"`
 	Session  string   `json:"session,omitempty"`
 	NoZones  bool     `json:"no_zones,omitempty"`
 	Force    bool     `json:"force,omitempty"`

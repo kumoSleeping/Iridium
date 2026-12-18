@@ -102,7 +102,7 @@ for (const bash of [false, true]) {
         <SettingsWindow theme="auto" setTheme={() => {}} />
       </Dialog.Root>,
     );
-    expect(label(t("manage.members"))(document.body)).toBe(true);
+    expect(label(t("settings.membersAndBots"))(document.body)).toBe(true);
     expect(label(t("settings.roles"))(document.body)).toBe(true);
     expect(label("Harness")(document.body)).toBe(true);
     // 凭据: every login in person (its own and those shared with it).
@@ -262,7 +262,7 @@ const ENTRIES: Entry[] = [
           <SettingsWindow theme="auto" setTheme={() => {}} />
         </Dialog.Root>,
       ),
-    present: (el) => label(t("manage.members"))(el) && label(t("settings.apps"))(el),
+    present: (el) => label(t("settings.membersAndBots"))(el) && label(t("settings.botAndScripts"))(el),
   },
   {
     name: "a login's host access and removal in 设置",

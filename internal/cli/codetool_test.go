@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/cu"
+	cu "github.com/kumoSleeping/iridium/icu"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
 
@@ -49,7 +49,7 @@ func testPNGBytes(t *testing.T) []byte {
 func TestICUToolImageAndNoImage(t *testing.T) {
 	pngB64 := base64.StdEncoding.EncodeToString(testPNGBytes(t))
 	call := func(req api.CURun) (api.CUResult, error) {
-		if req.Computer != "host@mac" || req.Script != "shot --window 42" || req.Input != "window" {
+		if req.Computer != "host@mac" || req.Script != "shot --window 42" {
 			t.Fatalf("unexpected CURun: %+v", req)
 		}
 		return api.CUResult{OK: true, Text: "completed=1/1", MarkedBase64: pngB64, MIME: "image/png", OutW: 16, OutH: 12}, nil

@@ -103,6 +103,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/link/confirm":                      {who: "HMSGN"},
 	"POST internal/link/confirm":                     {who: "HMSGN"},
 	"GET internal/link/access":                       {},
+	"GET internal/link/github":                       {},                                              // bare Link token, single-hop lookup
 	"POST internal/link/binds":                       {who: "LKR"},              // another Iridium's own: of its logins
 	"POST internal/binds":                            {who: "HMSGN"},           // a person of this node
 	"DELETE internal/binds":                          {who: "HMSGN", nf: true}, // no pair: 404
@@ -499,7 +500,7 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.s.links.Add(serverlink.Link{ID: "peerlink", Name: "east", URL: "http://127.0.0.1:1", Token: "x", App: peer.ID, Groups: []int64{shared}}); err != nil {
+	if _, err := l.s.links.Add(serverlink.Link{ID: "peerlink", Name: "east", URL: "http://127.0.0.1:1", Token: "x", App: peer.ID, Groups: []int64{shared}, Offered: []serverlink.Offer{{Login: "claude", Agent: api.AgentClaude}}}); err != nil {
 		t.Fatal(err)
 	}
 	w.peer = api.Token{App: l.s.appOf(peer), Token: tok}

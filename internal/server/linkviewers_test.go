@@ -55,6 +55,10 @@ func TestLinkViewers(t *testing.T) {
 		if here[0].Member != me || here[1].Member != b.s.personID(b.s.meID()) || there[0].Member != me || there[1].Member != here[1].Member {
 			t.Fatalf("viewer identities: here %+v, there %+v", here, there)
 		}
+		// By their own name, not their node's (every one of otae's was "otae", kumo 2026-12-18).
+		if mine, _ := b.s.gate().Endpoint(b.s.meID()); here[1].Name != mine.Name {
+			t.Fatalf("viewer name: %q, want %q", here[1].Name, mine.Name)
+		}
 		if here[1].Avatar == "" || !strings.HasPrefix(there[0].Avatar, "/v1/internal/nodes/") || b.do("web", "GET", there[0].Avatar, nil, nil) != 200 {
 			t.Fatalf("viewer avatars: here %+v, there %+v", here, there)
 		}

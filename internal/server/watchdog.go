@@ -93,7 +93,7 @@ func (s *Server) machineLabel(machine string) string {
 		}
 		return machine + " on " + own
 	}
-	if strings.HasPrefix(machine, "secret:") || store.IsAgentMachine(machine) {
+	if strings.HasPrefix(machine, "secret:") {
 		return machine + " on " + own
 	}
 	if info, ok := s.computerInfo(machine); ok {

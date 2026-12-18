@@ -32,7 +32,8 @@ func TestTermGitHubForwarding(t *testing.T) {
 
 	aMe := a.s.personID(a.s.meID())
 	bMe := b.s.personID(b.s.meID())
-	bOther := b.s.personID(b.addPanel("other"))
+	bOtherLogin := b.addPanel("other")
+	bOther := b.s.personID(bOtherLogin)
 	if err := a.s.st.PutGitHub(store.GitHub{Member: aMe, Login: "a-hub", ID: 1}, "tok-a-never-leak"); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestTermGitHubForwarding(t *testing.T) {
 	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(b.work), Text: "first"})
 	b.waitReply("web", ch, "ok: first")
 	liveSID := b.agentOf(ch)
-	b.send("web", ch, api.Send{Text: "HOLD"})
+	b.send("web", ch, api.Send{Text: "BUSY"})
 	for end := time.Now().Add(8 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if call, ok := b.s.route.WorkChannel(liveSID); ok && call.Turn != "" {
 			break
@@ -57,14 +58,14 @@ func TestTermGitHubForwarding(t *testing.T) {
 		}
 	}
 	defer func() {
-		b.send("web", ch, api.Send{Text: "done"})
-		b.waitReply("web", ch, "ok: done")
+		b.want(200, "web", "POST", "/v1/internal/sessions/"+liveSID+"/interrupt", nil, nil)
+		b.idle(liveSID)
 	}()
 
 	irCmd := func(home, args string) string {
 		return fmt.Sprintf("env -u IRIDIUM_URL -u DSH_IRIDIUM_URL -u IRIDIUM_TOKEN HOME=%q GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null %q -test.run=^%s$ -- gh-ir %s", home, os.Args[0], t.Name(), args)
 	}
-	runTerm := func(on *live, as, computer, line string) api.TermScreen {
+	runTermAny := func(on *live, as, computer, line string) api.TermScreen {
 		t.Helper()
 		var sc api.TermScreen
 		on.want(200, as, "POST", "/v1/internal/terms/run", api.TermRun{Computer: computer, Line: line, Wait: 5}, &sc)
@@ -74,6 +75,11 @@ func TestTermGitHubForwarding(t *testing.T) {
 			}
 			on.want(200, as, "GET", "/v1/internal/terms/"+url.PathEscape(sc.Term)+"/screen?full", nil, &sc)
 		}
+		return sc
+	}
+	runTerm := func(on *live, as, computer, line string) api.TermScreen {
+		t.Helper()
+		sc := runTermAny(on, as, computer, line)
 		if sc.Exit == nil || *sc.Exit != 0 {
 			t.Fatalf("term failed: exit=%v text=%s", sc.Exit, sc.Text)
 		}
@@ -93,17 +99,36 @@ func TestTermGitHubForwarding(t *testing.T) {
 		t.Fatalf("link term credential = %q", sc.Text)
 	}
 
-	// 3. GET internal/github inside A's Link terminal lists B's bindings, never A's.
+	// 3. GET internal/github inside A's Link terminal lists only B's active turn holders (never A's or non-holders).
 	sc = runTerm(b, "agent-in:"+liveSID, hostAtBForA, irCmd(a.work, "api GET internal/github --json"))
-	if !strings.Contains(sc.Text, "b-kumo-hub") || !strings.Contains(sc.Text, bMe) || strings.Contains(sc.Text, "a-hub") {
+	if !strings.Contains(sc.Text, "b-kumo-hub") || !strings.Contains(sc.Text, bMe) || strings.Contains(sc.Text, "a-hub") || strings.Contains(sc.Text, "b-other-hub") {
 		t.Fatalf("link term github list = %q", sc.Text)
 	}
 
-	// 4. IR_GITHUB_USER selects another bound account on B during a Member's turn.
+	// 4. IR_GITHUB_USER refuses a non-holder on B (403); once bOther joins the turn, unspecified
+	// returns 409 and IR_GITHUB_USER=b-other-hub selects bOther's token (then bOther revokes).
+	sc = runTermAny(b, "agent-in:"+liveSID, hostAtBForA, "printf 'protocol=https\\nhost=github.com\\n\\n' | IR_GITHUB_USER=b-other-hub "+irCmd(a.work, "github credential get"))
+	if sc.Exit == nil || *sc.Exit == 0 || strings.Contains(sc.Text, "tok-b-other") || !strings.Contains(sc.Text, "quit=true") {
+		t.Fatalf("non-holder IR_GITHUB_USER unexpectedly allowed: exit=%v text=%q", sc.Exit, sc.Text)
+	}
+	b.speakTo(bOtherLogin, ch, liveSID, "joining turn")
+	for end := time.Now().Add(8 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if hs, _ := b.s.liveTurnHolders(liveSID); len(hs) == 2 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("bOther did not join turnHolders")
+		}
+	}
+	sc = runTermAny(b, "agent-in:"+liveSID, hostAtBForA, "printf 'protocol=https\\nhost=github.com\\n\\n' | "+irCmd(a.work, "github credential get"))
+	if sc.Exit == nil || *sc.Exit == 0 || !strings.Contains(sc.Text, "quit=true") || !strings.Contains(sc.Text, "b-kumo-hub") || !strings.Contains(sc.Text, "b-other-hub") {
+		t.Fatalf("ambiguous multi-holder lookup: exit=%v text=%q", sc.Exit, sc.Text)
+	}
 	sc = runTerm(b, "agent-in:"+liveSID, hostAtBForA, "printf 'protocol=https\\nhost=github.com\\n\\n' | IR_GITHUB_USER=b-other-hub "+irCmd(a.work, "github credential get"))
 	if !strings.Contains(sc.Text, "password=tok-b-other") {
 		t.Fatalf("link term IR_GITHUB_USER = %q", sc.Text)
 	}
+	b.withdraw(bOtherLogin, liveSID, true, false)
 
 	// 5. One-way sharing (B's return Link disabled): A's terminal still resolves B's token.
 	if bToA, ok := b.s.links.Of(a.s.self); ok {

@@ -190,8 +190,8 @@ test("SettingsWindow embeds the full RoleBoard directly in the roles tab and res
   expect(roleShown()).toBe("r1");
   expect(host.querySelector(`button[aria-label="${t("composer.model")}"]`)).not.toBeNull();
 
-  // Clicking the Roles tab in the Settings sidebar returns to the cards strip.
-  press(host.querySelector('[data-flip="settings:roles"]')!);
+  // Clicking the local Roles row in the Settings sidebar returns to the cards strip.
+  press(host.querySelector('[data-flip="settings:r:local"]')!);
   expect(roleShown()).toBe("");
   expect(host.querySelector('button[aria-label="Claude · Tester"]')).not.toBeNull();
 

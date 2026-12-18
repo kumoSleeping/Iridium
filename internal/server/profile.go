@@ -1023,7 +1023,7 @@ func (s *Server) memberAccessOf(c caller, person string) *api.MemberAccess {
 		isMaster := m.Master != "" && person == m.Master
 		a := m.Users[person]
 		if isMaster {
-			a = store.Access{Admin: true, Bash: true, All: true}
+			a = fullAccess
 		}
 		return &api.MemberAccess{
 			Machine: store.Host,

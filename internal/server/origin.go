@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -1310,30 +1311,48 @@ func (s *Server) turnHolderInfos(id string) ([]api.TurnHolder, bool) {
 }
 
 // turnPermLine returns a short soft-constraint notice when a Restricted caller interjects into a
-// running turn holding higher-privilege permissions (#277, #320).
+// running turn holding higher-privilege permissions (#277, #320), or when a newly joining holder
+// brings the turn to two or more bound GitHub accounts (#649, #652).
 func (s *Server) turnPermLine(id string, speaker gate.Identity) string {
-	if s == nil || !s.isRealInitiator(speaker) || s.identityRole(speaker) != "restricted" {
+	if s == nil || !s.isRealInitiator(speaker) {
 		return ""
 	}
 	active, allRevoked := s.liveTurnHolders(id)
-	if allRevoked {
-		return "Permissions on this turn: none (revoked)."
-	}
-	var names []string
-	hasPriv := false
-	for _, h := range active {
-		role := s.identityRole(h)
-		if role != "restricted" {
-			hasPriv = true
+	role := s.identityRole(speaker)
+	var parts []string
+	if role == "restricted" {
+		if allRevoked {
+			parts = append(parts, "Permissions on this turn: none (revoked).")
+		} else {
+			var names []string
+			hasPriv := false
+			for _, h := range active {
+				if s.identityRole(h) != "restricted" {
+					hasPriv = true
+				}
+				_, name, _ := s.identityDisplay(h)
+				names = append(names, name)
+			}
+			if hasPriv {
+				_, speakerName, _ := s.identityDisplay(speaker)
+				parts = append(parts, "Permissions on this turn: "+strings.Join(names, ", ")+". "+speakerName+" has restricted access here; confirm with a holder before running machine actions for them.")
+			}
 		}
-		_, name, _ := s.identityDisplay(h)
-		names = append(names, name)
 	}
-	if !hasPriv {
-		return ""
+	if !allRevoked && len(active) >= 1 && (role != "restricted" || s.holdsFarRole(id, speaker)) {
+		sk := s.holderKey(speaker)
+		already := slices.ContainsFunc(active, func(h gate.Identity) bool { return s.holderKey(h) == sk })
+		if !already {
+			next := append(slices.Clone(active), speaker)
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			gh, _ := s.resolveHoldersGitHub(ctx, next, false)
+			cancel()
+			if len(gh) >= 2 {
+				parts = append(parts, "GitHub accounts in this turn: "+formatGitHubChoices(gh)+". Set IR_GITHUB_USER=<name or @login> when running git or gh.")
+			}
+		}
 	}
-	_, speakerName, _ := s.identityDisplay(speaker)
-	return "Permissions on this turn: " + strings.Join(names, ", ") + ". " + speakerName + " has restricted access here; confirm with a holder before running machine actions for them."
+	return strings.Join(parts, "\n")
 }
 
 // prepareTurnRevoke resolves the active-holder revocation keys belonging to caller c on session

@@ -1,6 +1,9 @@
 package api
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // Apps and their logins (0.2, docs/next/k_glossary.md "应用"): an app connects with its TOKEN (a dsh
 // plugin, an executor, Koishi), this node's own is the built-in one whose logins are people
@@ -79,19 +82,35 @@ type SetOwner struct {
 
 // MachineGrant replaces one entry. Five unified tiers across host and Link (Links have no Master):
 // Master (host meta), admin[bash] (Admin+Bash), admin (Admin), user (All), user[guilds] (Guilds).
+//
+// On the host and a Link (docs/access.md "成员"), a row also says the Harness it uses (Harness: kinds,
+// or "*" every kind; nil in a write keeps what the row has, a new row every kind) and whether it
+// may offer what it uses over a Link (ShareLink). Admin is 管理成员: Bash and every group with it.
 type MachineGrant struct {
-	Admin  bool    `json:"admin,omitempty"`
-	Bash   bool    `json:"bash,omitempty"`
-	All    bool    `json:"all,omitempty"`
-	Guilds []int64 `json:"guilds,omitempty"`
+	Admin     bool     `json:"admin,omitempty"`
+	Bash      bool     `json:"bash,omitempty"`
+	All       bool     `json:"all,omitempty"`
+	Guilds    []int64  `json:"guilds,omitempty"`
+	Harness   []string `json:"harness,omitempty"`
+	ShareLink bool     `json:"shareLink,omitempty"`
 }
 
+// Uses: g's Harness has kind.
+func (g MachineGrant) Uses(kind Agent) bool {
+	return slices.Contains(g.Harness, AllHarness) || slices.Contains(g.Harness, string(kind))
+}
+
+// AllHarness in a Harness list: every kind, those to come too.
+const AllHarness = "*"
+
 type MachineMember struct {
-	Who    string  `json:"who"`
-	Admin  bool    `json:"admin"`
-	Bash   bool    `json:"bash"`
-	All    bool    `json:"all,omitempty"`
-	Guilds []int64 `json:"guilds,omitempty"`
+	Who       string   `json:"who"`
+	Admin     bool     `json:"admin"`
+	Bash      bool     `json:"bash"`
+	All       bool     `json:"all,omitempty"`
+	Guilds    []int64  `json:"guilds,omitempty"`
+	Harness   []string `json:"harness,omitempty"`
+	ShareLink bool     `json:"shareLink,omitempty"`
 }
 
 type MachineAccess struct {

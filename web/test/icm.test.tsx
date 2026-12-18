@@ -96,7 +96,7 @@ describe("Code Mode hidden from user UI; ICU and native projections preserved", 
       },
     ]);
     expect(JSON.parse(brief[0]!.input!)).toEqual({ place: "/@ir/host@Kumo-2/repo", command: "go test ./..." });
-    expect(JSON.parse(brief[1]!.input!)).toEqual({ computer: "mac@n", script: "click E1", input: "system" });
+    expect(JSON.parse(brief[1]!.input!)).toEqual({ computer: "mac@n", script: "click E1" });
   });
 
   test("allStepsOf counts expanded siblings of one ir_code call as a single parent step under live limit", () => {

@@ -10,10 +10,14 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 - **Name pool**: Unnamed new agents draw a free name from the node's pool (`ir utils names`).
 
 ## 2. Access Model & Rosters (0.3.0)
-- **Host & Link (3 tiers)** (`Settings › Members / 成员`, `Settings › Link`):
-  - **Master** (Host only): Sole owner with full `Member` rights; cannot be edited/removed by other members; changed only in local terminal via `ir master`. Also manages `agent:<kind>` `Link` grants and wildcard `<node>/*` rows.
-  - **Member**: Full admin and host access — host shell/files/credentials, rosters (including granting, editing, and removing peer Members), bots, scripts, crons, invites, outgoing Links, public access, updates, harness install, storage cleanup, and all groups/agents.
-  - **Restricted**: All groups or selected groups only, read-only roles & name pool, normal channel work and shared agents (when granted all groups); no config edits or host shell/files. Link wildcard `<peer>/*` defaults here.
+- **Members** (`Settings › 成员与 Bot`: 本机, Bot 和脚本, one page per Link): one row per member, on the host roster (people, Bots, scripts) or a Link's (the other Iridium's people):
+  - **Master** (Host only, crowned): everything; cannot be edited/removed by other members; changed only in local terminal via `ir master`.
+  - **管理成员** (`admin`): edits others' rows; brings Bash and all groups.
+  - **Bash**: host shell, files, credentials, approvals, agents without approval; may come without 管理成员, then only within its own groups (it does not see other groups' sessions).
+  - **ShareLink**: offers the Harness it uses over a Link (new Link, kinds ticked on one). Host people only.
+  - **Harness**: the agent kinds it may start and wake (`*` every kind).
+  - **Groups**: all, or the ones picked.
+  - No row is the default: a login of this node every kind, no group, no Bash; another Iridium's person its Link's 全部账号 (what the Link offers and shares), which is also the most any of its rows gets.
 - **Lite Bash & Credential rosters (2 tiers)**: The account that requested the connection code or created the credential is its owner. Grants are **Use / 使用** (login or `<node>/*` all local members) or **Manage / 管理** (use + edit roster).
 - **Turn identity & 403**: Agent turns inherit the initiator's login. In-person operations (public toggle, Master change, out-of-root approval) cannot be self-approved by agents; quote the 403 message's required right and who can grant it.
 
@@ -43,13 +47,13 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 ## 6. Link (Node Federation)
 - **Role**: Encrypted connection between two independent Iridium servers (`Settings › Link › New Link` / `设置 › Link › 新建 Link`) to share agents, role cards, and group channels.
 - **Direction**: In the desktop app, right-click a signed-in server and choose Link. Review the destination on the local node and create a one-way Link. The confirming account can manage that Link and run commands on the provider. No agents or groups are selected by default. For mutual sharing choose a two-way Link in Settings › Link › New Link.
-- **Screen control**: Use icu on macOS or a Linux X11/VNC desktop locally or via a Link (host@<node>). A Lite Bash script cannot control the screen.
+- **Screen control**: Use icu on macOS, Windows or a Linux X11/VNC desktop locally or via a Link (host@<node>). A Lite Bash script cannot control the screen.
 - **v2 Pairing**: Provider `Member`/`Master` creates Link -> peer returns code + confirm URL (`<peer>/_ir/link?code=…`, opening the peer's in-app confirm dialog; peer admins also see a codeless pending entry in `Settings › Requests / 请求`). Initiator or peer member signs in at peer and confirms (auto-completed if desktop app holds both logins). If confirming user lacks peer admin rights, only the return half waits in peer's `Settings › Requests / 请求`.
 - **Boundaries & extras**: Single direct Link hop only (no transitive forwarding). Same user on both nodes can bind accounts on the Link page; optional **Sync updates** keeps linked nodes on the same release.
 
 ## 7. Credentials & GitHub
 - **Credentials (`Settings › Credentials / 凭据`)**: Encrypted secrets consumed on the credential's node via `ir run --secret <NAME> -- <cmd>` (`{{NAME}}`, `{{file:NAME}}`, env var); plaintext (including base64/URL-encoded) is masked as `[secret:NAME]` in output. Never ask users to paste secrets in chat—use `<button type="secret" name="NAME" note="…">…</button>` (or `PUT internal/secrets/{name}`) to open a native credential approval card, or direct them to `Settings › Credentials`.
-- **GitHub (`Settings › <your name>`)**: Per-login device-flow or token binding. `git` and `gh` automatically act as the turn initiator's bound account (`ir github` lists bindings; `IR_GITHUB_USER=<member>` overrides). Never run `gh auth login`.
+- **GitHub (`Settings › <your name>`)**: Per-login device-flow or token binding, scoped to the current turn's active permission holders (local first, 1-hop via Link for remote/bound holders). 0 bound falls back to the machine's own login (`204`); 1 bound is used automatically; 2+ bound returns `409` so the agent picks with `IR_GITHUB_USER=<name or @login>`; full turn revocation returns `403`. Never run `gh auth login`.
 
 ## 8. Scenarios (Quick Decision Matrix)
 | User goal | Recommended path | Entry / Command |

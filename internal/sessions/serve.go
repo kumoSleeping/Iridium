@@ -80,6 +80,9 @@ type Peer interface {
 	// PeerSync: that Iridium turns 同步更新 with it on or off (docs/link.md), here as there: the
 	// way the Iridium a Link was dialed to reaches the one that dialed (it has no link of its own).
 	PeerSync(ctx context.Context, on bool) error
+	// PeerGitHub reads one local login's GitHub binding (and token when withToken is true) for a
+	// linked peer node (single-hop, never recurses).
+	PeerGitHub(ctx context.Context, login string, withToken bool) (api.GitHubPeer, error)
 	// Decline: that Iridium takes no more of group (an ID here) this one shares with it: taken
 	// out of what this Link shares, as its Admin would (docs/link.md "不接受此共享"). Not shared:
 	// nothing to do.
@@ -108,7 +111,7 @@ type Peer interface {
 // Sessions are (none is written out here); every other is refused. Each checks at its entry what
 // it is of: a session, run for that Iridium.
 var PeerCalls = map[string]bool{
-	"Open": true, "Close": true, "Choices": true, "PeerSessions": true, "PeerUsage": true, "PeerQuota": true, "PeerSync": true, "Decline": true,
+	"Open": true, "Close": true, "Choices": true, "PeerSessions": true, "PeerUsage": true, "PeerQuota": true, "PeerSync": true, "PeerGitHub": true, "Decline": true,
 }
 
 var (

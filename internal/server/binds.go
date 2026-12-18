@@ -151,11 +151,19 @@ func (s *Server) linkRow(l serverlink.Link, who string, wildcard bool) store.Acc
 	if a, ok := m.Users[who]; ok {
 		return a
 	}
-	if wildcard {
-		return m.Users[ident.People(l.App)]
+	if !wildcard {
+		return store.Access{}
 	}
-	return store.Access{}
+	if a, ok := m.Users[ident.People(l.App)]; ok {
+		return a
+	}
+	// No row of its own: the Link's default (its 全部账号, docs/access.md "成员"): every group and
+	// kind it shares.
+	return linkDefault
 }
+
+// linkDefault is what a Link gives one of the other Iridium with no row: within what it shares.
+var linkDefault = store.Access{All: true, Harness: []string{api.AllHarness}}
 
 // boundHost is the host's grant to the login here of a bound pair, raised to what this node's
 // Link to the other node gives the login there, as the host has it (access.ToHost: the groups the

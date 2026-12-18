@@ -892,6 +892,12 @@ func (r *Remote) PeerSync(ctx context.Context, on bool) error {
 	return r.call(ctx, "PeerSync", nil, on)
 }
 
+// PeerGitHub reads one login's GitHub binding (and token when withToken is true) from this peer.
+func (r *Remote) PeerGitHub(ctx context.Context, login string, withToken bool) (g api.GitHubPeer, err error) {
+	err = r.call(ctx, "PeerGitHub", []any{&g}, login, withToken)
+	return
+}
+
 // PeerQuota reads the quota this peer shares, using the same clock as its usage buckets.
 func (r *Remote) PeerQuota(ctx context.Context, offset int) (q api.Quota, err error) {
 	err = r.call(ctx, "PeerQuota", []any{&q}, offset)

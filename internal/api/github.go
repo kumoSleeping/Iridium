@@ -10,15 +10,19 @@ type GitHubBinding struct {
 	ID     int64  `json:"id"`
 	Avatar string `json:"avatar,omitempty"`
 	At     int64  `json:"at"`
+	Node   string `json:"node,omitempty"`
 }
 
 // GitHubList is GET /v1/internal/github: the bindings; Mine, the caller's own login (whose a
-// bind or unbind is); Turn, whose git and gh an agent's turn now runs as ("" none: the machine's
-// own).
+// bind or unbind is); Turn, whose git and gh an agent's turn now runs as ("" when none bound,
+// Ambiguous when two or more active holders have bindings, or Revoked when all holders revoked).
 type GitHubList struct {
-	Bindings []GitHubBinding `json:"bindings"`
-	Mine     string          `json:"mine,omitempty"`
-	Turn     string          `json:"turn,omitempty"`
+	Bindings  []GitHubBinding `json:"bindings"`
+	Mine      string          `json:"mine,omitempty"`
+	Turn      string          `json:"turn,omitempty"`
+	Ambiguous bool            `json:"ambiguous,omitempty"`
+	Revoked   bool            `json:"revoked,omitempty"`
+	Warnings  []string        `json:"warnings,omitempty"`
 }
 
 // SetGitHub is PUT /v1/internal/github: the caller's login's token, checked with GitHub first.
@@ -32,6 +36,18 @@ type GitHubToken struct {
 	Member string `json:"member"`
 	Login  string `json:"login"`
 	Token  string `json:"token"`
+}
+
+// GitHubPeer is returned by GET /v1/internal/link/github and PeerGitHub RPC for a single-hop
+// lookup of a local login's GitHub binding by a linked peer node (Token is omitted unless asked).
+type GitHubPeer struct {
+	Member string `json:"member"`
+	Name   string `json:"name,omitempty"`
+	Login  string `json:"login"`
+	ID     int64  `json:"id"`
+	Avatar string `json:"avatar,omitempty"`
+	At     int64  `json:"at"`
+	Token  string `json:"token,omitempty"`
 }
 
 // GitHubDevice is POST /v1/internal/github/device: a binding begun by GitHub's device flow. The

@@ -204,7 +204,7 @@ func TestUnansweredFarDeliveryPreservesOriginAndMessage(t *testing.T) {
 	if !ok {
 		t.Fatal("no Link at A for B")
 	}
-	a.want(200, "socket", "PUT", grantPath("link:"+linkID, b.s.personID(b.s.meID())), api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+linkID, b.s.personID(b.s.meID())), api.MachineGrant{Admin: true, Bash: true}, nil)
 
 	// Hold A's relay lock on far so A records the input origin upon receiving SendAs and pauses
 	// before replying over the wire; then cancel B's request context after A receives it.

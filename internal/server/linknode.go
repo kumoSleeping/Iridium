@@ -439,6 +439,9 @@ func (s *Server) nodeResponse(w http.ResponseWriter, r *http.Request, app, path 
 	if cb := r.Header.Get(serverlink.CallbackHeader); cb != "" {
 		req.Header.Set(serverlink.CallbackHeader, cb)
 	}
+	if write {
+		s.notePeerAct(app, c, as)
+	}
 	resp, err := s.linkc.Send(r.Context(), id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
 		placeError(w, errOffline)

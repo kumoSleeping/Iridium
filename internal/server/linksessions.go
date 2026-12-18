@@ -679,6 +679,15 @@ func (p linkPeer) PeerSync(_ context.Context, on bool) error {
 	return p.s.setSync(p.whose(), on, "the Iridium "+p.whose())
 }
 
+// PeerGitHub answers a single-hop GitHub lookup from the peer node that dialed or receives this Link.
+func (p linkPeer) PeerGitHub(_ context.Context, login string, withToken bool) (api.GitHubPeer, error) {
+	res, found, _, err := p.s.lookupGitHubForPeer(p.whose(), login, withToken)
+	if err != nil || !found {
+		return api.GitHubPeer{}, err
+	}
+	return res, nil
+}
+
 // PeerQuota answers with the offered agents' cached windows, with the requesting link as the
 // source. Account names, plans and monetary balances belong to the executor.
 func (p linkPeer) PeerQuota(ctx context.Context, offset int) (api.Quota, error) {

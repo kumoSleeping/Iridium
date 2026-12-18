@@ -191,13 +191,14 @@ describe("appwin settings removal & web Settings App page injection", () => {
       ),
     );
 
-    // Sidebar has injected Desktop App row and renders App Settings content.
+    // Sidebar has injected Desktop App row and renders client-shell App Settings (no zoom/local server here).
     expect(host.querySelector('[data-flip="settings:app"]')).not.toBeNull();
     expect(host.textContent).toContain(t("app.settings"));
     expect(host.textContent).toContain("workstation");
-    expect(host.textContent).toContain("100%");
     expect(host.textContent).toContain(t("app.hideDock"));
     expect(host.textContent).toContain("Beta");
+    expect(host.querySelector(`button[aria-label="${t("app.zoomIn")}"]`)).toBeNull();
+    expect(host.textContent).not.toContain(t("app.localServer"));
 
     // A plain restart requires a second press and never requests an update or server stop.
     const restart = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === t("app.restart"))!;
@@ -213,11 +214,7 @@ describe("appwin settings removal & web Settings App page injection", () => {
     await act(async () => apply.click());
     expect(calls.at(-1)).toBe("ir:update:restart");
 
-    // Toggle zoom in and DND -> invokes unified ir:* bridge messages.
-    const zoomIn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("app.zoomIn")}"]`)!;
-    await act(async () => zoomIn.click());
-    expect(calls).toContain("ir:zoom:in");
-
+    // Toggle DND and Beta inside client shell -> invokes unified ir:* bridge messages.
     const dndSwitch = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("app.dnd")}"]`)!;
     await act(async () => dndSwitch.click());
     expect(calls).toContain("ir:dnd:on");
@@ -225,6 +222,16 @@ describe("appwin settings removal & web Settings App page injection", () => {
     const betaSwitch = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings.beta")}"]`)!;
     await act(async () => betaSwitch.click());
     expect(calls).toContain("ir:beta:on");
+
+    // Desktop zoom lives in Appearance & Flavor › Interface (looks), and local daemon control lives in Node › Iridium (ir).
+    await act(async () => host.querySelector<HTMLElement>('[data-flip="settings:looks"]')!.click());
+    expect(host.textContent).toContain("100%");
+    const zoomIn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("app.zoomIn")}"]`)!;
+    await act(async () => zoomIn.click());
+    expect(calls).toContain("ir:zoom:in");
+
+    await act(async () => host.querySelector<HTMLElement>('[data-flip="settings:ir"]')!.click());
+    expect(host.textContent).toContain(t("app.localServer"));
 
     // Open the remote server’s settings, then follow its Link action to the local node.
     await act(async () => {

@@ -253,16 +253,13 @@ func TestTurnPermissionsDisjointResourcesAndDowngradePush(t *testing.T) {
 	l.speakTo(alice, ch, id, "use box-a and sec-a")
 	wantRunningHolders(t, states, s.personID(guest), s.personID(alice))
 	// Single-path actsAs promotion lets non-checkMachine host routes see the interjecting Member,
-	// while attribution (originOf, turnBy, askOriginOf, turnMember, scriptCaller) stays with guest (#388).
+	// while attribution (originOf, turnBy, askOriginOf, scriptCaller) stays with guest (#388).
 	l.want(200, "agent-in:"+id, "GET", "/v1/internal/actors", nil, nil)
 	if o, ok := s.actsAs(id); !ok || o.ID() != s.personID(alice) {
 		t.Fatalf("actsAs after alice interject = %+v %v, want %s", o, ok, s.personID(alice))
 	}
 	if o, ok := s.originOf(id); !ok || o.ID() != s.personID(guest) {
 		t.Fatalf("originOf shifted to interjector = %+v %v, want %s", o, ok, s.personID(guest))
-	}
-	if got := s.turnMember(caller{}, id); got != s.personID(guest) {
-		t.Fatalf("turnMember shifted to interjector = %q, want %s", got, s.personID(guest))
 	}
 	if o, ok := s.turnBy(id, nil); !ok || o.ID() != s.personID(guest) {
 		t.Fatalf("turnBy shifted to interjector = %+v %v, want %s", o, ok, s.personID(guest))
@@ -308,8 +305,7 @@ func TestTurnPermissionsDisjointResourcesAndDowngradePush(t *testing.T) {
 	l.idle(id)
 
 	// When the initiator itself revokes (#397), attribution (originOf, turnBy, askOriginOf) stays
-	// on the initiator, while actsAs and originFor move to the remaining holder (or unknownOrigin
-	// when all holders revoked) and turnMember refuses to hand out the revoked initiator's GitHub.
+	// on the initiator, while actsAs, originFor, and GitHub follow the remaining active holders (#649).
 	if err := s.setHostAccess(bob, store.Access{Admin: true, Bash: true, All: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -333,10 +329,19 @@ func TestTurnPermissionsDisjointResourcesAndDowngradePush(t *testing.T) {
 	if o := s.originFor(caller{Identity: s.webWho(bob, "bob"), agent: true, session: id}, id); o.ID() != s.personID(bob) {
 		t.Fatalf("originFor after initiator revoke = %+v, want %s", o, s.personID(bob))
 	}
-	if got := s.turnMember(caller{}, id); got != "" {
-		t.Fatalf("turnMember after initiator revoke = %q, want empty", got)
+	if err := s.st.PutGitHub(store.GitHub{Member: s.personID(alice), Login: "alice-gh", ID: 101}, "tok-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.PutGitHub(store.GitHub{Member: s.personID(bob), Login: "bob-gh", ID: 102}, "tok-bob"); err != nil {
+		t.Fatal(err)
+	}
+	l.want(403, "agent-in:"+id, "GET", "/v1/internal/github/token?user=@alice-gh", nil, nil)
+	var bobTok api.GitHubToken
+	if l.want(200, "agent-in:"+id, "GET", "/v1/internal/github/token", nil, &bobTok); bobTok.Token != "tok-bob" {
+		t.Fatalf("github token after initiator revoke = %+v, want tok-bob", bobTok)
 	}
 	l.withdraw(bob, id, true, true)
+	l.want(403, "agent-in:"+id, "GET", "/v1/internal/github/token", nil, nil)
 	if o, ok := s.originOf(id); !ok || o.ID() != s.personID(alice) {
 		t.Fatalf("originOf after full revoke = %+v %v, want %s", o, ok, s.personID(alice))
 	}

@@ -172,7 +172,7 @@ func TestExpandCodeBlocksFromRuntimeTrace(t *testing.T) {
 	if err := json.Unmarshal([]byte(brief.Blocks[3].Input), &briefICU); err != nil {
 		t.Fatal(err)
 	}
-	if briefICU["computer"] != "host@Kumo-2" || briefICU["script"] != "click E1" || briefICU["input"] != "system" {
+	if briefICU["computer"] != "host@Kumo-2" || briefICU["script"] != "click E1" || briefICU["input"] != nil {
 		t.Fatalf("BriefPage dropped icu fields: %+v", briefICU)
 	}
 }

@@ -83,8 +83,9 @@ func (s *Server) seedActorAccess(who string, creator caller) {
 	}
 	a := s.can(creator.Identity, store.Host)
 	if creator.Host() || a.Admin || a.Bash {
-		a = store.Access{Admin: true, Bash: true, All: true}
+		a = store.Access{Admin: true, Bash: true, All: true, Harness: a.Harness}
 	}
+	a.ShareLink = false // a script offers nothing over a Link
 	if err := s.st.ChangeAccess(store.Host, who, "", &a); err != nil {
 		s.logf("server: seed actor access %s: %v", who, err)
 		return

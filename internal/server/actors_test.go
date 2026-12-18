@@ -270,8 +270,8 @@ func TestPairingInitialUsersList(t *testing.T) {
 		Users:   []api.MachineMember{{Who: "*", Admin: true}},
 	}, nil)
 
-	// Member (with agent:claude Link right) creates Link with initial Users including Admin (#612).
-	if err := initSrv.s.st.ChangeAccess(store.AgentMachine("claude"), initSrv.s.personID(admin), "", &store.Access{Admin: true, Bash: true}); err != nil {
+	// Member (with ShareLink) creates Link with initial Users including Admin (#612).
+	if err := initSrv.s.st.ChangeAccess(store.Host, initSrv.s.personID(admin), "", &store.Access{Admin: true, Bash: true, Harness: []string{"*"}, ShareLink: true}); err != nil {
 		t.Fatal(err)
 	}
 	var created serverlink.View

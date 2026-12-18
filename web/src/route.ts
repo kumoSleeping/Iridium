@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 
 /** The settings' pages a row pushes (kumo, 2026-12-07: one column, the settings and 管理 in one
  *  window); "ir" (公网访问, the update) is the column itself, at its Iridium group. */
-export const SETTINGS_TABS = ["me", "looks", "fun", "cache", "app", "ir", "requests", "machines", "computers", "agents", "managed", "roles", "secrets", "links", "apps", "members", "guide"] as const;
+export const SETTINGS_TABS = ["me", "looks", "fun", "cache", "storage", "app", "ir", "requests", "machines", "computers", "agents", "managed", "roles", "secrets", "links", "apps", "members", "guide"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /** The old parts' names (管理's, the settings' pages'), still in links and bookmarks: accounts, 管理
  *  itself, is the column. */

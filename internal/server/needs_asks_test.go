@@ -25,7 +25,7 @@ func TestNeedsAsks(t *testing.T) {
 	u1 := caller{Identity: l.s.webWho(l.addGuest("narrow"), "")}
 	u2 := caller{Identity: gate.Identity{App: bot.App.ID, Login: "u"}}
 	u3 := caller{Identity: l.s.webWho(l.addGuest("pad"), "")}
-	if err := l.s.setHostAccess(u3.Login, store.Access{Bash: true}); err != nil {
+	if err := l.s.setHostAccess(u3.Login, store.Access{Admin: true, Bash: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.s.setHostAccess(u1.Login, store.Access{All: true}); err != nil {

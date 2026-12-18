@@ -565,7 +565,9 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		// The day or night chosen on an Iridium's page (auto: the system's), the app's own pages
 		// and every Iridium's after it the same (kumo, 2026-11-22).
 		if arg == "dark" || arg == "light" || arg == "auto" {
-			_, _ = updateConfig(func(c *Config) { c.Theme = arg })
+			if _, err := updateConfig(func(c *Config) { c.Theme = arg }); err != nil {
+				logf("theme %s: %v", arg, err)
+			}
 			u.railRefresh()
 			go u.tellTheme(p, arg)
 			go u.paintPaper()

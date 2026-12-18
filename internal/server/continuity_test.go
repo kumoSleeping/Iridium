@@ -70,7 +70,7 @@ func TestLinkTurnRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	who := b.s.personID(b.s.meID())
-	a.want(200, "socket", "PUT", grantPath("link:"+id, who), api.MachineGrant{Bash: true}, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+id, who), api.MachineGrant{Admin: true, Bash: true}, nil)
 	path := "/v1/internal/roles?node=" + a.s.self
 	b.want(200, "web", "GET", path, nil, nil)
 	const sid = "caller-session"
@@ -83,7 +83,7 @@ func TestLinkTurnRoles(t *testing.T) {
 	b.s.noteInput(sid, in, b.s.webWho(other, "observer"))
 	b.s.originNotice(session.Notice{Kind: session.NoticeTaken, Session: sid, Turn: "t", Text: in})
 	b.want(200, "agent", "GET", path, nil, nil)
-	a.want(200, "socket", "DELETE", grantPath("link:"+id, who), nil, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+id, who), api.MachineGrant{Harness: []string{}}, nil) // a row of nothing: no row is the Link's default
 	b.want(403, "agent", "GET", path, nil, nil)
 }
 
@@ -200,7 +200,7 @@ func TestManagedAppRoles(t *testing.T) {
 	if me := get(app.Token, "member", 200); !me.All || me.Admin || me.Bash || me.Master {
 		t.Fatal("approved login did not get its assigned User role")
 	}
-	put(api.MachineGrant{Bash: true}, 200)
+	put(api.MachineGrant{Admin: true, Bash: true}, 200)
 	put(api.MachineGrant{Admin: true}, 200)
 	if me := get(app.Token, "member", 200); !me.Admin || !me.Bash || me.Master {
 		t.Fatal("approved login did not get its merged Admin role")
@@ -228,7 +228,7 @@ func TestManagedAppRoles(t *testing.T) {
 	if me := get(app.Token, "member", 200); !me.Admin {
 		t.Fatal("disabling login policy revoked an independent role")
 	}
-	l.want(200, "socket", "PUT", role, api.MachineGrant{Bash: true}, nil)
+	l.want(200, "socket", "PUT", role, api.MachineGrant{Admin: true, Bash: true}, nil)
 	appCannotEditRoster()
 	put(api.MachineGrant{Admin: true}, 200)
 	var renewed api.AppToken

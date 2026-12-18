@@ -293,7 +293,6 @@ type jsOp struct {
 	apiBody string
 	comp    string
 	script  string
-	input   string
 }
 
 type jsAlias struct {
@@ -965,9 +964,7 @@ func recordStaticIR(method string, args [][]jsTok, vars map[string]jsStr, ops *[
 	case "cu":
 		comp, _ := jsEvalStr(argAt(args, 0), vars)
 		script, _ := jsEvalStr(argAt(args, 1), vars)
-		opts := jsEvalObj(argAt(args, 2), vars)
-		input, _ := opts["input"].(string)
-		op := jsOp{kind: "cu", comp: comp.val, script: script.val, input: input}
+		op := jsOp{kind: "cu", comp: comp.val, script: script.val}
 		*ops = append(*ops, op)
 	}
 }
@@ -1248,9 +1245,6 @@ func blocksFromStatic(orig api.Block, res *api.Result, code string) []api.Block 
 			name = passthrough.ToolICU
 			if op.comp != "" {
 				in["computer"] = op.comp
-			}
-			if op.input != "" {
-				in["input"] = op.input
 			}
 			if op.script != "" {
 				in["script"] = op.script

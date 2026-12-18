@@ -31,9 +31,9 @@ examples:
   ir run -- curl -H "Authorization: Bearer {{API_KEY}}" https://api.example.com
 `,
 	"github": `usage: ir github [credential get|store|erase | gh …]
-  The GitHub logins bound here, * the one this turn uses. What an agent's git and gh run
-  through (Iridium puts them in its environment): git's credential helper, and gh as the person
-  the turn is for. IR_GITHUB_USER=<member> asks for another's.
+  The GitHub logins available to this turn's active permission holders (* the sole active one).
+  What an agent's git and gh run through (Iridium puts them in its environment): git's credential
+  helper, and gh. When 2 or more holders have bindings, set IR_GITHUB_USER=<name or @login>.
 examples:
   ir github                    the bound logins, * this turn's
   ir github gh pr list         gh as this turn's person
@@ -88,15 +88,17 @@ examples:
 examples:
   ir app
 `,
-	"icu": `usage: ir icu [host@<node>] [--no-image] [--input window|system] [--session name] [--no-zones] [--force] [--save path] [<script> | <<'EOF']
-  Iridium Computer Use — desktop control on macOS or Linux X11/VNC (local or host@<node>; not Lite Bash).
+	"icu": `usage: ir icu [host@<node>] [--no-image] [--session name] [--no-zones] [--force] [--save path] [<script> | <<'EOF']
+  Iridium Computer Use — desktop control on macOS, Windows or Linux X11/VNC (local or host@<node>; not Lite Bash).
   Agents should call the icu tool to receive screenshots directly; this CLI prints text and saves screenshots with --save.
-  Prefer input=window; use --input system only if needed. Click directly when clear (skip zoom); verify after each action; never force-activate apps.
-  Commands: status, windows [--all], shot [--window ID], zoom A..F, click/hover/drag/scroll/type/key/wait/sleep (ir cu --help).
+  Input goes to the target window alone, never to the person's mouse and keyboard. Click directly when clear (skip zoom); verify after each action; never force-activate apps.
+  Commands: status, windows [--all], shot [--window ID], zoom A..F, click/hover/drag/down/move/up/scroll/type/key/wait/sleep (ir cu --help).
+  A multi-line script runs its steps in one go: click then scroll, a drag through several points, down/move/up.
 examples:
   ir icu host@mac "windows"
   ir icu host@mac --save /tmp/shot.webp "shot --window 123"
   ir icu host@mac --no-image "click A2"
+  ir icu host@mac "drag E3 C4 F9"
 `,
 	"see": `usage: ir see [--crop x,y,w,h] [--save path] [--max-width N] [--quality Q] <path...>
   Inspect or save 1..8 local or /@ir/ images (WebP-compressed locally).

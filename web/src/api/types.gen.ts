@@ -1059,19 +1059,30 @@ export interface SetOwner {
 /**
  * MachineGrant replaces one entry. Five unified tiers across host and Link (Links have no Master):
  * Master (host meta), admin[bash] (Admin+Bash), admin (Admin), user (All), user[guilds] (Guilds).
+ * On the host and a Link (docs/access.md "成员"), a row also says the Harness it uses (Harness: kinds,
+ * or "*" every kind; nil in a write keeps what the row has, a new row every kind) and whether it
+ * may offer what it uses over a Link (ShareLink). Admin is 管理成员: Bash and every group with it.
  */
 export interface MachineGrant {
   admin?: boolean;
   bash?: boolean;
   all?: boolean;
   guilds?: number /* int64 */[];
+  harness?: string[];
+  shareLink?: boolean;
 }
+/**
+ * AllHarness in a Harness list: every kind, those to come too.
+ */
+export const AllHarness = "*";
 export interface MachineMember {
   who: string;
   admin: boolean;
   bash: boolean;
   all?: boolean;
   guilds?: number /* int64 */[];
+  harness?: string[];
+  shareLink?: boolean;
 }
 export interface MachineAccess {
   master: string;
@@ -2670,10 +2681,6 @@ export interface CUCap {
  */
 export interface CURun {
   computer?: string;
-  /**
-   * Always forward the input mode. Older nodes must reject a request for window input.
-   */
-  input: string;
   script: string;
   session?: string;
   format?: string;
@@ -3122,16 +3129,20 @@ export interface GitHubBinding {
   id: number /* int64 */;
   avatar?: string;
   at: number /* int64 */;
+  node?: string;
 }
 /**
  * GitHubList is GET /v1/internal/github: the bindings; Mine, the caller's own login (whose a
- * bind or unbind is); Turn, whose git and gh an agent's turn now runs as ("" none: the machine's
- * own).
+ * bind or unbind is); Turn, whose git and gh an agent's turn now runs as ("" when none bound,
+ * Ambiguous when two or more active holders have bindings, or Revoked when all holders revoked).
  */
 export interface GitHubList {
   bindings: GitHubBinding[];
   mine?: string;
   turn?: string;
+  ambiguous?: boolean;
+  revoked?: boolean;
+  warnings?: string[];
 }
 /**
  * SetGitHub is PUT /v1/internal/github: the caller's login's token, checked with GitHub first.
@@ -3147,6 +3158,19 @@ export interface GitHubToken {
   member: string;
   login: string;
   token: string;
+}
+/**
+ * GitHubPeer is returned by GET /v1/internal/link/github and PeerGitHub RPC for a single-hop
+ * lookup of a local login's GitHub binding by a linked peer node (Token is omitted unless asked).
+ */
+export interface GitHubPeer {
+  member: string;
+  name?: string;
+  login: string;
+  id: number /* int64 */;
+  avatar?: string;
+  at: number /* int64 */;
+  token?: string;
 }
 /**
  * GitHubDevice is POST /v1/internal/github/device: a binding begun by GitHub's device flow. The

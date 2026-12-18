@@ -89,7 +89,7 @@ func TestHiddenRoute(t *testing.T) {
 
 func TestGuideTopic(t *testing.T) {
 	got := Find([]string{"guide"})
-	for _, want := range []string{"Iridium Node", "Lite Bash", "Link", "Credentials", "/@ir/", "Member", "Restricted", "GitHub", "Scenarios"} {
+	for _, want := range []string{"Iridium Node", "Lite Bash", "Link", "Credentials", "/@ir/", "Member", "ShareLink", "GitHub", "Scenarios"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Find([guide]) missing %q", want)
 		}

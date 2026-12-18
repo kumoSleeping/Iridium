@@ -20,8 +20,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
-	"github.com/kumoSleeping/iridium/internal/cu"
-	"github.com/kumoSleeping/iridium/internal/cucli"
+	cu "github.com/kumoSleeping/iridium/icu"
+	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -103,7 +103,7 @@ func (s *Server) injectImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cuCap(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, api.CUCap{Supported: s.cu.open != nil, OS: runtime.GOOS})
+	reply(w, http.StatusOK, api.CUCap{Supported: s.cu.usable(), OS: runtime.GOOS})
 }
 
 // cuRun resolves the host before checking for a native backend. A node
@@ -165,7 +165,7 @@ func (s *Server) cuRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) cuAvailableHosts(c caller) []string {
 	var hosts []string
-	if s.cu.open != nil && s.usesWhole(c, store.Host) {
+	if s.cu.usable() && s.usesWhole(c, store.Host) {
 		hosts = append(hosts, place.At(place.Host, s.ownName()))
 	}
 	var links []string
@@ -198,6 +198,7 @@ func (s *Server) cuUnsupportedComputer(w http.ResponseWriter, c caller) {
 // Serialize scripts and retain a separate screenshot and pointer per caller.
 type cuHost struct {
 	open   func() (cu.Backend, error)
+	ready  func() bool
 	mu     sync.Mutex
 	recent []cuSession
 }
@@ -207,12 +208,18 @@ type cuSession struct {
 	mem cu.MemorySession
 }
 
+// newCUHost opens the native backend on each script, so a desktop started
+// after the server is found then.
 func newCUHost() cuHost {
-	if !cu.Supported() {
-		return cuHost{}
+	switch runtime.GOOS {
+	case "darwin", "windows", "linux":
+		return cuHost{open: cu.NewNativeBackend, ready: cu.Supported}
 	}
-	return cuHost{open: cu.NewNativeBackend}
+	return cuHost{}
 }
+
+// usable: this host has a screen to control now.
+func (h *cuHost) usable() bool { return h.open != nil && (h.ready == nil || h.ready()) }
 
 // Keep recent full-resolution captures for zoom and drift checks. A single
 // large display can occupy the whole cache.
@@ -242,8 +249,8 @@ func (s *Server) cuLocal(w http.ResponseWriter, r *http.Request, c caller, req a
 		fail(w, http.StatusBadRequest, "maxWidth must be non-negative and quality must be 1..100 (0 for default)")
 		return
 	}
-	if s.cu.open == nil {
-		msg := "native cu requires macOS or Linux with DISPLAY set to an X11/VNC session (this host runs " + runtime.GOOS + "); Lite Bash connections are not supported, use a supported Link host (host@<node>). " + s.cuHostsHint(c)
+	if !s.cu.usable() {
+		msg := "native cu requires macOS, Windows, or Linux with DISPLAY set to an X11/VNC session (this host runs " + runtime.GOOS + "); Lite Bash connections are not supported, use a supported Link host (host@<node>). " + s.cuHostsHint(c)
 		refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
 		return
 	}
@@ -288,7 +295,7 @@ func (h *cuHost) run(ctx context.Context, key [sha256.Size]byte, dir string, req
 	}
 	defer func() { h.remember(session) }()
 	eng, err := cu.NewEngine(backend, cu.Options{
-		Input: req.Input, Memory: &session.mem, SessionDir: dir, Format: req.Format,
+		Memory: &session.mem, SessionDir: dir, Format: req.Format,
 		MaxWidth: req.MaxWidth, Quality: req.Quality, KeepRaw: req.Raw,
 		NoZones: req.NoZones, NoOverlay: req.NoOverlay, Force: req.Force,
 	})

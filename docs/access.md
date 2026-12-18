@@ -1,15 +1,34 @@
 # 名单与单向 Link（0.3.0 设计）
 
+## 成员（kumo #733、#736、#766、#794、#810，2026-12-18）
+
+设置「成员与 Bot」下分本机、Bot 和脚本、每条 Link 各一页，一个成员一张卡（`web/src/members.tsx`），存在它的那一行里（本机的人、Bot、脚本在 `host`，对面的人在 `link:<ID>`）：
+
+| 项 | 列 | 说明 |
+|---|---|---|
+| 管理成员 | `admin` | 改别人的卡。带 Bash 和全部群组 |
+| Bash | `bash` | 终端、文件、凭据、批准请求、agent 不用审批。可以不带管理成员，只在自己的群组里有效（看不到别的群组的会话） |
+| ShareLink | `share_link` | 把自己能用的 Harness 经 Link 给出去（新建 Link、给 Link 勾种类）。只本机的人有 |
+| Harness | `harness` | 能新建、叫起的种类，JSON 数组，`["*"]` 为全部（含以后的） |
+| 群组 | `all_groups`、`guilds` | 看得到哪些群组 |
+
+- Master 戴王冠，什么都有，别人改不了；只有 Master 和管理成员能改卡，不能改自己。
+- 没有自己那一行就是默认：本机的登录全部 Harness、无群组、无 Bash；对面的账号是这条 Link 的「全部账号」。
+- 每条 Link 第一张卡是「全部账号」，常开：它的 Harness 就是 Link 给出的种类（`offered`），群组就是 Link 共享的组。它既是没单独设过的账号的默认，也是每个账号的上限；单独设过的写「恢复默认」删掉那一行。
+- Bot、脚本、定时唤醒只有 Bash、Harness、群组。没有行的应用照旧放行。
+- 「已绑定 N」：同色是绑在一起的一组账号，N 是本机看得到的个数。
+- 迁移 106 把原来的 `agent:<kind>` 名单并进每人一行：本机行用到哪些种类就记哪些（全部就记 `*`），在任一种类上有 `Link` 档的记 ShareLink，然后删掉 `agent:*` 行。
+
 ## 词
 
 - **机器**按接入记录区分，本机、单向 Link、个人电脑（Computer）和凭据共用一套名单（kumo，2026-12-15）。本机有唯一的 Master和名单；每条单向 Link 不设 Master，由提供方管理员直接维护名单；每台 Computer 的 Master 是配对它的登录，每个凭据的 Master 是第一个存它的登录，二者都按名单共享。
 - **单向 Link** 由 A 把本机的部分能力给 B。记录和名单保存在 A，由 A 判权。拨号方向取决于哪一方有公网地址。
 - **轻量 Bash 连接（Lite Bash）**是原生轻量连接脚本（Linux/macOS 由服务端下发 `/connect.sh` + `/connect.py`，Windows 下发 `/connect.ps1`；连接时自动停止同机遗留的 `iridium computer` 进程/服务）。不运行 Agent，给 Master 和名单上的登录提供交互式终端（PTY/ConPTY）、shell 和文件访问。
 - **凭据**（`secret:<NAME>`）的名单决定谁能看见和使用它。
-- **Agent 种类**（`agent:<kind>`，claude/codex/pi/dsh/agy）的名单决定谁能在本机新建这种 agent（`使用`），谁能经 Link 把它提供给别的 Iridium（`Link`）（kumo #335、#338）。
-- **Master** 是本机最高权限，权限同 `Admin`；唯一区别是其他管理员不能移除、降级或修改它（`agent:<kind>` 名单的 `Link` 档位与通配行仍仅由 Master 管理）。单向 Link 不设独立 Master，提供方 `Member` 可互相管理其名单。
+- **Agent 种类**不再有自己的名单，看各成员行的 Harness 和 ShareLink（见上「成员」）。
+- **Master** 是本机最高权限，权限同 `Admin`；唯一区别是其他管理员不能移除、降级或修改它。单向 Link 不设独立 Master，提供方 `Member` 可互相管理其名单。
 - **权限**分三种身份（本机与单向 Link 齐平，原 `Admin[Bash]` 已并入 `Admin`；迁移 104 将旧无 Bash 的 `admin=1` 行自动升为 `admin=1, bash=1, all_groups=1`；界面统一用英文 **Master / Member / Restricted**，中文界面也不译（kumo #530），被动展示隐藏 Member 标签；单向 Link 受限于 `on`/`offered`/`groups` 与三节点路由规则）：
-  - `Master`（仅本机）：最高权限，拥有完整 `Member` 能力，不能被其他成员移除、降级或修改，并管理各 `agent:<kind>` 的 `Link` 档位与通配行。
+  - `Master`（仅本机）：最高权限，拥有完整 `Member` 能力，不能被其他成员移除、降级或修改。
   - `Member`（`admin=1, bash=1, all=1`，原 `Admin`）：全量管理与机器权限，含宿主机文件与终端/shell/凭据/默认审批模式/工具审批、出站 Link 建改删、公网配置、服务器升级、Link 同步更新、Harness CLI 安装/卸载、永久存储清理、全部群组与共享 Agent，以及管理其他 `Member`、`Restricted`、Bot、脚本与定时任务权限（仅不能修改或移除 `Master`；发起或批准出站/回程 Link 时，对端确认方默认获 `Member`）。
   - `受限` / `Restricted`（`admin=0, bash=0`，原 `User` / `User[Guild]`）：按全部群组（`all=1`）或指定群组（`guilds=[…]`）限定可见范围，可聊天、叫起共享 Agent（全部组时）与只读角色/命名池；不可改配置，无宿主机文件或终端权限（仍可使用自己名下的轻量 Bash 连接）。Link 通配行 `<对面节点>/*` 默认落在此档。
 
@@ -23,7 +42,6 @@
 | 单向 Link | `link:<ID>` | 无（提供方管理员直管） | `offered` 和 `groups` |
 | Computer | 原 `apps.id` | `apps.owner` 对应的本机登录 | 电脑已开放的 shell 和目录 |
 | 凭据 | `secret:<NAME>` | `secrets.master` | 这一个凭据 |
-| Agent 种类 | `agent:<kind>` | 本机 Master | 本机新建这种 agent；`admin` 即 `Link` |
 
 `link:<ID>` 使用 Link 记录的 ID。Computer 直接使用原电脑应用 ID。凭据用名字，名字全局唯一，不支持改名。同一设备同时接入两者时，分别授权和撤权，主人或名称相同也不合并。
 
@@ -55,9 +73,9 @@ Link 的 `on` 关闭时保留记录，停止提供全部能力。给出的 Agent
 - Agent 回合的可用电脑、终端、文件和文件夹统一查目标 Computer 的名单。只有该机 Master、名单上的登录和 `<本机>/*` 覆盖的登录能用。其余登录看不到私人目录，直接访问返回 403。同设备的 Link 不自动获得使用权。
 - 在 Computer 上新建文件夹组、批准开放 shell 或目录仍由 Master 本人操作。名单上的登录可以在已开放目录内操作文件和文件夹，名单上的 `admin` 还能管理名单。
 - 凭据：谁存了新名字，谁就是它的 Master（网页、聊天里的“存凭据”、输入框的“存”、回答 `secret_set` 的人、批准 Bot TOKEN 入库的人；本机入口存的，Master 是本机 Master）。本机的任一登录本人（访客也是；不是 Bot、应用或 agent）都能存新名字。名单上的行可以看见和使用；Master、`admin` 行和本机入口还能替换值、改说明与范围、改名单和删除。凭据的 Master 同电脑的一样，只能由它本人转让给本机另一个登录（`PUT machines/secret:<名>/master`），转让后清空名单；Master 的登录删除后凭据没有 Master。Master 回合里的 `ir run` 同名单上的行（访客回合和 `always` 的确认照旧）。
-- Agent 种类：Master 是本机 Master，不能转让。每种首次启动时写入 `<本机>/* → 使用`，之后按名单。`使用` 拦本机新建会话和人唤醒这种 agent（@ 点名被拒，默认触发的不唤醒；agent 之间的唤醒不拦）；`Link` 只拦新建 Link、改 Link 新勾的种类和配对时回给的种类，已勾的照旧。`Link` 只能由 Master 授予或撤下；本机 `admin` 自己能用这种 agent 时可以增删单个登录的 `使用` 行；通配行只给 `使用`，只有 Master 能增删。
+- Harness 拦本机新建会话和人唤醒这种 agent（@ 点名被拒，默认触发的不唤醒；agent 之间的唤醒不拦）；ShareLink 只拦新建 Link、改 Link 新勾的种类和配对时回给的种类，已勾的照旧。
 - `ir run` 先查范围，再查回合代表的登录在不在名单上。不在名单上不直接拒绝，而是发出 `secret_use` 请求，只有该凭据的 Master 或 `admin` 行能批，且没有“本会话一直允许”。本机终端里的人照旧直接用。Bot TOKEN 的凭据名已被别人的凭据占用且批准人管不了它时，回 409 `name_taken`，不覆盖。
-- 在本机和出站 Link 名单中，本机 Master（含本机入口）与 `Member` 均可授予、调整或移除其他 `Member`、`Restricted`、Bot、脚本与定时任务的权限，并移除非 Master 登录；任何人均不能在网页修改自己，也不能修改或移除 Master。邀请新成员与配对初始名单（`users`）同样适用（`agent:<kind>` 名单的 `Link` 档位与通配行仍限 Master）。
+- 在本机和出站 Link 名单中，本机 Master（含本机入口）与 `Member` 均可授予、调整或移除其他 `Member`、`Restricted`、Bot、脚本与定时任务的权限，并移除非 Master 登录；任何人均不能在网页修改自己，也不能修改或移除 Master。邀请新成员与配对初始名单（`users`）同样适用。
 
 ## 拒绝
 

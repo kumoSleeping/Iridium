@@ -32,6 +32,15 @@ export function wakesFor(from: readonly string[], me?: string): boolean {
   return from.some((entry) => entry === me || (entry.endsWith("/*") && me.startsWith(entry.slice(0, -1))));
 }
 
+/** The wildcard entry (`*` or `<node>/*`) in `from` that already wakes an agent for `me` (or its
+ *  bound pair `other`), if any: while set, toggling `me` alone would not stop the agent waking. */
+export function broadWakeFor(from: readonly string[], me?: string, other?: string): string | undefined {
+  if (!from.length) return undefined;
+  if (from.includes("*")) return "*";
+  if (!me && !other) return undefined;
+  return from.find((entry) => entry.endsWith("/*") && ((!!me && me.startsWith(entry.slice(0, -1))) || (!!other && other.startsWith(entry.slice(0, -1)))));
+}
+
 /** on with its plain message subscription's senders now from: put in where there was none, taken
  *  out where from is empty. */
 export function withFrom(on: Trigger[], from: string[]): Trigger[] {

@@ -499,24 +499,30 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 
 ## GitHub
 
-每个人把自己的 GitHub 账号绑到自己的登录上（网页登录或本机），本机代理的 git、gh 自动以「这一轮为谁跑」的人的身份用（`originOf`），代理不用管。
+每个人把自己的 GitHub 账号绑到自己的登录上（网页登录或本机）。代理的 git、gh 与最新权限模型统一，严格跟随当前回合的活跃权限持有人（`turnHolders` / `liveTurnHolders`）：
 
 - 存：meta 表 `github:<登录 ID>`，令牌与凭据同样加密（附加数据是键名）；绑定时先用 `GET https://api.github.com/user` 验过。令牌也进凭据的遮挡。
 - 代理环境（`internal/ghenv`，含本机代理及其打开的本机与 Link 主机 `ir sh` 终端；Lite Bash 不加）：`GIT_CONFIG_*` 给 `credential.https://github.com.helper` 先放一个空值、再放 `iridium ir github credential`；PATH 最前是 `<状态目录>/bin`，里面 `gh` 链到 iridium（以 gh 名启动即 `ir github gh`）。都不碰用户自己的文件。
-- 每次用时现取令牌：没人绑（或这一轮不为人跑），git 交回原来的凭据助手（`git credential fill`，去掉 Iridium 加的配置），gh 用它自己的登录。`IR_GITHUB_USER=<名字或 GitHub 用户名>` 换成另一个已绑定的人，只在非访客的回合里能换（2026-11-30）；找不到就报错。git 存/删我们给的凭据时不转给别的助手。
-- 别的 Iridium 叫起的一轮（替它跑的 agent）：令牌向叫起的那台要，按那边这一轮的人（`docs/link.md`“能用什么”）。
+- 每次用时现取令牌（仅限当前回合的活跃 `turnHolders`）：
+  - 全部持有人已撤权（`allRevoked`）：回 `403`（`quit=true`），不回落本机登录。
+  - 确认 0 个绑定：回 `204`，git 交回原来的凭据助手（`git credential fill`，去掉 Iridium 加的配置），gh 用它自己的登录。
+  - 跨节点回查失败（对端离线、超时、拒绝或返回错误）：回 `503 github_lookup_failed` 并写明未答复节点，**不**静默回落本机登录；若同时传了 `IR_GITHUB_USER` 且唯一命中已解析出的活跃持有人，仍回 `200`。
+  - 恰好 1 个绑定（含发起人未绑或已撤权、仅插话 `Member` 绑定）：自动使用该唯一账号。
+  - 2 个及以上绑定：未传 `IR_GITHUB_USER` 时回 `409 multiple_github` 并列出候选（`名字 (@login)`），由代理显式指定 `IR_GITHUB_USER=<名字或 @login>`；插话使可用账号达到 2 个及以上时，`turnPermLine` 也会附一行提示。`IR_GITHUB_USER` 只能从当前回合活跃持有人中挑选，指代非持有人回 `403`。
+- 跨节点 1 跳回查：若某位持有人在本节点未绑定，且是远端登录（`!o.Web()`）或经 `binds` 绑定了对端登录，则向其所属在线节点发起单跳查询（`GET /v1/internal/link/github` 或 `PeerGitHub` RPC；不落盘、本机优先；仅 `204` 或未支持该接口的旧版对端 `404`/`ErrOlder` 视为无绑定，离线/超时/拒绝/错误返回 `503`）。被问节点仅放行与该对端存在已确认 `binds` 或该人曾向该对端发起写操作的登录。
+- 别的 Iridium 叫起的一轮（替它跑的 agent）：令牌向叫起的那台要，按那边这一轮的活跃持有人（`docs/link.md`“能用什么”）。
 - 不改提交作者。
 - 绑定走 GitHub 设备码（kumo 2026-11-27）：用 Iridium 的 OAuth App（kumoSleeping 名下，Client ID 写在程序里，配置 `github.clientId` 可换成自己的；不用 secret，不需要回调地址，内网也能用）。服务器向 GitHub 要码，页面显示码和 github.com/login/device，按 GitHub 给的间隔再问服务器；设备码只留在服务器内存里。权限 `repo read:org workflow`，令牌不过期。粘贴令牌留作备用。
 
 | 路由 | 说明 |
 |---|---|
-| `GET /v1/internal/github` | `GitHubList`：绑定（不含令牌）、`mine`（调用者的登录）、`turn`（代理这一轮用谁的） |
+| `GET /v1/internal/github` | `GitHubList`：代理调用时仅返回当前回合活跃 `turnHolders` 的绑定（不含令牌）；`turn` 仅在恰好 1 个且无 `warnings` 时填充，`ambiguous` 表示 ≥2 个，`revoked` 表示已全撤，`warnings` 列出跨节点回查失败；人直接调用时照旧列本机绑定 |
 | `PUT /v1/internal/github` | `SetGitHub` → `GitHubBinding`：绑自己的；面板或本机，代理不行 |
 | `POST /v1/internal/github/device` | → `GitHubDevice`：开始设备码绑定（自己的）；面板或本机 |
 | `GET /v1/internal/github/pull/{owner}/{repo}/{number}` | → `GitHubPull`：频道里点到的 PR 的卡片，用看的人自己绑的账号读（不用别人的）；没绑 204；只给人 |
 | `POST /v1/internal/github/device/{id}` | → `GitHubDeviceState`：`waiting`、`done`（带绑定）、`expired`、`denied`；早于间隔不去问 GitHub |
 | `DELETE /v1/internal/github[/{member}]` | 面板或本机省略 `member` 时解绑自己的账号。非访客可用完整成员 ID `<node>/<login>` 解绑他人的账号。 |
-| `GET /v1/internal/github/token?user=` | `GitHubToken`：只给代理的 `ir`（有会话）或本机 `ir`；没绑 204。`user` 指别人的，只在非访客的回合里给，否则 403 |
+| `GET /v1/internal/github/token?user=` | `GitHubToken`：只给代理的 `ir`（有会话）或本机 `ir`；仅限当前回合活跃持有人。确认 0 个绑定回 204，1 个回 200，≥2 个未传 `user` 回 409 并列候选，全撤权或 `user` 不在活跃持有人中回 403，跨节点回查失败（且 `user` 未命中已解析持有人）回 503 并写明节点（不静默回落） |
 
 ## 公网入口
 

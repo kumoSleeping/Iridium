@@ -20,7 +20,7 @@ func TestMakeApp(t *testing.T) {
 	l := start(t)
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
 	var inv api.Invite
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Admin: true, Bash: true}, &inv)
 	kumo := enter(l, inv.URL)
 
 	var tok api.Token

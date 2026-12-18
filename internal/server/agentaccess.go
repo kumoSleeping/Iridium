@@ -5,43 +5,70 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// An agent kind is a resource as a computer or a credential is (kumo #335, #338): its roster
-// (agent:<kind>) says who of this node uses it (a row) and who may offer it to another Iridium
-// over a Link (admin, "Link"). Its Master is this Iridium's; every login of this node uses each
-// kind until its Master says otherwise (seedAgentAccess).
+// Each member's Harness (docs/access.md "成员"; kumo #733, #736, 2026-12-18): the agent kinds one
+// uses here, on its row: a person, Bot or script of this node its host row (the Master and this
+// machine's own ir every kind), a person of another Iridium its Link row or, with none, the Link's
+// default, within the kinds the Link offers. ShareLink: one offers what it uses over a Link.
 
-func (s *Server) seedAgentAccess() {
-	if s.st == nil {
-		return
+// everyKind is a grant of every kind: one whose Harness nothing here limits.
+var everyKind = store.Access{Harness: []string{api.AllHarness}}
+
+// harnessOf is the grant whose Harness and ShareLink say what h may use and offer here.
+func (s *Server) harnessOf(h caller) store.Access {
+	switch {
+	case h.Host():
+		return store.Access{Harness: []string{api.AllHarness}, ShareLink: true}
+	case h.Web():
+		return s.can(h.Identity, store.Host)
 	}
-	var kinds []string
-	for _, a := range api.Agents {
-		kinds = append(kinds, string(a))
+	if l, _, ok := s.turnLink(h); ok {
+		id, valid := s.turnIdentity(h)
+		if !valid || !ident.IsPerson(id.ID()) {
+			return everyKind // the other Iridium itself: what its Link offers (linkremote.go)
+		}
+		g := s.linkRights(h)
+		var kinds []string
+		for _, k := range offerKinds(l.Offered) {
+			if api.MachineGrant(g).Uses(k) {
+				kinds = append(kinds, string(k))
+			}
+		}
+		return store.Access{Harness: kinds}
 	}
-	if err := s.st.SeedAgentAccess(kinds); err != nil {
-		s.logf("server: agent rosters: %v", err)
+	if a, ok := s.hostRow(h.Identity); ok {
+		return a // a Bot's or a script's
 	}
+	return everyKind // an app with no row: its own Perms say
 }
 
-// agentRights: c may use kind here, and offer it over a Link. The host, and one not a person of
-// this node (an app, another Iridium through its Link: its own Perms and Link say), use it; an
-// agent in a turn as its turn's people may.
+// hostRow is id's own row on the host roster, a Bot's or a script's.
+func (s *Server) hostRow(id gate.Identity) (store.Access, bool) {
+	if s.st == nil {
+		return store.Access{}, false
+	}
+	m, err := s.st.AccessList(store.Host)
+	if err != nil {
+		return store.Access{}, false
+	}
+	a, ok := m.Users[id.ID()]
+	return a, ok
+}
+
+// agentRights: c may use kind here, and offer it over a Link. An agent in a turn acts as its
+// turn's people may.
 func (s *Server) agentRights(c caller, kind api.Agent) (use, link bool) {
-	m := store.AgentMachine(string(kind))
-	of := func(h caller) store.Access {
-		if h.Host() {
-			return store.Access{Admin: true, Bash: true}
-		}
-		if !h.Web() {
-			return store.Access{Bash: true}
-		}
-		return s.can(h.Identity, m)
+	of := func(h caller) (bool, bool) {
+		a := s.harnessOf(h)
+		u := api.MachineGrant(a).Uses(kind)
+		return u, u && a.ShareLink && (h.Web() || h.Host())
 	}
 	if _, err, governed, allRev := s.turnMay(c, func(h caller) error {
-		if of(h).Bash {
+		if u, _ := of(h); u {
 			return nil
 		}
 		return errNonGuestOnly
@@ -50,15 +77,14 @@ func (s *Server) agentRights(c caller, kind api.Agent) (use, link bool) {
 			return false, false
 		}
 		_, lerr, _, _ := s.turnMay(c, func(h caller) error {
-			if a := of(h); a.Admin && h.Web() || h.Host() {
+			if _, l := of(h); l {
 				return nil
 			}
 			return errNonGuestOnly
 		})
 		return err == nil, lerr == nil
 	}
-	a := of(c)
-	return a.Bash, a.Admin && (c.Web() || c.Host())
+	return of(c)
 }
 
 // mayStart is nil when c may start a session of kind here.
@@ -67,7 +93,7 @@ func (s *Server) mayStart(c caller, kind api.Agent) error {
 		return nil
 	}
 	if use, _ := s.agentRights(c, kind); !use {
-		return &access.Denied{What: "starting " + string(kind) + " on " + s.ownName(), Need: access.NeedRule, Rule: "it needs Use of " + string(kind) + " on " + s.ownName() + " (Settings › Harness)"}
+		return &access.Denied{What: "starting " + string(kind) + " on " + s.ownName(), Need: access.NeedRule, Rule: "it needs " + string(kind) + " in its Harness on " + s.ownName() + " (Settings › 成员与 Bot)"}
 	}
 	return nil
 }
@@ -92,7 +118,7 @@ func (s *Server) mayOffer(c caller, offers, was []api.Agent) error {
 			continue
 		}
 		if _, link := s.agentRights(c, k); !link {
-			return &access.Denied{What: "offering " + string(k) + " over a Link", Need: access.NeedRule, Rule: "it needs Link of " + string(k) + " on " + s.ownName() + ", which its Master gives (Settings › Harness)"}
+			return &access.Denied{What: "offering " + string(k) + " over a Link", Need: access.NeedRule, Rule: "it needs " + string(k) + " in its Harness and ShareLink on " + s.ownName() + " (Settings › 成员与 Bot)"}
 		}
 	}
 	return nil

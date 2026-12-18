@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/cu"
+	cu "github.com/kumoSleeping/iridium/icu"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/place"
 )
@@ -26,7 +26,6 @@ func runICUWith(
 	rep, err := callCU(api.CURun{
 		Computer: comp,
 		Script:   script,
-		Input:    cmp.Or(req.Input, "window"),
 		Session:  strings.TrimSpace(req.Session),
 		NoZones:  req.NoZones,
 		Force:    req.Force,

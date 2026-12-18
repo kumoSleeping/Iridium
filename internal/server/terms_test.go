@@ -542,6 +542,9 @@ func TestPlaceForms(t *testing.T) {
 // Closing a tab leaves its shell running. Natural exit and an explicit stop
 // both remove it, with the final screen still returned to the stopper.
 func TestShellRemoval(t *testing.T) {
+	// The shell the tabs run is $SHELL's: whoever runs the tests may have one that does not take
+	// "exit" at once (zsh with no startup files asks its new user's questions first).
+	t.Setenv("SHELL", "/bin/sh")
 	l := start(t)
 	open := func() *term.Terminal {
 		t.Helper()

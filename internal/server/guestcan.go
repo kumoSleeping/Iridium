@@ -187,16 +187,24 @@ func (s *Server) nonGuestAt(c caller, id string) bool {
 }
 
 func (s *Server) nonGuestAtGuild(c caller, id string, guild func() (int64, bool)) bool {
-	if s.nonGuest(c) {
-		return true
+	// Bash where it sees: everywhere with every group, else in its groups (kumo #810: one with
+	// Bash need not see every channel).
+	if a := s.can(c.Identity, store.Host); a.Bash {
+		if a.All {
+			return true
+		}
+		if g, found := guild(); found && a.Allows(g) {
+			return true
+		}
 	}
 	l, _, ok := s.turnLink(c)
-	if !ok || !s.linkRights(c).Bash || s.ch == nil || id == "" {
+	la := s.linkRights(c)
+	if !ok || !la.Bash || s.ch == nil || id == "" {
 		return false
 	}
 	if _, is := s.ch.Channel(id); is {
 		g, found := guild()
-		return found && l.Shares(g)
+		return found && l.Shares(g) && la.Allows(g)
 	}
 	return s.linkRecord(l, id) || linkPeer{s: s, l: l}.Drives(id)
 }

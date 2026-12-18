@@ -745,6 +745,20 @@ var schema = []string{
     UPDATE access SET admin = 1, bash = 1, all_groups = 1 WHERE (admin = 1 OR bash = 1) AND (machine = 'host' OR machine LIKE 'link:%') AND who NOT LIKE '%/*';`,
 	// 105: no group is the Master's alone (kumo, 2026-12-18): master_only goes.
 	`ALTER TABLE workspaces DROP COLUMN master_only;`,
+	// 106: one row a member (kumo #733, #736, 2026-12-18; docs/access.md "成员"): the Harness it
+	// uses and whether it offers it over a Link, on its host or Link row, in place of the agent
+	// kinds' rosters (agent:<kind>). A host row uses the kinds whose roster had it, or had the
+	// node's everyone row ("*": every kind each had); Link on any kind becomes share_link.
+	`ALTER TABLE access ADD COLUMN harness TEXT NOT NULL DEFAULT '["*"]';
+    ALTER TABLE access ADD COLUMN share_link INTEGER NOT NULL DEFAULT 0;
+    UPDATE access SET
+      harness = (SELECT CASE WHEN count(DISTINCT a.machine) = (SELECT count(DISTINCT k.machine) FROM access k WHERE k.machine GLOB 'agent:*') THEN '["*"]'
+        ELSE json_group_array(DISTINCT substr(a.machine, 7)) END
+        FROM access a WHERE a.machine GLOB 'agent:*' AND (a.who = access.who OR a.who = substr(access.who, 1, instr(access.who, '/')) || '*' AND substr(access.who, 1, instr(access.who, '/') - 1) = (SELECT value FROM meta WHERE key = 'server:node'))),
+      share_link = EXISTS (SELECT 1 FROM access a WHERE a.machine GLOB 'agent:*' AND a.admin = 1 AND a.who = access.who)
+    WHERE machine = 'host' AND EXISTS (SELECT 1 FROM access k WHERE k.machine GLOB 'agent:*');
+    DELETE FROM access WHERE machine GLOB 'agent:*';
+    DELETE FROM meta WHERE key GLOB 'seeded:agent:*';`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

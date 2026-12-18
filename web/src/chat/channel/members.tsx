@@ -7,7 +7,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { change } from "../../pending";
 import { Popover } from "@base-ui/react/popover";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
 import { AtSign, Box, Check, ChevronRight, CircleStop, Contact, FoldVertical, Mail, Plus, ScrollText, ShieldCheck, UserCheck, UserMinus } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -25,7 +25,7 @@ import { errText, toast } from "../../toast";
 import { useHostAccess } from "../../data";
 import { Marked, sessionTags, TagDots, useAgentColor, type Tags } from "../../colors";
 import { sameRole, saveAsRole, useRoles } from "../../roles";
-import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
+import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, Switch, Tip, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
 import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
 import { Frame } from "./edit";
@@ -44,7 +44,7 @@ import { nodeStateAhead } from "../../chats";
 import { memberMenu, type MenuKey } from "./menu";
 import { recvWords, useRecvGroups, useRecvName } from "./recv";
 import { WakeList } from "./wakelist";
-import { fromOf, hasMore, onOf, recvLabel, togglePair, withFrom } from "./scripts";
+import { broadWakeFor, fromOf, hasMore, onOf, recvLabel, togglePair, withFrom } from "./scripts";
 import { CARD_POP, InlineName, ProfileCard, type CardKey } from "./profilecard";
 import { Deeper, Paged } from "./pages";
 
@@ -54,6 +54,31 @@ const BUSY = new Set(["running", "compacting", "starting", "waiting"]);
 
 /** A member's state before the stream brings it, from its row. */
 const ghostOf = (row: Session): LiveSession => ({ ...row, asks: [], tasks: [], queue: [], end: 0, proc: -1 });
+
+const wakeSeq = new Map<string, number>();
+
+/** Updates a channel agent's wake triggers optimistically, then reconciles with the server
+ *  (shared by AgentCard's self-wake switch and the member menu's WakePick). Ignores stale
+ *  responses when toggled again before an earlier PATCH settles. */
+function setMemberOn(qc: QueryClient, channel: string, member: string, on: Trigger[]) {
+  const key = `${channel}\0${member}`;
+  const seq = (wakeSeq.get(key) ?? 0) + 1;
+  wakeSeq.set(key, seq);
+  const was = qc.getQueryData<ChannelMembers>(["members", channel]);
+  if (was) qc.setQueryData<ChannelMembers>(["members", channel], { ...was, members: was.members.map((m) => (m.member === member ? { ...m, on } : m)) });
+  void api.patchMember(channel, member, { on }).then(
+    (ms) => {
+      if (wakeSeq.get(key) !== seq) return;
+      if (isFar(channel)) void qc.invalidateQueries({ queryKey: ["members", channel] });
+      else qc.setQueryData<ChannelMembers>(["members", channel], ms);
+      if (ms.warn?.length) toast(t("on.loop"), { description: ms.warn.join("\n") });
+    },
+    (e) => {
+      if (wakeSeq.get(key) === seq && was) qc.setQueryData<ChannelMembers>(["members", channel], was);
+      toast(t("err.action"), { error: true, description: memberError(e) });
+    },
+  );
+}
 
 /** Something that floats at a member's face: the app's one popover (ui.tsx PopSurface) unfolding
  *  out of it, put away by a press elsewhere or Esc. */
@@ -223,6 +248,20 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
   const name = a.nick || (here ? agentName(a.agent) : a.name || kind || a.member);
   const color = useAgentColor(a);
   const role = profile?.persona?.trim() && profile.role?.trim();
+  // Self-wake switch (mirrors the empty composer's `→ [avatar] Name` hint): toggles whether this
+  // agent automatically wakes when the current user speaks in this channel. Only subscribes when
+  // the channel's members query is already present or in flight (never fetches fresh in a popup).
+  const mq = qc.getQueryCache().find({ queryKey: ["members", channel], exact: true });
+  const hasMembers = !!mq && (mq.state.data !== undefined || mq.state.fetchStatus === "fetching");
+  const members = useMembers(channel, "", may && hasMembers);
+  const me = may ? members?.me : undefined;
+  const liveRow = members?.members.find((x) => x.member === a.member);
+  const triggers = liveRow ? onOf(liveRow.on) : a.on;
+  const from = fromOf(triggers);
+  const other = me ? otherOf(me) : undefined;
+  const broad = me ? broadWakeFor(from, me, other) : undefined;
+  const broadLabel = broad ? (broad === "*" ? t("channel.recvEveryone") : members?.apps?.find((x) => x.member === broad && !x.web)?.name || t("channel.recvEveryone")) : undefined;
+  const wakesMe = !!me && (from.includes(me) || (!!other && from.includes(other)) || !!broad);
 
   if (editable && picture) {
     return (
@@ -306,6 +345,36 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
             <div className="flex min-w-0 flex-col px-2">
               <NodeLine node={node} />
               {editable && !isFar(channel) && <WorkingDirectory id={rec} agent />}
+              {me && (
+                <div data-card-wake="" className="flex min-h-8 items-center gap-2 py-1 text-xs">
+                  <span className={cn("inline-flex min-w-0 flex-1 items-center gap-1 text-ink-2 transition-opacity duration-(--dur-1)", !wakesMe && "opacity-45")}>
+                    <span aria-hidden className="shrink-0 text-ink-4">
+                      →
+                    </span>
+                    <span className="inline-flex shrink-0 opacity-75">
+                      <Pic a={a} size={16} logo={11} />
+                    </span>
+                    <span className="min-w-0 truncate">{name}</span>
+                  </span>
+                  <span className="ml-auto flex shrink-0 items-center gap-2">
+                    {broadLabel && (
+                      <span data-card-wake-broad="" className="max-w-24 truncate text-xs text-ink-3">
+                        {broadLabel}
+                      </span>
+                    )}
+                    <Tip label={t("channel.wakeSelf")}>
+                      <span className="inline-flex">
+                        <Switch
+                          label={t("channel.wakeSelf")}
+                          on={wakesMe}
+                          disabled={!!broad}
+                          onChange={() => setMemberOn(qc, channel, a.member, withFrom(triggers, togglePair(from, me, other)))}
+                        />
+                      </span>
+                    </Tip>
+                  </span>
+                </div>
+              )}
               {role && (
                 <button type="button" onClick={() => setViewRole(true)} className="g-press mt-1 flex min-h-8 cursor-pointer items-center gap-2 rounded-md text-xs hover:g-picked">
                   {t("profile.role")}
@@ -529,14 +598,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   const act = (f: () => Promise<unknown>, err: string) => () => void f().catch((e) => toast(err, { error: true, description: errText(e) }));
   // Whose words wake it, as each is pressed: shown at once, then as the server has it; a ring
   // it makes told.
-  const setOn = (on: Trigger[]) => {
-    const was = qc.getQueryData<ChannelMembers>(["members", channel]);
-    if (was) qc.setQueryData<ChannelMembers>(["members", channel], { ...was, members: was.members.map((m) => (m.member === a.member ? { ...m, on } : m)) });
-    void api.patchMember(channel, a.member, { on }).then(
-      (ms) => (membersNow(ms), ms.warn?.length && toast(t("on.loop"), { description: ms.warn.join("\n") })),
-      (e) => (was && qc.setQueryData<ChannelMembers>(["members", channel], was), toast(t("err.action"), { error: true, description: memberError(e) })),
-    );
-  };
+  const setOn = (on: Trigger[]) => setMemberOn(qc, channel, a.member, on);
   const setApprovers = (approvers: string[]) => {
     const was = qc.getQueryData<ChannelMembers>(["members", channel]);
     if (was) qc.setQueryData<ChannelMembers>(["members", channel], { ...was, members: was.members.map((m) => (m.member === a.member ? { ...m, approvers } : m)) });
