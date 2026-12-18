@@ -531,7 +531,7 @@ func (s *Server) sideRequest(c caller, n api.Need, t sideTree) api.SideRequest {
 		Name: cmp.Or(name, n.Name), CreatedAt: n.CreatedAt}
 	if n.Card == nil {
 		r.Summary = n.Name
-		if n.Kind == api.NeedLoginJoin || n.Kind == api.NeedComputerLeave {
+		if n.Kind == api.NeedLoginJoin {
 			r.Allow, r.Deny = "allow", "deny"
 		}
 		return r

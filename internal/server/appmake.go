@@ -16,7 +16,7 @@ import (
 )
 
 // Apps made by hand (kumo, 2026-12-02): a Bot (Koishi and the like) connects the standard Satori
-// way, an address and a TOKEN filled in there, besides pairing (ir pair, the dsh plugin, ir join).
+// way, an address and a TOKEN filled in there, besides pairing (ir pair, the dsh plugin, Lite Bash).
 // A non-guest person in person, or the host, makes one and renews its TOKEN; each TOKEN is
 // shown once. An agent asks for either as it asks for a credential: a need a non-guest person
 // allows, the TOKEN then stored as a credential (ir run --secret), never shown to the agent. A

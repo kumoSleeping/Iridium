@@ -171,8 +171,6 @@ func NeedResolved(kind api.NeedKind, channel, outcome string) string {
 		name = "app creation"
 	case api.NeedAppToken:
 		name = "app token renewal"
-	case api.NeedComputerJoin:
-		name = "Lite Bash join"
 	}
 	return prompts.Must("event-need-resolved", map[string]string{"Approval": name, "Channel": channel, "Outcome": outcome})
 }

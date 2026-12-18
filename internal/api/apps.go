@@ -51,7 +51,7 @@ type App struct {
 	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
 	Device Device `json:"device,omitempty"`
 	// Computer: a computer (docs/next/k_glossary.md "电脑"): the host's own, or what an app that
-	// runs agents or command lines (an executor: ir join, a dsh plugin) last said in its hello;
+	// runs agents or command lines (an executor: Lite Bash, a dsh plugin) last said in its hello;
 	// nil for any other app.
 	Computer *Computer `json:"computer,omitempty"`
 	// Owner: whose computer it is, the login of this node that allowed its pairing (or set it later,
@@ -162,7 +162,7 @@ type Computer struct {
 	Grant bool `json:"grant,omitempty"`
 	// Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
 	Latency int64 `json:"latency,omitempty"`
-	// Program: what connects it, as its hello says (ir join and its version).
+	// Program: what connects it, as its hello says (Lite Bash and its version).
 	Program string `json:"program,omitempty"`
 	// Stale: its executor's release (Program's) when older than this Iridium's, which it follows
 	// as what runs there ends; "" not older, or not one of Iridium's (the dsh plugin).
@@ -352,8 +352,6 @@ type Apps struct {
 	Full    bool            `json:"full,omitempty"`
 	// Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
 	Links []ServerLink `json:"links,omitempty"`
-	// Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
-	Joined []Joined `json:"joined,omitempty"`
 	// OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
 	OwnName string `json:"ownName,omitempty"`
 }
@@ -462,10 +460,6 @@ const (
 	// path outside its folders): allowed, the computer asks the person at its terminal. (Before
 	// 0.3: machine_grant.)
 	NeedComputerGrant NeedKind = "computer_grant"
-	// NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
-	// as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
-	NeedComputerJoin  NeedKind = "computer_join"
-	NeedComputerLeave NeedKind = "computer_leave"
 	// NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
 	// answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
 	NeedAsk NeedKind = "ask"
@@ -571,7 +565,7 @@ type NeedAnswer struct {
 }
 
 // PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,
-// what it is shown as, and what it wants. An executor (ir join) says its machine too. Shell is
+// what it is shown as, and what it wants. An executor (Lite Bash) says its machine too. Shell is
 // what it means to say in its hello (Computer's), so the card tells whether command lines would run
 // there; the dsh plugin says NoShell and AgentShell instead (shell: AgentShell without NoShell),
 // which the Iridium turns into Shell. Home, as its hello will say it. Agents, MachineID: the dsh
@@ -589,7 +583,7 @@ type PairRequest struct {
 	AgentShell bool        `json:"agentShell,omitempty"`
 	Home       string      `json:"home,omitempty"`
 	MachineID  string      `json:"machineId,omitempty"`
-	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
+	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (Lite Bash).
 	Login *PairLogin `json:"login,omitempty"`
 	// JoinCode: a computer's join code (POST /v1/internal/computers/code, in the line the page
 	// gave): it is that code's maker's computer at once, nobody asked; never kept or shown.
@@ -652,21 +646,6 @@ type Pairing struct {
 	Confirm string `json:"confirm,omitempty"`
 	Code    string `json:"code"`
 	Request string `json:"request"`
-}
-
-// Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
-// Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
-// 已断开, …).
-type Joined struct {
-	URL       string `json:"url"`
-	Host      string `json:"host"`
-	Connected bool   `json:"connected"`
-	Status    string `json:"status,omitempty"`
-}
-
-// NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
-type NewJoined struct {
-	Address string `json:"address"`
 }
 
 // JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's

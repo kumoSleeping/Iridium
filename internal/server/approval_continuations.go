@@ -30,7 +30,7 @@ type savedApproval struct {
 
 func canTrackApproval(kind api.NeedKind) bool {
 	switch kind {
-	case api.NeedSecretSet, api.NeedSecretUse, api.NeedAppMake, api.NeedAppToken, api.NeedComputerJoin:
+	case api.NeedSecretSet, api.NeedSecretUse, api.NeedAppMake, api.NeedAppToken:
 		return true
 	}
 	return false

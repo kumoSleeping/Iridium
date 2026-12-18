@@ -19,9 +19,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/macapp"
-	"github.com/kumoSleeping/iridium/internal/remote/executor"
+	"github.com/kumoSleeping/iridium/internal/machineid"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/version"
@@ -73,7 +72,7 @@ type settingsIntent struct {
 	at     time.Time
 }
 
-func gui(o Options) int {
+func gui() int {
 	logf := appLog()
 	loginEnv(logf)
 	// The app's own pages: web/src/appwin, built into assets/ui (npm run build:app).
@@ -90,14 +89,7 @@ func gui(o Options) int {
 	}
 	u.upd = newSelfUpdate(update.Options{Beta: beta, Schema: store.Schema()}, version.Tagged(), u.updateChanged, u.restartApp, logf)
 	window := &Record{Kind: "window"}
-	window.save(nil)
-	// What the runtime is asked for more of this computer comes here to be answered (askfile.go).
-	go answerAsks(context.Background(), func(ctx context.Context, server, by string, items []executor.Item) []bool {
-		if len(items) == 1 && items[0].Kind == "text" {
-			return []bool{u.ask(ctx, server, items[0].Value)}
-		}
-		return u.askEach(ctx, server, by, items)
-	})
+	window.save()
 	go u.follow()
 	go smallFaces()
 	// The name keys the single-instance lock, as Wails's UniqueID did.
@@ -136,7 +128,7 @@ func gui(o Options) int {
 
 	// Link needs the local server even on upgrades from remote-only or stopped
 	// configurations. Set it before restoring windows or syncing the runtime.
-	c, err := setServer(!o.NoServer)
+	c, err := setServer(true)
 	if err != nil {
 		logf("local startup: %v", err)
 		c, _ = loadConfig()
@@ -757,17 +749,10 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 	}
 }
 
-// local answers the app's own pages (web/src/appwin: who, add, ask, hub, notice, detail).
+// local answers the app's own pages (web/src/appwin: who, add, hub, notice, detail).
 func (u *ui) local(p *mygo.Page, verb, arg string) {
 	state := u.pageState
 	switch verb {
-	case "askstate":
-		st := askState()
-		c, _ := loadConfig()
-		st["theme"] = c.Theme
-		reply(p, st)
-	case "answer":
-		answerAsk(arg)
 	case "hub":
 		u.hubAsk(p, arg)
 	case "notice":
@@ -887,7 +872,7 @@ func (u *ui) login(p *mygo.Page, arg string) {
 		st["added"] = true
 		reply(p, st)
 	}
-	name := join.MachineName()
+	name := machineid.Name()
 	open := mygo.Shell.OpenExternal
 	if invite != "" {
 		me := ""
@@ -964,7 +949,7 @@ func (u *ui) pageState(c Config) map[string]any {
 	list := u.serverViews(c, c.current())
 	return u.upd.view().fields(map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
 		"server": c.serverOn(), "hideLocal": c.HideLocal, "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
-		"shortcuts": c.Shortcuts.effective(), "hostName": join.MachineName(),
+		"shortcuts": c.Shortcuts.effective(), "hostName": machineid.Name(),
 		"fun": c.Fun, "lang": c.Lang, "zoom": zoomOf(c), "version": version.Short(version.Version)})
 }
 
@@ -982,14 +967,14 @@ func (u *ui) checkUpdate(p *mygo.Page, st func() map[string]any) {
 // hello is what an Iridium's page learns of the app: that it is in it, the Iridiums in its
 // list, and the desktop app's settings state for the injected App Settings page.
 func (u *ui) hello(c Config, server string) map[string]any {
-	name := join.MachineName()
+	name := machineid.Name()
 	list := u.serverViews(c, server)
 	title := ""
 	if s := c.server(server); s != nil {
 		title = s.Title
 	}
 	out := map[string]any{
-		"app": "ir-app", "version": version.Short(version.Version), "name": name, "hostName": join.MachineName(),
+		"app": "ir-app", "version": version.Short(version.Version), "name": name, "hostName": machineid.Name(),
 		"servers": list, "hasLocal": c.local() != nil, "server": c.serverOn(),
 		"hideLocal": c.HideLocal, "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
 		"canRestart": true,

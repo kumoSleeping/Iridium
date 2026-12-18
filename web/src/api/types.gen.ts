@@ -1024,7 +1024,7 @@ export interface App {
   device?: Device;
   /**
    * Computer: a computer (docs/next/k_glossary.md "电脑"): the host's own, or what an app that
-   * runs agents or command lines (an executor: ir join, a dsh plugin) last said in its hello;
+   * runs agents or command lines (an executor: Lite Bash, a dsh plugin) last said in its hello;
    * nil for any other app.
    */
   computer?: Computer;
@@ -1155,7 +1155,7 @@ export interface Computer {
    */
   latency?: number /* int64 */;
   /**
-   * Program: what connects it, as its hello says (ir join and its version).
+   * Program: what connects it, as its hello says (Lite Bash and its version).
    */
   program?: string;
   /**
@@ -1365,10 +1365,6 @@ export interface Apps {
    */
   links?: ServerLink[];
   /**
-   * Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
-   */
-  joined?: Joined[];
-  /**
    * OwnName: this Iridium's own name, which a Link asks by at another unless given one; to the same.
    */
   ownName?: string;
@@ -1502,12 +1498,6 @@ export const NeedAppToken: NeedKind = "app_token";
  * 0.3: machine_grant.)
  */
 export const NeedComputerGrant: NeedKind = "computer_grant";
-/**
- * NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
- * as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
- */
-export const NeedComputerJoin: NeedKind = "computer_join";
-export const NeedComputerLeave: NeedKind = "computer_leave";
 /**
  * NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
  * answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
@@ -1649,7 +1639,7 @@ export interface NeedAnswer {
 }
 /**
  * PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,
- * what it is shown as, and what it wants. An executor (ir join) says its machine too. Shell is
+ * what it is shown as, and what it wants. An executor (Lite Bash) says its machine too. Shell is
  * what it means to say in its hello (Computer's), so the card tells whether command lines would run
  * there; the dsh plugin says NoShell and AgentShell instead (shell: AgentShell without NoShell),
  * which the Iridium turns into Shell. Home, as its hello will say it. Agents, MachineID: the dsh
@@ -1669,7 +1659,7 @@ export interface PairRequest {
   home?: string;
   machineId?: string;
   /**
-   * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
+   * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (Lite Bash).
    */
   login?: PairLogin;
   /**
@@ -1747,23 +1737,6 @@ export interface Pairing {
   confirm?: string;
   code: string;
   request: string;
-}
-/**
- * Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
- * Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
- * 已断开, …).
- */
-export interface Joined {
-  url: string;
-  host: string;
-  connected: boolean;
-  status?: string;
-}
-/**
- * NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
- */
-export interface NewJoined {
-  address: string;
 }
 /**
  * JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's

@@ -388,7 +388,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 ## 配对
 
-配对是应用唯一的来路（电脑接入、`ir pair`、dsh 插件、Link 都走它）。电脑带接入码（`joinCode`）来的不出配对卡：直接归要码的人，`GET …/pair/{request}` 第一次就给 TOKEN；码不对 403 `bad_code`，不是电脑带码 422 `bad_code`（码不消耗）。接入码：`POST /v1/internal/computers/code` → `{code, expiresAt}`，人本人（访客也行），一次，10 分钟。这台机器接到了哪些 Iridium：`GET /v1/internal/joined`、`POST /v1/internal/joined {address}`、`DELETE /v1/internal/joined/{host}`（非访客；agent 的得 202 和请求 `computer_join`、`computer_leave`），见 `docs/exec.md`“接入码”。
+配对是应用唯一的来路（轻量 Bash 连接、`ir pair`、dsh 插件、Link 都走它）。电脑带接入码（`joinCode`）来的不出配对卡：直接归要码的人，`GET …/pair/{request}` 第一次就给 TOKEN；码不对 403 `bad_code`，不是电脑带码 422 `bad_code`（码不消耗）。接入码：`POST /v1/internal/computers/code` → `{code, expiresAt}`，人本人（访客也行），一次，10 分钟。
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
@@ -502,7 +502,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 每个人把自己的 GitHub 账号绑到自己的登录上（网页登录或本机），本机代理的 git、gh 自动以「这一轮为谁跑」的人的身份用（`originOf`），代理不用管。
 
 - 存：meta 表 `github:<登录 ID>`，令牌与凭据同样加密（附加数据是键名）；绑定时先用 `GET https://api.github.com/user` 验过。令牌也进凭据的遮挡。
-- 代理环境（`internal/ghenv`，含本机代理及其打开的本机与 Link 主机 `ir sh` 终端；执行器与 Lite Bash 不加）：`GIT_CONFIG_*` 给 `credential.https://github.com.helper` 先放一个空值、再放 `iridium ir github credential`；PATH 最前是 `<状态目录>/bin`，里面 `gh` 链到 iridium（以 gh 名启动即 `ir github gh`）。都不碰用户自己的文件。
+- 代理环境（`internal/ghenv`，含本机代理及其打开的本机与 Link 主机 `ir sh` 终端；Lite Bash 不加）：`GIT_CONFIG_*` 给 `credential.https://github.com.helper` 先放一个空值、再放 `iridium ir github credential`；PATH 最前是 `<状态目录>/bin`，里面 `gh` 链到 iridium（以 gh 名启动即 `ir github gh`）。都不碰用户自己的文件。
 - 每次用时现取令牌：没人绑（或这一轮不为人跑），git 交回原来的凭据助手（`git credential fill`，去掉 Iridium 加的配置），gh 用它自己的登录。`IR_GITHUB_USER=<名字或 GitHub 用户名>` 换成另一个已绑定的人，只在非访客的回合里能换（2026-11-30）；找不到就报错。git 存/删我们给的凭据时不转给别的助手。
 - 别的 Iridium 叫起的一轮（替它跑的 agent）：令牌向叫起的那台要，按那边这一轮的人（`docs/link.md`“能用什么”）。
 - 不改提交作者。

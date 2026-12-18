@@ -53,8 +53,7 @@ func TestHelloIncludesAppSettingsState(t *testing.T) {
 			{URL: "http://127.0.0.1:7810", Local: true},
 			{
 				URL: "https://beta.example", Title: "Beta", LoggedIn: true, Name: "kumo",
-				AlwaysAllow: true, ApprovalReminder: "badge", MentionReminder: "silent",
-				Computer: "devbox",
+				ApprovalReminder: "badge", MentionReminder: "silent",
 			},
 		},
 	}
@@ -72,7 +71,7 @@ func TestHelloIncludesAppSettingsState(t *testing.T) {
 		t.Fatalf("servers len = %d", len(servers))
 	}
 	beta := servers[1]
-	if beta["title"] != "Beta" || beta["alwaysAllow"] != nil || beta["approvalReminder"] != "badge" || beta["mentionReminder"] != "silent" || beta["computer"] != nil || beta["joined"] != nil || beta["roots"] != nil {
+	if beta["title"] != "Beta" || beta["approvalReminder"] != "badge" || beta["mentionReminder"] != "silent" {
 		t.Fatalf("server fields in hello: %+v", beta)
 	}
 }

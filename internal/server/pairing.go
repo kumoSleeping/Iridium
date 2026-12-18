@@ -29,7 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// Pairing (draft 二「接入」, decisions 6-11): the one way an app comes in, an executor (ir join)
+// Pairing (draft 二「接入」, decisions 6-11): the one way an app comes in, a computer (Lite Bash)
 // or any other (ir pair). POST /v1/internal/pair, past the gate without a login, always taken (kumo,
 // 2026-12-02: no switch; the limits below and a person's allowing keep it): a code to show and a request to ask after. A
 // person sees an app_join need with the same code. The name is the asker's (kumo, 2026-12-06): one

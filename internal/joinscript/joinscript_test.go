@@ -59,7 +59,7 @@ func TestInstallSh(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	script, err := Render(false, srv.URL+"/r/", "v1.2.3", "https://ir.example.com")
+	script, err := Render(false, srv.URL+"/r/", "v1.2.3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +82,10 @@ func TestInstallSh(t *testing.T) {
 	if l, _ := os.Readlink(filepath.Join(home, ".local", "bin", "ir")); l != exe {
 		t.Errorf("ir -> %q", l)
 	}
-	if !strings.Contains(out, "ir computer join https://ir.example.com") {
+	if !strings.Contains(out, "ir start") {
 		t.Errorf("what next:\n%s", out)
 	}
-	if out, err := run("computer", "https://ir.example.com", "ABC-DEF"); err != nil || !strings.Contains(out, "ran: ir computer https://ir.example.com ABC-DEF") {
+	if out, err := run("start", "--headless"); err != nil || !strings.Contains(out, "ran: ir start --headless") {
 		t.Errorf("then ir: %v\n%s", err, out)
 	}
 	os.Remove(exe)

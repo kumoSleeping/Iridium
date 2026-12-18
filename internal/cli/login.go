@@ -24,7 +24,8 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	irjoin "github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/iraddr"
+	"github.com/kumoSleeping/iridium/internal/machineid"
 )
 
 // A person's ir at a terminal, logged in to another Iridium (docs/web.md "命令行"; kumo,
@@ -46,11 +47,11 @@ type keptLogin struct {
 }
 
 // key is the name its file goes by: its host (and port), as a join's.
-func (k keptLogin) key() string { return irjoin.KeyOf(k.URL) }
+func (k keptLogin) key() string { return iraddr.Key(k.URL) }
 
 // loginsDir is where the logins are kept.
 func loginsDir() (string, error) {
-	base, err := irjoin.BaseDir()
+	base, err := iraddr.BaseDir()
 	if err != nil {
 		return "", err
 	}
@@ -178,7 +179,7 @@ func loginCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, "ir login: --as 只用于本机\n")
 		return 2
 	}
-	address, err := irjoin.Address(args[0])
+	address, err := iraddr.Address(args[0])
 	if err != nil {
 		return failed(stderr, "login", err)
 	}
@@ -209,7 +210,7 @@ func askLogin(ctx context.Context, address string, said func(at, number string))
 		ID, Code, URL string
 		Number        int
 	}
-	start := map[string]any{"name": irjoin.MachineName(), "cli": true, "verifier": base64.RawURLEncoding.EncodeToString(sum[:])}
+	start := map[string]any{"name": machineid.Name(), "cli": true, "verifier": base64.RawURLEncoding.EncodeToString(sum[:])}
 	status, _, err := gatePost(ctx, address, "/_ir/api/app/start", "", start, &asked)
 	if err != nil {
 		return keptLogin{}, err
@@ -310,8 +311,8 @@ func loginNamed(k keptLogin, arg string) bool {
 	if strings.EqualFold(k.key(), arg) || strings.EqualFold(k.URL, strings.TrimRight(arg, "/")) {
 		return true
 	}
-	u, err := irjoin.Address(arg)
-	return err == nil && irjoin.KeyOf(u) == k.key()
+	u, err := iraddr.Address(arg)
+	return err == nil && iraddr.Key(u) == k.key()
 }
 
 // loginTransport sends ir's requests (to http://ir/…, the socket's) to the Iridium of k as its

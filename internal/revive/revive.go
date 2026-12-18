@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/iraddr"
 )
 
 // MachineHeader is how this computer's Iridium says, dialing another to drive agents there
@@ -27,11 +27,11 @@ func RanFor(address, id string) bool {
 	if id == "" || address == "" || filepath.Base(id) != id {
 		return false
 	}
-	base, err := join.BaseDir()
+	base, err := iraddr.BaseDir()
 	if err != nil {
 		return false
 	}
-	key := join.Key(address)
+	key := iraddr.Key(address)
 	if key == "" {
 		return false
 	}

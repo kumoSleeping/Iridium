@@ -24,8 +24,7 @@ irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1
 |---|---|---|
 | 桌面日常使用 | `ir start` | 注册开机自启服务并打开桌面窗口，默认监听 `http://127.0.0.1:7810` |
 | 无头服务器 | `ir start --headless` | 只跑后台服务，不开窗口（也可通过 `iridium install -now` 安装服务） |
-| 仅作执行器接入别处 | `ir start --no-server` | 不起本机服务，配合 `ir computer join <地址>` 接入其他 Iridium |
-| 检查运行状态 | `ir status` | 查看版本、服务、本机监听与已接入节点 |
+| 检查运行状态 | `ir status` | 查看版本、服务、本机监听与窗口 |
 
 > **Linux 服务器提示**：务必启用用户 linger，否则账号退出登录后服务、托管 Agent 与隧道都会停止。执行 `loginctl show-user <用户> -p Linger` 确认输出 `yes`；若非 `yes`，运行一次 `sudo loginctl enable-linger <用户>`。
 

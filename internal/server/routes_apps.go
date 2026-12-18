@@ -415,9 +415,6 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 			out.Links = s.linkViews(c)
 		}
 	}
-	if s.bashUser(c) && s.Joins != nil {
-		out.Joined, _ = s.Joins.List()
-	}
 	// This node's own name: a place here is written <computer>@<it> (docs/node.md "名字").
 	out.OwnName = s.ownName()
 	reply(w, http.StatusOK, out)
@@ -909,8 +906,6 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 			s.pairToken(id, tok.Token, tok.Login)
 			st.Name = tok.App.Name
 		}
-	case cf.Kind == api.NeedComputerJoin, cf.Kind == api.NeedComputerLeave:
-		err = s.joinedAllowed(cf, c)
 	case cf.Kind == api.NeedComputerGrant:
 		err = s.grantNeed(r.Context(), cf, c.Name)
 		if errors.Is(err, errGrantDeclined) {

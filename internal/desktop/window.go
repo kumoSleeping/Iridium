@@ -37,10 +37,9 @@ func (u *ui) updateChanged() {
 // bundle as updated.
 func (u *ui) restartApp() { mygo.App.Relaunch() }
 
-// syncRuntime keeps ir's service as the settings need it (kumo, 2026-11-22): started once
-// something needs it (an Iridium joined here; this computer's own is started by startLocal),
-// taken away once nothing does, the window then only showing others. Looked at as the settings
-// change.
+// syncRuntime takes ir's service away once the settings need it no more (kumo, 2026-11-22: this
+// computer's Iridium turned off, the window then only showing others); startLocal starts it.
+// Looked at as the settings change.
 func (u *ui) syncRuntime(logf func(string, ...any)) {
 	var seen time.Time
 	for ; ; time.Sleep(2 * time.Second) {
@@ -54,16 +53,7 @@ func (u *ui) syncRuntime(logf func(string, ...any)) {
 				}
 				seen = t
 				_, running := RuntimeRecord()
-				need := c.needed()
-				self, err := os.Executable()
-				switch {
-				case err != nil:
-				case need && !running && !c.serverOn():
-					cmd := exec.Command(self, "start", "--headless", "--as-is")
-					quiet(cmd)
-					out, err := cmd.CombinedOutput()
-					logf("runtime: ir start --headless --as-is: %v\n%s", err, out)
-				case !need && running:
+				if self, err := os.Executable(); err == nil && !c.serverOn() && running {
 					cmd := exec.Command(self, "stop")
 					quiet(cmd)
 					out, err := cmd.CombinedOutput()

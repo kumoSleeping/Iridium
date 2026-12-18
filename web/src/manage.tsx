@@ -25,7 +25,6 @@ import {
   Plug,
   Plus,
   RefreshCw,
-  Server,
   Trash2,
   type LucideIcon,
   Users,
@@ -41,7 +40,7 @@ import { ask, onAppSettingsOpen, previewLook, takeAppSettingsTarget, tellFrame, 
 import { setFrame, useFrame } from "./frame";
 import { install, useInstall } from "./install";
 import { api, write } from "./api/client";
-import type { Agent, AgentQuota, App, Computer, ExecAgent, Joined, Login, MachineGrant, MachineMember, Need, PendingInvite, SecretInfo, ServerLink } from "./api/types.gen";
+import type { Agent, AgentQuota, App, Computer, ExecAgent, Login, MachineGrant, MachineMember, Need, PendingInvite, SecretInfo, ServerLink } from "./api/types.gen";
 import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
@@ -56,7 +55,7 @@ import { ColorDots } from "./colors";
 import { mayShell } from "./tty/open";
 import { TermRows } from "./tty/rows";
 import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
-import { AddItemRow, Disc, ItemRow, Seen } from "./itemrow";
+import { AddItemRow, ItemRow, Seen } from "./itemrow";
 import { BetaSwitch, SyncSwitch, SignOut, UpdateItem } from "./system";
 import { GitHubFold, GitHubWho, githubQ } from "./github";
 import { ConceptHint, GuidePage, GuideTopicPage } from "./guide";
@@ -1547,63 +1546,6 @@ function NodeTitle({ face, name, mark }: { face: ReactNode; name: ReactNode; mar
   );
 }
 
-/** Explicit CLI joins are managed here even after the desktop app switches to Link. */
-function JoinedRows({ list }: { list: Joined[] }) {
-  const qc = useQueryClient();
-  const waiting = list.some((j) => !j.connected);
-  useEffect(() => {
-    if (!waiting) return;
-    const id = setInterval(() => void qc.invalidateQueries({ queryKey: ["apps"] }), 4000);
-    return () => clearInterval(id);
-  }, [waiting, qc]);
-  if (!list.length) return null;
-  const leave = async (host: string) => {
-    try {
-      await api.leaveJoined(host);
-      await qc.invalidateQueries({ queryKey: ["apps"] });
-    } catch (e) {
-      toast(t("manage.leave"), { error: true, description: errText(e) });
-    }
-  };
-  return (
-    <Block title={t("manage.joined")}>
-      {list.map((j) => (
-        <ItemRow
-          key={j.url}
-          id={`joined:${j.host}`}
-          face={
-            <Disc>
-              <Server size={18} />
-            </Disc>
-          }
-          name={<span className="truncate">{j.host}</span>}
-          line={<JoinedState j={j} />}
-          end={
-            <SureKey label={t("manage.leave")} sure={t("manage.leaveSure")} run={() => void leave(j.host)}>
-              <Trash2 size={14} />
-            </SureKey>
-          }
-        />
-      ))}
-    </Block>
-  );
-}
-
-/** How a join stands, in a word: connected; the code a person there checks and allows; else what
- *  the join last said, its first clause. */
-function JoinedState({ j }: { j: Joined }) {
-  if (j.connected)
-    return (
-      <>
-        <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
-        {t("link.connected")}
-      </>
-    );
-  const said = (j.status ?? "").split("：")[0];
-  const code = /^配对码 (\S+)/.exec(said)?.[1];
-  return <>{code ? t("confirm.pairCode", { code }) : said || t("top.connecting")}</>;
-}
-
 // --- agents as lines ---
 
 /** An agent as a line of its own (kumo, 2026-11-27: side by side there was no room for more):
@@ -2672,7 +2614,6 @@ export function ComputerDetail({ a }: { a: App }) {
   const qc = useQueryClient();
   const nav = useContext(Nav);
   const me = useMe().data;
-  const { joined } = useApps().data ?? {};
   const grant = useGrant(a);
   const [folders, setFolders] = useState(false);
   // Command lines as asked, till what the computer says comes back (a yes there takes a while).
@@ -2753,7 +2694,6 @@ export function ComputerDetail({ a }: { a: App }) {
           {a.host ? <HostRoster open={(id) => nav.open(`l:${id}`)} /> : <MachineRoster machine={a.id} manage={owns} />}
         </Block>
       )}
-      {a.host && <JoinedRows list={joined ?? []} />}
       {may && (
         <SureFoot label={t("apps.deleteComputer")} sure={t("term.revokeSure")} run={() => void revoke(qc, a.id, a.name)} />
       )}

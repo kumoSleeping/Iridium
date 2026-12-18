@@ -1,9 +1,6 @@
 // Package desktop is Iridium's desktop app (docs/app.md), part of the one binary: a window on an
-// Iridium's page (at first the one on this computer, which it starts), a tray icon, and this
-// computer joined to the other Iridiums in its list (internal/computer/join).
-// The joins and this computer's Iridium run in the runtime (runtime.go), the window only shows it;
-// A service of before with joins on its command line (iridium serve --join) has them imported into
-// the settings (ImportJoins) and follows those (RunJoins).
+// Iridium's page (at first the one on this computer, which it starts) and a tray icon. This
+// computer's Iridium runs in the runtime (runtime.go); the window only shows it.
 package desktop
 
 import (
@@ -15,7 +12,7 @@ import (
 )
 
 // Main is the window, with the tray; it returns when the app quits.
-func Main(o Options) int {
+func Main() int {
 	hideConsole()
 	// Started again by the one before it (restartApp): that one ends first.
 	if pid, err := strconv.Atoi(os.Getenv("IRIDIUM_WAIT_PID")); err == nil {
@@ -24,7 +21,7 @@ func Main(o Options) int {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	return gui(o)
+	return gui()
 }
 
 // CanShow says whether a window can be shown here: macOS and Windows always, elsewhere a display.

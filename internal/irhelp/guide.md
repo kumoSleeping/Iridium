@@ -25,7 +25,7 @@ Read this before answering how Iridium works, how to configure/share/connect it,
 - **Cross-node resource IDs**: `<node>/<channel_id>`, `<node>/<guild_id>`, `<node>/agent:<session_id>`.
 
 ## 4. Startup & External Access
-- **Service CLI**: `ir start` (service + desktop window, first free port from 7650), `ir start --headless` (server/SSH), `ir start --no-server` (CLI joins only, no local Link host), `ir status`, `ir stop`.
+- **Service CLI**: `ir start` (service + desktop window, first free port from 7650), `ir start --headless` (server/SSH), `ir status`, `ir stop`.
 - **Derived login gate** (no separate switch):
   - Setting a public address (`Settings › Iridium › Public access / 公网访问`, `ir public url <url>`) **or** listening on `0.0.0.0` (`ir public listen all`) automatically requires invite-link login (`ir invite` / `Settings › Members / 成员`) for all external clients; `https://` domains also allow passkeys (configured on the user's account page).
   - With neither set, access is loopback-only (`127.0.0.1`).

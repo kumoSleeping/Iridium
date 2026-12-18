@@ -384,7 +384,7 @@ func TestNativeApprovalContinuationAcrossRestart(t *testing.T) {
 		{api.NeedSecretUse, "allowed", "expired"},
 		{api.NeedAppMake, "denied", "denied"},
 		{api.NeedAppToken, "failed", "failed"},
-		{api.NeedComputerJoin, "", "expired"},
+		{api.NeedAppMake, "", "expired"},
 	}
 	want := make(map[string]string, len(cases))
 	for _, tc := range cases {
