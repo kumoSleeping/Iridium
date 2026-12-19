@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,7 +33,7 @@ func (d *Driver) Balance(ctx context.Context) ([]api.Balance, error) {
 		env = os.Environ()
 	}
 	base := strings.TrimRight(cmp.Or(lookEnv(env, "DEEPSEEK_BASE_URL"), "https://api.deepseek.com"), "/")
-	if !strings.HasPrefix(base, "https://api.deepseek.com") {
+	if !officialBaseURL(base) {
 		return nil, fmt.Errorf("dsh: no balance for %s", base)
 	}
 	key := APIKey(env)
@@ -73,6 +74,14 @@ func (d *Driver) Balance(ctx context.Context) ([]api.Balance, error) {
 }
 
 var _ agent.Driver = (*Driver)(nil)
+
+func officialBaseURL(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "api.deepseek.com") {
+		return false
+	}
+	return u.Port() == "" || u.Port() == "443"
+}
 
 // APIKey is DEEPSEEK_API_KEY where dsh-credentials-local finds it, the first that has it: the
 // stored file ($DSH_HOME/.credentials.yaml, its refs), the environment, $DSH_HOME/.env. Never

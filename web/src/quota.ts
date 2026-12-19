@@ -127,6 +127,21 @@ export const quotaRead = (q: Quota | undefined): AgentQuota[] =>
 export const quotaAccountKey = (q: Pick<AgentQuota, "agent" | "provider" | "account">) => [q.agent, q.provider ?? "", q.account ?? ""].join(":");
 export const quotaKey = (q: Pick<AgentQuota, "agent" | "provider" | "account">, w: QuotaWindow) => [quotaAccountKey(q), w.group, w.model ?? ""].join(":");
 
+/** Selects the account quota for agent + model, mirroring Go Manager.QuotaFor: for provider-scoped
+ *  agents (pi, dsh — or whenever entries carry a provider), only matches when the model's
+ *  "provider/" prefix equals q.provider (so dsh official balance only appears for
+ *  deepseek-official/*, and plugin quotas match their exact provider). */
+export function quotaFor(list: readonly AgentQuota[], agent: Agent, using: readonly (string | undefined)[]): AgentQuota | undefined {
+  const candidates = list.filter((a) => a.agent === agent);
+  if (!candidates.length) return undefined;
+  const scoped = agent === "pi" || agent === "dsh" || candidates.some((a) => !!a.provider);
+  if (!scoped) return candidates.find((a) => !a.provider);
+  const model = using.find((u) => !!u && u.includes("/"));
+  if (!model) return undefined;
+  const provider = model.slice(0, model.indexOf("/"));
+  return provider ? candidates.find((a) => a.provider === provider) : undefined;
+}
+
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Whether window w is this session's: one of all its models (no model), Claude's Fable window
  *  (always, the user, 2026-11-15), or of the models it uses (one of a window shared by several,

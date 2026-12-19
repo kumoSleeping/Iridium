@@ -26,7 +26,7 @@ import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage, type UsageAt } from "../route";
-import { currentWindows, quotaAccountKey, quotaKey, quotaRead, refreshQuota, shortWindowTag, useQuota, useReading, windowFor, windowName } from "../quota";
+import { currentWindows, quotaAccountKey, quotaFor, quotaKey, quotaRead, refreshQuota, shortWindowTag, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -555,7 +555,7 @@ export function QuotaBars({ agent, machine, session, usageAt, live, using, open,
 export function CardQuotaBars({ agent, using, local, picked, phone }: { agent: Agent; using: (string | undefined)[]; local: boolean; picked: boolean; phone: boolean }) {
   const lang = useLang();
   useMinute();
-  const q = quotaRead(useQuota(undefined, undefined, local)).find((a) => a.agent === agent);
+  const q = quotaFor(quotaRead(useQuota(undefined, undefined, local)), agent, using);
   if (!local || !q) return null;
   const windows = q.windows.filter((w) => windowFor(w, using));
   const balance = q.balance ?? [];
@@ -631,7 +631,7 @@ export function useSessionQuota(agent: Agent, machine: string | undefined, sessi
   const entry = qc.getQueryCache().find({ queryKey: sessionQuotaQ(session, model).queryKey, exact: true });
   const ready = !!entry && (entry.state.data !== undefined || entry.state.fetchStatus === "fetching");
   const quota = useQuota(session, model, !machine && ready);
-  const q = machine ? undefined : quota?.agents[0];
+  const q = machine || !quota ? undefined : quotaFor(quota.agents, agent, using);
   const windows = (q ? currentWindows(q) : []).filter((w) => windowFor(w, using));
   const balance = q?.balance ?? [];
   const credits = q?.credits && q.credits.remaining > 0 ? q.credits : undefined;

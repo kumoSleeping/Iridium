@@ -15,7 +15,7 @@ import { CardQuotaBars } from "../src/chat/meters";
 import { sessionQuotaQ } from "../src/chats";
 import { t } from "../src/i18n";
 import { setOwnNode } from "../src/places";
-import { quotaQ, shortWindowTag } from "../src/quota";
+import { quotaFor, quotaQ, shortWindowTag } from "../src/quota";
 import { setCarried } from "../src/store";
 import { MenuPortal } from "../src/ui";
 
@@ -40,10 +40,36 @@ const CLAUDE_QUOTA: AgentQuota = {
 
 const DSH_QUOTA: AgentQuota = {
   agent: "dsh",
+  provider: "deepseek-official",
   at: Date.now() - 60_000,
   live: true,
   windows: [],
   balance: [{ currency: "CNY", total: 12.34, granted: 2.34, toppedUp: 10 }],
+};
+
+const DSH_MISTRAL_QUOTA: AgentQuota = {
+  agent: "dsh",
+  provider: "mistral",
+  at: Date.now() - 30_000,
+  live: true,
+  windows: [{ group: "vibe", percent: 31 }],
+};
+
+const PI_CODEX_QUOTA: AgentQuota = {
+  agent: "pi",
+  provider: "openai-codex",
+  at: Date.now() - 30_000,
+  live: true,
+  windows: [{ group: "weekly", percent: 24 }],
+};
+
+const PI_DEEPSEEK_QUOTA: AgentQuota = {
+  agent: "pi",
+  provider: "deepseek",
+  at: Date.now() - 20_000,
+  live: true,
+  windows: [],
+  balance: [{ currency: "CNY", total: 85, granted: 10, toppedUp: 75 }],
 };
 
 const roots: ReturnType<typeof createRoot>[] = [];
@@ -132,13 +158,39 @@ describe("compact quota row (scheme A) on AgentCard and MemberItems", () => {
     expect(location.hash).toBe("#/settings/usage");
   });
 
-  test("AgentCard shows balance for dsh", async () => {
+  test("AgentCard shows balance for dsh only on deepseek-official models and hides it otherwise", async () => {
     setCarried("list", [{ ...SESSION, id: "d1", agent: "dsh" }]);
-    setCarried("session:d1", { ...LIVE, id: "d1", agent: "dsh", model: "deepseek-chat" });
-    queryClient.setQueryData(sessionQuotaQ("d1", "deepseek-chat").queryKey, DSH_QUOTA);
-    const el = await draw(<AgentCard channel="c1" a={{ ...AGENT, session: "d1", member: "home/agent:d1", agent: "dsh" }} may done={() => {}} />, true);
-    expect(el.textContent).toContain(t("quota.balance"));
-    expect(el.textContent).toContain("12.34");
+    setCarried("session:d1", { ...LIVE, id: "d1", agent: "dsh", model: "deepseek-official/deepseek-flash" });
+    queryClient.setQueryData(sessionQuotaQ("d1", "deepseek-official/deepseek-flash").queryKey, DSH_QUOTA);
+    const official = await draw(<AgentCard channel="c1" a={{ ...AGENT, session: "d1", member: "home/agent:d1", agent: "dsh" }} may done={() => {}} />, true);
+    expect(official.textContent).toContain(t("quota.balance"));
+    expect(official.textContent).toContain("12.34");
+
+    // Non-official provider must never show the cached deepseek-official balance.
+    setCarried("session:d1", { ...LIVE, id: "d1", agent: "dsh", model: "deepseek/deepseek-flash" });
+    queryClient.setQueryData(sessionQuotaQ("d1", "deepseek/deepseek-flash").queryKey, DSH_QUOTA);
+    const thirdParty = await draw(<AgentCard channel="c1" a={{ ...AGENT, session: "d1", member: "home/agent:d1", agent: "dsh" }} may done={() => {}} />, true);
+    expect(thirdParty.textContent).not.toContain("12.34");
+
+    // Plugin quota for dsh (e.g. mistral) shows its own windows instead of DeepSeek balance.
+    setCarried("session:d1", { ...LIVE, id: "d1", agent: "dsh", model: "mistral/deepseek-flash" });
+    queryClient.setQueryData(sessionQuotaQ("d1", "mistral/deepseek-flash").queryKey, DSH_MISTRAL_QUOTA);
+    const mistral = await draw(<AgentCard channel="c1" a={{ ...AGENT, session: "d1", member: "home/agent:d1", agent: "dsh" }} may done={() => {}} />, true);
+    expect(mistral.textContent).toContain("vibe");
+    expect(mistral.textContent).toContain("31%");
+    expect(mistral.textContent).not.toContain("12.34");
+  });
+
+  test("AgentCard and MemberItems show pi plugin quota matching the session provider", async () => {
+    setCarried("list", [{ ...SESSION, id: "p1", agent: "pi" }]);
+    setCarried("session:p1", { ...LIVE, id: "p1", agent: "pi", model: "openai-codex/gpt-5.4" });
+    queryClient.setQueryData(sessionQuotaQ("p1", "openai-codex/gpt-5.4").queryKey, PI_CODEX_QUOTA);
+    const pi = { ...AGENT, session: "p1", member: "home/agent:p1", agent: "pi" as const };
+    const card = await draw(<AgentCard channel="c1" a={pi} may done={() => {}} />, true);
+    expect(card.textContent).toContain("7d");
+    expect(card.textContent).toContain("24%");
+    await draw(inMenu(<MemberItems channel="c1" a={pi} may call={() => {}} ask={() => {}} />), true);
+    expect(document.body.textContent).toContain("24%");
   });
 
   test("MemberItems shows compact row above separator and menu items", async () => {
@@ -186,12 +238,30 @@ describe("compact quota row (scheme A) on AgentCard and MemberItems", () => {
   });
 });
 
+describe("quotaFor provider matching", () => {
+  test("matches provider-scoped pi and dsh quotas strictly by provider/ prefix", () => {
+    const all = [CLAUDE_QUOTA, DSH_QUOTA, DSH_MISTRAL_QUOTA, PI_CODEX_QUOTA, PI_DEEPSEEK_QUOTA];
+    expect(quotaFor(all, "claude", ["claude-sonnet-4"])).toBe(CLAUDE_QUOTA);
+    expect(quotaFor(all, "dsh", ["deepseek-official/deepseek-flash"])).toBe(DSH_QUOTA);
+    expect(quotaFor(all, "dsh", ["deepseek/deepseek-flash"])).toBeUndefined();
+    expect(quotaFor(all, "dsh", ["deepseek-flash"])).toBeUndefined();
+    expect(quotaFor(all, "dsh", ["mistral/deepseek-flash"])).toBe(DSH_MISTRAL_QUOTA);
+    expect(quotaFor(all, "pi", ["openai-codex/gpt-5.4"])).toBe(PI_CODEX_QUOTA);
+    expect(quotaFor(all, "pi", ["deepseek/deepseek-chat"])).toBe(PI_DEEPSEEK_QUOTA);
+    expect(quotaFor(all, "pi", ["anthropic/claude-sonnet-4"])).toBeUndefined();
+    expect(quotaFor(all, "pi", [])).toBeUndefined();
+  });
+});
+
 describe("CardQuotaBars beside hand card avatar", () => {
-  test("renders one thin bar per window aligned to the bottom, balance for dsh, nothing for remote/pi/guest", async () => {
+  test("renders matching provider quotas for dsh and pi, nothing for unmatched/remote/guest", async () => {
     queryClient.setQueryData(quotaQ.queryKey, {
       agents: [
         CLAUDE_QUOTA,
         DSH_QUOTA,
+        DSH_MISTRAL_QUOTA,
+        PI_CODEX_QUOTA,
+        PI_DEEPSEEK_QUOTA,
         {
           agent: "codex",
           at: Date.now(),
@@ -218,13 +288,31 @@ describe("CardQuotaBars beside hand card avatar", () => {
     const codex = await draw(<CardQuotaBars agent="codex" using={["gpt-5.3-codex"]} local picked phone />);
     expect(codex.querySelector("[data-card-quota]")!.children.length).toBe(1);
 
-    // dsh: tiny balance text instead of bars.
-    const dsh = await draw(<CardQuotaBars agent="dsh" using={["deepseek-chat"]} local picked={false} phone={false} />);
-    expect(dsh.textContent).toContain("12.34");
+    // dsh official model: shows DeepSeek official balance.
+    const dshOfficial = await draw(<CardQuotaBars agent="dsh" using={["deepseek-official/deepseek-flash"]} local picked={false} phone={false} />);
+    expect(dshOfficial.textContent).toContain("12.34");
 
-    // pi, remote card, and guest: render nothing.
-    const pi = await draw(<CardQuotaBars agent="pi" using={[]} local picked={false} phone={false} />);
-    expect(pi.querySelector("[data-card-quota]")).toBeNull();
+    // dsh non-official or bare model: never leaks DeepSeek official balance.
+    const dshThirdParty = await draw(<CardQuotaBars agent="dsh" using={["deepseek/deepseek-flash"]} local picked={false} phone={false} />);
+    expect(dshThirdParty.querySelector("[data-card-quota]")).toBeNull();
+    const dshBare = await draw(<CardQuotaBars agent="dsh" using={["deepseek-flash"]} local picked={false} phone={false} />);
+    expect(dshBare.querySelector("[data-card-quota]")).toBeNull();
+
+    // dsh plugin quota (mistral): shows mistral window bar instead of DeepSeek balance.
+    const dshMistral = await draw(<CardQuotaBars agent="dsh" using={["mistral/deepseek-flash"]} local picked={false} phone={false} />);
+    expect(dshMistral.querySelector("[data-card-quota]")!.children.length).toBe(1);
+    expect(dshMistral.querySelector("[data-card-quota]")!.getAttribute("aria-label")).toContain("31%");
+
+    // pi plugin quotas: match each card's provider (windows for openai-codex, balance for deepseek, nothing when unmatched).
+    const piCodex = await draw(<CardQuotaBars agent="pi" using={["openai-codex/gpt-5.4"]} local picked={false} phone={false} />);
+    expect(piCodex.querySelector("[data-card-quota]")!.children.length).toBe(1);
+    expect(piCodex.querySelector("[data-card-quota]")!.getAttribute("aria-label")).toContain("24%");
+    const piDeepseek = await draw(<CardQuotaBars agent="pi" using={["deepseek/deepseek-chat"]} local picked={false} phone={false} />);
+    expect(piDeepseek.textContent).toContain("85.00");
+    const piUnknown = await draw(<CardQuotaBars agent="pi" using={["anthropic/claude-sonnet-4"]} local picked={false} phone={false} />);
+    expect(piUnknown.querySelector("[data-card-quota]")).toBeNull();
+
+    // Remote card and guest: render nothing.
     const remote = await draw(<CardQuotaBars agent="claude" using={[]} local={false} picked={false} phone={false} />);
     expect(remote.querySelector("[data-card-quota]")).toBeNull();
     queryClient.setQueryData(["me"], GUEST);
