@@ -48,7 +48,6 @@ func TestHelloIncludesAppSettingsState(t *testing.T) {
 	t.Setenv("IR_APP_CONFIG", filepath.Join(home, "app.json"))
 	c := Config{
 		Theme:        "dark",
-		HideLocal:    true,
 		HideDock:     true,
 		DoNotDisturb: true,
 		Zoom:         1.2,
@@ -64,7 +63,7 @@ func TestHelloIncludesAppSettingsState(t *testing.T) {
 	}
 	u := &ui{}
 	h := u.hello(c, "https://beta.example")
-	if h["hideLocal"] != true || h["hideDock"] != true || h["dnd"] != true || h["zoom"] != 1.2 {
+	if h["hideDock"] != true || h["dnd"] != true || h["zoom"] != 1.2 {
 		t.Fatalf("missing desktop settings fields in hello: %+v", h)
 	}
 	sc, ok := h["shortcuts"].(Shortcuts)
@@ -133,7 +132,6 @@ func TestConsoleStatePrefsAndPeers(t *testing.T) {
 		Zoom:            1.1,
 		RailAt:          "top",
 		RailTilt:        "left",
-		HideLocal:       true,
 		DoNotDisturb:    true,
 		HideDock:        true,
 		HideMenuBarIcon: false,
@@ -171,7 +169,7 @@ func TestConsoleStatePrefsAndPeers(t *testing.T) {
 	if p.Theme != "dark" || !p.Fun || p.Lang != "zh" || p.Tint != "blue" || p.RailTint != "ink" || p.FaceRim != "purple" {
 		t.Fatalf("unexpected visual prefs: %+v", p)
 	}
-	if p.Zoom != 1.1 || p.RailAt != "top" || p.RailTilt != "left" || p.ShowLocalInRail != false {
+	if p.Zoom != 1.1 || p.RailAt != "top" || p.RailTilt != "left" {
 		t.Fatalf("unexpected layout prefs: %+v", p)
 	}
 	if !p.DND || !p.HideDock || !p.MenuBarIcon || p.MenuBarBadge != "dot" {

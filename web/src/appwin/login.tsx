@@ -35,7 +35,7 @@ type Server = {
 type State = {
   os?: string; // the app's system: darwin, windows, linux
   servers: Server[];
-  hideLocal?: boolean; // 此电脑 hidden in the rail
+  server?: boolean; // this computer's local web server on
   update?: string; // the app's update ready, for a restart (selfupdate.go); "": none
   updatePct?: number; // it downloading: how far
   updateError?: string; // its download, or putting it in place, failed
@@ -589,11 +589,11 @@ function AddField({
         <span className="grid size-9 shrink-0 place-items-center">
           <LoaderCircle size={16} className="animate-spin text-ink-3" />
         </span>
-      ) : !v && st.hideLocal ? (
+      ) : !v && !st.server ? (
         <IconKey
           label={w("添加此电脑")}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => ask("ir:hidelocal:off")}
+          onClick={() => ask("ir:server:on")}
           className="size-9 rounded-lg"
         >
           <Monitor size={16} />

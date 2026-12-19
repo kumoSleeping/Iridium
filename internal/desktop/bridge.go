@@ -95,7 +95,7 @@ func railServerOf(c Config, raw string) string {
 		return ""
 	}
 	a := serverOf(c, originOf(raw))
-	if s := c.server(a); s == nil || s.Local && c.HideLocal {
+	if s := c.server(a); s == nil || s.Local && !c.serverOn() {
 		return ""
 	}
 	return a

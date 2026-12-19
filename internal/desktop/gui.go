@@ -428,9 +428,8 @@ func (u *ui) openMainIn(m *mainWin) {
 		return
 	}
 	// Restoring a window is not a request to undo an explicit server stop.
-	c.HideLocal = c.HideLocal || c.NoServer
 	at := c.current()
-	if s := c.server(at); s == nil || c.HideLocal && s.Local {
+	if s := c.server(at); s == nil || s.Local && !c.serverOn() {
 		at = ""
 		if list := u.railOrder(c); len(list) > 0 {
 			at = list[0]
@@ -490,7 +489,7 @@ func (u *ui) restoreWindows(c Config, open func(Frame) *mainWin, show func(*main
 // else as a window opened anew (openMainIn).
 func (u *ui) showKept(m *mainWin, address string) {
 	c, _ := loadConfig()
-	if s := c.server(address); s != nil && !(s.Local && (c.HideLocal || c.NoServer)) {
+	if s := c.server(address); s != nil && !(s.Local && !c.serverOn()) {
 		u.switchToIn(m, address, "")
 		return
 	}
@@ -749,21 +748,21 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		}
 	case "server":
 		// This computer's own Iridium on or off (ir server): the runtime follows the settings.
-		if err := SetServer(arg == "on"); err == nil && arg == "on" {
+		if err := SetServer(arg == "on"); err == nil {
 			if c, _ := loadConfig(); c.local() != nil {
-				if st, _ := u.here.get(); st != localRunning {
-					u.here.set(localStarting, nil)
+				if arg == "on" {
+					if st, _ := u.here.get(); st != localRunning {
+						u.here.set(localStarting, nil)
+					}
+					go u.startLocal(c.local().URL, logf)
+				} else {
+					u.leave(c.local().URL)
 				}
-				go u.startLocal(c.local().URL, logf)
 			}
 		}
 		c, _ := loadConfig()
 		u.tellAppState(c)
 		u.redraw()
-	case "hidelocal":
-		u.hideLocal(arg == "on")
-		c, _ := loadConfig()
-		u.tellAppState(c)
 	case "zoom":
 		step := 0
 		if arg == "in" {
@@ -927,10 +926,22 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 				u.pushConsole(p, c)
 			}
 		}
-	case "hidelocal":
-		// AddField's "添加此电脑" key and #prefs bring this computer back into or hide it from the rail.
-		u.hideLocal(arg == "on")
+	case "server":
+		// AddField's "添加此电脑" key turns this computer's local server back on.
+		if err := SetServer(arg == "on"); err == nil {
+			if c, _ := loadConfig(); c.local() != nil {
+				if arg == "on" {
+					if st, _ := u.here.get(); st != localRunning {
+						u.here.set(localStarting, nil)
+					}
+					go u.startLocal(c.local().URL, appLog())
+				} else {
+					u.leave(c.local().URL)
+				}
+			}
+		}
 		c, _ := loadConfig()
+		u.redraw()
 		reply(p, state(c))
 		u.pushConsole(p, c)
 	case "dnd":
@@ -1191,7 +1202,7 @@ func (u *ui) pageState(c Config) map[string]any {
 		list = append(list, e)
 	}
 	return u.upd.view().fields(map[string]any{"os": runtime.GOOS, "servers": list, "current": c.current(), "theme": c.Theme, "hasLocal": c.local() != nil,
-		"server": c.serverOn(), "hideLocal": c.HideLocal, "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
+		"server": c.serverOn(), "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
 		"shortcuts": c.Shortcuts.effective(), "hostName": join.MachineName(),
 		"fun": c.Fun, "lang": c.Lang, "zoom": zoomOf(c), "version": version.Short(version.Version)})
 }
@@ -1257,7 +1268,7 @@ func (u *ui) hello(c Config, server string) map[string]any {
 	out := map[string]any{
 		"app": "ir-app", "version": version.Short(version.Version), "name": name, "hostName": join.MachineName(),
 		"servers": list, "hasLocal": c.local() != nil, "server": c.serverOn(),
-		"hideLocal": c.HideLocal, "hideDock": c.HideDock, "dnd": c.DoNotDisturb,
+		"hideDock": c.HideDock, "dnd": c.DoNotDisturb,
 		"canRestart": true,
 		"railTilt":   c.railTilt(), "railAt": c.railAt(), "menuBarIcon": !c.HideMenuBarIcon, "menuBarBadge": c.MenuBarBadge,
 		"zoom": zoomOf(c), "shortcuts": c.Shortcuts.effective(),

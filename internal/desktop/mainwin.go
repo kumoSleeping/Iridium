@@ -796,11 +796,11 @@ func (u *ui) nextShown(address string) string {
 }
 
 // railOrder is the Iridiums in the rail's order: the list's, this computer's among the others
-// where it was added or dragged to (kumo, 2026-12-15), left out while hidden (Config.HideLocal).
+// where it was added or dragged to (kumo, 2026-12-15), left out while its server is off.
 func (u *ui) railOrder(c Config) []string {
 	var list []string
 	for _, s := range c.Servers {
-		if !s.Local || !c.HideLocal {
+		if !s.Local || c.serverOn() {
 			list = append(list, s.URL)
 		}
 	}

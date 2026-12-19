@@ -99,9 +99,9 @@ func TestRailServerOf(t *testing.T) {
 			t.Errorf("railServerOf(%q) = %q, want %q", raw, got, want)
 		}
 	}
-	c.HideLocal = true
+	c.NoServer = true
 	if got := railServerOf(c, "http://127.0.0.1:7810/"); got != "" {
-		t.Errorf("hidden local: %q", got)
+		t.Errorf("stopped local: %q", got)
 	}
 }
 

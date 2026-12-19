@@ -62,12 +62,12 @@ func TestRailOrderMixed(t *testing.T) {
 	if got := order(); got != "http://127.0.0.1:7810 https://b.example https://a.example" {
 		t.Fatalf("other dragged down: %s", got)
 	}
-	c.HideLocal = true
+	c.NoServer = true
 	if got := order(); got != "https://b.example https://a.example" {
-		t.Fatalf("hidden: %s", got)
+		t.Fatalf("stopped: %s", got)
 	}
 	// Kept as dragged, a new file's: read again, nothing moved.
-	c.HideLocal = false
+	c.NoServer = false
 	c.reorder("http://127.0.0.1:7810", "https://a.example")
 	if err := saveConfig(c); err != nil {
 		t.Fatal(err)

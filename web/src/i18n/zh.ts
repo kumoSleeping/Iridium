@@ -1547,7 +1547,6 @@ export const zh = {
   "app.badgeNumber": "数字",
   "app.badgeDot": "红点",
   "app.localServer": "本机服务",
-  "app.showLocalInRail": "服务器栏显示此电脑",
   "app.running": "运行中",
   "app.starting": "启动中",
   "app.stopped": "已停止",

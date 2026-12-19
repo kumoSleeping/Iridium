@@ -71,7 +71,6 @@ var enWords = map[string]string{
 	"收起服务器栏":             "Hide the server rail",
 	"展开服务器栏":             "Show the server rail",
 	"显示服务器栏":             "Show server rail",
-	"在左侧栏隐藏":             "Hide from the sidebar",
 	"移除":                 "Remove",
 	"取消":                 "Cancel",
 	"移除 %s？":             "Remove %s?",

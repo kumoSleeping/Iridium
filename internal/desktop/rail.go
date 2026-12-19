@@ -22,7 +22,7 @@ import (
 // left, as Discord's servers, drawn by the app itself (mygo's native UI): its tooltips and menus
 // show over the page beside it, which a page of 60 points could not. The Iridiums in the list's
 // order, this computer's among them where it was added or dragged to, no line between (kumo,
-// 2026-12-15; hidden: Config.HideLocal); + (添加服务器) after them; 设置 (the app's) at its foot.
+// 2026-12-15; shown while Config.serverOn()); + (添加服务器) after them; 设置 (the app's) at its foot.
 // On a Mac the system's three buttons are over its top (chrome.go lit). An Iridium's icon is its
 // face (Server.Face), else its name's first letter (Ir for this computer's):
 //   - resting: a circle; pointed at, it rounds into a square, its name beside it;
@@ -987,13 +987,11 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		if menu.Item(say("收起服务器栏")).Chosen() {
 			go u.setRailHidden(true)
 		}
-		menu.Separator()
-		if it.local {
-			if menu.Item(say("在左侧栏隐藏")).Chosen() {
-				go u.hideLocal(true)
+		if !it.local {
+			menu.Separator()
+			if menu.Item(say("移除")).Danger().Chosen() {
+				go u.removeServer(url, it.label)
 			}
-		} else if menu.Item(say("移除")).Danger().Chosen() {
-			go u.removeServer(url, it.label)
 		}
 	}, railMenu(r.pal))
 	if m.edit.url == it.url {
@@ -1220,18 +1218,6 @@ func (u *ui) removeServer(address, label string) {
 		u.gone(address)
 		u.redraw()
 	}
-}
-
-// hideLocal hides this computer's Iridium in the rail (on), or shows it again.
-func (u *ui) hideLocal(on bool) {
-	_, _ = updateConfig(func(c *Config) { c.HideLocal = on })
-	if on {
-		c, _ := loadConfig()
-		if l := c.local(); l != nil {
-			u.leave(l.URL)
-		}
-	}
-	u.redraw()
 }
 
 // tellTheme tells every page open but from (whose choice it is) the day or night chosen: an

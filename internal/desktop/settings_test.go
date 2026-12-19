@@ -61,7 +61,7 @@ func TestDesktopServerUpgrade(t *testing.T) {
 	}{
 		{"fresh", ""},
 		{"remote only", `{"servers":[{"url":"https://remote.example","loggedIn":true}],"current":"https://remote.example"}`},
-		{"stopped", `{"noServer":true,"hideLocal":true,"servers":[{"local":true,"url":"http://localhost:1234"},{"url":"https://remote.example","loggedIn":true}],"current":"https://remote.example"}`},
+		{"stopped", `{"noServer":true,"servers":[{"local":true,"url":"http://localhost:1234"},{"url":"https://remote.example","loggedIn":true}],"current":"https://remote.example"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -86,7 +86,7 @@ func TestDesktopServerUpgrade(t *testing.T) {
 					if len(c.Servers) != 1 || c.current() != addr {
 						t.Fatalf("fresh: %+v", c)
 					}
-				} else if len(c.Servers) != 2 || c.current() != remote || !c.server(remote).LoggedIn || c.HideLocal != (tt.name == "stopped") {
+				} else if len(c.Servers) != 2 || c.current() != remote || !c.server(remote).LoggedIn {
 					t.Fatalf("changed the previous window: %+v", c)
 				}
 			}

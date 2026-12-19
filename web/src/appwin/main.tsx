@@ -102,10 +102,6 @@ export function HomeRoot({ initialMode }: { initialMode?: HomeMode } = {}) {
         ...base,
         theme: patch.theme ?? base.theme,
         lang: patch.lang ?? base.lang,
-        mod:
-          patch.showLocalInRail !== undefined
-            ? { ...base.mod, web: { ...base.mod.web, showInRail: patch.showLocalInRail } }
-            : base.mod,
         prefs: nextPrefs,
       };
     });

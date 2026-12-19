@@ -1547,7 +1547,6 @@ export const en: Dict = {
   "app.badgeNumber": "Count",
   "app.badgeDot": "Red dot",
   "app.localServer": "Local server",
-  "app.showLocalInRail": "Show this computer in the server bar",
   "app.running": "Running",
   "app.starting": "Starting",
   "app.stopped": "Stopped",

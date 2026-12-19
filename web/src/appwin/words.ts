@@ -137,7 +137,6 @@ const EN: Record<string, string> = {
   按回合唤醒: "Wake per turn",
   活跃回合: "Active turns",
   运行网页服务: "Run web server",
-  左侧栏显示此电脑: "Show this computer in rail",
   公网隧道: "Public tunnel",
   接入的服务器: "Connected servers",
   暂无服务器: "No servers",

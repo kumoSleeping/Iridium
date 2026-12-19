@@ -69,11 +69,10 @@ type ConsoleAgentMod struct {
 }
 
 type ConsoleWebMod struct {
-	On         bool   `json:"on"`
-	Addr       string `json:"addr,omitempty"`
-	ShowInRail bool   `json:"showInRail"`
-	PublicOn   bool   `json:"publicOn"`
-	PublicURL  string `json:"publicUrl,omitempty"`
+	On        bool   `json:"on"`
+	Addr      string `json:"addr,omitempty"`
+	PublicOn  bool   `json:"publicOn"`
+	PublicURL string `json:"publicUrl,omitempty"`
 }
 
 type ConsoleMods struct {
@@ -115,10 +114,9 @@ type ConsolePrefs struct {
 	RailTint        string           `json:"railTint"`
 	FaceRim         string           `json:"faceRim"`
 	Zoom            float64          `json:"zoom"`
-	RailAt          string           `json:"railAt"`
-	RailTilt        string           `json:"railTilt"`
-	ShowLocalInRail bool             `json:"showLocalInRail"`
-	DND             bool             `json:"dnd"`
+	RailAt       string           `json:"railAt"`
+	RailTilt     string           `json:"railTilt"`
+	DND          bool             `json:"dnd"`
 	HideDock        bool             `json:"hideDock"`
 	MenuBarIcon     bool             `json:"menuBarIcon"`
 	MenuBarBadge    string           `json:"menuBarBadge"`
@@ -255,10 +253,9 @@ func (u *ui) consoleState(c Config) ConsoleState {
 			Picked: c.pickedAgents(),
 		},
 		Web: ConsoleWebMod{
-			On:         c.serverOn(),
-			Addr:       localAddrHost(c),
-			ShowInRail: !c.HideLocal,
-			PublicOn:   publicOn,
+			On:       c.serverOn(),
+			Addr:     localAddrHost(c),
+			PublicOn: publicOn,
 		},
 	}
 
@@ -345,10 +342,9 @@ func (u *ui) consoleState(c Config) ConsoleState {
 		RailTint:        c.railTint(),
 		FaceRim:         c.FaceRim,
 		Zoom:            zoomOf(c),
-		RailAt:          c.railAt(),
-		RailTilt:        c.railTilt(),
-		ShowLocalInRail: !c.HideLocal,
-		DND:             c.DoNotDisturb,
+		RailAt:       c.railAt(),
+		RailTilt:     c.railTilt(),
+		DND:          c.DoNotDisturb,
 		HideDock:        c.HideDock,
 		MenuBarIcon:     !c.HideMenuBarIcon,
 		MenuBarBadge:    cmp.Or(c.MenuBarBadge, "number"),
@@ -444,14 +440,13 @@ func (u *ui) consolePickFolder(p *mygo.Page) {
 
 func (u *ui) consoleSetMod(p *mygo.Page, body string) {
 	var req struct {
-		Mod        string   `json:"mod"`
-		On         *bool    `json:"on"`
-		Exec       *bool    `json:"exec"`
-		AllRoots   *bool    `json:"allRoots"`
-		Roots      []string `json:"roots"`
-		Picked     []string `json:"picked"`
-		ShowInRail *bool    `json:"showInRail"`
-		PublicOn   *bool    `json:"publicOn"`
+		Mod      string   `json:"mod"`
+		On       *bool    `json:"on"`
+		Exec     *bool    `json:"exec"`
+		AllRoots *bool    `json:"allRoots"`
+		Roots    []string `json:"roots"`
+		Picked   []string `json:"picked"`
+		PublicOn *bool    `json:"publicOn"`
 	}
 	if json.Unmarshal([]byte(body), &req) != nil {
 		return
@@ -525,11 +520,12 @@ func (u *ui) consoleSetMod(p *mygo.Page, body string) {
 				if c.AgentOn && slices.ContainsFunc(c.Servers, func(s Server) bool { return !s.Local && s.Link }) {
 					mode = "link"
 				}
-				_ = SetServerMode(mode)
+				if err := SetServerMode(mode); err == nil {
+					if l := c.local(); l != nil {
+						u.leave(l.URL)
+					}
+				}
 			}
-		}
-		if req.ShowInRail != nil {
-			u.hideLocal(!*req.ShowInRail)
 		}
 		c, _ = loadConfig()
 		u.redraw()

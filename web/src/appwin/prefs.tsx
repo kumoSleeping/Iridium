@@ -538,17 +538,6 @@ export function PrefsPage({
               />
             </PrefsField>
 
-            <PrefsField label={w("左侧栏显示此电脑")}>
-              <Switch
-                label={w("左侧栏显示此电脑")}
-                on={prefs.showLocalInRail}
-                onChange={(v) => {
-                  onPatchPrefs({ showLocalInRail: v });
-                  ask("ir:hidelocal:" + (v ? "off" : "on"));
-                }}
-              />
-            </PrefsField>
-
             <PrefsField label={w("风味装饰")}>
               <Switch
                 label={w("风味装饰")}

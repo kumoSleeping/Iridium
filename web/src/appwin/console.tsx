@@ -85,7 +85,6 @@ export type ConsolePrefs = {
   zoom: number;
   railAt: string; // "left" | "top"
   railTilt: string; // "left" | "straight" | "right"
-  showLocalInRail: boolean;
   dnd: boolean;
   hideDock: boolean;
   menuBarIcon: boolean;
@@ -137,7 +136,6 @@ export type ConsoleMods = {
   web: {
     on: boolean;
     addr?: string;
-    showInRail: boolean;
     publicOn: boolean;
     publicUrl?: string;
   };
@@ -188,7 +186,6 @@ export function defaultPrefs(st?: Partial<ConsoleState>): ConsolePrefs {
     zoom: 1,
     railAt: "left",
     railTilt: "right",
-    showLocalInRail: st?.mod?.web?.showInRail ?? true,
     dnd: false,
     hideDock: false,
     menuBarIcon: true,
@@ -206,7 +203,7 @@ export function emptyConsoleState(): ConsoleState {
       shell: { on: false, exec: true, allRoots: true, roots: [] },
       icu: { on: false, tccOk: true },
       agent: { on: false, picked: [] },
-      web: { on: false, addr: "127.0.0.1:7810", showInRail: true, publicOn: false },
+      web: { on: false, addr: "127.0.0.1:7810", publicOn: false },
     },
     agents: [],
     peers: [],
@@ -1033,10 +1030,6 @@ export function ConsolePage({
       return {
         ...cur,
         mod: { ...cur.mod, web: nextWeb },
-        prefs:
-          patch.showInRail !== undefined
-            ? { ...(cur.prefs ?? defaultPrefs(cur)), showLocalInRail: patch.showInRail }
-            : cur.prefs,
       };
     });
   };
@@ -1312,14 +1305,6 @@ export function ConsolePage({
         <div className={POP_ROW}>
           <span>{w("运行网页服务")}</span>
           <Switch on={st.mod.web.on} onChange={(on) => updateWeb({ on })} label={w("运行网页服务")} />
-        </div>
-        <div className={POP_ROW}>
-          <span>{w("左侧栏显示此电脑")}</span>
-          <Switch
-            on={st.mod.web.showInRail}
-            onChange={(showInRail) => updateWeb({ showInRail })}
-            label={w("左侧栏显示此电脑")}
-          />
         </div>
         <div className={POP_ROW}>
           <span>{w("公网隧道")}</span>
