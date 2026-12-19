@@ -12,8 +12,8 @@
 | 群组 | `all_groups`、`guilds` | 看得到哪些群组 |
 
 - Master 戴王冠，什么都有，别人改不了；只有 Master 和管理成员能改卡，不能改自己。
-- 没有自己那一行就是默认：本机的登录全部 Harness、无群组、无终端文件；对面的账号是这条 Link 的「全部账号」。
-- 每条 Link 第一张卡是「全部账号」，常开：它的 Harness 就是 Link 给出的种类（`offered`），群组就是 Link 共享的组。它既是没单独设过的账号的默认，也是每个账号的上限；单独设过的写「恢复默认」删掉那一行。
+- 没有自己那一行时：本机登录默认无 Harness、无群组；Link 对端账号默认为空（`EMPTY_LINK_DEFAULT`，不隐式分配任何 Harness 或群组），`local` 占位登录不进成员列表。
+- Link 页目前按人配置，服务端在写入或删除成员行时通过 `syncLinkScopeFromMembers` 同步出站 `offered` 与共享群组（删除时只缩不扩，#205）；判权仍以个人 `Harness ∩ offered` 为准。
 - Bot、脚本、定时唤醒只有 Harness、群组。没有行的应用照旧放行。
 - 「我的账号」收起时只写已绑定的节点（如「已绑定 otae」；一个未绑时写「未绑定」），不写未绑定计数。「已绑定 N」：同色是绑在一起的一组账号，N 是本机看得到的个数。
 - 迁移 106 把原来的 `agent:<kind>` 名单并进每人一行：本机行用到哪些种类就记哪些（全部就记 `*`），在任一种类上有 `Link` 档的记 ShareLink，然后删掉 `agent:*` 行。
@@ -113,17 +113,20 @@ Link 的 `on` 关闭时保留记录，停止提供全部能力。给出的 Agent
 
 ### 使用权限
 
-A 按给 B 的 Link 范围和名单判断。
+A 按给 B 的 Link 范围和名单判权，`admin`、`bash`、`harness`、`groups` 四轴各自独立。
 
 | B 请求的操作 | 所需权限 |
 |---|---|
+| `Choices` / `Open` / `PeerSessions` / `PeerQuota`、HTTP `GET internal/agents/{agent}/choices` | 个人 `Harness ∩ offered`（不要求 `all_groups` 或指定群组；未授种类返回 403） |
+| `Close`（释放 B 持有的会话） | 任一有效授权（`admin`、`bash`、`all`、任一群组或任一 `Harness ∩ offered`） |
+| `Decline`（拒绝共享群组） | `all`（全部群组） |
 | 将 A 的 Agent 加入或移出 B 的频道、归档、修改模式和模型、读取会话记录 | `bash` |
 | 叫起已在 B 频道的 A 的 Agent、回答自己回合的提问 | 按频道权限，免查 Link 名单 |
-| 在 A 的共享组查看频道、发言、新建频道 | `User[Guild]` 须获该组授权，`User` 及以上可用全部共享组 |
-| 在 A 的共享频道添加 A 的新 Agent | `User` 及以上，非 `Admin` 须使用频道目录并保留审批；`Admin` 可指定任意本机目录，不受共享组限制 |
-| 运行命令、使用终端或文件 | `Admin`（`bash`）；共享组不授予磁盘文件访问 |
+| 在 A 的共享组查看频道、发言、新建频道 | `all` 或获该群组授权 |
+| 在 A 的共享频道添加 A 的新 Agent | 对应共享组授权与 `Harness ∩ offered`；非 `admin` 须使用频道目录并保留审批，`admin` 可指定任意本机目录 |
+| 运行命令、使用终端或文件 | `bash`；共享组不授予磁盘文件访问 |
 
-A 通过 `GET internal/link/access` 将名单里的 `who` 和三项权限给 B，名单变更时推送。B 据此显示机器和添加入口，实际请求仍由 A 判权。
+A 通过 `GET internal/link/access` 将名单（含 `harness`；绑定账号只有 `Harness ∩ offered` 时也下发）推给 B。B 的 `receivedView` 按个人 `Harness ∩ offered` 保留 `Far`、`Shares` 和 `Received.Offered`，不因 `all=false` 清空；实际请求仍由 A 判权。
 
 ### 回程
 

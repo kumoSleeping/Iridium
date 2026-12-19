@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -352,5 +353,195 @@ func TestLinkedRowSaysWho(t *testing.T) {
 	l := rows[0].Data.Last
 	if l.Role != "user" || l.From != "Someone" || l.FromTerminal == "" || l.Nick != "" {
 		t.Fatalf("last %+v", *l)
+	}
+}
+
+func TestLinkHarnessDecoupledFromGroups(t *testing.T) {
+	a, b := start(t), start(t)
+	rm, _ := pairBoth(t, a, b)
+	id, ok := a.s.links.Of(b.s.self)
+	if !ok {
+		t.Fatal("no Link")
+	}
+	l, ok := a.s.links.Get(id)
+	if !ok {
+		t.Fatal("missing Link")
+	}
+	bLink, ok := b.s.links.ByApp(a.s.self)
+	if !ok {
+		t.Fatal("missing reverse transport")
+	}
+	group, err := a.s.st.AddWorkspace("shared", a.work+"/shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offers := []api.ServerLinkOffer{
+		{Login: "claude", Agent: api.AgentClaude},
+		{Login: "codex", Agent: api.AgentCodex},
+	}
+	allFalse := false
+	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &allFalse, Groups: &[]int64{group}, Offered: &offers}, nil)
+	if err := a.s.st.DropAccess("link:" + id); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok = a.s.links.Get(id); !ok {
+		t.Fatal("missing Link after patch")
+	}
+	claudeCh := a.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(a.work)})
+	codexCh := a.create(200, "socket", api.NewSession{Agent: api.AgentCodex, Cwd: atHost(a.work)})
+	claudeSID, codexSID := a.agentOf(claudeCh), a.agentOf(codexCh)
+
+	withClaudeAndGroup := b.addGuest("grp-h")
+	harnessOnly := b.addGuest("h-only")
+	allNoHarness := b.addGuest("no-harness")
+	for _, row := range []struct {
+		who   string
+		grant store.Access
+	}{
+		{b.s.personID(withClaudeAndGroup), store.Access{Admin: true, Bash: true, Guilds: []int64{group}, Harness: []string{"claude"}}},
+		{b.s.personID(harnessOnly), store.Access{Harness: []string{"claude"}}},
+		{b.s.personID(allNoHarness), store.Access{All: true, Harness: []string{}}},
+	} {
+		if err := a.s.st.ChangeAccess("link:"+id, row.who, "", &row.grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Restore the offered scope after member writes (which auto-union to member rows).
+	if err := a.s.links.SetScope(id, api.ServerLinkPatch{All: &allFalse, Groups: &[]int64{group}, Offered: &offers}); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = a.s.links.Get(id)
+
+	// 1. CheckCall + Link RPCs (Choices, Open, PeerSessions, PeerQuota, Close, Decline).
+	asPeer := func(login string) linkPeer {
+		t.Helper()
+		p, err := (linkPeer{s: a.s, l: l}).CheckCall(sessions.Msg{M: "Choices", Who: b.s.personID(login)})
+		if err != nil {
+			t.Fatalf("CheckCall Choices for %s: %v", login, err)
+		}
+		return p.(linkPeer)
+	}
+	checkCallErr := func(login, method string) error {
+		_, err := (linkPeer{s: a.s, l: l}).CheckCall(sessions.Msg{M: method, Who: b.s.personID(login)})
+		return err
+	}
+
+	// withClaudeAndGroup (all=false, guilds=[group], harness=[claude]):
+	pGroup := asPeer(withClaudeAndGroup)
+	if _, err := pGroup.Choices(t.Context(), "claude"); err != nil {
+		t.Fatalf("withClaudeAndGroup Choices claude: %v", err)
+	}
+	if _, err := pGroup.Choices(t.Context(), "codex"); err == nil {
+		t.Fatal("withClaudeAndGroup Choices codex should be denied")
+	}
+	if _, err := pGroup.Open(t.Context(), sessions.Open{Login: "codex"}); err == nil {
+		t.Fatal("withClaudeAndGroup Open codex should be denied")
+	}
+	if _, err := pGroup.Open(t.Context(), sessions.Open{Only: true, Resume: codexSID}); err == nil {
+		t.Fatal("withClaudeAndGroup Open Only codex should be denied")
+	}
+	if list, err := pGroup.PeerSessions(t.Context()); err != nil {
+		t.Fatalf("withClaudeAndGroup PeerSessions: %v", err)
+	} else {
+		var ids []string
+		for _, s := range list {
+			ids = append(ids, s.ID)
+		}
+		if !slices.Contains(ids, claudeSID) || slices.Contains(ids, codexSID) {
+			t.Fatalf("withClaudeAndGroup PeerSessions = %v, want claude only", ids)
+		}
+	}
+	if err := checkCallErr(withClaudeAndGroup, "PeerQuota"); err != nil {
+		t.Fatalf("withClaudeAndGroup PeerQuota CheckCall: %v", err)
+	}
+	if err := checkCallErr(withClaudeAndGroup, "Close"); err != nil {
+		t.Fatalf("withClaudeAndGroup Close CheckCall: %v", err)
+	}
+	if err := checkCallErr(withClaudeAndGroup, "Decline"); err == nil {
+		t.Fatal("withClaudeAndGroup Decline should still require all groups")
+	}
+	if _, err := rm.Choices(gate.NewContext(t.Context(), b.s.webWho(withClaudeAndGroup, "with-group")), "claude"); err != nil {
+		t.Fatalf("remote Choices claude with all=false: %v", err)
+	}
+	if _, err := rm.Choices(gate.NewContext(t.Context(), b.s.webWho(withClaudeAndGroup, "with-group")), "codex"); err == nil {
+		t.Fatal("remote Choices codex should be denied")
+	}
+
+	// harnessOnly (all=false, guilds=nil, harness=[claude]):
+	if err := checkCallErr(harnessOnly, "Choices"); err != nil {
+		t.Fatalf("harnessOnly Choices CheckCall: %v", err)
+	}
+	if err := checkCallErr(harnessOnly, "Open"); err != nil {
+		t.Fatalf("harnessOnly Open CheckCall: %v", err)
+	}
+	if err := checkCallErr(harnessOnly, "PeerSessions"); err != nil {
+		t.Fatalf("harnessOnly PeerSessions CheckCall: %v", err)
+	}
+	if err := checkCallErr(harnessOnly, "PeerQuota"); err != nil {
+		t.Fatalf("harnessOnly PeerQuota CheckCall: %v", err)
+	}
+	if code := a.asLogin(bLink.Token, harnessOnly, "GET", "/v1/internal/agents/claude/choices", nil, nil); code != 200 {
+		t.Fatalf("harnessOnly HTTP claude choices: %d", code)
+	}
+	if code := a.asLogin(bLink.Token, harnessOnly, "GET", "/v1/internal/agents/codex/choices", nil, nil); code != 403 {
+		t.Fatalf("harnessOnly HTTP codex choices: %d, want 403", code)
+	}
+
+	// allNoHarness (all=true, harness=[]):
+	for _, m := range []string{"Choices", "Open", "PeerSessions", "PeerQuota"} {
+		if err := checkCallErr(allNoHarness, m); err == nil {
+			t.Fatalf("allNoHarness %s should be denied", m)
+		}
+	}
+	if code := a.asLogin(bLink.Token, allNoHarness, "GET", "/v1/internal/agents/claude/choices", nil, nil); code != 403 {
+		t.Fatalf("allNoHarness HTTP claude choices: %d, want 403", code)
+	}
+
+	// 2. Denial wording points to an Admin on the providing node, not local settings.
+	if err := checkCallErr(allNoHarness, "Choices"); err == nil || strings.Contains(err.Error(), "Settings ›") || !strings.Contains(err.Error(), "Admin") {
+		t.Fatalf("unexpected denial wording: %v", err)
+	}
+	// Unknown method fails closed.
+	if err := checkCallErr(withClaudeAndGroup, "UnknownFutureMethod"); err == nil {
+		t.Fatal("unknown peer method should fail closed")
+	}
+
+	// 3. receivedGrant + receivedView + legacy b.ebb858b compatibility.
+	peer := a.s.self
+	b.s.receivedAccess.Store(peer, api.LinkAccess{
+		On:      true,
+		All:     true,
+		Offered: []string{"claude", "codex"},
+		Users: []api.MachineMember{
+			{Who: b.s.personID(withClaudeAndGroup), Admin: true, Bash: true, Guilds: []int64{group}, Harness: []string{"claude"}},
+			{Who: b.s.personID(harnessOnly), Harness: []string{"claude"}},
+			{Who: b.s.personID(allNoHarness), All: true, Harness: []string{}},
+		},
+	})
+	checkView := func(login string) *api.App {
+		app := &api.App{ID: peer, Far: true}
+		b.s.receivedView(caller{Identity: b.s.webWho(login, "")}, app)
+		return app
+	}
+	if app := checkView(withClaudeAndGroup); !app.Far || !slices.Equal(app.Shares, []string{"claude"}) || app.Received == nil {
+		t.Fatalf("withClaudeAndGroup view: far=%t shares=%v recv=%+v", app.Far, app.Shares, app.Received)
+	}
+	if app := checkView(harnessOnly); !app.Far || !slices.Equal(app.Shares, []string{"claude"}) || app.Received == nil || !slices.Equal(app.Received.Offered, []string{"claude"}) {
+		t.Fatalf("harnessOnly view: far=%t shares=%v recv=%+v", app.Far, app.Shares, app.Received)
+	}
+	if app := checkView(allNoHarness); app.Far || len(app.Shares) != 0 || app.Received == nil || len(app.Received.Offered) != 0 {
+		t.Fatalf("allNoHarness view: far=%t shares=%v recv=%+v", app.Far, app.Shares, app.Received)
+	}
+
+	// Legacy b.ebb858b provider (all=true, harness omitted / nil).
+	legacyUser := b.addGuest("legacy")
+	b.s.receivedAccess.Store(peer, api.LinkAccess{
+		On:      true,
+		All:     true,
+		Offered: []string{"codex"},
+		Users:   []api.MachineMember{{Who: b.s.personID(legacyUser), All: true}},
+	})
+	if app := checkView(legacyUser); !app.Far || !slices.Equal(app.Shares, []string{"codex"}) {
+		t.Fatalf("legacy b.ebb858b view: far=%t shares=%v", app.Far, app.Shares)
 	}
 }

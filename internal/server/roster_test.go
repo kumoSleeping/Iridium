@@ -166,7 +166,8 @@ func TestLinkRoster(t *testing.T) {
 	if err := a.s.links.SetGroups(link, []int64{group}); err != nil {
 		t.Fatal(err)
 	}
-	callA(hostFull, "PUT", path, specific, nil, 200)
+	// Use a raw map so empty harness serializes as "harness":[] instead of being omitted.
+	callA(hostFull, "PUT", path, map[string]any{"guilds": []int64{group}, "harness": []string{}}, nil, 200)
 	// The receiving node gets the read-only LinkAccess snapshot over WatchAccess:
 	// a restricted member sees only its own grant; a local admin sees the full read-only summary.
 	waitApp := func(login string, test func(api.App) bool) {

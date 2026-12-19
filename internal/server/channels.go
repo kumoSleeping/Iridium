@@ -77,7 +77,7 @@ func (s *Server) channelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/channels/{id}/continue", s.goOn)
 	mux.HandleFunc("GET /v1/internal/ats", s.atsGet)
 	mux.HandleFunc("GET /v1/internal/side", s.sideGet)
-	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.nonGuestOr(s.readsChoices, s.agentChoices))
+	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.nonGuestOr(s.readsAgentChoices, s.agentChoices))
 	mux.HandleFunc("GET /v1/internal/agents/{agent}/avatar", s.nonGuestOr(s.readsChoices, s.agentModelFace))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/injections", s.steers(s.injections))
 	s.profileRoutes(mux)

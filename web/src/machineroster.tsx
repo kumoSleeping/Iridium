@@ -91,7 +91,7 @@ function LoginMenu({ label, choices, pick }: { label: string; choices: Choice[];
 }
 
 export function isPersonLogin(node: string, id: string) {
-  return !!id && !isSeat(id) && who(node + "/" + id).kind === "person" && !AGENTS.includes(id as Agent);
+  return !!id && id !== "local" && !isSeat(id) && who(node + "/" + id).kind === "person" && !AGENTS.includes(id as Agent);
 }
 
 /** One row of a roster. grant: its own row's (none: it follows the wildcard row, or has none). */

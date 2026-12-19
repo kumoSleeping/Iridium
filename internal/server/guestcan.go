@@ -157,14 +157,22 @@ func (s *Server) webGuest(c caller, r *http.Request) bool {
 	return c.Web() && c.script == "" && r.URL.Query().Get("node") == "" && r.URL.Query().Get("app") == ""
 }
 
-// readsChoices: c reads what an agent to add or of a channel may run with (choices, roles,
-// personas): any web login (with host or guild access) or any linked caller with group/all access.
+// readsChoices: c reads what an agent to add or of a channel may run with (roles, personas,
+// model avatars): any web login (with host or guild access) or any linked caller with an offered
+// Harness or group/all access.
 func (s *Server) readsChoices(c caller, r *http.Request) bool {
+	return s.readsChoicesFor(c, r, "")
+}
+
+// readsAgentChoices guards GET /v1/internal/agents/{agent}/choices: bare local model lookups
+// follow the caller's Harness intersected with the Link's Offered kinds (no group requirement).
+func (s *Server) readsAgentChoices(c caller, r *http.Request) bool {
+	return s.readsChoicesFor(c, r, api.Agent(r.PathValue("agent")))
+}
+
+func (s *Server) readsChoicesFor(c caller, r *http.Request, bareKind api.Agent) bool {
 	q := r.URL.Query()
-	if s.hasAll(c) {
-		return true
-	}
-	if s.webGuest(c, r) {
+	if s.hasAll(c) || s.webGuest(c, r) {
 		return true
 	}
 	if c.Web() && c.script == "" && q.Get("node") != "" && q.Get("channel") == "" {
@@ -172,8 +180,15 @@ func (s *Server) readsChoices(c caller, r *http.Request) bool {
 			return s.readsShared(c, app) == nil
 		}
 	}
+	l, _, ok := s.turnLink(c)
+	if !ok {
+		return false
+	}
 	a := s.linkRights(c)
-	return (a.All || len(a.Guilds) > 0) && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")) || s.guestActs(c, q.Get("channel")))
+	if bareKind != "" && q.Get("node") == "" && q.Get("app") == "" && q.Get("channel") == "" {
+		return offersHarness(l, a, bareKind)
+	}
+	return (hasOfferedHarness(l, a) || a.All || len(a.Guilds) > 0) && (q.Get("node") == "" && q.Get("app") == "" || s.nonGuestAt(c, q.Get("channel")) || s.guestActs(c, q.Get("channel")))
 }
 
 // nonGuestAt: c acts on channel or session id as one not a guest, judged as its person (an

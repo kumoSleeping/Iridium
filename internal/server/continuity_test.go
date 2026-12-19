@@ -83,7 +83,9 @@ func TestLinkTurnRoles(t *testing.T) {
 	b.s.noteInput(sid, in, b.s.webWho(other, "observer"))
 	b.s.originNotice(session.Notice{Kind: session.NoticeTaken, Session: sid, Turn: "t", Text: in})
 	b.want(200, "agent", "GET", path, nil, nil)
-	a.want(200, "socket", "PUT", grantPath("link:"+id, who), api.MachineGrant{Harness: []string{}}, nil) // a row of nothing: no row is the Link's default
+	// Explicitly clear all, guilds, and harness: omitempty drops empty harness, and omitting
+	// all/guilds preserves prior group scope on a member write (roster.go).
+	a.want(200, "socket", "PUT", grantPath("link:"+id, who), map[string]any{"all": false, "guilds": []int64{}, "harness": []string{}}, nil) // a row of nothing: no row is the Link's default
 	b.want(403, "agent", "GET", path, nil, nil)
 }
 

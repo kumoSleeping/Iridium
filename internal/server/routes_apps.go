@@ -391,7 +391,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		full := out
 		out = publicApps(out, s.self)
 		for i, a := range out.Apps {
-			if a.LinkGrant != nil && a.LinkGrant.All {
+			if a.LinkGrant != nil && len(full.Apps[i].Shares) > 0 {
 				out.Apps[i].Far, out.Apps[i].Shares = full.Apps[i].Far, full.Apps[i].Shares
 			}
 		}

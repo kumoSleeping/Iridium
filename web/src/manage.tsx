@@ -3232,8 +3232,7 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
           title={<LinkWay text={t("link.dirOut", { name: peerName })} mark={t("link.sharing")} />}
           end={bash ? <Switch label={t("machines.on")} on={on} onChange={(v) => patch({ on: v })} /> : <span className="text-[11px] text-ink-3">{on ? t("manage.on") : t("manage.off")}</span>}
         >
-          {/* Off: what it would share stays, faint. Full permission & default config live in 成员与 Bot. */}
-          {/* What it shares is set on its 全部账号 card (成员与 Bot): here, one line of it. */}
+          {/* Off: what it would share stays, faint. Full permission config lives in 成员与 Bot. */}
           <div inert={!on || undefined} className={cn("flex flex-col transition-opacity duration-(--dur-2)", !on && "opacity-45")}>
             <Field label={t("settings.membersAndBots")} {...(manages && nav.jump ? { onClick: () => nav.jump?.(`m:${l.id}`) } : {})}>
               <Summary row={{ admin: false, all: !!scope.all, guilds: outFolders.map((g) => g.id), harness: offered, shareLink: false }} kinds={AGENTS} groups={shownGroups.length} />

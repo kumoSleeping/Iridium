@@ -7,6 +7,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -17,6 +18,18 @@ import (
 
 // everyKind is a grant of every kind: one whose Harness nothing here limits.
 var everyKind = store.Access{Harness: []string{api.AllHarness}}
+
+// offeredHarness returns the agent kinds present in both l.Offered and grant.Harness.
+func offeredHarness(l serverlink.Link, grant store.Access) []string {
+	g := api.MachineGrant(grant)
+	var kinds []string
+	for _, k := range offerKinds(l.Offered) {
+		if g.Uses(k) {
+			kinds = append(kinds, string(k))
+		}
+	}
+	return kinds
+}
 
 // harnessOf is the grant whose Harness and ShareLink say what h may use and offer here.
 func (s *Server) harnessOf(h caller) store.Access {
@@ -31,14 +44,7 @@ func (s *Server) harnessOf(h caller) store.Access {
 		if !valid || !ident.IsPerson(id.ID()) {
 			return everyKind // the other Iridium itself: what its Link offers (linkremote.go)
 		}
-		g := s.linkRights(h)
-		var kinds []string
-		for _, k := range offerKinds(l.Offered) {
-			if api.MachineGrant(g).Uses(k) {
-				kinds = append(kinds, string(k))
-			}
-		}
-		return store.Access{Harness: kinds}
+		return store.Access{Harness: offeredHarness(l, s.linkRights(h))}
 	}
 	if a, ok := s.hostRow(h.Identity); ok {
 		return a // an explicit host row, if set

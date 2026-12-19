@@ -73,7 +73,13 @@ func (s *Server) receivedGrant(c caller, app string) (store.Access, bool) {
 	var wildcard store.Access
 	for _, u := range a.Users {
 		all := u.All || (u.Harness == nil && (u.Admin || u.Bash) && len(u.Guilds) == 0)
-		g := store.Access{Admin: u.Admin, Bash: u.Bash, All: all, Guilds: u.Guilds}
+		harness := u.Harness
+		// Keep older providers that predate MachineMember.Harness (e.g. b.ebb858b on
+		// codex-a/b/c) working in the receiver's view; providers themselves read DB rows directly.
+		if harness == nil && all {
+			harness = []string{api.AllHarness}
+		}
+		g := store.Access{Admin: u.Admin, Bash: u.Bash, All: all, Guilds: u.Guilds, Harness: harness}
 		if u.Who == c.ID() {
 			return g, true
 		}
@@ -128,7 +134,7 @@ func (s *Server) linkAccess(l serverlink.Link) (api.LinkAccess, error) {
 	// A bound pair's login there with no row of its own: by its pair (docs/link.md "账号绑定").
 	for _, b := range s.bindRows() {
 		if _, had := a.Users[b.There]; b.State == store.BindBound && b.Peer == l.App && !had {
-			if g := s.linkGrant(l, gate.Identity{Self: s.self, Node: true, App: l.App, Login: strings.TrimPrefix(b.There, l.App+"/")}, true); g.All || len(g.Guilds) > 0 {
+			if g := s.linkGrant(l, gate.Identity{Self: s.self, Node: true, App: l.App, Login: strings.TrimPrefix(b.There, l.App+"/")}, true); g.All || len(g.Guilds) > 0 || hasOfferedHarness(l, g) {
 				out.Users = append(out.Users, accessMember(b.There, g))
 			}
 		}
@@ -216,6 +222,78 @@ func (s *Server) linkPerson(id gate.Identity) (string, bool) {
 	return id.ID(), !s.hasAllID(id)
 }
 
+func hasOfferedHarness(l serverlink.Link, grant store.Access) bool {
+	return len(offeredHarness(l, grant)) > 0
+}
+
+func offersHarness(l serverlink.Link, grant store.Access, kind api.Agent) bool {
+	return kind != "" && slices.Contains(offeredHarness(l, grant), string(kind))
+}
+
+func receivedShares(grant store.Access, offered []string) []string {
+	g := api.MachineGrant(grant)
+	var shares []string
+	for _, login := range offered {
+		if login == "" {
+			continue
+		}
+		// Live offers set Login == Agent; LinkAccess only carries Offer.Login today, so
+		// custom mismatched logins would need LinkAccess to carry the kind as well.
+		if g.Uses(api.Agent(login)) {
+			shares = append(shares, login)
+		}
+	}
+	return shares
+}
+
+func (s *Server) receivedHasShares(grant store.Access, app string) bool {
+	v, ok := s.receivedAccess.Load(app)
+	if !ok {
+		return false
+	}
+	a := v.(api.LinkAccess)
+	return a.On && len(receivedShares(grant, a.Offered)) > 0
+}
+
+func allowsPeerCall(l serverlink.Link, method string, grant store.Access) bool {
+	switch method {
+	case "Choices", "Open", "PeerSessions", "PeerQuota":
+		return hasOfferedHarness(l, grant)
+	case "Close":
+		return grant.Admin || grant.Bash || grant.All || len(grant.Guilds) > 0 || hasOfferedHarness(l, grant)
+	case "Decline":
+		return grant.All
+	default:
+		return false
+	}
+}
+
+func (p linkPeer) allowsKind(kind api.Agent) bool {
+	return kind != "" && api.MachineGrant(p.callerGrant).Uses(kind)
+}
+
+func (p linkPeer) denyKind(kind api.Agent) error {
+	return &access.Denied{
+		What: "using " + string(kind) + " on " + p.s.ownName(),
+		Need: access.NeedRule,
+		Rule: "requires " + string(kind) + " in this login's Harness, granted by an Admin on " + p.s.ownName(),
+	}
+}
+
+func (p linkPeer) peerCallDenied(l serverlink.Link, method string) *access.Denied {
+	what := "calling " + method + " over the Link"
+	switch method {
+	case "Choices", "Open", "PeerSessions", "PeerQuota":
+		return &access.Denied{
+			What: what,
+			Need: access.NeedRule,
+			Rule: "requires an offered kind in this login's Harness, granted by an Admin on " + p.s.ownName(),
+		}
+	default:
+		return &access.Denied{What: what, Need: access.NeedUser}
+	}
+}
+
 func (p linkPeer) CheckCall(m sessions.Msg) (sessions.Peer, error) {
 	// PeerUsage only reads rows already counted to the calling peer (p.whose()), so a peer can
 	// always read its own usage even when this Link is off or scoped to specific callers.
@@ -240,19 +318,25 @@ func (p linkPeer) CheckCall(m sessions.Msg) (sessions.Peer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !m.Limited && a.Users[l.App+"/*"].All {
-			p.callerAdmin = a.Users[l.App+"/*"].Admin || a.Users[l.App+"/*"].Bash
-			return p, nil
+		if !m.Limited {
+			grant := a.Users[l.App+"/*"]
+			if allowsPeerCall(l, m.M, grant) {
+				p.callerGrant = grant
+				p.callerAdmin = grant.Admin || grant.Bash
+				return p, nil
+			}
 		}
 	} else if node, login, ok := ident.Login(m.Who); ok && (node == l.App || (ident.ValidNode(node) && node != p.s.self)) {
 		id := gate.Identity{Node: true, App: node, Login: login, Self: p.s.self, Limited: m.Limited}
-		if grant := p.s.linkGrant(l, id, !m.Limited); grant.All {
+		grant := p.s.linkGrant(l, id, !m.Limited)
+		if allowsPeerCall(l, m.M, grant) {
+			p.callerGrant = grant
 			p.callerAdmin = grant.Admin || grant.Bash
 			return p, nil
 		}
-		return nil, p.s.deny(caller{Identity: id}, &access.Denied{What: what, Need: access.NeedUser})
+		return nil, p.s.deny(caller{Identity: id}, p.peerCallDenied(l, m.M))
 	}
-	return nil, p.s.deny(caller{Identity: gate.Identity{App: l.App, Self: p.s.self, Limited: m.Limited}}, &access.Denied{What: what, Need: access.NeedUser})
+	return nil, p.s.deny(caller{Identity: gate.Identity{App: l.App, Self: p.s.self, Limited: m.Limited}}, p.peerCallDenied(l, m.M))
 }
 
 // A return visit follows an active offer in the opposite direction and
@@ -341,19 +425,20 @@ func (s *Server) receivedView(c caller, a *api.App) {
 	}
 	access := v.(api.LinkAccess)
 	grant, _ := s.receivedGrant(c, a.ID)
-	g := api.MachineGrant{Admin: grant.Admin, Bash: grant.Bash, All: grant.All, Guilds: grant.Guilds}
+	g := api.MachineGrant{Admin: grant.Admin, Bash: grant.Bash, All: grant.All, Guilds: grant.Guilds, Harness: grant.Harness}
 	a.LinkGrant = &g
-	if !grant.All {
+	shares := receivedShares(grant, access.Offered)
+	if len(shares) == 0 {
 		a.Far = false
 		a.Shares = nil
-	} else if access.Offered != nil {
-		a.Shares = access.Offered
+	} else {
+		a.Shares = shares
 	}
 	if !c.Web() && !c.Host() {
 		return
 	}
 	full := s.panel(c) || grant.Admin
-	if !full && !grant.All && len(grant.Guilds) == 0 {
+	if !full && !grant.All && len(grant.Guilds) == 0 && len(shares) == 0 {
 		return
 	}
 	// The groups' faces are the sharing node's: fetched through it here (nodeFaceURL).
@@ -363,8 +448,12 @@ func (s *Server) receivedView(c caller, a *api.App) {
 	}
 	if !full {
 		access.Users = []api.MachineMember{accessMember(c.ID(), grant)}
-		if !grant.All {
+		if len(shares) == 0 {
 			access.Offered = nil
+		} else {
+			access.Offered = shares
+		}
+		if !grant.All {
 			access.All = false
 			access.Groups = grant.Guilds
 			access.Folders = slices.DeleteFunc(slices.Clone(access.Folders), func(g api.LinkGroup) bool { return !grant.Allows(g.ID) })

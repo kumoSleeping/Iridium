@@ -412,7 +412,7 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Web() && !s.nonGuest(c) {
 			grant, _ := s.receivedGrant(c, e.ID)
-			if !grant.All && len(grant.Guilds) == 0 {
+			if !grant.All && len(grant.Guilds) == 0 && !s.receivedHasShares(grant, e.ID) {
 				continue
 			}
 		}

@@ -221,6 +221,7 @@ type linkPeer struct {
 	s           *Server
 	l           serverlink.Link
 	callerAdmin bool
+	callerGrant store.Access
 }
 
 // whose is how the sessions B holds here are kept (heldKey: "held:<whose>/<session>"), and the
@@ -433,7 +434,7 @@ func (p linkPeer) resolveResume(ctx context.Context, arg, login string) (string,
 		return arg, nil
 	}
 	got, _, err := matchSessionPrefix(arg, rows, func(row api.Session) bool {
-		return p.canAttach(row, login)
+		return p.canAttach(row, login) && p.allowsKind(row.Agent)
 	})
 	return got, err
 }
@@ -451,6 +452,9 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		off, ok = p.now().Offer(o.Login)
 		if !ok {
 			return "", fmt.Errorf("%w: %s is not shared", session.ErrBadRequest, o.Login)
+		}
+		if !p.allowsKind(off.Agent) {
+			return "", p.denyKind(off.Agent)
 		}
 	}
 	here := ""
@@ -491,6 +495,8 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		if here != "" {
 			if st, err := s.m.State(here); err != nil || st.Channel {
 				here = ""
+			} else if !p.allowsKind(st.Session.Agent) {
+				return "", p.denyKind(st.Session.Agent)
 			}
 		}
 	}
@@ -516,6 +522,9 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 				return "", fmt.Errorf("%w: %s cannot be attached across nodes", session.ErrBadRequest, resume)
 			}
 			return "", fmt.Errorf("%w: %s is not shared", session.ErrBadRequest, cmp.Or(o.Login, string(st.Agent)))
+		}
+		if !p.allowsKind(st.Session.Agent) {
+			return "", p.denyKind(st.Session.Agent)
 		}
 		if st.Archived {
 			if err := s.m.ArchiveTree(ctx, resume, false); err != nil {
@@ -623,7 +632,7 @@ func (p linkPeer) PeerSessions(ctx context.Context) ([]api.Session, error) {
 	}
 	out := make([]api.Session, 0, len(rows))
 	for _, row := range rows {
-		if !p.canAttach(row, "") {
+		if !p.canAttach(row, "") || !p.allowsKind(row.Agent) {
 			continue
 		}
 		if row.Title == "" && p.s.ch != nil {
@@ -646,6 +655,9 @@ func (p linkPeer) Choices(ctx context.Context, login string) (api.AgentChoices, 
 	off, ok := p.now().Offer(login)
 	if !ok {
 		return api.AgentChoices{}, fmt.Errorf("%w: %s is not shared", session.ErrNotFound, login)
+	}
+	if !p.allowsKind(off.Agent) {
+		return api.AgentChoices{}, p.denyKind(off.Agent)
 	}
 	return p.s.choicesOf(ctx, caller{Identity: gate.HostIdentity}, off.Agent, true)
 }
@@ -707,7 +719,7 @@ func (p linkPeer) PeerQuota(ctx context.Context, offset int) (api.Quota, error) 
 	}
 	for _, q := range p.s.m.Quota().Agents {
 		for _, offer := range offered {
-			if offer.Agent == q.Agent && len(q.Windows) > 0 {
+			if offer.Agent == q.Agent && len(q.Windows) > 0 && p.allowsKind(offer.Agent) {
 				out.Agents = append(out.Agents, api.AgentQuota{Agent: q.Agent, Provider: q.Provider, Windows: slices.Clone(q.Windows), At: q.At, Live: q.Live})
 				break
 			}

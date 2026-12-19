@@ -108,6 +108,18 @@ describe("a Link's per-person sharing (Plan 1, #1022, #1054)", () => {
     expect(sideRow.querySelector(".lucide-folder")).toBeTruthy();
   });
 
+  test("local placeholder login is hidden from LinkMembers", async () => {
+    const withLocal = [
+      ...PEER_LOGINS,
+      { id: "local", app: "ir_bee", name: "Iridium", online: false, approvedAt: 1 },
+    ] as never[];
+    const el = await draw(<LinkMembers l={LINK} peerLogins={withLocal} manage />);
+    expect(el.querySelector('[data-member="ir_bee/alice"]')).toBeTruthy();
+    expect(el.querySelector('[data-member="ir_bee/bob"]')).toBeTruthy();
+    expect(el.querySelector('[data-member="ir_bee/local"]')).toBeNull();
+    expect(el.textContent).not.toContain("Iridium");
+  });
+
   test("received groups carry their avatar and folder colour", async () => {
     const peer = { ...BEE, received: { offered: ["codex"], on: true, all: false, groups: [7, 8], folders: [{ id: 7, name: "far", avatar: "/v1/internal/nodes/ir_bee/avatar?src=x" }, { id: 8, name: "tinted", color: "green" }], users: [] } } as App;
     const el = await draw(<LinkDetail peer={peer} />);
