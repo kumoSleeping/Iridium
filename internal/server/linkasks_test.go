@@ -101,8 +101,8 @@ func TestLinkAccessAskAndReverseOffer(t *testing.T) {
 		t.Fatalf("set spokeMember per-person grant: %d", code)
 	}
 	hubLink, _ = hub.s.links.ByApp(spoke.s.self)
-	if gotKinds := offerKinds(hubLink.Offered); len(gotKinds) != 2 || !slices.Contains(gotKinds, api.AgentPi) || !slices.Contains(gotKinds, api.AgentDsh) || hubLink.All || !slices.Equal(hubLink.Groups, []int64{g1, g2}) {
-		t.Fatalf("expected auto-synced union scope [pi dsh] & [%d %d], got kinds=%v all=%t groups=%v", g1, g2, gotKinds, hubLink.All, hubLink.Groups)
+	if gotKinds := offerKinds(hubLink.Offered); !slices.Equal(gotKinds, []api.Agent{api.AgentClaude, api.AgentCodex}) || !hubLink.All || len(hubLink.Groups) != 0 {
+		t.Fatalf("member edits must not rewrite Link ceiling, got kinds=%v all=%t groups=%v", gotKinds, hubLink.All, hubLink.Groups)
 	}
 	if stranger := hub.s.linkRow(hubLink, spoke.s.personID("stranger"), true); stranger.Admin || stranger.All || len(stranger.Guilds) != 0 || len(stranger.Harness) != 0 {
 		t.Fatalf("unconfigured stranger should have zero permissions, got %+v", stranger)
@@ -147,12 +147,15 @@ func TestLinkAccessAskAndReverseOffer(t *testing.T) {
 		t.Fatalf("stranger should still have zero permissions, got %+v", def)
 	}
 
-	// 4. Deleting a member row re-computes the Link's union scope downward.
+	// 4. Deleting a member row revokes that member without rewriting the Link's ceiling.
 	if code := hub.asLogin(hub.s.webToken, hubAdmin, "DELETE", grantPath("link:"+hubLink.ID, spoke.s.personID(spokeAdmin)), nil, nil); code != 200 {
 		t.Fatalf("delete spokeAdmin grant: %d", code)
 	}
 	hubLink, _ = hub.s.links.ByApp(spoke.s.self)
-	if gotKinds := offerKinds(hubLink.Offered); slices.Contains(gotKinds, api.AgentDsh) || !slices.Contains(gotKinds, api.AgentClaude) || !slices.Contains(gotKinds, api.AgentPi) || hubLink.All || !slices.Equal(hubLink.Groups, []int64{g1}) {
-		t.Fatalf("expected scope shrunk after deleting spokeAdmin to [claude pi] & [%d], got kinds=%v all=%t groups=%v", g1, gotKinds, hubLink.All, hubLink.Groups)
+	if gotKinds := offerKinds(hubLink.Offered); !slices.Equal(gotKinds, []api.Agent{api.AgentClaude, api.AgentCodex}) || !hubLink.All || len(hubLink.Groups) != 0 {
+		t.Fatalf("deleting member must leave Link ceiling intact, got kinds=%v all=%t groups=%v", gotKinds, hubLink.All, hubLink.Groups)
+	}
+	if gone := hub.s.linkRow(hubLink, spoke.s.personID(spokeAdmin), true); gone.Admin || len(gone.Harness) != 0 || len(gone.Guilds) != 0 {
+		t.Fatalf("deleted spokeAdmin should have zero permissions, got %+v", gone)
 	}
 }

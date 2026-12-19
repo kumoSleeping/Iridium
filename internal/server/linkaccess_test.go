@@ -599,3 +599,116 @@ func TestReadsSharedAllowsHarnessOnly(t *testing.T) {
 		t.Fatalf("empty caller choices?node=%s returned %d, want 403", peer, code)
 	}
 }
+
+func TestLinkCeilingIntersectsMemberRows(t *testing.T) {
+	a, b := start(t), start(t)
+	pairBoth(t, a, b)
+	id, ok := a.s.links.Of(b.s.self)
+	if !ok {
+		t.Fatal("missing Link")
+	}
+	g1, err := a.s.st.AddWorkspace("one", a.work+"/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2, err := a.s.st.AddWorkspace("two", a.work+"/two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := b.addGuest("alice")
+	aliceWho := b.s.personID(alice)
+	allFalse := false
+	initialOffers := []api.ServerLinkOffer{
+		{Login: "claude", Agent: api.AgentClaude},
+		{Login: "agy", Agent: api.AgentAgy},
+	}
+	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{
+		All:     &allFalse,
+		Groups:  &[]int64{g1, g2},
+		Offered: &initialOffers,
+	}, nil)
+	a.want(200, "socket", "PUT", grantPath("link:"+id, aliceWho), map[string]any{
+		"all":     false,
+		"guilds":  []int64{g1, g2},
+		"harness": []string{"claude", "agy"},
+	}, nil)
+
+	lk, _ := a.s.links.Get(id)
+	peer := linkPeer{s: a.s, l: lk}
+	checkKind := func(method string, kind api.Agent) error {
+		p, err := peer.CheckCall(sessions.Msg{M: method, Who: aliceWho})
+		if err != nil {
+			return err
+		}
+		if !p.(linkPeer).allowsKind(kind) {
+			return p.(linkPeer).denyKind(kind)
+		}
+		return nil
+	}
+	if err := checkKind("Choices", api.AgentClaude); err != nil {
+		t.Fatalf("claude under ceiling: %v", err)
+	}
+	if err := checkKind("Choices", api.AgentAgy); err != nil {
+		t.Fatalf("agy under ceiling: %v", err)
+	}
+
+	// Narrowing the ceiling removes agy and g2 immediately without wiping Alice's row.
+	narrowOffers := []api.ServerLinkOffer{{Login: "claude", Agent: api.AgentClaude}}
+	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{
+		All:     &allFalse,
+		Groups:  &[]int64{g1},
+		Offered: &narrowOffers,
+	}, nil)
+	if err := checkKind("Choices", api.AgentClaude); err != nil {
+		t.Fatalf("claude after narrow: %v", err)
+	}
+	if err := checkKind("Choices", api.AgentAgy); err == nil {
+		t.Fatal("agy should be blocked once removed from ceiling")
+	}
+	list, err := a.s.st.AccessList("link:" + id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := list.Users[aliceWho]; !slices.Equal(row.Harness, []string{"claude", "agy"}) || !slices.Equal(row.Guilds, []int64{g1, g2}) {
+		t.Fatalf("member row was unexpectedly pruned: %+v", row)
+	}
+
+	// Editing a member row never widens the Link's ceiling.
+	a.want(200, "socket", "PUT", grantPath("link:"+id, aliceWho), map[string]any{
+		"all":     false,
+		"guilds":  []int64{g1, g2},
+		"harness": []string{"claude", "agy", "codex"},
+	}, nil)
+	lk, _ = a.s.links.Get(id)
+	if lk.All || !slices.Equal(lk.Groups, []int64{g1}) || !slices.Equal(offerKinds(lk.Offered), []api.Agent{api.AgentClaude}) {
+		t.Fatalf("member write widened Link ceiling: all=%t groups=%v offered=%v", lk.All, lk.Groups, lk.Offered)
+	}
+	if err := checkKind("Choices", api.AgentCodex); err == nil {
+		t.Fatal("codex outside ceiling should be blocked")
+	}
+
+	// receivedView clamps LinkGrant and non-full Received.Groups to the ceiling.
+	b.s.receivedAccess.Store(a.s.self, api.LinkAccess{
+		On:      true,
+		All:     false,
+		Groups:  []int64{g1},
+		Offered: []string{"claude"},
+		Folders: []api.LinkGroup{{ID: g1, Name: "one"}},
+		Users:   []api.MachineMember{{Who: aliceWho, All: false, Guilds: []int64{g1, g2}, Harness: []string{"claude", "agy"}}},
+	})
+	app := &api.App{ID: a.s.self, Far: true}
+	b.s.receivedView(caller{Identity: b.s.webWho(alice, "")}, app)
+	if !slices.Equal(app.Shares, []string{"claude"}) || app.LinkGrant == nil || !slices.Equal(app.LinkGrant.Guilds, []int64{g1}) || app.Received == nil || !slices.Equal(app.Received.Groups, []int64{g1}) {
+		t.Fatalf("receivedView not clamped to ceiling: shares=%v grant=%+v recv=%+v", app.Shares, app.LinkGrant, app.Received)
+	}
+
+	// Widening the ceiling back immediately restores Alice's preserved agy grant.
+	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{
+		All:     &allFalse,
+		Groups:  &[]int64{g1, g2},
+		Offered: &initialOffers,
+	}, nil)
+	if err := checkKind("Choices", api.AgentAgy); err != nil {
+		t.Fatalf("agy should be restored after ceiling widened: %v", err)
+	}
+}

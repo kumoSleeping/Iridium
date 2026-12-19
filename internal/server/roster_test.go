@@ -188,7 +188,7 @@ func TestLinkRoster(t *testing.T) {
 		return app.LinkGrant != nil && !app.LinkGrant.Bash && !app.LinkGrant.All && slices.Equal(app.LinkGrant.Guilds, []int64{group}) && !app.Far && len(app.Shares) == 0 && r != nil && len(r.Users) == 1 && r.Users[0].Who == b.s.personID(reader) && len(r.Folders) == 1 && r.Folders[0].ID == group
 	})
 	waitApp(localAdmin, func(app api.App) bool {
-		return app.LinkGrant != nil && app.LinkGrant.All && app.Received != nil && len(app.Received.Users) >= 2 && app.Far
+		return app.LinkGrant != nil && !app.LinkGrant.All && slices.Equal(app.LinkGrant.Guilds, []int64{group}) && app.Received != nil && len(app.Received.Users) >= 2 && app.Far
 	})
 	callA(hostFull, "PUT", path, api.MachineGrant{All: true}, nil, 200)
 	callA(hostFull, "PUT", grantPath(machine, b.s.self+"/*"), specific, nil, 200)

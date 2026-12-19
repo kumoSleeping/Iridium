@@ -269,14 +269,14 @@ func allowsPeerCall(l serverlink.Link, method string, grant store.Access) bool {
 }
 
 func (p linkPeer) allowsKind(kind api.Agent) bool {
-	return kind != "" && api.MachineGrant(p.callerGrant).Uses(kind)
+	return offersHarness(p.now(), p.callerGrant, kind)
 }
 
 func (p linkPeer) denyKind(kind api.Agent) error {
 	return &access.Denied{
 		What: "using " + string(kind) + " on " + p.s.ownName(),
 		Need: access.NeedRule,
-		Rule: "requires " + string(kind) + " in this login's Harness, granted by an Admin on " + p.s.ownName(),
+		Rule: "requires " + string(kind) + " in this Link's offered scope and this login's Harness, granted by an Admin on " + p.s.ownName(),
 	}
 }
 
@@ -425,7 +425,18 @@ func (s *Server) receivedView(c caller, a *api.App) {
 	}
 	access := v.(api.LinkAccess)
 	grant, _ := s.receivedGrant(c, a.ID)
-	g := api.MachineGrant{Admin: grant.Admin, Bash: grant.Bash, All: grant.All, Guilds: grant.Guilds, Harness: grant.Harness}
+	g := api.MachineGrant{Admin: grant.Admin, Bash: grant.Bash, All: grant.All && access.All, Harness: grant.Harness}
+	if access.All {
+		g.Guilds = grant.Guilds
+	} else if grant.All {
+		g.Guilds = slices.Clone(access.Groups)
+	} else {
+		for _, id := range grant.Guilds {
+			if access.Shares(id) {
+				g.Guilds = append(g.Guilds, id)
+			}
+		}
+	}
 	a.LinkGrant = &g
 	shares := receivedShares(grant, access.Offered)
 	if len(shares) == 0 {
@@ -447,6 +458,7 @@ func (s *Server) receivedView(c caller, a *api.App) {
 		access.Folders[i].Avatar = nodeFaceURL(a.ID, access.Folders[i].Avatar)
 	}
 	if !full {
+		prev := access
 		access.Users = []api.MachineMember{accessMember(c.ID(), grant)}
 		if len(shares) == 0 {
 			access.Offered = nil
@@ -455,7 +467,12 @@ func (s *Server) receivedView(c caller, a *api.App) {
 		}
 		if !grant.All {
 			access.All = false
-			access.Groups = grant.Guilds
+			access.Groups = nil
+			for _, id := range grant.Guilds {
+				if prev.Shares(id) {
+					access.Groups = append(access.Groups, id)
+				}
+			}
 			access.Folders = slices.DeleteFunc(slices.Clone(access.Folders), func(g api.LinkGroup) bool { return !grant.Allows(g.ID) })
 		}
 	}

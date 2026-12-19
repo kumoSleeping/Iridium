@@ -115,6 +115,7 @@ beforeEach(() => {
   vi.spyOn(api, "apps").mockResolvedValue({ apps: [HOST, MAC, PEER], logins: LOGINS, invites: [], links: [OUT_LINK] } as never);
   vi.spyOn(api, "access").mockResolvedValue({ master: "", users: [] });
   setCarried("guilds", { guilds: [{ id: 1, name: "proj", path: "/w" }], folders: [] });
+  setCarried("list", [{ id: "c1", title: "Alpha", agent: "", cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, workspace: 1 }] as never);
   vi.stubGlobal("fetch", async () => new Response("{}", { status: 404, headers: { "content-type": "application/json" } }));
 });
 
@@ -185,17 +186,16 @@ describe("Settings v3 (S2)", () => {
     expect(el.textContent).toContain(t("link.askAccess"));
     expect(el.textContent).not.toContain("/*");
 
-    // Clicking outbound summary jumps to 成员 › StarFX-GServ (pure per-person cards + 批量设置, zero rule cards).
+    // Clicking outbound summary jumps to 成员 › StarFX-GServ (total scope ceiling + per-person cards).
     const outSummaryBtn = [...card.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("members.groupCount", { n: 1 })))!;
     await click(outSummaryBtn);
-    expect(el.textContent).not.toContain(t("members.openScope"));
-    expect(el.textContent).not.toContain(t("members.defaultAccess"));
+    expect(el.querySelector('[data-member="scope"]')).not.toBeNull();
     const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_starfx/alice"]')!;
     await click(aliceCard.querySelector<HTMLElement>('[role="button"]'));
     const everyGroup = [...aliceCard.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)][0]!;
     expect(everyGroup.textContent).toBe(t("members.all"));
     await click(everyGroup);
-    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", expect.objectContaining({ all: true, guilds: [] }));
+    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", expect.objectContaining({ all: false, guilds: [1] }));
 
     // Account binding (我的账号) lives on the user's own kumo (me) personal page.
     await click(el.querySelector<HTMLElement>('[data-flip="settings:me"]')!);

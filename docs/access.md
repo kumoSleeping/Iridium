@@ -13,7 +13,7 @@
 
 - Master 戴王冠，什么都有，别人改不了；只有 Master 和管理成员能改卡，不能改自己。
 - 没有自己那一行时：本机登录默认无 Harness、无群组；Link 对端账号默认为空（`EMPTY_LINK_DEFAULT`，不隐式分配任何 Harness 或群组），`local` 占位登录不进成员列表。
-- Link 页目前按人配置，服务端在写入或删除成员行时通过 `syncLinkScopeFromMembers` 同步出站 `offered` 与共享群组（删除时只缩不扩，#205）；判权仍以个人 `Harness ∩ offered` 为准。
+- Link 页顶部设「总范围」上限卡（`offered`、`all_groups`、`groups`），修改成员行不会反向扩大总范围。实际生效为 `总范围 ∩ 成员行`；收窄上限时保留成员行原勾选（超出项标 `超上限`，重新放开后恢复）。
 - Bot、脚本、定时唤醒只有 Harness、群组。没有行的应用照旧放行。
 - 「我的账号」收起时只写已绑定的节点（如「已绑定 otae」；一个未绑时写「未绑定」），不写未绑定计数。「已绑定 N」：同色是绑在一起的一组账号，N 是本机看得到的个数。
 - 迁移 106 把原来的 `agent:<kind>` 名单并进每人一行：本机行用到哪些种类就记哪些（全部就记 `*`），在任一种类上有 `Link` 档的记 ShareLink，然后删掉 `agent:*` 行。
@@ -126,7 +126,7 @@ A 按给 B 的 Link 范围和名单判权，`admin`、`bash`、`harness`、`grou
 | 在 A 的共享频道添加 A 的新 Agent | 对应共享组授权与 `Harness ∩ offered`；非 `admin` 须使用频道目录并保留审批，`admin` 可指定任意本机目录 |
 | 运行命令、使用终端或文件 | `bash`；共享组不授予磁盘文件访问 |
 
-A 通过 `GET internal/link/access` 将名单（含 `harness`；绑定账号只有 `Harness ∩ offered` 时也下发）推给 B。B 的 `receivedView` 按个人 `Harness ∩ offered` 保留 `Far`、`Shares` 和 `Received.Offered`，不因 `all=false` 清空；实际请求仍由 A 判权。
+A 通过 `GET internal/link/access` 将总范围和名单（含 `harness`；绑定账号只有 `Harness ∩ offered` 时也下发）推给 B。B 的 `receivedView` 按 `总范围 ∩ 成员行` 保留 `Far`、`Shares`、`Offered` 和可见群组，不因 `all=false` 清空；实际请求仍由 A 判权。
 
 ### 回程
 

@@ -10,6 +10,7 @@ import { api, queryClient } from "../src/api/client";
 import type { App, Me, Need, ServerLink, Session } from "../src/api/types.gen";
 import { ConfirmCard } from "../src/confirms";
 import { t } from "../src/i18n";
+import { accessQ } from "../src/machineroster";
 import { LinkDetail } from "../src/manage";
 import { LinkMembers } from "../src/members";
 import { setCarried } from "../src/store";
@@ -66,27 +67,58 @@ const PEER_LOGINS = [
   { id: "bob", app: "ir_bee", name: "Bob", online: false, approvedAt: 1 },
 ] as never[];
 
-describe("a Link's per-person sharing (Plan 1, #1022, #1054)", () => {
-  test("no ceiling/default rule cards or header 批量设置/Link 设置 buttons; per-person group chips write at once", async () => {
+describe("a Link's ceiling and per-person sharing (Scheme A)", () => {
+  test("total scope card sits above member cards and writes via api.patchLink", async () => {
+    const link: ServerLink = { ...LINK, offered: [{ login: "claude", agent: "claude", state: "ok" }], all: false, groups: [1, 2] };
+    const patchLink = vi.spyOn(api, "patchLink").mockImplementation(async (_id, p) => ({ ...link, ...p } as ServerLink));
     const setAccess = vi.spyOn(api, "setAccess").mockImplementation(async (_m, who, g) => ({ who, admin: !!g.admin, bash: !!g.admin, ...g }));
-    const el = await draw(<LinkMembers l={LINK} peerLogins={PEER_LOGINS} manage />);
-    expect(el.textContent).not.toContain(t("members.openScope"));
-    expect(el.textContent).not.toContain(t("members.defaultAccess"));
-    expect(el.textContent).not.toContain("Batch set");
-    expect(el.textContent).not.toContain("Link Settings");
-    expect(el.querySelector('[data-member="scope"]')).toBeNull();
-    expect(el.querySelector('[data-member="ir_bee/*"]')).toBeNull();
-    expect(el.querySelector("[data-batch-panel]")).toBeNull();
+    const el = await draw(<LinkMembers l={link} peerLogins={PEER_LOGINS} manage />);
+    const scopeCard = el.querySelector<HTMLElement>('[data-member="scope"]')!;
+    expect(scopeCard).toBeTruthy();
+    expect(scopeCard.textContent).toContain(t("members.ceiling"));
+    expect(scopeCard.textContent).toContain(t("members.ceilingTag"));
+    await click(scopeCard.querySelector('[role="button"]'));
 
-    // Unfold Alice's card -> all groups start unpicked.
+    const scopeH = scopeCard.querySelector<HTMLElement>('[role="group"][aria-label="Harness"]')!;
+    await click([...scopeH.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Codex"));
+    expect(patchLink).toHaveBeenLastCalledWith("l1", { offered: [{ login: "claude", agent: "claude" }, { login: "codex", agent: "codex" }] });
+
+    const scopeG = scopeCard.querySelector<HTMLElement>(`[role="group"][aria-label="${t("members.groups")}"]`)!;
+    await click([...scopeG.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "side"));
+    expect(patchLink).toHaveBeenLastCalledWith("l1", { all: false, groups: [1] });
+
+    // Unfold Alice's card -> EMPTY_LINK_DEFAULT starts unpicked; group 2 is blocked by narrowed ceiling.
     const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_bee/alice"]')!;
     await click(aliceCard.querySelector('[role="button"]'));
     expect(chips(aliceCard).map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([[t("members.all"), "false"], ["proj", "false"], ["side", "false"]]);
+    expect(chipOf(aliceCard, "side")!.disabled).toBe(true);
     await click(chipOf(aliceCard, "proj"));
     expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ all: false, guilds: [1] }));
     expect(chipOf(aliceCard, "proj")!.getAttribute("aria-checked")).toBe("true");
-    await click(chipOf(aliceCard, t("members.all")));
-    expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ all: true, guilds: [] }));
+  });
+
+  test("narrowing ceiling keeps member picks visible as capped and allows unchecking them", async () => {
+    const setAccess = vi.spyOn(api, "setAccess").mockImplementation(async (_m, who, g) => ({ who, admin: !!g.admin, bash: !!g.admin, ...g }));
+    queryClient.setQueryData(
+      accessQ("link:l1").queryKey,
+      { master: "", users: [{ who: "ir_bee/alice", admin: false, bash: false, all: false, guilds: [1, 2], harness: ["claude", "codex"] }] },
+    );
+    const link: ServerLink = { ...LINK, offered: [{ login: "claude", agent: "claude", state: "ok" }], all: false, groups: [1] };
+    const el = await draw(<LinkMembers l={link} peerLogins={PEER_LOGINS} manage />);
+    const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_bee/alice"]')!;
+    expect(aliceCard.textContent).toContain(t("members.capped"));
+    await click(aliceCard.querySelector('[role="button"]'));
+    const hGroup = aliceCard.querySelector<HTMLElement>('[role="group"][aria-label="Harness"]')!;
+    const codexBtn = [...hGroup.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Codex")!;
+    expect(codexBtn.disabled).toBe(false);
+    expect(codexBtn.className).toContain("line-through");
+    await click(codexBtn);
+    expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ harness: ["claude"] }));
+    const sideBtn = chipOf(aliceCard, "side")!;
+    expect(sideBtn.disabled).toBe(false);
+    expect(sideBtn.className).toContain("line-through");
+    await click(sideBtn);
+    expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ all: false, guilds: [1] }));
   });
 
   test("group chips show custom group avatar and folder colour tags via FolderMark", async () => {
@@ -97,7 +129,8 @@ describe("a Link's per-person sharing (Plan 1, #1022, #1054)", () => {
       ],
       folders: [{ path: "/s", color: "blue" }],
     });
-    const el = await draw(<LinkMembers l={LINK} peerLogins={PEER_LOGINS} manage />);
+    const link: ServerLink = { ...LINK, all: true };
+    const el = await draw(<LinkMembers l={link} peerLogins={PEER_LOGINS} manage />);
     const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_bee/alice"]')!;
     await click(aliceCard.querySelector('[role="button"]'));
     const projRow = chipOf(aliceCard, "proj")!;

@@ -707,6 +707,8 @@ export function GroupChip({
   onClick,
   disabled,
   kind = "toggle",
+  capped,
+  title,
   className,
 }: {
   face?: ReactNode;
@@ -715,12 +717,22 @@ export function GroupChip({
   onClick?: () => void;
   disabled?: boolean;
   kind?: "toggle" | "action";
+  capped?: boolean;
+  title?: string;
   className?: string;
 }) {
-  const look = cn("flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--dur-2)", on ? "g-picked text-ink" : "g-tag text-ink-3", className);
-  if (!onClick)
+  const look = cn(
+    "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow,opacity] duration-(--dur-2)",
+    capped
+      ? "bg-transparent text-ink-3 line-through opacity-80 outline-1 -outline-offset-1 outline-dashed outline-[color-mix(in_oklch,var(--tag-orange)_60%,transparent)]"
+      : on
+        ? "g-picked text-ink"
+        : "g-tag text-ink-3",
+    className,
+  );
+  if (!onClick && !disabled)
     return (
-      <span className={look}>
+      <span title={title} className={look}>
         {face}
         {name}
       </span>
@@ -728,6 +740,7 @@ export function GroupChip({
   return (
     <button
       type="button"
+      title={title}
       role={kind === "toggle" ? "checkbox" : undefined}
       aria-checked={kind === "toggle" ? on : undefined}
       disabled={disabled}
@@ -735,10 +748,12 @@ export function GroupChip({
       className={cn(
         "group g-press enabled:cursor-pointer",
         look,
-        on
-          ? "enabled:hover:bg-fill enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--ink)_20%,transparent)]"
-          : "enabled:hover:bg-(--wash) enabled:hover:text-ink enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--ink)_22%,transparent)]",
-        "disabled:opacity-60",
+        capped
+          ? "enabled:hover:opacity-100"
+          : on
+            ? "enabled:hover:bg-fill enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--ink)_20%,transparent)]"
+            : "enabled:hover:bg-(--wash) enabled:hover:text-ink enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--ink)_22%,transparent)]",
+        "disabled:opacity-50",
       )}
     >
       {face}
