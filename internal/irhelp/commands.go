@@ -3,6 +3,19 @@ package irhelp
 // Each admin command's -h / --help (kumo #76): how it is written, what it does step by step, and
 // a few examples. In the language of the command's own messages.
 var commands = map[string]string{
+	"invite": `用法：ir invite [名字] [--admin] [--bash] [--all] [--for <账号>]
+  生成一次性邀请链接（10 分钟有效，用一次）。需要先开启外网访问（ir public）。
+  不带 --for 时签发新账号邀请；不传权限参数默认创建受限账号。
+  --admin        授予管理员（Member）权限（含本机终端与全部群组）
+  --bash         授予本机终端权限
+  --all          授予全部群组访问权限
+  --for <账号>   为已有账号签发新设备一次性登录链接（不能与名字或权限参数同用）
+例子：
+  ir invite                     生成受限新账号邀请链接
+  ir invite alice --all         邀请 alice 访问全部群组
+  ir invite alice --admin       邀请 alice 并授予管理员权限
+  ir invite --for kumo          为已有账号 kumo 生成新设备登录链接
+`,
 	"master": `usage: ir master [<login>]
   The Master of this Iridium: full Member rights, and no other Member removes or changes it.
   No login: who it is now. A login (its name or <node>/<login>): that one from now on; only a
@@ -11,14 +24,16 @@ examples:
   ir master              who is Master now
   ir master kumo         kumo is Master
 `,
-	"public": `用法：ir public [cloudflare [--host <地址>] | url <地址> | off]
-  本机的公网地址。开着：地址、方式、状态和一次性本机链接。关着：先问方式，再按步骤开通
+	"public": `用法：ir public [cloudflare [--host <地址>] | url <地址> | listen <local|all> | off]
+  本机的公网访问。开着：地址、方式、状态和一次性本机链接。关着：先问方式，再按步骤开通
   （cloudflared、授权、子域名、隧道、外网检查），每步一行；出错停在那一步，再跑一次接着做。
   开、关、换方式由本机 Master 或 Member 本人在终端里做；这台 Iridium 自己网页里的终端只能看。
 例子：
   ir public                                    看状态；关着时按步骤开通
   ir public cloudflare --host ir.example.com   经 Cloudflare 隧道，用这个地址
   ir public url https://ir.example.com         自己的地址（反向代理、Tailscale Funnel 等）
+  ir public listen all                         监听 0.0.0.0（局域网或公网 IP 直连）
+  ir public listen local                       仅监听 127.0.0.1
   ir public off                                关闭（不能经公网地址本身）
 `,
 	"run": `用法：ir run [--secret 名,…] -- 命令 参数…

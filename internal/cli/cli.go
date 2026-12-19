@@ -48,11 +48,28 @@ var commands = map[string]func(e *env, args []string) int{
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "help" && len(args) > 1 {
-		if args[1] == "cli" || args[1] == "chat" {
+		topic := strings.Join(args[1:], " ")
+		switch args[1] {
+		case "cli", "chat":
 			fmt.Fprint(stdout, chatUsage)
 			return 0
+		case "sh":
+			fmt.Fprint(stdout, shUsage)
+			return 0
+		case "cmd":
+			fmt.Fprint(stdout, cmdUsage)
+			return 0
+		case "ps":
+			fmt.Fprint(stdout, psUsage)
+			return 0
+		case "cp":
+			fmt.Fprint(stdout, cpUsage)
+			return 0
+		case "api":
+			fmt.Fprint(stdout, irhelp.Find(args[2:]))
+			return 0
 		}
-		if h := irhelp.Command(strings.Join(args[1:], " ")); h != "" {
+		if h := irhelp.Command(topic); h != "" {
 			fmt.Fprint(stdout, h)
 			return 0
 		}
@@ -60,6 +77,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, h)
 			return 0
 		}
+		fmt.Fprintf(stderr, "ir: unknown help topic %q\nRun 'ir --help' for usage.\n", topic)
+		return 1
 	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stdout, Help)
@@ -95,8 +114,75 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	cmd := commands[args[0]]
 	if cmd == nil {
-		fmt.Fprintf(stderr, "ir: no command %q\n\n%s", args[0], Help)
+		fmt.Fprintf(stderr, "ir: unknown command %q\n", args[0])
+		if hint := suggestCommand(args[0]); hint != "" {
+			fmt.Fprintf(stderr, "\nDid you mean?\n  ir %s\n\n", hint)
+		}
+		fmt.Fprintln(stderr, "Run 'ir --help' for usage.")
 		return 1
 	}
 	return cmd(newEnv(stdout, stderr), args[1:])
+}
+
+// knownCommands lists all top-level ir commands for typo suggestions.
+var knownCommands = []string{
+	"app", "start", "stop", "status", "server", "serve",
+	"public", "invite", "login", "logout", "master", "computer", "pair", "cli",
+	"api", "sh", "cmd", "ps", "cp", "run", "icu", "cu", "see", "github", "utils",
+	"help",
+}
+
+func suggestCommand(input string) string {
+	in := strings.ToLower(strings.TrimSpace(input))
+	if len(in) < 2 {
+		return ""
+	}
+	maxDist := 1
+	if len(in) >= 4 {
+		maxDist = 2
+	}
+	best, bestDist := "", maxDist+1
+	for _, c := range knownCommands {
+		d := editDistance(in, c)
+		if d < bestDist {
+			best, bestDist = c, d
+		}
+	}
+	if bestDist <= maxDist {
+		return best
+	}
+	if len(in) >= 3 {
+		var match string
+		for _, c := range knownCommands {
+			if strings.HasPrefix(c, in) {
+				if match != "" {
+					return ""
+				}
+				match = c
+			}
+		}
+		return match
+	}
+	return ""
+}
+
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	curr := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i, ca := range ra {
+		curr[0] = i + 1
+		for j, cb := range rb {
+			cost := 1
+			if ca == cb {
+				cost = 0
+			}
+			curr[j+1] = min(curr[j]+1, prev[j+1]+1, prev[j]+cost)
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(rb)]
 }

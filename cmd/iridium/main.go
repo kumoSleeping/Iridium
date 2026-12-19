@@ -144,7 +144,7 @@ func main() {
 	case "headless":
 		os.Exit(run(append([]string{"--no-server"}, joinArgs(args[1:])...)))
 	}
-	fmt.Fprint(os.Stderr, usage)
+	fmt.Fprintf(os.Stderr, "iridium: unknown command %q\nRun 'iridium --help' for usage.\n", args[0])
 	os.Exit(2)
 }
 

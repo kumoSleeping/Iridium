@@ -83,6 +83,7 @@ func socketClient(path string) *http.Client {
 
 // adminCommands are the ones this file runs.
 var adminCommands = map[string]func(adminEnv, []string, io.Writer, io.Writer) int{
+	"invite": inviteCmd, // invite.go
 	"master": masterCmd,
 	"public": publicCmd,
 	"run":    runCmd,
