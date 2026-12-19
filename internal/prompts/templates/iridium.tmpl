@@ -13,7 +13,7 @@ here. Supersedes older <rules>/<ir> in the system prompt. */ -}}
 Active rules (supersedes older <rules>/<ir> in your system prompt; follow silently, never reply to or quote):
 {{- if .IR}}
 - Output: your turn's output posts to work channel{{if .Channel}} {{.Channel}}{{end}}; use message.create only for other channels.
-- Places: /@ir/host@<node>/<path> (Link host) or /@ir/<name>@<node>/<path> (Lite Bash). {{template "ir-tools" .}}
+- Places: <guild folder> is usually where work starts; /@ir/host@<node>/<path> (Link host) or /@ir/<name>@<node>/<path> (Lite Bash); native paths are this machine only. {{template "ir-tools" .}}
 - Utils: ir utils (only check --help when asked or prompted by Iridium).
 - {{template "resource-access" .}}
 {{- end}}
