@@ -420,7 +420,7 @@ func (s *Server) openLinks() {
 			if target == who {
 				confirmerListed = true
 			}
-			a := store.Access{Admin: u.Admin, Bash: u.Bash, All: u.All, Guilds: u.Guilds}
+			a := store.Access{Admin: u.Admin, Bash: u.Bash, All: u.All, Guilds: u.Guilds, Harness: u.Harness}
 			if strings.HasSuffix(target, "/*") {
 				a.Admin, a.Bash = false, false
 			}

@@ -81,7 +81,7 @@ import { AGENTS, agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver,
 import { useQuery } from "./api/query";
 import { AccessFields, AccessPopover, BindPicker, type BindTo, canEditAccess, grantOfTier, GroupChip, GroupMark, LinkGroupPicker, LinkGroupStrip, LoginAccess, tierLabel, useShownGroups } from "./guest";
 import { actorsQ } from "./actors";
-import { Chips, FoldCard, KindChip, LinkMembers, LocalMembers, offeredKinds, rowOf, RunPill, Summary } from "./members";
+import { Chips, FoldCard, KindChip, LinkMembers, LocalMembers, rowOf, RunPill, Summary } from "./members";
 import { ComputerFace } from "./machines";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -1658,7 +1658,6 @@ function MembersOverviewPage({
   const manage = isMaster(me) || !!me?.admin;
   const nav = useContext(Nav);
   const qc = useQueryClient();
-  const shownGroups = useShownGroups();
   const pending = invites.map((i) => ({
     key: `i:${i.id}`,
     node: (
@@ -1708,6 +1707,7 @@ function MembersOverviewPage({
             const on = l.on !== false;
             const connected = on && (!!l.connected || !!p?.online);
             const key = `m:${l.id}`;
+            const peopleCount = (l.app ? appLogins(l.app) : []).filter((x) => isPersonLogin(l.app ?? "", x.id)).length;
             return (
               <FoldCard
                 key={`${key}:${focusKey === key}`}
@@ -1723,9 +1723,7 @@ function MembersOverviewPage({
                     </span>
                     <div className="flex min-w-0 flex-1 flex-col">
                       <span className={cn("truncate text-md font-medium", connected ? "text-ink" : "text-ink-3")}>{name}</span>
-                      <span className="truncate text-xs text-ink-3">
-                        <Summary row={{ admin: false, all: !!l.all, guilds: l.groups ?? [], harness: offeredKinds(l), shareLink: false }} kinds={AGENTS} groups={shownGroups.length} />
-                      </span>
+                      <span className="truncate text-xs text-ink-3">{t("manage.count", { n: peopleCount })}</span>
                     </div>
                     {connected && <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />}
                   </>

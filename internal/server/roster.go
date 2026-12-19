@@ -156,6 +156,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var next *store.Access
+	var memberWrite bool
 	if r.Method == http.MethodPut {
 		// Harness and ShareLink not said: the row's own (a tier, an invite); said, the whole row
 		// (keeping existing group scope if neither all nor guilds was sent in a partial write).
@@ -176,7 +177,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 			a.Guilds = *body.Guilds
 		}
 		had, exists := target.Users[user]
-		memberWrite := body.ShareLink != nil || a.Harness != nil
+		memberWrite = body.ShareLink != nil || a.Harness != nil
 		if memberWrite {
 			if body.All == nil && body.Guilds == nil {
 				if exists {
@@ -228,10 +229,15 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 		s.gateDone(w, r, err)
 		return
 	}
-	if target.link != nil && next != nil && (next.Harness != nil || next.ShareLink) {
-		s.syncLinkScopeFromMembers(target.link.ID)
+	var syncErr error
+	if target.link != nil && (next == nil || memberWrite) {
+		syncErr = s.syncLinkScopeFromMembers(target.link.ID, next != nil)
 	}
 	s.accessUpdated(target.machine, user)
+	if syncErr != nil {
+		s.error(w, r, syncErr)
+		return
+	}
 	if next == nil {
 		reply(w, 200, map[string]bool{"ok": true})
 		return
@@ -314,19 +320,20 @@ func (s *Server) checkHarness(a *store.Access, l *serverlink.Link) error {
 	return nil
 }
 
-// syncLinkScopeFromMembers updates an outgoing Link's wire Offered/All/Groups as the union of its
-// member rows so per-person configuration never requires a separate ceiling card (kumo #1022).
-func (s *Server) syncLinkScopeFromMembers(linkID string) {
+// syncLinkScopeFromMembers updates an outgoing Link's wire Offered/All/Groups from the union of
+// its member rows so per-person configuration never requires a separate ceiling card (kumo #1022).
+// When allowExpand is false (DELETE), the scope may only shrink, never widen from stale rows.
+func (s *Server) syncLinkScopeFromMembers(linkID string, allowExpand bool) error {
 	if s.links == nil || s.st == nil {
-		return
+		return nil
 	}
 	l, ok := s.links.Outgoing(linkID)
 	if !ok {
-		return
+		return nil
 	}
 	m, err := s.st.AccessList("link:" + linkID)
 	if err != nil {
-		return
+		return err
 	}
 	wantKind := map[api.Agent]bool{}
 	unionAll := false
@@ -355,6 +362,14 @@ func (s *Server) syncLinkScopeFromMembers(linkID string) {
 			}
 		}
 	}
+	if !allowExpand && !l.All {
+		if unionAll {
+			unionAll = false
+			unionGroups = slices.Clone(l.Groups)
+		} else {
+			unionGroups = slices.DeleteFunc(unionGroups, func(g int64) bool { return !l.Shares(g) })
+		}
+	}
 	if unionAll {
 		unionGroups = []int64{}
 	} else {
@@ -371,19 +386,36 @@ func (s *Server) syncLinkScopeFromMembers(linkID string) {
 			keptKind[o.Agent] = true
 		}
 	}
-	for _, k := range api.Agents {
-		if wantKind[k] && !keptKind[k] {
-			unionOffers = append(unionOffers, api.ServerLinkOffer{Login: string(k), Agent: k})
+	if allowExpand {
+		for _, k := range api.Agents {
+			if wantKind[k] && !keptKind[k] {
+				unionOffers = append(unionOffers, api.ServerLinkOffer{Login: string(k), Agent: k})
+			}
 		}
 	}
 	if unionOffers == nil {
 		unionOffers = []api.ServerLinkOffer{}
 	}
-	_ = s.links.SetScope(linkID, api.ServerLinkPatch{
+	if sameOffers(l.Offered, unionOffers) && l.All == unionAll && slices.Equal(l.Groups, unionGroups) {
+		return nil
+	}
+	return s.links.SetScope(linkID, api.ServerLinkPatch{
 		Offered: &unionOffers,
 		All:     &unionAll,
 		Groups:  &unionGroups,
 	})
+}
+
+func sameOffers(a []serverlink.Offer, b []api.ServerLinkOffer) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Login != b[i].Login || a[i].Agent != b[i].Agent || a[i].Cwd != b[i].Cwd {
+			return false
+		}
+	}
+	return true
 }
 
 func hasKey(m map[string]store.Access, k string) bool {

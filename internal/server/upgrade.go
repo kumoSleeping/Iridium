@@ -95,6 +95,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-archive-orphan-channel-agents", (*Server).upgradeArchiveOrphanChannelAgents},
 	{"0.3.0-secret-access", func(s *Server) error { return s.st.UpgradeSecretAccess() }},
 	{"0.3.0-actor-access", (*Server).upgradeActorAccess},
+	{"0.3.0-clamp-link-members", (*Server).upgradeClampLinkMembers},
 }
 
 // webUpgrades run once the web is there too: they list the people as the apps' list has them
@@ -1248,6 +1249,93 @@ func (s *Server) upgradeLinkAccess() error {
 		if _, err := fmt.Fprintf(file, "link:%s on=%t bash=%s/*\n", l.ID, l.On, l.App); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// upgradeClampLinkMembers aligns legacy Link member rows down to each outgoing Link's current
+// share scope (Offered, All, Groups) so the per-person union model never exposes agents or groups
+// that the Link itself did not previously share.
+func (s *Server) upgradeClampLinkMembers() error {
+	if s.links == nil || s.st == nil {
+		return nil
+	}
+	clamped := 0
+	for _, v := range s.links.List() {
+		l, ok := s.links.Outgoing(v.ID)
+		if !ok {
+			continue
+		}
+		m, err := s.st.AccessList("link:" + l.ID)
+		if err != nil {
+			return err
+		}
+		offered := offerKinds(l.Offered)
+		everyOffered := true
+		for _, k := range api.Agents {
+			if !slices.Contains(offered, k) {
+				everyOffered = false
+				break
+			}
+		}
+		for who, a := range m.Users {
+			next := a
+			changed := false
+			var harness []string
+			if slices.Contains(a.Harness, api.AllHarness) {
+				if everyOffered {
+					harness = a.Harness
+				} else {
+					harness = make([]string, 0, len(offered))
+					for _, k := range api.Agents {
+						if slices.Contains(offered, k) {
+							harness = append(harness, string(k))
+						}
+					}
+					changed = true
+				}
+			} else {
+				harness = make([]string, 0, len(a.Harness))
+				for _, k := range a.Harness {
+					if slices.Contains(offered, api.Agent(k)) {
+						harness = append(harness, k)
+					} else {
+						changed = true
+					}
+				}
+			}
+			next.Harness = harness
+			if !l.All {
+				if a.All {
+					next.All = false
+					next.Guilds = slices.Clone(l.Groups)
+					if next.Guilds == nil {
+						next.Guilds = []int64{}
+					}
+					changed = true
+				} else {
+					gs := make([]int64, 0, len(a.Guilds))
+					for _, g := range a.Guilds {
+						if slices.Contains(l.Groups, g) {
+							gs = append(gs, g)
+						} else {
+							changed = true
+						}
+					}
+					next.Guilds = gs
+				}
+			}
+			if !changed {
+				continue
+			}
+			if err := s.st.ChangeAccess("link:"+l.ID, who, "", &next); err != nil {
+				return err
+			}
+			clamped++
+		}
+	}
+	if clamped > 0 {
+		s.logf("server: upgrade: clamped %d Link member rows to each Link's current share scope", clamped)
 	}
 	return nil
 }

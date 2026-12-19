@@ -805,7 +805,9 @@ func (s *Server) applyLinkAccessAsk(c caller, ask api.LinkAccessAsk) error {
 	if err := s.st.ChangeAccess(machine, ask.Who, "", &grant); err != nil {
 		return err
 	}
-	s.syncLinkScopeFromMembers(l.ID)
+	if err := s.syncLinkScopeFromMembers(l.ID, true); err != nil {
+		return err
+	}
 	s.accessUpdated(machine, ask.Who)
 	return nil
 }

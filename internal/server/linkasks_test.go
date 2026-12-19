@@ -146,4 +146,13 @@ func TestLinkAccessAskAndReverseOffer(t *testing.T) {
 	if def := hub.s.linkRow(hubLink, spoke.s.personID("stranger"), true); def.Admin || len(def.Harness) != 0 || len(def.Guilds) != 0 {
 		t.Fatalf("stranger should still have zero permissions, got %+v", def)
 	}
+
+	// 4. Deleting a member row re-computes the Link's union scope downward.
+	if code := hub.asLogin(hub.s.webToken, hubAdmin, "DELETE", grantPath("link:"+hubLink.ID, spoke.s.personID(spokeAdmin)), nil, nil); code != 200 {
+		t.Fatalf("delete spokeAdmin grant: %d", code)
+	}
+	hubLink, _ = hub.s.links.ByApp(spoke.s.self)
+	if gotKinds := offerKinds(hubLink.Offered); slices.Contains(gotKinds, api.AgentDsh) || !slices.Contains(gotKinds, api.AgentClaude) || !slices.Contains(gotKinds, api.AgentPi) || hubLink.All || !slices.Equal(hubLink.Groups, []int64{g1}) {
+		t.Fatalf("expected scope shrunk after deleting spokeAdmin to [claude pi] & [%d], got kinds=%v all=%t groups=%v", g1, gotKinds, hubLink.All, hubLink.Groups)
+	}
 }

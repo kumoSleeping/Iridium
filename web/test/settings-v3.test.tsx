@@ -254,6 +254,11 @@ describe("Settings v3 (S2)", () => {
     vi.spyOn(api, "apps").mockResolvedValue(guestPayload as never);
     const el = await draw(<SettingsWindow tab="members" theme="auto" setTheme={() => {}} />);
     expect(el.querySelector(`section[aria-label="${t("manage.connectedComputers")}"]`)).toBeNull();
+    const peerHead = el.querySelector<HTMLElement>('[data-flip="item:m:lk1"] > [role="button"]')!;
+    expect(peerHead.textContent).toContain(t("manage.count", { n: 1 }));
+    expect(peerHead.textContent).not.toContain(t("members.groupCount", { n: 1 }));
+    expect(peerHead.textContent).not.toContain(t("members.allGroups"));
+    expect(peerHead.textContent).not.toContain(t("members.noGroups"));
     await click(el.querySelector<HTMLElement>('[data-flip="item:m:local"] > [role="button"]')!);
     expect(el.querySelector('[data-member$="/k1"] linearGradient')).toBeTruthy();
 

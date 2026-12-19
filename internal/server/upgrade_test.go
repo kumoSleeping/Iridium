@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -805,6 +806,68 @@ func TestUpgradeDropLinkMaster(t *testing.T) {
 	// Second run is idempotent.
 	if err := s.upgradeDropLinkMaster(); err != nil {
 		t.Fatalf("second upgradeDropLinkMaster: %v", err)
+	}
+}
+
+func TestUpgradeClampLinkMembers(t *testing.T) {
+	t.Parallel()
+	s, cfg, _ := setup(t)
+	g1, err := s.st.AddWorkspace("g1", filepath.Join(cfg.StateDir, "g1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2, err := s.st.AddWorkspace("g2", filepath.Join(cfg.StateDir, "g2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allOffers := make([]api.ServerLinkOffer, 0, len(api.Agents))
+	for _, k := range api.Agents {
+		allOffers = append(allOffers, api.ServerLinkOffer{Login: string(k), Agent: k})
+	}
+	linksPath := filepath.Join(cfg.StateDir, "links.json")
+	raw := fmt.Sprintf(`{"links":[
+  {"id":"lnk1","on":true,"name":"Otae","url":"https://otae.example.com","token":"tok1","app":"peer111111111111","all":false,"groups":[],"offered":[{"login":"codex","agent":"codex"},{"login":"pi","agent":"pi"}]},
+  {"id":"lnk2","on":true,"name":"Beta","url":"https://beta.example.com","token":"tok2","app":"peer222222222222","all":false,"groups":[%d],"offered":[{"login":"codex","agent":"codex"}]},
+  {"id":"lnk3","on":true,"name":"Full","url":"https://full.example.com","token":"tok3","app":"peer333333333333","all":true,"groups":[],"offered":%s}
+]}`, g1, mustJSON(allOffers))
+	if err := os.WriteFile(linksPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.links.Restart()
+	// lnk1: wildcard All=true & Harness=["*"] must clamp down to [codex pi], All=false, Guilds=[].
+	if err := s.st.ChangeAccess("link:lnk1", "peer111111111111/alice", "", &store.Access{Admin: true, All: true}); err != nil {
+		t.Fatal(err)
+	}
+	// lnk2: explicit Claude + g2 must clamp to [codex] + [g1].
+	if err := s.st.ChangeAccess("link:lnk2", "peer222222222222/bob", "", &store.Access{Harness: []string{"claude", "codex"}, Guilds: []int64{g1, g2}}); err != nil {
+		t.Fatal(err)
+	}
+	// lnk3: already offers every agent and All=true -> keeps ["*"].
+	if err := s.st.ChangeAccess("link:lnk3", "peer333333333333/carol", "", &store.Access{All: true, Harness: []string{api.AllHarness}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.Keep(upgradePrefix+"0.3.0-clamp-link-members", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.upgrade(gatedUpgrades)
+	if s.st.Kept(upgradePrefix+"0.3.0-clamp-link-members") == "" {
+		t.Fatal("0.3.0-clamp-link-members did not complete")
+	}
+	l1, _ := s.st.AccessList("link:lnk1")
+	if a := l1.Users["peer111111111111/alice"]; !a.Admin || !a.Bash || a.All || len(a.Guilds) != 0 || !slices.Equal(a.Harness, []string{"codex", "pi"}) {
+		t.Fatalf("lnk1 alice after clamp = %+v", a)
+	}
+	l2, _ := s.st.AccessList("link:lnk2")
+	if a := l2.Users["peer222222222222/bob"]; a.All || !slices.Equal(a.Guilds, []int64{g1}) || !slices.Equal(a.Harness, []string{"codex"}) {
+		t.Fatalf("lnk2 bob after clamp = %+v", a)
+	}
+	l3, _ := s.st.AccessList("link:lnk3")
+	if a := l3.Users["peer333333333333/carol"]; !a.All || !slices.Equal(a.Harness, []string{api.AllHarness}) {
+		t.Fatalf("lnk3 carol after clamp = %+v", a)
+	}
+	// Second run is idempotent.
+	if err := s.upgradeClampLinkMembers(); err != nil {
+		t.Fatalf("second upgradeClampLinkMembers: %v", err)
 	}
 }
 
