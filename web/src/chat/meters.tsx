@@ -548,9 +548,10 @@ export function QuotaBars({ agent, machine, session, usageAt, live, using, open,
   );
 }
 
-/** Tiny bottom-aligned quota bars beside a hand card's avatar (hand.tsx CardKey; kumo, 2026-12-20):
- *  one thin bar per window (no empty placeholders), stacked from the avatar's bottom edge upward in
- *  the same order as the message header's bars; balance text for accounts without windows (dsh). */
+/** Tiny bottom-aligned quota bars strictly inside a hand card's top colored band (hand.tsx CardKey;
+ *  kumo, 2026-12-20): positioned clear of the avatar, picked checkmark, band edge, and adjacent
+ *  overlapping fan card (fanOf minPitch 0.86). One thin bar per window in message-header order;
+ *  balance text for accounts without windows (dsh). */
 export function CardQuotaBars({ agent, using, local, picked, phone }: { agent: Agent; using: (string | undefined)[]; local: boolean; picked: boolean; phone: boolean }) {
   const lang = useLang();
   useMinute();
@@ -561,50 +562,60 @@ export function CardQuotaBars({ agent, using, local, picked, phone }: { agent: A
   if (!windows.length && !balance.length) return null;
   const { stale } = quotaAge(q, false);
   const label = `${windows.length ? t("quota.title") : t("quota.balance")}: ${[...windows.map((w) => windowLabel(q, w, lang)), ...balance.map((b) => money(b.currency, b.total))].join(", ")}`;
-  if (!windows.length)
-    return (
-      <span
-        data-card-quota=""
-        role="img"
-        aria-label={label}
-        className={cn(
-          "ml-auto shrink-0 truncate pb-0.5 text-[10px] leading-none tabular-nums transition-opacity",
-          picked && phone ? "text-paper/90" : "text-ink-3",
-          stale && "opacity-50",
-        )}
-      >
-        {balance.map((b) => money(b.currency, b.total)).join(" · ")}
-      </span>
-    );
   return (
     <span
-      data-card-quota=""
-      role="img"
-      aria-label={label}
+      data-card-quota-slot=""
       className={cn(
-        "ml-auto flex w-full flex-col justify-end pb-0.5 transition-opacity",
-        phone ? "max-w-9 gap-[2.5px]" : "max-w-11 gap-[3px]",
-        stale && "opacity-50",
+        "pointer-events-none absolute inset-x-0 top-0 flex h-[34%] items-end justify-end",
+        phone ? "pr-[19px] pb-1.5 pl-[56px]" : "pr-[28px] pb-2 pl-[86px]",
       )}
     >
-      {windows.map((w) => {
-        const pct = Math.round(w.percent);
-        return (
-          <span
-            key={quotaKey(q, w)}
-            className={cn(
-              "relative block w-full overflow-hidden rounded-full",
-              phone ? "h-[2.5px]" : "h-[3px]",
-              picked ? "bg-paper/65" : "bg-fill-2",
-            )}
-          >
-            <span
-              className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", quotaTone(pct)[0])}
-              style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }}
-            />
-          </span>
-        );
-      })}
+      {!windows.length ? (
+        <span
+          data-card-quota=""
+          role="img"
+          aria-label={label}
+          className={cn(
+            "max-w-full truncate leading-none tabular-nums transition-opacity",
+            phone ? "text-[9.5px]" : "text-[10px]",
+            picked ? "text-[#fff]/92" : "text-ink-2",
+            stale && "opacity-50",
+          )}
+        >
+          {balance.map((b) => money(b.currency, b.total)).join(" · ")}
+        </span>
+      ) : (
+        <span
+          data-card-quota=""
+          role="img"
+          aria-label={label}
+          className={cn(
+            "flex w-full flex-col justify-end transition-opacity",
+            phone ? "max-w-[34px] gap-[2.5px]" : "max-w-[44px] gap-[3px]",
+            stale && "opacity-50",
+          )}
+        >
+          {windows.map((w) => {
+            const pct = Math.round(w.percent);
+            const fill = picked ? "bg-[#fff]" : pct >= 80 ? quotaTone(pct)[0] : "bg-ink-2";
+            return (
+              <span
+                key={quotaKey(q, w)}
+                className={cn(
+                  "relative block w-full overflow-hidden rounded-full",
+                  phone ? "h-[2.5px]" : "h-[3px]",
+                  picked ? "bg-[#fff]/32" : "bg-ink/12",
+                )}
+              >
+                <span
+                  className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", fill)}
+                  style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }}
+                />
+              </span>
+            );
+          })}
+        </span>
+      )}
     </span>
   );
 }
@@ -632,8 +643,9 @@ export function useSessionQuota(agent: Agent, machine: string | undefined, sessi
   return { q, windows, balance, credits, stale, model, refresh };
 }
 
-/** Compact single-line quota summary shared by AgentCard and MemberItems (scheme A):
- *  short tag + thin 4px bar + percent per window, or balance/credits for accounts without windows. */
+/** Compact quota summary shared by AgentCard and MemberItems: stacked mini-meter cells
+ *  (tag + percent above a 3px bar) so 1-3 windows fit with zero clipping even in min-w-52 menus,
+ *  wrapping cleanly if 4+ appear; single-line balance/credits for accounts without windows. */
 export function QuotaSummary({ q, windows, balance, credits, stale }: { q: AgentQuota; windows: QuotaWindow[]; balance: NonNullable<AgentQuota["balance"]>; credits?: QuotaCredits; stale: boolean }) {
   if (!windows.length) {
     const label = credits && !balance.length ? t("quota.credits") : t("quota.balance");
@@ -645,20 +657,21 @@ export function QuotaSummary({ q, windows, balance, credits, stale }: { q: Agent
       </span>
     );
   }
-  const tight = windows.length > 2;
   return (
-    <span className={cn("no-bar flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto text-xs transition-opacity", stale && "opacity-50")}>
+    <span className={cn("flex w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 transition-opacity", stale && "opacity-50")}>
       {windows.map((w) => {
         const pct = Math.round(w.percent);
         const [fill, text] = quotaTone(pct);
         const tag = shortWindowTag(w, windows);
         return (
-          <span key={quotaKey(q, w)} className={cn("flex items-center gap-1.5", tight ? "shrink-0" : "min-w-0 flex-1")}>
-            <span className="shrink-0 text-ink-3">{tag}</span>
-            <span className={cn("relative h-1 overflow-hidden rounded-full bg-fill-2", tight ? "w-7" : "min-w-5 flex-1")}>
+          <span key={quotaKey(q, w)} className="flex min-w-fit flex-1 flex-col gap-[3px]">
+            <span className="flex items-baseline justify-between gap-1 text-[11px] leading-none">
+              <span className="text-ink-3">{tag}</span>
+              <span className={cn("shrink-0 tabular-nums", pct >= 80 ? text : "text-ink-2")}>{pct}%</span>
+            </span>
+            <span className="relative h-[3px] w-full overflow-hidden rounded-full bg-fill-2">
               <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", fill)} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
             </span>
-            <span className={cn("shrink-0 tabular-nums", pct >= 80 ? text : "text-ink-2")}>{pct}%</span>
           </span>
         );
       })}
@@ -692,7 +705,7 @@ export function SessionQuotaRow({ agent, machine, session, usageAt, live, using,
             onPointerEnter={refresh}
             onFocus={refresh}
             onPointerDown={refresh}
-            className="g-press -mx-1 flex h-7 w-[calc(100%+8px)] items-center rounded-md px-1 text-left outline-none hover:g-picked data-popup-open:g-picked pointer-coarse:h-9"
+            className="g-press -mx-1 flex min-h-8 w-[calc(100%+8px)] items-center rounded-md px-1 py-1.5 text-left outline-none hover:g-picked data-popup-open:g-picked pointer-coarse:min-h-9"
           >
             <QuotaSummary q={q} windows={windows} balance={balance} credits={credits} stale={stale} />
           </button>

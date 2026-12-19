@@ -611,6 +611,7 @@ function SessionQuotaMenu({ agent, machine, session, usageAt, live, using, usage
     <>
       <Deeper
         bare
+        rowClass="h-auto min-h-8 py-1.5"
         row={
           <span className="flex min-w-0 flex-1 items-center" onPointerEnter={refresh} onPointerDown={refresh} onFocus={refresh}>
             <QuotaSummary q={q} windows={windows} balance={balance} credits={credits} stale={stale} />

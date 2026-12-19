@@ -99,14 +99,14 @@ export function PageOf({ pages, id, title, bare, bounded, children }: { pages: P
 /** A row opening a next level: row, what the row shows (its icon, name, what is picked); title,
  *  the page's head; popup, the submenu's surface; bare: no › at its end.
  *  Bounded pages scroll their lists internally so the actions stay in view. */
-export function Deeper({ row, title, i, popup, bare, disabled, bounded, children }: { row: ReactNode; title: string; i: number; popup: string; bare?: boolean; disabled?: boolean; bounded?: boolean; children: ReactNode }) {
+export function Deeper({ row, title, i, popup, bare, rowClass, disabled, bounded, children }: { row: ReactNode; title: string; i: number; popup: string; bare?: boolean; rowClass?: string; disabled?: boolean; bounded?: boolean; children: ReactNode }) {
   const pages = useContext(Ctx);
   const id = useId();
   const style = { "--i": i } as CSSProperties;
   if (pages) {
     return (
       <>
-        <Menu.Item closeOnClick={false} disabled={disabled} onClick={() => pages.push({ id, title })} style={style} className={cn(ITEM, "data-disabled:opacity-40")}>
+        <Menu.Item closeOnClick={false} disabled={disabled} onClick={() => pages.push({ id, title })} style={style} className={cn(ITEM, rowClass, "data-disabled:opacity-40")}>
           {row}
         </Menu.Item>
         <PageOf pages={pages} id={id} title={title} bounded={bounded}>
@@ -117,7 +117,7 @@ export function Deeper({ row, title, i, popup, bare, disabled, bounded, children
   }
   return (
     <Menu.SubmenuRoot>
-      <Menu.SubmenuTrigger disabled={disabled} style={style} className={cn(ITEM, "data-disabled:opacity-40")}>
+      <Menu.SubmenuTrigger disabled={disabled} style={style} className={cn(ITEM, rowClass, "data-disabled:opacity-40")}>
         {row}
         {!bare && <ChevronRight size={14} className="text-ink-4" />}
       </Menu.SubmenuTrigger>
