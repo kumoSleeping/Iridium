@@ -106,6 +106,8 @@ const LinkConfirmDialog = part(() => import("./linkconfirm").then((m) => m.LinkC
 const GameLayer = lazy(() => import("./game/overlay"));
 // The home page (home/home.tsx): its own part of the code, asked for as the pane with nothing open is drawn.
 const Home = lazy(() => import("./home/home").then((m) => ({ default: m.Home })));
+const HomeCUScreenKey = part(() => import("./chat/channel/cuscreen").then((m) => () => <m.CUScreenKey id={m.CU_HOME} />));
+const HomeCUScreenOverlay = part(() => import("./chat/channel/cuscreen").then((m) => () => <m.CUScreenOverlay id={m.CU_HOME} />));
 function GameMount() {
   return useGameOpen() && (
     <Suspense fallback={null}>
@@ -920,6 +922,11 @@ function Empty({ onSheet, listOut, onMe, onSide, dockExtras }: { onSheet?: () =>
       <Suspense fallback={null}>
         <Home onList={onSheet} dockExtras={dockExtras} />
       </Suspense>
+      {full && (
+        <Suspense fallback={null}>
+          <HomeCUScreenOverlay />
+        </Suspense>
+      )}
       {/* The desktop app's keys where a chat's top bar has them (appkey.tsx); nothing in a browser.
           The strip they are in drags the window. A header, as a chat's bar is: a press on it is no
           tap on the page that puts the phone's sheet away (main's onClickCapture), else the [Ir]
@@ -945,6 +952,11 @@ function Empty({ onSheet, listOut, onMe, onSide, dockExtras }: { onSheet?: () =>
             <AppName />
             <LinkDot className="shrink-0" />
           </div>
+        )}
+        {full && (
+          <Suspense fallback={null}>
+            <HomeCUScreenKey />
+          </Suspense>
         )}
         {!onSheet && (
           <Menu.Root>

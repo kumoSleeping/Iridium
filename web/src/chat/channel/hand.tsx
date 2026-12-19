@@ -47,7 +47,7 @@ import { useCarried, useList, useListRow, useSession } from "../../store";
 import { MenuItems, type MenuItem } from "../../sidebar";
 import { agentName, AGENTS, CardAvatar, cn, DialogPortal, fine, keep, kept, Logo, MenuPortal, PeerFace, PHONE, tilde, useLongPress, useMedia, useMenuAt, usePointAnchor } from "../../ui";
 import { type At, choicesQ, draftDefault, draftEffort, HERE, knownModel, notePicked, pickedEffort } from "../choices";
-import { CardEffortLine, CardRunsLine, featKeys, nextPick, pickedKey, presetName, startKeys } from "../meters";
+import { CardEffortLine, CardQuotaBars, CardRunsLine, featKeys, nextPick, pickedKey, presetName, startKeys } from "../meters";
 import { addingAt, pressAdd } from "./adding";
 import { DRILL_BACK, DRILL_CHIP, DRILL_ON, genericHeld } from "./generics";
 import { anyOf, drawDecorCards, drawHandIdentity, handNameCandidates, hasIdentity, moreNames, nameHeld, seeded } from "./handname";
@@ -2706,24 +2706,33 @@ export function CardKey({
       >
         <Check size={phone ? 10 : 13} strokeWidth={3} />
       </span>
-      <CardAvatar
-        data-card-avatar=""
-        disabled={held && !on}
-        aria-label={`${title} · ${t("hand.changeAvatar")}`}
-        title={t("hand.changeAvatar")}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={() => {
-          if (on) avatarInput.current?.click();
-          else press(withState(effort, pickedDir?.place), false);
-        }}
-        className={cn(
-          FACE_RING,
-          "g-press grid cursor-pointer place-items-center overflow-hidden rounded-face bg-paper text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/35",
-          CARD_FACE[phone ? 1 : 0],
-        )}
-      >
-        {avatar ? <img src={avatar} alt="" draggable={false} onLoad={(e) => keepPicBitmap(e.currentTarget, avatar, FACE_PX[phone ? 1 : 0])} className="size-full object-cover" /> : <Logo agent={c.agent} size={phone ? 22 : 32} />}
-      </CardAvatar>
+      <div className="relative flex min-w-0 items-end justify-between gap-2">
+        <CardAvatar
+          data-card-avatar=""
+          disabled={held && !on}
+          aria-label={`${title} · ${t("hand.changeAvatar")}`}
+          title={t("hand.changeAvatar")}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            if (on) avatarInput.current?.click();
+            else press(withState(effort, pickedDir?.place), false);
+          }}
+          className={cn(
+            FACE_RING,
+            "g-press pointer-events-auto grid cursor-pointer place-items-center overflow-hidden rounded-face bg-paper text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/35",
+            CARD_FACE[phone ? 1 : 0],
+          )}
+        >
+          {avatar ? <img src={avatar} alt="" draggable={false} onLoad={(e) => keepPicBitmap(e.currentTarget, avatar, FACE_PX[phone ? 1 : 0])} className="size-full object-cover" /> : <Logo agent={c.agent} size={phone ? 22 : 32} />}
+        </CardAvatar>
+        <CardQuotaBars
+          agent={c.agent}
+          using={[value, entry?.resolved, entry?.name]}
+          local={!c.node && !farChannel}
+          picked={on}
+          phone={phone}
+        />
+      </div>
       {/* Picked, the title is the name it starts with, where a card behind it has its own (kumo,
           2026-12-15 #275): a ↻ key in its colour before it (another identity at once), the name
           the naming panel; its kind on the line under it. */}

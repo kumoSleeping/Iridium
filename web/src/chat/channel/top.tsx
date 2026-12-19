@@ -14,7 +14,8 @@ import { agentsAt, appsAt, canUseAll, isComputer, useAppsAt, useMe, useHostAcces
 import { namePoolQ } from "../../namepoolopen";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
-import { useCarried, useList, useSession } from "../../store";
+import { getCarried, useCarried, useList, useSession } from "../../store";
+import type { SessionState as LiveSession } from "../../api/types.gen";
 import { HERE } from "../choices";
 import { isAway } from "../../stream";
 import { errText, toast } from "../../toast";
@@ -23,7 +24,7 @@ import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { Marked, useAgentColor } from "../../colors";
 import { Face, MemberFace, MemberPic } from "./face";
 import { appPrefixAt, isAgent, localSession, oneID, pairOf, personPattern, recordOf } from "../../who";
-import { nodeStateAhead } from "../../chats";
+import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
 import { memberError } from "./key";
@@ -130,6 +131,13 @@ export function TopRight({ id }: { id: string }) {
     prefetchChoices(qc, kinds, { channel: id });
     for (const m of members?.members ?? []) if (isAgent(m.member) && m.agent) prefetchChoices(qc, [m.agent as Agent], far ? { channel: id } : HERE);
     if (!full || members?.limited) return;
+    for (const m of members?.members ?? []) {
+      const sid = m.session ?? "";
+      if (isAgent(m.member) && sid) {
+        const st = getCarried<LiveSession>(`session:${sid}`);
+        void qc.prefetchQuery(sessionQuotaQ(sid, st?.model));
+      }
+    }
     if (far) void qc.prefetchQuery(appsAt(id));
     const ch = far ? id : undefined;
     // What each Iridium linked shares here, its roles and models asked of it (InviteBody's tabs).
@@ -206,42 +214,40 @@ export function TopRight({ id }: { id: string }) {
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,
           for 邀请's menus to pop at once (pick.tsx). */}
       <Menu.Root open={listOpen} onOpenChange={(open) => (setListOpen(open), open ? ahead() : setInviteFirst(false))}>
-        <Tip label={t("channel.ready")} side="bottom">
-          <Menu.Trigger
-            render={
-              <button
-                ref={key}
-                type="button"
-                aria-label={t("channel.ready")}
-                {...keyAhead}
-                className={cn(
-                  "g-press flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
-                  phone ? "gap-0.5 px-1" : "gap-1 px-2",
-                )}
-              >
-                {/* Who is looking, their faces in place of the icon and how many they are: one key,
-                    not two side by side; the members' count said nothing (kumo, 2026-11-25). The
-                    names at the menu's head. */}
-                {viewers.length ? (
-                  <span className="flex items-center">
-                    {viewers.slice(0, 3).map((v, i) => (
-                      <span
-                        key={v.member}
-                        className={cn("grid rounded-face ring-paper", phone ? "ring-[1.5px]" : "ring-2")}
-                        style={{ marginLeft: i ? (phone ? -7 : -5) : 0, zIndex: 3 - i }}
-                      >
-                        <MemberFace member={v.member} name={v.name} avatar={v.avatar} size={phone ? 17 : 18} />
-                      </span>
-                    ))}
-                  </span>
-                ) : (
-                  <Users size={16} />
-                )}
-                {viewers.length > 0 && <span className="text-xs tabular-nums">{viewers.length}</span>}
-              </button>
-            }
-          />
-        </Tip>
+        <Menu.Trigger
+          render={
+            <button
+              ref={key}
+              type="button"
+              aria-label={t("channel.ready")}
+              {...keyAhead}
+              className={cn(
+                "g-press flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
+                phone ? "gap-0.5 px-1" : "gap-1 px-2",
+              )}
+            >
+              {/* Who is looking, their faces in place of the icon and how many they are: one key,
+                  not two side by side; the members' count said nothing (kumo, 2026-11-25). The
+                  names at the menu's head. */}
+              {viewers.length ? (
+                <span className="flex items-center">
+                  {viewers.slice(0, 3).map((v, i) => (
+                    <span
+                      key={v.member}
+                      className={cn("grid rounded-face ring-paper", phone ? "ring-[1.5px]" : "ring-2")}
+                      style={{ marginLeft: i ? (phone ? -7 : -5) : 0, zIndex: 3 - i }}
+                    >
+                      <MemberFace member={v.member} name={v.name} avatar={v.avatar} size={phone ? 17 : 18} />
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                <Users size={16} />
+              )}
+              {viewers.length > 0 && <span className="text-xs tabular-nums">{viewers.length}</span>}
+            </button>
+          }
+        />
         <MenuPortal>
           <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
             <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(344px*var(--s)),calc(100vw-16px))]")}>
@@ -256,11 +262,9 @@ export function TopRight({ id }: { id: string }) {
       </Menu.Root>
       {hasBots && !phone && (
         <Menu.Root open={botsOpen} onOpenChange={setBotsOpen}>
-          <Tip label="Bot" side="bottom">
-            <Menu.Trigger aria-label="Bot" className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
-              <UsersRound size={16} />
-            </Menu.Trigger>
-          </Tip>
+          <Menu.Trigger aria-label="Bot" className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
+            <UsersRound size={16} />
+          </Menu.Trigger>
           <MenuPortal>
             <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
               <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(300px*var(--s)),calc(100vw-16px))]")}>
@@ -378,14 +382,14 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
         </PageOf>
       )}
       {far ? (
-        <FarMembers id={id} members={members} may={may} call={speaks ? lent.call : undefined} record={full && !members?.limited ? lent.record : undefined} ask={ask} head={head} />
+        <FarMembers id={id} members={members} may={may} call={speaks ? lent.call : undefined} record={full && !members?.limited ? lent.record : undefined} ask={ask} head={head} done={done} />
       ) : (
         <>
       {/* No agents, no head for them (kumo, 2026-11-25). */}
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m, i) => {
         const a = agentRow(m.session!, m, states[i], list?.find((x) => x.id === m.session));
-        return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full && !members?.limited ? lent.record : undefined} ask={ask} />;
+        return <AgentSub key={m.member} id={id} a={a} may={may} call={lent.call} record={full && !members?.limited ? lent.record : undefined} ask={ask} done={done} />;
       })}
         </>
       )}
@@ -425,13 +429,23 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
  *  at, the menu its face has (members.tsx MemberItems). One of a node's (who.ts) by the same row:
  *  its picture and its node's badge, its context as its node gives it (chats.ts nodeStateAhead),
  *  its menu what may be done with it here (提及). */
-function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void }) {
+function AgentSub({ id, a, may, call, record, ask, done }: { id: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void; done?: () => void }) {
+  const qc = useQueryClient();
+  const full = useHostAccess();
   const here = localSession(a) !== undefined;
   // Its record here by its ID (who.ts recordOf): a node's "<node>/<session>".
   const rec = recordOf(a);
   const st = useSession(rec);
   // A node's agent: its state asked again once the list is drawn (idle), its menu whole as it opens.
-  useAhead(!here && rec ? () => void nodeStateAhead(rec) : undefined, [here, rec]);
+  useAhead(
+    rec
+      ? () => {
+          if (!here) void nodeStateAhead(rec);
+          if (full) void qc.prefetchQuery(sessionQuotaQ(rec, st?.model));
+        }
+      : undefined,
+    [here, full, rec, st?.model, qc],
+  );
   const icon = <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} size={16} />;
   const lead = <ContextMark session={rec} summary={st?.context} />;
   const label = a.nick || agentName(a.agent);
@@ -449,7 +463,7 @@ function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; 
     );
   return (
     <Sub icon={icon} lead={lead} label={label} name={name} i={0}>
-      <MemberItems channel={id} a={a} may={may} call={call} record={record} ask={(kind) => ask({ kind, a })} />
+      <MemberItems channel={id} a={a} may={may} call={call} record={record} ask={(kind) => ask({ kind, a })} done={done} />
     </Sub>
   );
 }
@@ -457,13 +471,13 @@ function AgentSub({ id, a, may, call, record, ask }: { id: string; a: AgentRow; 
 /** A node's channel's agents (api.ts farMembers; who.ts) by the rows this one's have (AgentSub,
  *  their menus done there: docs/link.md "谁"); its people not listed (kumo, 2026-12-15: one is
  *  called by typing @). head: a group's head, the phone's + at the first. */
-function FarMembers({ id, members, may, call, record, ask, head }: { id: string; members?: ChannelMembers; may: boolean; call?: (name: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void; head: (label: string) => ReactNode }) {
+function FarMembers({ id, members, may, call, record, ask, head, done }: { id: string; members?: ChannelMembers; may: boolean; call?: (name: string) => void; record?: (session: string, name?: string) => void; ask: (a: Ask) => void; head: (label: string) => ReactNode; done?: () => void }) {
   const agents = (members?.members ?? []).filter((m) => isAgent(m.member));
   return (
     <>
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m) => (
-        <AgentSub key={m.member} id={id} a={farAgentRow(m)} may={may} call={call} record={record} ask={ask} />
+        <AgentSub key={m.member} id={id} a={farAgentRow(m)} may={may} call={call} record={record} ask={ask} done={done} />
       ))}
     </>
   );

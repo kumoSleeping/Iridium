@@ -249,65 +249,62 @@ export function WorkKey({ id, members }: { id: string; members?: ChannelMembers 
   if (!l || !on) return null;
   const { shown: faces } = folded(ws, phone ? 2 : 3);
   const label = t("bar.label");
-  const tipLabel = uniqueHolders.length ? `${label} · ${uniqueHolders.map((h) => h.name).join(", ")}` : anyRevoked ? `${label} · ${t("bar.noPerm")}` : label;
   const showBar = uniqueHolders.length > 0 || anyRevoked;
   return (
     <Menu.Root open={open} onOpenChange={(v) => setOpenId(v ? id : null)}>
-      <Tip label={tipLabel} side="bottom">
-        <Menu.Trigger
-          render={
-            <button
-              type="button"
-              aria-label={`${label} ${ws.length}`}
-              className={cn(
-                !switched && "g-fade",
-                "g-press relative flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
-                phone ? "gap-0.5 px-1" : "gap-1 px-2",
-              )}
-            >
-              <span className="flex items-center">
-                {faces.map((w, i) => (
-                  <span
-                    key={recordOf(w.a)}
-                    className={cn("relative grid rounded-face ring-paper", phone ? "ring-[1.5px]" : "ring-2")}
-                    style={{ marginLeft: i ? (phone ? -7 : -5) : 0, zIndex: 3 - i }}
-                  >
-                    <MemberFace member={w.a.member} name={w.a.nick || w.a.name} avatar={w.a.avatar} agent={w.a.agent} node={w.a.node} size={phone ? 17 : 18} />
-                    {/* Its lamp on the face's lower right, as a face's anywhere (kumo, 2026-11-26: not
-                        after the count, not grey): its turn's status; only background, at work.
-                        One of another Iridium's has its node's badge there: the lamp at its upper right. */}
-                    <span className={cn("absolute -right-0.5 grid scale-75 rounded-full bg-paper p-px", w.a.node && w.a.node !== selfNode() ? "-top-0.5" : "-bottom-0.5")}>
-                      <Lamp status={w.phase === "reply" ? (w.a.status as Status) : "running"} still />
-                    </span>
+      <Menu.Trigger
+        render={
+          <button
+            type="button"
+            aria-label={`${label} ${ws.length}`}
+            className={cn(
+              !switched && "g-fade",
+              "g-press relative flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
+              phone ? "gap-0.5 px-1" : "gap-1 px-2",
+            )}
+          >
+            <span className="flex items-center">
+              {faces.map((w, i) => (
+                <span
+                  key={recordOf(w.a)}
+                  className={cn("relative grid rounded-face ring-paper", phone ? "ring-[1.5px]" : "ring-2")}
+                  style={{ marginLeft: i ? (phone ? -7 : -5) : 0, zIndex: 3 - i }}
+                >
+                  <MemberFace member={w.a.member} name={w.a.nick || w.a.name} avatar={w.a.avatar} agent={w.a.agent} node={w.a.node} size={phone ? 17 : 18} />
+                  {/* Its lamp on the face's lower right, as a face's anywhere (kumo, 2026-11-26: not
+                      after the count, not grey): its turn's status; only background, at work.
+                      One of another Iridium's has its node's badge there: the lamp at its upper right. */}
+                  <span className={cn("absolute -right-0.5 grid scale-75 rounded-full bg-paper p-px", w.a.node && w.a.node !== selfNode() ? "-top-0.5" : "-bottom-0.5")}>
+                    <Lamp status={w.phase === "reply" ? (w.a.status as Status) : "running"} still />
                   </span>
-                ))}
-              </span>
-              <span className="text-xs tabular-nums">{ws.length}</span>
-              {showBar && (
-                <span aria-hidden="true" data-testid="work-perm-bar" className="pointer-events-none absolute right-1.5 bottom-0.5 left-1.5 flex h-[2px] gap-0.5 overflow-hidden rounded-full">
-                  {uniqueHolders.length === 0 ? (
-                    <span className="flex-1 rounded-full bg-ink-4/35" />
-                  ) : uniqueHolders.length === 1 ? (
-                    (() => {
-                      const h = uniqueHolders[0]!;
-                      if (h.role === "restricted") return <span className="flex-1 rounded-full bg-ink-4/45" />;
-                      return <span className="flex-1 rounded-full" style={{ backgroundColor: hues.get(h.who), opacity: 0.72 }} />;
-                    })()
-                  ) : (
-                    uniqueHolders.map((h) =>
-                      h.role === "restricted" ? (
-                        <span key={h.who} className="flex-1 rounded-full bg-ink-4/40" />
-                      ) : (
-                        <span key={h.who} className="flex-1 rounded-full" style={{ backgroundColor: hues.get(h.who), opacity: 0.72 }} />
-                      ),
-                    )
-                  )}
                 </span>
-              )}
-            </button>
-          }
-        />
-      </Tip>
+              ))}
+            </span>
+            <span className="text-xs tabular-nums">{ws.length}</span>
+            {showBar && (
+              <span aria-hidden="true" data-testid="work-perm-bar" className="pointer-events-none absolute right-1.5 bottom-0.5 left-1.5 flex h-[2px] gap-0.5 overflow-hidden rounded-full">
+                {uniqueHolders.length === 0 ? (
+                  <span className="flex-1 rounded-full bg-ink-4/35" />
+                ) : uniqueHolders.length === 1 ? (
+                  (() => {
+                    const h = uniqueHolders[0]!;
+                    if (h.role === "restricted") return <span className="flex-1 rounded-full bg-ink-4/45" />;
+                    return <span className="flex-1 rounded-full" style={{ backgroundColor: hues.get(h.who), opacity: 0.72 }} />;
+                  })()
+                ) : (
+                  uniqueHolders.map((h) =>
+                    h.role === "restricted" ? (
+                      <span key={h.who} className="flex-1 rounded-full bg-ink-4/40" />
+                    ) : (
+                      <span key={h.who} className="flex-1 rounded-full" style={{ backgroundColor: hues.get(h.who), opacity: 0.72 }} />
+                    ),
+                  )
+                )}
+              </span>
+            )}
+          </button>
+        }
+      />
       <MenuPortal>
         <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
           <Menu.Popup finalFocus={false} className={cn(POPUP, "no-bar flex max-h-[min(calc(480px*var(--s)),50dvh,var(--available-height))] flex-col overflow-y-auto p-1.5", phone ? "w-[calc(100vw-16px)]" : "w-[min(calc(400px*var(--s)),calc(100vw-16px))]")}>

@@ -328,7 +328,10 @@ function HostFace({
   );
 }
 
-/** Compact monitor toggle key in the channel top bar (TopRight). */
+/** Synthetic channel ID for toggling the live computer screen from the Home view. */
+export const CU_HOME = "__home__";
+
+/** Compact monitor toggle key in the channel top bar (TopRight) and Home header. */
 export function CUScreenKey({ id }: { id: string }) {
   useLang();
   const qc = useQueryClient();
@@ -341,32 +344,30 @@ export function CUScreenKey({ id }: { id: string }) {
   }, [qc, full]);
   if (!full) return null;
 
-  const shown = isCUScreenShown(mode, autoOn, !!live?.active);
-  const active = !!live?.active;
+  const shown = isCUScreenShown(mode, autoOn, id !== CU_HOME && !!live?.active);
+  const active = id !== CU_HOME && !!live?.active;
 
   return (
-    <Tip label={t("cu.screen")} side="bottom">
-      <button
-        type="button"
-        aria-label={t("cu.screen")}
-        aria-pressed={shown}
-        {...ahead}
-        onClick={() => setCUScreenMode(id, shown ? "hidden" : "open")}
-        className={cn(
-          "g-press relative grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
-          shown && "g-picked text-ink",
-        )}
-      >
-        <Monitor size={15} />
-        {active && (
-          <span
-            aria-hidden
-            className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-run"
-            style={{ boxShadow: "0 0 0 1.5px var(--paper)" }}
-          />
-        )}
-      </button>
-    </Tip>
+    <button
+      type="button"
+      aria-label={t("cu.screen")}
+      aria-pressed={shown}
+      {...ahead}
+      onClick={() => setCUScreenMode(id, shown ? "hidden" : "open")}
+      className={cn(
+        "g-press relative grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10",
+        shown && "g-picked text-ink",
+      )}
+    >
+      <Monitor size={15} />
+      {active && (
+        <span
+          aria-hidden
+          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-run"
+          style={{ boxShadow: "0 0 0 1.5px var(--paper)" }}
+        />
+      )}
+    </button>
   );
 }
 
@@ -467,7 +468,7 @@ export function CUScreenOverlay({ id }: { id: string }) {
     y: 0.5,
   });
 
-  const visible = full && isCUScreenShown(mode, autoOn, !!live?.active);
+  const visible = full && isCUScreenShown(mode, autoOn, id !== CU_HOME && !!live?.active);
 
   const flashNotice = useCallback((msg: string) => {
     setNotice(msg);

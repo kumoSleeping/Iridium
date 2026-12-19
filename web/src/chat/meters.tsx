@@ -19,13 +19,14 @@ import { getCarried, onCarried, setCarried, useCarried, useCarriedPick, useConte
 import { errText, toast } from "../toast";
 import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked, rememberedLevel, type At } from "./choices";
+import { sessionQuotaQ } from "../chats";
 import { recordAhead, showRecord } from "./recordopen";
 import { refreshNodeState } from "../chats";
 import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage, type UsageAt } from "../route";
-import { currentWindows, quotaAccountKey, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
+import { currentWindows, quotaAccountKey, quotaKey, quotaRead, refreshQuota, shortWindowTag, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -542,6 +543,163 @@ export function QuotaBars({ agent, machine, session, usageAt, live, using, open,
       </Tip>
       <PopSurface side="top" align="start" className="w-[min(calc(300px*var(--s)),calc(100vw-16px))] p-3.5">
         <QuotaDetail q={q} windows={windows} live={live} session={session} model={model} toUsage={usage ? toUsage : undefined} />
+      </PopSurface>
+    </Popover.Root>
+  );
+}
+
+/** Tiny bottom-aligned quota bars beside a hand card's avatar (hand.tsx CardKey; kumo, 2026-12-20):
+ *  one thin bar per window (no empty placeholders), stacked from the avatar's bottom edge upward in
+ *  the same order as the message header's bars; balance text for accounts without windows (dsh). */
+export function CardQuotaBars({ agent, using, local, picked, phone }: { agent: Agent; using: (string | undefined)[]; local: boolean; picked: boolean; phone: boolean }) {
+  const lang = useLang();
+  useMinute();
+  const q = quotaRead(useQuota(undefined, undefined, local)).find((a) => a.agent === agent);
+  if (!local || !q) return null;
+  const windows = q.windows.filter((w) => windowFor(w, using));
+  const balance = q.balance ?? [];
+  if (!windows.length && !balance.length) return null;
+  const { stale } = quotaAge(q, false);
+  const label = `${windows.length ? t("quota.title") : t("quota.balance")}: ${[...windows.map((w) => windowLabel(q, w, lang)), ...balance.map((b) => money(b.currency, b.total))].join(", ")}`;
+  if (!windows.length)
+    return (
+      <span
+        data-card-quota=""
+        role="img"
+        aria-label={label}
+        className={cn(
+          "ml-auto shrink-0 truncate pb-0.5 text-[10px] leading-none tabular-nums transition-opacity",
+          picked && phone ? "text-paper/90" : "text-ink-3",
+          stale && "opacity-50",
+        )}
+      >
+        {balance.map((b) => money(b.currency, b.total)).join(" · ")}
+      </span>
+    );
+  return (
+    <span
+      data-card-quota=""
+      role="img"
+      aria-label={label}
+      className={cn(
+        "ml-auto flex w-full flex-col justify-end pb-0.5 transition-opacity",
+        phone ? "max-w-9 gap-[2.5px]" : "max-w-11 gap-[3px]",
+        stale && "opacity-50",
+      )}
+    >
+      {windows.map((w) => {
+        const pct = Math.round(w.percent);
+        return (
+          <span
+            key={quotaKey(q, w)}
+            className={cn(
+              "relative block w-full overflow-hidden rounded-full",
+              phone ? "h-[2.5px]" : "h-[3px]",
+              picked ? "bg-paper/65" : "bg-fill-2",
+            )}
+          >
+            <span
+              className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", quotaTone(pct)[0])}
+              style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }}
+            />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Resolves a session's active quota entry, filtered windows, balance/credits, staleness, and
+ *  refresh action; returns undefined when none exist (or for a guest / machine-scoped row). */
+export function useSessionQuota(agent: Agent, machine: string | undefined, session: string, live: boolean, using: (string | undefined)[]) {
+  useMinute();
+  const model = using[0];
+  const qc = useQueryClient();
+  // Only subscribe when already cached or in flight (same pattern as AgentCard's self-wake row:
+  // never fetch fresh from inside a popup).
+  const entry = qc.getQueryCache().find({ queryKey: sessionQuotaQ(session, model).queryKey, exact: true });
+  const ready = !!entry && (entry.state.data !== undefined || entry.state.fetchStatus === "fetching");
+  const quota = useQuota(session, model, !machine && ready);
+  const q = machine ? undefined : quota?.agents[0];
+  const windows = (q ? currentWindows(q) : []).filter((w) => windowFor(w, using));
+  const balance = q?.balance ?? [];
+  const credits = q?.credits && q.credits.remaining > 0 ? q.credits : undefined;
+  if (!q || (!windows.length && !balance.length && !credits)) return undefined;
+  const { stale } = quotaAge(q, live);
+  const refresh = () => {
+    if (quota && !machine) refreshQuota(agent, session, qc, model);
+  };
+  return { q, windows, balance, credits, stale, model, refresh };
+}
+
+/** Compact single-line quota summary shared by AgentCard and MemberItems (scheme A):
+ *  short tag + thin 4px bar + percent per window, or balance/credits for accounts without windows. */
+export function QuotaSummary({ q, windows, balance, credits, stale }: { q: AgentQuota; windows: QuotaWindow[]; balance: NonNullable<AgentQuota["balance"]>; credits?: QuotaCredits; stale: boolean }) {
+  if (!windows.length) {
+    const label = credits && !balance.length ? t("quota.credits") : t("quota.balance");
+    const value = [...balance.map((b) => money(b.currency, b.total)), ...(credits ? [creditsText(credits)] : [])].join(" · ");
+    return (
+      <span className={cn("flex min-w-0 flex-1 items-center gap-2 text-xs transition-opacity", stale && "opacity-50")}>
+        <span className="shrink-0 text-ink-3">{label}</span>
+        <span className="ml-auto truncate font-medium text-ink tabular-nums">{value}</span>
+      </span>
+    );
+  }
+  const tight = windows.length > 2;
+  return (
+    <span className={cn("no-bar flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto text-xs transition-opacity", stale && "opacity-50")}>
+      {windows.map((w) => {
+        const pct = Math.round(w.percent);
+        const [fill, text] = quotaTone(pct);
+        const tag = shortWindowTag(w, windows);
+        return (
+          <span key={quotaKey(q, w)} className={cn("flex items-center gap-1.5", tight ? "shrink-0" : "min-w-0 flex-1")}>
+            <span className="shrink-0 text-ink-3">{tag}</span>
+            <span className={cn("relative h-1 overflow-hidden rounded-full bg-fill-2", tight ? "w-7" : "min-w-5 flex-1")}>
+              <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", fill)} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
+            </span>
+            <span className={cn("shrink-0 tabular-nums", pct >= 80 ? text : "text-ink-2")}>{pct}%</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Compact one-line quota row for AgentCard; clicking opens the full QuotaDetail popover. */
+export function SessionQuotaRow({ agent, machine, session, usageAt, live, using, usage = true, onUsage }: { agent: Agent; machine?: string; session: string; usageAt: UsageAt; live: boolean; using: (string | undefined)[]; usage?: boolean; onUsage?: () => void }) {
+  const lang = useLang();
+  const [open, setOpen] = useState(false);
+  const found = useSessionQuota(agent, machine, session, live, using);
+  if (!found) return null;
+  const { q, windows, balance, credits, stale, model, refresh } = found;
+  const title = windows.length ? t("quota.title") : credits && !balance.length ? t("quota.credits") : t("quota.balance");
+  const label = `${title}: ${[...windows.map((w) => windowLabel(q, w, lang)), ...balance.map((b) => money(b.currency, b.total)), ...(credits ? [creditsText(credits)] : [])].join(", ")}`;
+  const toUsage = usage
+    ? () => {
+        setOpen(false);
+        onUsage?.();
+        openUsage(usageAt);
+      }
+    : undefined;
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => (o && refresh(), setOpen(o))}>
+      <Popover.Trigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            onPointerEnter={refresh}
+            onFocus={refresh}
+            onPointerDown={refresh}
+            className="g-press -mx-1 flex h-7 w-[calc(100%+8px)] items-center rounded-md px-1 text-left outline-none hover:g-picked data-popup-open:g-picked pointer-coarse:h-9"
+          >
+            <QuotaSummary q={q} windows={windows} balance={balance} credits={credits} stale={stale} />
+          </button>
+        }
+      />
+      <PopSurface side="bottom" align="start" className="w-[min(calc(300px*var(--s)),calc(100vw-16px))] p-3.5">
+        <QuotaDetail q={q} windows={windows} live={live} session={session} model={model} toUsage={toUsage} />
       </PopSurface>
     </Popover.Root>
   );
