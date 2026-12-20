@@ -8,7 +8,8 @@
 // With no chat open it stays out, the whole window. While searching it stands taller, for the
 // keyboard. Dragging its grip or the row below it up or down sizes it at
 // once, no hold first, from LOW up to the chat's top bar, what it holds scrolling, with no bar; it
-// stays so on this device. Let go near its first height, it goes back to that.
+// stays so on this device. Let go near its first height, it goes back to that; dragged DISMISS px
+// past its floor (not while full-page) and let go, it closes without saving that height.
 import { waveTint } from "./wavehue";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
@@ -54,6 +55,7 @@ export function resetPhonePanelMaximized() {
 // 2026-11-07). Each told as one of them is let go.
 const told = new Map<string, Set<(g: number) => void>>();
 const SNAP = 28; // px from its first height (or the window's top) where, let go, it goes there
+const DISMISS = 36; // px dragged below its floor where, let go, it goes away
 // From the conversation: the finger goes DEAD px up before the sheet moves, then the sheet follows
 // at RESIST of its pace; let go, it comes out once OPEN of it is out (and the finger went MIN px past
 // DEAD at least), or FLICK of it on a quick flick up. A long press first is choosing words: not a swipe.
@@ -469,6 +471,8 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
     let held = false; // the finger sizes it
     let at = 0;
     let tall = 0; // its height as sized, px
+    let sunk = 0; // px dragged below floor (non-maximized)
+    let prevHeight = "";
     let most = 0;
     let floor = 0;
     let first = 0; // its first height, px: let go near it, it goes back to it
@@ -479,7 +483,7 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
     const paintSize = () => {
       raf = 0;
       const el = panel.current;
-      if (el && held && mine) el.style.transform = `translate3d(0, ${most - tall}px, 0)`;
+      if (el && held && mine) el.style.transform = `translate3d(0, ${most - tall + sunk}px, 0)`;
     };
     const height = () => panel.current?.offsetHeight || innerHeight / 2;
     // How tall it may be made: up to the chat's top bar's lower edge (none: the window's top).
@@ -511,8 +515,8 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
     const begin = (x: number, y: number, t: number, el: Element | null, mouse: boolean) => {
       if (!el?.closest) return;
       // Shut, a swipe up brings it (the composer, its box, the conversation at rest at its newest);
-      // out, its head dragged up or down sizes it at once, no hold first; put away by a press
-      // outside it or the Ir again (kumo, 2026-11-25: 取消上滑 was how it goes away, not no swipe).
+      // out, its head dragged up or down sizes it at once, no hold first; dragged past its floor
+      // (not full-page) and let go, it closes without saving that height, or by a press outside it or the Ir again.
       const { open } = now.current;
       if (!open) {
         // None while a card waits for an answer: the composer is away, the cards scroll (chat.tsx).
@@ -565,17 +569,22 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
           const el = panel.current;
           if (!el) return false;
           mine = true;
+          prevHeight = el.style.height;
           most = now.current.name === "phone" ? phonePanelRoof(el) : Math.max(LOW, roof());
           // As tall as the window, it is taken from there (kumo #280: its grip stays, and sizes it).
           if (maxed) most = Math.max(most, from.h);
           floor = now.current.name === "phone" ? Math.min(most, minPhonePx()) : Math.min(LOW, first);
-          tall = Math.max(floor, Math.min(most, from.h - dy));
+          const raw = from.h - dy;
+          tall = Math.max(floor, Math.min(most, raw));
+          sunk = maxed ? 0 : Math.max(0, floor - raw);
           noSelect(true);
           getSelection()?.removeAllRanges();
-          beginPhonePanelSizing(el, most, from.h, tall);
+          beginPhonePanelSizing(el, most, from.h, tall - sunk);
           return true;
         }
-        tall = Math.max(floor, Math.min(most, from.h - dy));
+        const raw = from.h - dy;
+        tall = Math.max(floor, Math.min(most, raw));
+        sunk = maxed ? 0 : Math.max(0, floor - raw);
         if (!raf) raf = requestAnimationFrame(paintSize);
         return true;
       }
@@ -616,12 +625,22 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
         // it stays as tall as it was made, on this device.
         const el = panel.current;
         const settled = tall >= most - SNAP ? most : tall;
+        const keepTop = (node: HTMLElement) => `translateY(${node.offsetHeight - floor + sunk}px)`;
         if (mine && maxed && settled >= most) {
           if (el) finishPhonePanelSizing(el, () => {
             el.style.maxHeight = "";
             el.style.height = FIRST.full;
             el.style.transform = "translateY(calc(0% + 0px))";
           });
+        } else if (mine && !maxed && sunk >= DISMISS) {
+          if (el) {
+            finishPhonePanelSizing(el, () => {
+              el.style.maxHeight = "";
+              el.style.height = prevHeight;
+              el.style.transform = keepTop(el);
+            });
+          }
+          now.current.setOpen(false, from.x);
         } else if (mine) {
           const g = Math.abs(settled - first) <= SNAP ? 0 : settled / innerHeight;
           if (maxed || g !== now.current.grown) skipGlide.current = true;
@@ -637,8 +656,9 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
               if (maxed) el.removeAttribute("data-maximized");
               el.style.maxHeight = "";
               el.style.height = g ? `max(50dvh, ${g * 100}dvh)` : now.current.size === "fit" ? "" : FIRST[now.current.size];
-              el.style.transform = "translateY(calc(0% + 0px))";
+              el.style.transform = sunk > 0 ? keepTop(el) : "translateY(calc(0% + 0px))";
             });
+            if (sunk > 0) el.style.transform = "translateY(calc(0% + 0px))";
           }
         }
         noSelect(false);
@@ -658,6 +678,8 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
       from = null;
       mine = false;
       held = false;
+      sunk = 0;
+      prevHeight = "";
     };
     // Held on its head: no menu of the page's own; it is the hold if the timer has not been yet.
     const menu = (e: Event) => {
