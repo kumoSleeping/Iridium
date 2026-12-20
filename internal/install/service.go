@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/launchd"
 )
@@ -63,7 +64,7 @@ func Look(unit string) Service {
 		}
 		s.Command = strings.Join(s.Argv, " ")
 	case "windows":
-		if out, err := exec.CommandContext(ctx, "schtasks", "/Query", "/TN", unit, "/FO", "LIST").Output(); err == nil {
+		if out, err := cmdline.Background(exec.CommandContext(ctx, "schtasks", "/Query", "/TN", unit, "/FO", "LIST")).Output(); err == nil {
 			for l := range strings.Lines(string(out)) {
 				if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) == "Status" {
 					s.State = strings.TrimSpace(v)
@@ -95,8 +96,8 @@ func Uninstall(unit string, out func(string, ...any)) error {
 	case "darwin":
 		launchd.Unload(ctx, launchd.Run, launchd.Domain(ctx), unit)
 	case "windows":
-		_ = exec.CommandContext(ctx, "schtasks", "/End", "/TN", unit).Run()
-		if err := exec.CommandContext(ctx, "schtasks", "/Delete", "/TN", unit, "/F").Run(); err != nil {
+		_ = cmdline.Background(exec.CommandContext(ctx, "schtasks", "/End", "/TN", unit)).Run()
+		if err := cmdline.Background(exec.CommandContext(ctx, "schtasks", "/Delete", "/TN", unit, "/F")).Run(); err != nil {
 			return fmt.Errorf("schtasks /Delete: %w", err)
 		}
 	default:

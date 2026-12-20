@@ -51,6 +51,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -1000,7 +1001,7 @@ func (p *progress) Write(b []byte) (int, error) {
 func binaryVersion(ctx context.Context, path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, path, "version").Output()
+	return cmdline.Background(exec.CommandContext(ctx, path, "version")).Output()
 }
 
 // runs checks that the new binary runs here and is the version it says.

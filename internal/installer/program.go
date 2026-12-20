@@ -21,6 +21,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/agent/codex"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -67,7 +68,7 @@ func New(home string, env []string) *Engine {
 		if err != nil || !filepath.IsAbs(path) {
 			return "", fmt.Errorf("program not found: %s", exe)
 		}
-		cmd := exec.CommandContext(ctx, path, args...)
+		cmd := cmdline.Background(exec.CommandContext(ctx, path, args...))
 		cmd.Env = append(agent.ForeignEnv(env), "AGY_CLI_DISABLE_AUTO_UPDATE=1", "DISABLE_AUTOUPDATER=1", "HOMEBREW_NO_AUTO_UPDATE=1", "CI=1")
 		cmd.Dir = home
 		cmd.WaitDelay = 2 * time.Second

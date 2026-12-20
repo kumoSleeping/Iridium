@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	"github.com/kumoSleeping/iridium/internal/macapp"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
@@ -193,7 +194,7 @@ func (o *Options) fetchSelf(ctx context.Context, exe, v string) error {
 	}
 	vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(vctx, tmp, "version").Output()
+	out, err := cmdline.Background(exec.CommandContext(vctx, tmp, "version")).Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != selfName+" "+v {
 		return fmt.Errorf("the one fetched says %q, not %s %s (%v)", got, selfName, v, err)
 	}

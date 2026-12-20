@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/install"
@@ -134,7 +135,7 @@ func (s service) register() (string, error) {
 			o.User = u.Username
 		}
 		o.Schtasks = func(args ...string) error {
-			cmd := exec.Command("schtasks", args...)
+			cmd := cmdline.Background(exec.Command("schtasks", args...))
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			return cmd.Run()
 		}

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/cmdline"
 )
 
 // Before 2026-11-16 a join could start at login (--install): a scheduled task (Windows), a
@@ -23,7 +25,7 @@ type runner func(name string, args ...string) error
 var sysRun runner = runCmd
 
 func runCmd(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
+	out, err := cmdline.Background(exec.Command(name, args...)).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, bytes.TrimSpace(out))
 	}
