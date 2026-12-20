@@ -187,3 +187,139 @@ func TestPeerRename(t *testing.T) {
 		t.Fatal("peer did not disconnect")
 	}
 }
+
+// Direct connections replace public ones regardless of dialer ID while letting in-flight streams
+// finish; new streams go straight onto direct. A public arrival probes an existing direct link
+// first, keeping it if responsive and replacing it if the probe fails. Same-path direct ties
+// keep the smaller dialer ID.
+func TestPeerPathPriorityAndDrain(t *testing.T) {
+	oldProbe, oldDrain := probeTimeout, peerDrainWait
+	probeTimeout = 80 * time.Millisecond
+	peerDrainWait = 5 * time.Second
+	t.Cleanup(func() {
+		probeTimeout = oldProbe
+		peerDrainWait = oldDrain
+	})
+
+	m, err := New("", fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach := func(dialer string, direct bool) (*yamux.Session, <-chan struct{}) {
+		here, there := net.Pipe()
+		other, err := yamux.Client(there, yamuxConfig(t.Logf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := m.peerNext()
+		go func() { _ = m.attachPeer("peer", dialer, here, false, direct) }()
+		return other, next
+	}
+	waitCh := func(ch <-chan struct{}, msg string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal(msg)
+		}
+	}
+
+	// Start with public connection from smaller dialer "aaaa".
+	pub, next := attach("aaaa", false)
+	defer pub.Close()
+	waitCh(next, "public not attached")
+	if up, path, _, _ := m.PeerInfo("peer"); !up || path != "public" {
+		t.Fatalf("got up=%v path=%q, want true/public", up, path)
+	}
+
+	// Open an in-flight stream on public before upgrading.
+	streamOpened := make(chan struct{})
+	releaseStream := make(chan struct{})
+	go func() {
+		c, err := pub.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		close(streamOpened)
+		<-releaseStream
+		_, _ = io.WriteString(c, "finished")
+	}()
+	inFlight, err := m.PeerDial(t.Context(), "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCh(streamOpened, "public stream not accepted")
+
+	// Direct from a LARGER dialer "zzzz" replaces public immediately without killing inFlight.
+	dir1, next := attach("zzzz", true)
+	defer dir1.Close()
+	waitCh(next, "direct did not replace public")
+	if up, path, _, _ := m.PeerInfo("peer"); !up || path != "direct" {
+		t.Fatalf("got up=%v path=%q, want true/direct", up, path)
+	}
+
+	// New stream goes on direct while public is draining.
+	dirStream := make(chan struct{})
+	go func() {
+		c, err := dir1.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		close(dirStream)
+		_, _ = io.WriteString(c, "direct")
+	}()
+	dconn, err := m.PeerDial(t.Context(), "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCh(dirStream, "new stream did not go onto direct")
+	db, _ := io.ReadAll(dconn)
+	dconn.Close()
+	if string(db) != "direct" {
+		t.Fatalf("direct read = %q", db)
+	}
+
+	// Public must still be open until the in-flight stream closes.
+	select {
+	case <-pub.CloseChan():
+		t.Fatal("public closed before in-flight stream finished")
+	default:
+	}
+	close(releaseStream)
+	pb, err := io.ReadAll(inFlight)
+	inFlight.Close()
+	if err != nil || string(pb) != "finished" {
+		t.Fatalf("in-flight read = %q, err = %v", pb, err)
+	}
+	waitCh(pub.CloseChan(), "public did not close after drain")
+
+	// Same-path tie: smaller dialer "yyyy" replaces "zzzz", larger "zzzz" is dropped.
+	dirY, next := attach("yyyy", true)
+	defer dirY.Close()
+	waitCh(next, "smaller direct did not win")
+	waitCh(dir1.CloseChan(), "old direct did not close")
+	dirBigger, _ := attach("zzzz", true)
+	waitCh(dirBigger.CloseChan(), "larger direct was not rejected")
+
+	// Responsive direct rejects incoming public.
+	pubRejected, _ := attach("0000", false)
+	waitCh(pubRejected.CloseChan(), "public was not rejected while direct is alive")
+	if up, path, _, _ := m.PeerInfo("peer"); !up || path != "direct" {
+		t.Fatalf("got up=%v path=%q, want true/direct", up, path)
+	}
+
+	// Unresponsive direct (raw pipe that stops reading) is replaced by public after probe timeout.
+	rawHere, rawThere := net.Pipe()
+	defer rawThere.Close()
+	next = m.peerNext()
+	go func() { _ = m.attachPeer("peer", "aaaa", rawHere, false, true) }()
+	waitCh(next, "raw direct did not attach")
+	pubTakeover, next := attach("cccc", false)
+	defer pubTakeover.Close()
+	waitCh(next, "public did not take over dead direct")
+	if up, path, _, _ := m.PeerInfo("peer"); !up || path != "public" {
+		t.Fatalf("got up=%v path=%q, want true/public", up, path)
+	}
+}
