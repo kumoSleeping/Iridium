@@ -68,6 +68,15 @@ const PEER_LOGINS = [
 ] as never[];
 
 describe("a Link's ceiling and per-person sharing (Scheme A)", () => {
+  test("a Link can offer OpenCode independently of other agents", async () => {
+    const patch = vi.spyOn(api, "patchLink").mockResolvedValue(LINK);
+    const el = await draw(<LinkMembers l={LINK} peerLogins={PEER_LOGINS} manage />);
+    const scope = el.querySelector<HTMLElement>('[data-member="scope"]')!;
+    await click(scope.querySelector('[role="button"]'));
+    await click(keyOf(scope, "OpenCode"));
+    expect(patch).toHaveBeenCalledWith("l1", { offered: [{ login: "claude", agent: "claude" }, { login: "opencode", agent: "opencode" }] });
+  });
+
   test("total scope card sits above member cards and writes via api.patchLink", async () => {
     const link: ServerLink = { ...LINK, offered: [{ login: "claude", agent: "claude", state: "ok" }], all: false, groups: [1, 2] };
     const patchLink = vi.spyOn(api, "patchLink").mockImplementation(async (_id, p) => ({ ...link, ...p } as ServerLink));

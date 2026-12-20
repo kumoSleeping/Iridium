@@ -19,31 +19,50 @@ const goProvider = "opencode-go"
 
 // RestoreQuotaCommand handles a daemon restart with ACP still running, where
 // Spawn did not run and the configured executable need not be on PATH.
-func (d *Driver) RestoreQuotaCommand(o agent.SpawnOptions) {
+func (d *Driver) RestoreQuotaCommand(o agent.SpawnOptions) error {
 	if !d.openCode {
-		return
+		return nil
 	}
 	env := agent.ForeignEnv(o.Env)
-	argv, _ := o.Command(d.program(), env)
+	argv, err := o.Command(d.program(), env)
 	d.mu.Lock()
 	d.usage, d.usageEnv = argv, env
 	d.mu.Unlock()
+	return err
+}
+
+// OpenCodeQuota needs only the login, not an ACP server or session.
+func OpenCodeQuota(ctx context.Context, o agent.SpawnOptions) (*agent.Usage, error) {
+	env := agent.ForeignEnv(o.Env)
+	argv, err := o.Command("opencode", env)
+	if err != nil {
+		return nil, err
+	}
+	return readGoQuota(ctx, argv, env)
 }
 
 func (d *Driver) openCodeQuota(ctx context.Context) (*agent.Usage, error) {
 	d.mu.Lock()
 	argv, env := d.usage, d.usageEnv
 	d.mu.Unlock()
+	return readGoQuota(ctx, argv, env)
+}
+
+func readGoQuota(ctx context.Context, argv, env []string) (*agent.Usage, error) {
 	if len(argv) == 0 {
 		return nil, agent.ErrUnsupported
 	}
 	// Ask only for Go, using the same CLI and profile as ACP. Never log the export.
 	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:len(argv):len(argv)], "auth", "export", goProvider)...)
 	cmd.Dir, cmd.Env = os.TempDir(), env
+	cmd.WaitDelay = 2 * time.Second
 	noWindow(cmd)
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
-		return nil, agent.ErrUnsupported
+		return nil, errors.New("OpenCode Go credential lookup failed")
 	}
 	key := goKey(out)
 	if key == "" {
@@ -86,23 +105,34 @@ func fetchGoQuota(ctx context.Context, key string, transport http.RoundTripper) 
 	}
 	var data struct {
 		Usage map[string]struct {
-			Percent  *int
+			Percent  *float64
 			ResetsAt time.Time
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&data); err != nil {
 		return nil, errors.New("invalid OpenCode Go usage response")
 	}
-	u := &agent.Usage{QuotaProvider: goProvider}
+	u := &agent.Usage{QuotaProvider: goProvider, Plan: "Go"}
 	for _, name := range []string{"rolling", "weekly", "monthly"} {
-		w := data.Usage[name]
-		if w.Percent == nil || *w.Percent < 0 || *w.Percent > 100 || w.ResetsAt.IsZero() {
+		w, ok := data.Usage[name]
+		if !ok {
+			continue
+		}
+		if w.Percent == nil || *w.Percent < 0 || *w.Percent > 100 {
 			return nil, errors.New("invalid OpenCode Go usage window")
 		}
 		if name == "rolling" {
 			name = "session"
 		}
-		u.Windows = append(u.Windows, api.QuotaWindow{Group: name, Percent: float64(*w.Percent), ResetsAt: w.ResetsAt.UnixMilli()})
+		window := api.QuotaWindow{Group: name, Percent: *w.Percent}
+		if !w.ResetsAt.IsZero() {
+			window.ResetsAt = w.ResetsAt.UnixMilli()
+		}
+		u.Windows = append(u.Windows, window)
 	}
+	if len(u.Windows) == 0 {
+		return nil, errors.New("missing OpenCode Go usage windows")
+	}
+	u.Partial = len(u.Windows) < 3
 	return u, nil
 }

@@ -12,7 +12,7 @@ import { NewChannelPick, type PickableGroups } from "./newchannel";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { Agent, HomeWindow } from "./api/types.gen";
 import { barRows, quotaTone } from "./chat/meters";
-import { quotaAccountKey } from "./quota";
+import { providerName, quotaAccountKey } from "./quota";
 import { adminBash, useApps, useHostAccess, useMachines, useMe, useUpdate, versionShown } from "./data";
 import { openGame } from "./game/open";
 import { useChangelog, useHomeSums } from "./home/data";
@@ -121,7 +121,7 @@ export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow
       <span
         key={agentKey}
         data-quota-agent={current?.agent}
-        title={current?.provider}
+        title={providerName(current?.provider)}
         className={cn(fade.current && "g-fade", "grid shrink-0 place-items-center")}
         style={{ width: small ? 16 : 18, height: small ? 16 : 18 }}
       >

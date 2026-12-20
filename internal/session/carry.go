@@ -224,7 +224,24 @@ func (m *Manager) Context(id string) (*api.Context, error) {
 func (h *Hosted) refreshQuota() {
 	ctx, cancel := context.WithTimeout(h.m.ctx, 10*time.Second)
 	defer cancel()
-	if u, err := h.drv.Quota(ctx); err == nil && len(u.Windows) > 0 {
+	info, _ := agents.Get(h.meta.Agent)
+	var mark string
+	if info.DirectQuota != nil {
+		if h.meta.Machine != "" {
+			return
+		}
+		mark = h.m.AccountMark(h.meta.Agent)
+		if h.m.o.LoginHome != "" && mark == "" {
+			h.m.dropDirectQuota(h.meta.Agent, mark)
+			return
+		}
+	}
+	u, err := h.drv.Quota(ctx)
+	if info.DirectQuota != nil {
+		_ = h.m.finishDirectQuota(h.meta.Agent, mark, u, err)
+		return
+	}
+	if err == nil && u != nil && len(u.Windows) > 0 {
 		h.setQuota("", u, nil)
 	}
 	h.refreshBalance(ctx)
@@ -283,16 +300,32 @@ type keptQuota struct {
 // setQuota keeps a read of an account's quota: q with the windows of u (nil: a balance alone),
 // merged with what was kept of it (agent.MergeQuota: a read of Claude's may lack some).
 func (m *Manager) setQuota(q api.AgentQuota, u *agent.Usage) {
+	m.setQuotaFor(q, u, m.AccountMark(q.Agent))
+}
+
+// finishDirectQuota keeps a reading only for the login that requested it.
+// A switch while the CLI or HTTP request was in flight invalidates it.
+func (m *Manager) finishDirectQuota(a api.Agent, mark string, u *agent.Usage, err error) error {
+	if errors.Is(err, agent.ErrUnsupported) {
+		m.dropDirectQuota(a, mark)
+		return nil
+	}
+	if err == nil && u != nil && len(u.Windows) > 0 && m.AccountMark(a) == mark {
+		m.setQuotaFor(api.AgentQuota{Agent: a}, u, mark)
+	}
+	return err
+}
+
+func (m *Manager) setQuotaFor(q api.AgentQuota, u *agent.Usage, login string) {
 	partial := false
 	if u != nil {
 		q.Provider = cmp.Or(u.QuotaProvider, q.Provider)
 		q.Windows, q.Credits, q.PlanType, partial = u.Windows, u.Credits, u.Plan, u.Partial
 	}
-	login := m.AccountMark(q.Agent)
 	m.quotaMu.Lock()
 	defer m.quotaMu.Unlock()
 	var was *api.AgentQuota
-	if w, ok := m.quota[keyOf(q)]; ok {
+	if w, ok := m.quota[keyOf(q)]; ok && (w.Login == login || !directQuota(q.Agent)) {
 		was = &w.AgentQuota
 	}
 	q, note := agent.MergeQuota(was, q, partial, time.Now())
@@ -300,6 +333,34 @@ func (m *Manager) setQuota(q api.AgentQuota, u *agent.Usage) {
 		m.o.Logf("session: quota of %s %s: %s", q.Agent, q.Account, note)
 	}
 	m.quota[keyOf(q)] = keptQuota{q, login}
+	m.saveQuotaLocked()
+}
+
+func directQuota(a api.Agent) bool {
+	info, _ := agents.Get(a)
+	return info.DirectQuota != nil
+}
+
+// A logout must also clear the persisted reading, even without a replacement.
+func (m *Manager) dropDirectQuota(a api.Agent, mark string) {
+	if m.AccountMark(a) != mark {
+		return
+	}
+	m.quotaMu.Lock()
+	defer m.quotaMu.Unlock()
+	changed := false
+	for k, q := range m.quota {
+		if q.Agent == a && (mark == "" || q.Login == mark) {
+			delete(m.quota, k)
+			changed = true
+		}
+	}
+	if changed {
+		m.saveQuotaLocked()
+	}
+}
+
+func (m *Manager) saveQuotaLocked() {
 	saved := make([]keptQuota, 0, len(m.quota))
 	for _, q := range m.quota {
 		saved = append(saved, q)
@@ -391,7 +452,12 @@ func (m *Manager) Quota() api.Quota {
 	for _, h := range m.all() {
 		h.mu.Lock()
 		if h.live {
-			live[h.quotaKeyLocked()] = true
+			k := h.quotaKeyLocked()
+			if directQuota(h.meta.Agent) && h.meta.Machine == "" {
+				provider, _, _ := strings.Cut(h.model, "/")
+				k = quotaKey(h.meta.Agent, provider, h.account)
+			}
+			live[k] = true
 		}
 		h.mu.Unlock()
 	}
@@ -413,6 +479,9 @@ func (m *Manager) Quota() api.Quota {
 	}
 	shown := map[agentProvider]string{}
 	for k, a := range m.quota {
+		if directQuota(a.Agent) && m.o.LoginHome != "" && !mine(a) {
+			continue
+		}
 		group := agentProvider{a.Agent, a.Provider}
 		was, ok := shown[group]
 		if !ok {
@@ -428,7 +497,11 @@ func (m *Manager) Quota() api.Quota {
 	now := time.Now()
 	for _, k := range shown {
 		a := m.quota[k].AgentQuota
-		a.Live = live[quotaKey(a.Agent, "", a.Account)]
+		if directQuota(a.Agent) {
+			a.Live = live[keyOf(a)]
+		} else {
+			a.Live = live[quotaKey(a.Agent, "", a.Account)]
+		}
 		// A window kept from an earlier read, its reset time passed since, as it stands now.
 		a.Windows = agent.SettleQuota(a.Windows, a.PlanType != "" || a.Plan != "", now)
 		if a.Windows == nil {
@@ -508,7 +581,7 @@ func (m *Manager) quotaLoop() {
 			h.mu.Unlock()
 			if ok && !seen[k] {
 				seen[k] = true
-				go h.refreshQuota()
+				m.wg.Go(h.refreshQuota)
 			}
 		}
 	}

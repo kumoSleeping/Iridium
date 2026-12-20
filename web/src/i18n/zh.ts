@@ -973,6 +973,7 @@ export const zh = {
 
   "mode.default": "每次询问",
   "mode.acceptEdits": "自动接受编辑",
+  "mode.build": "构建",
   "mode.plan": "只做计划",
   "mode.bypass": "跳过审批",
   "mode.auto": "自动批准",

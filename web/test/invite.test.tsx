@@ -94,7 +94,7 @@ describe("a kind's row", () => {
     const { sent, row } = await renderKind("opencode", {
       models: [
         { value: "opencode/big-pickle", name: "Big Pickle", default: true, noEffort: true },
-        { value: "opencode/deepseek-v4.1-flash-free", name: "DeepSeek Flash", noEffort: true },
+        { value: "local/family/provider:high", name: "DeepSeek Flash", noEffort: true },
       ],
       efforts: [],
     });
@@ -103,7 +103,7 @@ describe("a kind's row", () => {
     await act(async () => item.click());
     const invite = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
     await act(async () => invite.click());
-    expect(sent).toHaveBeenCalledWith("c1", expect.objectContaining({ agent: "opencode", model: "opencode/deepseek-v4.1-flash-free" }));
+    expect(sent).toHaveBeenCalledWith("c1", expect.objectContaining({ agent: "opencode", model: "local/family/provider:high" }));
   });
 
   test("selecting a model and effort only submits the final draft on Invite", async () => {

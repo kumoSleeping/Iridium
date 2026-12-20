@@ -6,7 +6,7 @@ import { useQuery } from "../api/query";
 import { adminBash, agentsQ, useApps, useMachines, useMe, useUpdate, isComputer } from "../data";
 import { t, useLang } from "../i18n";
 import { QuotaDetail } from "../chat/meters";
-import { quotaAccountKey, quotaRead, useQuota } from "../quota";
+import { providerName, quotaAccountKey, quotaRead, useQuota } from "../quota";
 import { openChat, openSettings, needTab } from "../route";
 import { PublicLine } from "../publicaccess";
 import { agentName, Avatar, cn, Logo } from "../ui";
@@ -126,7 +126,7 @@ function Status({ has, done }: { has: Has; done: () => void }) {
 }
 
 function Quotas({ has }: { has: Has }) {
-  const qs = quotaRead(useQuota()).filter((q) => has(agentName(q.agent), q.provider, q.account, q.plan));
+  const qs = quotaRead(useQuota()).filter((q) => has(agentName(q.agent), q.provider, providerName(q.provider), q.account, q.plan));
   return qs.length ? (
     <>
       {qs.map((q) => (
@@ -134,7 +134,7 @@ function Quotas({ has }: { has: Has }) {
           <div className={cn(HEAD, "px-0")}>
             <span className="flex items-center gap-1.5">
               <Logo agent={q.agent} size={14} />
-              {[q.provider || agentName(q.agent), q.account].filter(Boolean).join("  ")}
+              {[providerName(q.provider) || agentName(q.agent), q.account].filter(Boolean).join("  ")}
             </span>
           </div>
           <QuotaDetail q={q} windows={q.windows} live />

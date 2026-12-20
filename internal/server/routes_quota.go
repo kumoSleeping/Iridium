@@ -50,7 +50,7 @@ func (s *Server) quota(w http.ResponseWriter, r *http.Request) {
 }
 
 // quotaStart is the start of the first usage bucket that overlaps the window. The page has
-// 24 hourly buckets or seven calendar days, including today (usageOf and usagequota.tsx).
+// 24 hourly buckets, seven calendar days or a billing month (usageOf and usagequota.tsx).
 func quotaStart(w api.QuotaWindow, now time.Time) (int64, bool) {
 	end := time.UnixMilli(max(now.UnixMilli(), w.ResetsAt)).In(now.Location())
 	switch w.Group {
@@ -62,6 +62,13 @@ func quotaStart(w api.QuotaWindow, now time.Time) (int64, bool) {
 		start := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 		first := time.Date(now.Year(), now.Month(), now.Day()-6, 0, 0, 0, 0, now.Location())
 		return max(start.UnixMilli(), first.UnixMilli()), true
+	case "monthly":
+		// The API gives the next reset. Estimate the previous one in UTC, clamping
+		// to the previous month's last day, then count the viewer's whole day.
+		u := end.UTC()
+		last := time.Date(u.Year(), u.Month(), 0, 0, 0, 0, 0, time.UTC).Day()
+		t := time.Date(u.Year(), u.Month()-1, min(u.Day(), last), u.Hour(), u.Minute(), u.Second(), u.Nanosecond(), time.UTC).In(now.Location())
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location()).UnixMilli(), true
 	default:
 		return 0, false
 	}

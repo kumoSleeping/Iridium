@@ -107,3 +107,16 @@ func TestScanWithRefsAndLegacyQueueItems(t *testing.T) {
 		t.Fatalf("referenced link should remain: %v", err)
 	}
 }
+
+func TestOpenCodeRecords(t *testing.T) {
+	home := t.TempDir()
+	for _, f := range []string{"opencode.db", "opencode.db-wal", "opencode.db-shm", "auth.json"} {
+		if err := os.WriteFile(filepath.Join(home, f), []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := Scan(t.Context(), t.TempDir(), home, t.TempDir(), []string{"OPENCODE_DATA_DIR=" + home}, 0, nil)
+	if got.Records["opencode"] != 12 {
+		t.Fatal(got.Records)
+	}
+}

@@ -442,6 +442,10 @@ describe("composer", () => {
     // Every agent has the common ones (the user, 2026-11-06: Codex had none); described here.
     const pi = { ...S("a", "/w"), agent: "pi" as const, asks: [], tasks: [], queue: [], end: 0, proc: 0 };
     expect(commandsOf(pi).map((c) => c.name)).toEqual(["clear", "compact", "context", "model", "mode"]);
+    const oc = { ...pi, agent: "opencode" as const, model: "opencode/flash" };
+    expect(commandsOf(oc).some((c) => c.name === "usage")).toBe(false);
+    expect(commandsOf({ ...oc, commands: [{ name: "usage" }] })).toEqual([]);
+    expect(commandsOf({ ...oc, model: "opencode-go/flash" }).some((c) => c.name === "usage")).toBe(true);
     const codex = commandsOf({ ...pi, agent: "codex", commands: [{ name: "clear" }, { name: "compact" }, { name: "effort" }, { name: "review", description: "own" }] });
     expect(codex.map((c) => [c.name, !!c.description])).toEqual([["clear", true], ["compact", true], ["effort", true], ["review", true]]);
   });
@@ -641,4 +645,11 @@ describe("@ in the composer", () => {
     expect(atSessions(list, "c3", "here").map((x) => x.id)).toEqual(["c3"]);
     expect(atSessions(list, "nothing", "here")).toEqual([]);
   });
+});
+
+test("OpenCode model menu preserves the full selected provider and variant", () => {
+  const model = "local/family/provider:high";
+  const view = modelView({ agent: "opencode", model, models: [{ value: model, name: "High", noEffort: true }] });
+  expect(view.value).toBe(model);
+  expect(view.name).toBe("High");
 });

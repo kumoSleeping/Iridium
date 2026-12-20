@@ -973,6 +973,7 @@ export const en: Dict = {
 
   "mode.default": "Ask every time",
   "mode.acceptEdits": "Accept edits",
+  "mode.build": "Build",
   "mode.plan": "Plan only",
   "mode.bypass": "Skip approvals",
   "mode.auto": "Auto-approve",

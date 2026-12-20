@@ -5,7 +5,7 @@
 // going over to the new figure from its middle outwards; the characters about the pointer
 // change as it passes. Otherwise nothing is drawn again.
 import type { Agent } from "../api/types.gen";
-import { AGY_DATA_URI, CLAUDE, DSH, DSH_VIEWBOX, OPENAI, OPENAI_VIEWBOX, PI, PI_VIEWBOX } from "../logos";
+import { AGY_DATA_URI, CLAUDE, DSH, DSH_VIEWBOX, OPENAI, OPENAI_VIEWBOX, OPENCODE, OPENCODE_INSET, PI, PI_VIEWBOX } from "../logos";
 import { STANDARD, type Fig } from "./figure";
 import { slicer, type Cast, type Sprite } from "./slice";
 
@@ -76,6 +76,16 @@ function mark(g: CanvasRenderingContext2D, agent: Agent, ink: string, size = SRC
     g.translate(size / 2 - (x + w / 2) * k, size / 2 - (y + h / 2) * k);
     g.scale(k, k);
   };
+  if (agent === "opencode") {
+    g.save();
+    box("0 0 16 16");
+    g.fillStyle = ink;
+    g.fill(new Path2D(OPENCODE), "evenodd");
+    g.globalAlpha *= 0.45;
+    g.fill(new Path2D(OPENCODE_INSET));
+    g.restore();
+    return true;
+  }
   const paths: [string, string][] = agent === "claude" ? [["#D97757", CLAUDE]] : agent === "codex" ? [[ink, OPENAI]] : agent === "pi" ? PI : agent === "dsh" ? [[ink, DSH]] : [];
   if (!paths.length) return false;
   g.save();

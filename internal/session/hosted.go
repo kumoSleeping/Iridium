@@ -657,8 +657,12 @@ func (h *Hosted) adopt() error {
 	h.in, h.procTools, h.live, h.lastActive, h.ready = in, pm.Tools, true, active, ready
 	h.shownAt = shown
 	h.mu.Unlock()
-	if d, ok := h.drv.(interface{ RestoreQuotaCommand(agent.SpawnOptions) }); ok {
-		d.RestoreQuotaCommand(agent.SpawnOptions{Program: h.m.o.Config.Programs[string(h.meta.Agent)], Env: h.m.agentEnv()})
+	if d, ok := h.drv.(interface {
+		RestoreQuotaCommand(agent.SpawnOptions) error
+	}); ok {
+		if err := d.RestoreQuotaCommand(agent.SpawnOptions{Program: h.m.o.Config.Programs[string(h.meta.Agent)], Env: h.m.agentEnv()}); err != nil {
+			h.logf("restoring quota command: %v", err)
+		}
 	}
 	h.drv.Attach(in.WriteLine, pm.Proc)
 	h.m.wg.Add(1)
@@ -671,16 +675,16 @@ func (h *Hosted) adopt() error {
 // session's starting totals from that response as it reads the output log.
 func (h *Hosted) attached(ready chan struct{}) {
 	defer close(ready)
-	// Go quota is independent of the ACP handshake and first prompt.
-	if h.meta.Agent == api.AgentOpenCode {
-		go h.refreshQuota()
+	// Independent quota commands need not delay the first prompt.
+	if info, _ := agents.Get(h.meta.Agent); info.DirectQuota != nil {
+		h.m.wg.Go(h.refreshQuota)
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.m.ctx, 10*time.Second)
 	defer cancel()
 	u, err := h.drv.Quota(ctx)
 	if err != nil {
-		go h.refreshQuota() // a balance instead (dsh), not waited for
+		h.m.wg.Go(h.refreshQuota) // a balance instead (dsh), not waited for
 		return
 	}
 	if len(u.Windows) > 0 {

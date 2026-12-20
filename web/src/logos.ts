@@ -34,3 +34,6 @@ export const AGY_BLOBS: AgyBlob[] = [
 export const AGY_DATA_URI = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${AGY_VIEWBOX}"><defs>${AGY_BLOBS.map((b, i) => `<filter id="f${i}" x="${b.box[0]}" y="${b.box[1]}" width="${b.box[2]}" height="${b.box[3]}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${b.blur}"/></filter>`).join("")}<mask id="m" maskUnits="userSpaceOnUse" x="13" y="18" width="85" height="78" style="mask-type:alpha"><path d="${AGY}" fill="black"/></mask></defs><g transform="translate(12 10)"><path d="${AGY}" fill="#3186FF"/><g mask="url(#m)">${AGY_BLOBS.map((b, i) => `<g filter="url(#f${i})">${b.ellipse ? `<ellipse cx="${b.ellipse.cx}" cy="${b.ellipse.cy}" rx="${b.ellipse.rx}" ry="${b.ellipse.ry}"${b.transform ? ` transform="${b.transform}"` : ""} fill="${b.fill}"/>` : `<path d="${b.d}"${b.transform ? ` transform="${b.transform}"` : ""} fill="${b.fill}"/>`}</g>`).join("")}</g></g></svg>`,
 )}`;
+
+export const OPENCODE = "M2 1h12v14H2zm3 3v8h6V4z";
+export const OPENCODE_INSET = "M5 7h6v5H5z";

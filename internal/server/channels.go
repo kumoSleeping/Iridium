@@ -1496,8 +1496,8 @@ func (s *Server) saidNow(st *api.SessionState) bool {
 }
 
 // probeChoices are the models and efforts of kind as the agent says them (session.ProbeModels),
-// kept (choicesKey); nil when it cannot say them in time, or at all (not installed, agy), or
-// within a failure's backoff. start: asked for on intent (?probe=1: the page's + pointed at or
+// kept (choicesKey). OpenCode deletes its temporary ACP session. No choices on timeout,
+// unsupported probes (agy) or during backoff. start: asked for on intent (?probe=1: the page's + pointed at or
 // pressed), its process started if need be; else only what a probe said lately, nothing started
 // (a page's reading ahead as it idles).
 func (s *Server) probeChoices(ctx context.Context, kind api.Agent, start bool) *api.AgentChoices {

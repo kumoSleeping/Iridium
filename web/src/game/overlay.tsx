@@ -13,11 +13,11 @@ import { t } from "../i18n";
 import { useRoles } from "../roles";
 import { splash } from "../splash/engine";
 import type { Cast } from "../splash/slice";
-import { cn, IconKey, PHONE, useMedia } from "../ui";
+import { AGENTS, cn, IconKey, PHONE, useMedia } from "../ui";
 import { closeGame } from "./open";
 
 // As the splash's (splash.tsx): the roles kept, by their faces, and each agent's mark.
-const MARKS: Cast[] = (["claude", "codex", "pi", "dsh", "agy"] as const).map((agent) => ({ agent }));
+const MARKS: Cast[] = AGENTS.map((agent) => ({ agent }));
 /** How long it comes and goes, ms (styles.css game-* the same). */
 const IN = 450, OUT = 420;
 // How long the count stays before a press takes the game away (kumo, 2026-11-26).

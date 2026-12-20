@@ -6,14 +6,14 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { Agent } from "../api/types.gen";
 import { useFaceSrc } from "../chat/channel/face";
 import { useRoles } from "../roles";
-import { cn, PHONE, useMedia } from "../ui";
+import { AGENTS, cn, PHONE, useMedia } from "../ui";
 import { splash, type Splash as Engine } from "./engine";
 import type { Cast } from "./slice";
 import { justMade } from "../chat/channel/adding";
 import { onPoint, pointedAt, powerNow, stage, stagedNow, STANDARD, type Fig } from "./figure";
 
 // What the little game throws up (slice.ts): the roles kept, by their faces, and each agent's mark.
-const MARKS: Cast[] = (["claude", "codex", "pi", "dsh", "agy"] as const).map((agent) => ({ agent }));
+const MARKS: Cast[] = AGENTS.map((agent) => ({ agent }));
 
 /** show: false, it fades and is gone. fig: what it draws when no row of the + panel is pointed
  *  at; none: Iridium's letters. */

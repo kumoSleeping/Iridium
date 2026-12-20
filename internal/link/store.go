@@ -346,7 +346,7 @@ func CheckOffers(entries []api.ServerLinkOffer) ([]Offer, error) {
 		// role's name, were the same claude twice or more at B).
 		o := Offer{Login: string(x.Agent), Agent: x.Agent, Cwd: x.Cwd}
 		if !o.Agent.Known() {
-			return nil, bad("offered %q: a kind of agent (claude, codex, pi, dsh, agy); roles are not offered", cmp.Or(string(x.Agent), x.Login))
+			return nil, bad("offered %q: a kind of agent (claude, codex, pi, dsh, agy, opencode); roles are not offered", cmp.Or(string(x.Agent), x.Login))
 		}
 		if seen[o.Login] {
 			return nil, bad("offered agent %s twice", o.Login)

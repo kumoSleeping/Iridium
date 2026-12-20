@@ -175,3 +175,20 @@ func TestProcAndVisualizations(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeHomes(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"XDG_DATA_HOME": filepath.Join(home, ".local", "share"), "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_STATE_HOME": filepath.Join(home, "state"), "OPENCODE_DATA_DIR": filepath.Join(home, "custom")}
+	roots := Homes(home, func(k string) string { return env[k] })
+	for _, want := range []string{".local/share/opencode", ".config/opencode", ".local/state/opencode", "state/opencode", "custom"} {
+		n := 0
+		for _, dir := range roots {
+			if dir == filepath.Join(home, want) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("got %d roots for %s", n, want)
+		}
+	}
+}

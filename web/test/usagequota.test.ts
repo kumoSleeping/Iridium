@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Usage, UsageRow } from "../src/api/types.gen";
-import { OTHER, shares } from "../src/usagequota";
+import { OTHER, shares, spanStart } from "../src/usagequota";
 import { showCreditsInline } from "../src/chat/meters";
 
 const H = 3_600_000;
@@ -14,6 +14,18 @@ const hours: Usage = {
 const known = (id: string) => id === "kumo" || id === "phone";
 
 describe("shares", () => {
+  test("a billing month includes the previous month's last day and only the same provider", () => {
+    const w = { group: "monthly", percent: 60, otherTokens: 10, resetsAt: Date.UTC(2028, 2, 31, 12) };
+    const at = Date.UTC(2028, 2, 24, 12);
+    expect(spanStart(w, at)).toBe(Date.UTC(2028, 1, 29, 12));
+    const u = { days: ["2028-02-28", "2028-03-01"], terminals: {}, rows: [
+      row("2028-02-27", "phone", 100, "opencode-go/flash", "opencode"),
+      row("2028-03-01", "kumo", 20, "opencode-go/flash", "opencode"),
+      row("2028-03-01", "phone", 100, "opencode/flash", "opencode"),
+    ] };
+    expect(shares("opencode", w, u, known, [], at, "", "opencode-go")).toEqual([["kumo", 40], [OTHER, 20]]);
+  });
+
   test("the span's tokens by source, in the list's order, 其他 last, adding up to the percent", () => {
     const got = shares("claude", { group: "session", percent: 50, resetsAt: now + 2 * H }, hours, known, ["phone", "kumo"], now);
     expect(got.map(([id]) => id)).toEqual(["phone", "kumo", OTHER]);

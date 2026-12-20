@@ -15,7 +15,7 @@ import type { Agent, ChannelNeed, Status } from "./api/types.gen";
 import { t } from "./i18n";
 import { useCarried } from "./store";
 import { oneID } from "./who";
-import { AGY_DATA_URI, CLAUDE, DSH, DSH_VIEWBOX, OPENAI, OPENAI_VIEWBOX, PI, PI_VIEWBOX } from "./logos";
+import { AGY_DATA_URI, CLAUDE, DSH, DSH_VIEWBOX, OPENAI, OPENAI_VIEWBOX, OPENCODE, OPENCODE_INSET, PI, PI_VIEWBOX } from "./logos";
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -598,9 +598,9 @@ export function Logo({ agent, size = 16, className }: { agent: Agent; size?: num
       </svg>
     );
   if (agent === "opencode") return (
-    <svg role="img" aria-label="OpenCode" className={cn("shrink-0", className)} style={style} viewBox="0 0 16 16" fill="currentColor">
-      <path fillRule="evenodd" d="M2 1h12v14H2zm3 3v8h6V4z" />
-      <path opacity=".45" d="M5 7h6v5H5z" />
+    <svg role="img" aria-label="OpenCode" className={cn("shrink-0 text-ink", className)} style={style} viewBox="0 0 16 16" fill="currentColor">
+      <path fillRule="evenodd" d={OPENCODE} />
+      <path opacity=".45" d={OPENCODE_INSET} />
     </svg>
   );
   if (agent === "agy") return <AgyMark className={className} style={style} />;

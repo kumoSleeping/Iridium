@@ -21,7 +21,14 @@ const HOUR = 3_600_000;
 export function spanStart(w: QuotaWindow, now = Date.now()): number | undefined {
   const span = QUOTA_GROUPS[w.group]?.span;
   if (!span) return undefined;
-  return (w.resetsAt && w.resetsAt > now ? w.resetsAt : now) - span * HOUR;
+  const end = w.resetsAt && w.resetsAt > now ? w.resetsAt : now;
+  if (span !== "month") return end - span * HOUR;
+  // Mirror quotaStart: the preceding billing date in UTC, clamped at month end.
+  const start = new Date(end);
+  const day = start.getUTCDate();
+  start.setUTCDate(0);
+  start.setUTCDate(Math.min(day, start.getUTCDate()));
+  return start.getTime();
 }
 
 /** Node usage and its anonymous share both use the viewer's fixed UTC offset, including across a clock change. */
@@ -45,7 +52,7 @@ const rowTokens = (r: UsageRow) => r.input + r.output + r.cacheRead + r.cacheWri
 
 /** A window's used percent split by source: [source, percent] in the sources' order (order: the
  *  来源 list's), 其他 last; its parts add up to its percent. u: the hourly usage for a 5 小时 window,
- *  the daily for a 7 天 one (each bucket from its start counted whole). known: a source that has a
+ *  the daily for a week or month (each overlapping bucket counted whole). known: a source that has a
  *  name and colour; the rest are 其他. Nothing used in the span: all of it 其他. */
 export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now(), node?: string, provider?: string): [string, number][] {
   const pct = Math.max(0, Math.min(100, w.percent));
@@ -106,8 +113,8 @@ function ShareRow({ agent, w, label, parts, color, name }: { agent: Agent; w: Qu
 type QuotaNodes = { order: readonly string[]; name: (id: string) => string; avatar: (id: string) => string | undefined };
 
 /** Quota windows for the visible harnesses. The used scope groups them by execution node;
- *  hour and week carry the matching scope's login keys. */
-export function UsageQuota({ qs, hour, week, hidden, order, color, name, nodes }: { qs: AgentQuota[]; hour: Usage | undefined; week: Usage | undefined; hidden: ReadonlySet<Agent>; order: readonly string[]; color: (id: string) => string | undefined; name: (id: string) => string; nodes?: QuotaNodes }) {
+ *  hour, week and month carry the matching scope's login keys. */
+export function UsageQuota({ qs, hour, week, month, hidden, order, color, name, nodes }: { qs: AgentQuota[]; hour: Usage | undefined; week: Usage | undefined; month?: Usage; hidden: ReadonlySet<Agent>; order: readonly string[]; color: (id: string) => string | undefined; name: (id: string) => string; nodes?: QuotaNodes }) {
   useLang();
   const shown = AGENTS.flatMap((a) => (hidden.has(a) ? [] : qs.filter((q) => q.agent === a && q.windows.length > 0)));
   if (!shown.length) return null;
@@ -130,6 +137,7 @@ export function UsageQuota({ qs, hour, week, hidden, order, color, name, nodes }
   const now = Date.now();
   const usageFor = (w: QuotaWindow) => {
     const span = QUOTA_GROUPS[w.group]?.span;
+    if (span === "month") return month;
     return span && span <= 24 ? hour : week;
   };
   return (

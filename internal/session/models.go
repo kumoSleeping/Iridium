@@ -173,11 +173,8 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []
 		}
 		return out, efforts, nil
 	}
-	// Those that say their models with no session of theirs left behind: Claude writes no
-	// transcript before a turn, nor Codex a rollout, nor pi its session file.
-	switch a {
-	case api.AgentClaude, api.AgentCodex, api.AgentPi, api.AgentOpenCode:
-	default:
+	// Only agents that leave no session behind after a catalog probe.
+	if !info.ProbeModels {
 		return nil, nil, ErrNoProbe
 	}
 	h, _, err := m.probeAsk(ctx, a, info, "models", false)
@@ -379,7 +376,7 @@ const quotaProbeEvery = time.Minute
 // RefreshQuota reads the quota of agent a now, asked for by someone looking at it (kumo,
 // 2026-12-04: the bars were as old as the last process): through a running process of each
 // login, as quotaLoop does; none running, a balance through a session's driver (dsh: no process
-// needed), else the agent's process started with no turn and stopped (probeAsk; Claude, Codex),
+// needed), a direct read (OpenCode), or a process started without a turn (Claude, Codex),
 // at most once a quotaProbeEvery, one at a time. It waits for what it started until ctx ends;
 // Quota has what was read.
 func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
@@ -423,16 +420,24 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 			return nil
 		}
 	}
-	if !info.Caps.Quota || (a != api.AgentClaude && a != api.AgentCodex && a != api.AgentOpenCode) {
+	if !info.Caps.Quota || (!info.ProbeQuota && info.DirectQuota == nil) {
 		return nil
 	}
 	key := string(a)
+	mark := ""
+	if info.DirectQuota != nil {
+		mark = m.AccountMark(a)
+		if m.o.LoginHome != "" && mark == "" {
+			m.dropDirectQuota(a, mark)
+			return nil
+		}
+	}
 	m.probeMu.Lock()
 	p := m.quotaProbes[key]
 	if p != nil {
 		select {
 		case <-p.done:
-			if m.now().Sub(p.at) >= quotaProbeEvery {
+			if p.mark != mark || m.now().Sub(p.at) >= quotaProbeEvery {
 				p = nil
 			}
 		default:
@@ -442,17 +447,26 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 		if m.quotaProbes == nil {
 			m.quotaProbes = map[string]*modelProbe{}
 		}
-		p = &modelProbe{done: make(chan struct{})}
+		p = &modelProbe{done: make(chan struct{}), mark: mark}
 		m.quotaProbes[key] = p
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
 			ctx, cancel := context.WithTimeout(m.ctx, probeFor)
 			defer cancel()
-			h, u, err := m.probeAsk(ctx, a, info, "quota", true)
-			if err == nil && u != nil && len(u.Windows) > 0 {
-				m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Plan: h.Plan}, u)
-			} else if err != nil && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && m.ctx.Err() == nil {
+			var err error
+			if info.DirectQuota != nil {
+				u, readErr := info.DirectQuota(ctx, agent.SpawnOptions{Env: agent.UnsetEnv(m.agentEnv(), "IRIDIUM_TOKEN"), Program: m.o.Config.Programs[string(a)]})
+				err = m.finishDirectQuota(a, mark, u, readErr)
+			} else {
+				var h agent.Hello
+				var u *agent.Usage
+				h, u, err = m.probeAsk(ctx, a, info, "quota", true)
+				if err == nil && u != nil && len(u.Windows) > 0 {
+					m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Plan: h.Plan}, u)
+				}
+			}
+			if err != nil && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && m.ctx.Err() == nil {
 				m.o.Logf("session: the quota of %s: %v", a, err)
 			}
 			p.at, p.err = m.now(), err

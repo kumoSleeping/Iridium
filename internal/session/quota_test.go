@@ -1,6 +1,7 @@
 package session
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,8 +17,14 @@ func TestOpenCodeGoQuotaByProvider(t *testing.T) {
 	cfg := config.Default()
 	cfg.StateDir = t.TempDir()
 	m := &Manager{o: Options{Config: cfg, Hub: hub.New(), Logf: t.Logf}, quota: map[string]keptQuota{}}
+	h := &Hosted{m: m, id: "oc", meta: meta{Agent: api.AgentOpenCode}, live: true, model: "opencode/other"}
+	m.hosted = map[string]*Hosted{"oc": h}
 	m.setQuota(api.AgentQuota{Agent: api.AgentOpenCode}, &agent.Usage{QuotaProvider: "opencode-go", Windows: []api.QuotaWindow{{Group: "weekly", Percent: 38}}})
-	if q := m.QuotaFor(api.AgentOpenCode, "opencode-go/deepseek-v4.1-flash"); q == nil || q.Windows[0].Percent != 38 {
+	if m.Quota().Agents[0].Live {
+		t.Fatal("other provider marked Go as live")
+	}
+	h.model = "opencode-go/deepseek-v4.1-flash"
+	if q := m.QuotaFor(api.AgentOpenCode, h.model); q == nil || !q.Live || q.Windows[0].Percent != 38 {
 		t.Fatalf("Go quota %+v", q)
 	}
 	for _, model := range []string{"opencode/deepseek-v4.1-flash", "github-copilot/model", ""} {
@@ -188,4 +195,71 @@ func TestQuotaOfTheAccountLoggedIn(t *testing.T) {
 	if acc, _ := shown(); len(acc) != 1 || acc[0] != "d@example.com" {
 		t.Fatalf("logged in to one not read: %v", acc)
 	}
+}
+
+// The catalog tracks all active credentials, quota only the Go credential.
+// A new login must never inherit even a partial window from the previous one.
+func TestOpenCodeLoginQuota(t *testing.T) {
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	home := t.TempDir()
+	data := filepath.Join(home, ".local", "share", "opencode")
+	if err := os.MkdirAll(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(data, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("PRAGMA journal_mode=WAL")
+	exec("CREATE TABLE credential (id TEXT,integration_id TEXT,active INTEGER,time_updated INTEGER)")
+	m := &Manager{ctx: t.Context(), o: Options{Config: cfg, LoginHome: home, Logf: t.Logf}, quota: map[string]keptQuota{}}
+	const a = api.AgentOpenCode
+	before := m.LoginMark(a)
+	exec("INSERT INTO credential VALUES ('a','opencode-go',1,1)")
+	first, account := m.LoginMark(a), m.AccountMark(a)
+	if before == "" || first == before || account == "" {
+		t.Fatal("login not detected")
+	}
+	m.setQuota(api.AgentQuota{Agent: a}, &agent.Usage{QuotaProvider: "opencode-go", Windows: []api.QuotaWindow{{Group: "session", Percent: 30}}})
+	exec("INSERT INTO credential VALUES ('b','other',1,1)")
+	if m.LoginMark(a) == first || m.AccountMark(a) != account || len(m.Quota().Agents) != 1 {
+		t.Fatal("unrelated provider must change catalog only")
+	}
+	exec("UPDATE credential SET id='c' WHERE integration_id='opencode-go'")
+	_ = m.finishDirectQuota(a, account, &agent.Usage{QuotaProvider: "opencode-go", Windows: []api.QuotaWindow{{Group: "session", Percent: 99}}}, nil)
+	if m.AccountMark(a) == account || len(m.Quota().Agents) > 0 {
+		t.Fatal("another account's quota visible")
+	}
+	m.setQuota(api.AgentQuota{Agent: a}, &agent.Usage{Partial: true, QuotaProvider: "opencode-go", Windows: []api.QuotaWindow{{Group: "weekly", Percent: 15}}})
+	if got := m.Quota().Agents; len(got) != 1 || len(got[0].Windows) != 1 || got[0].Windows[0].Group != "weekly" {
+		t.Fatalf("mixed accounts %+v", got)
+	}
+	exec("UPDATE credential SET active=0 WHERE integration_id='opencode-go'")
+	if err := m.RefreshQuota(t.Context(), a); err != nil || len(m.quota) != 0 || m.AccountMark(a) != "" {
+		t.Fatalf("logout: %v", err)
+	}
+	m.loadQuota()
+	if len(m.quota) != 0 {
+		t.Fatal("quota still persisted after logout")
+	}
+}
+
+func TestOpenCodeQuotaWithoutHolder(t *testing.T) {
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	cfg.Programs["opencode"] = filepath.Join(t.TempDir(), "missing")
+	// No launcher: an ACP probe would try to start a holder and panic.
+	m := &Manager{ctx: t.Context(), o: Options{Config: cfg, Logf: t.Logf}, quota: map[string]keptQuota{}}
+	if err := m.RefreshQuota(t.Context(), api.AgentOpenCode); err == nil {
+		t.Fatal("expected CLI lookup error")
+	}
+	m.wg.Wait()
 }

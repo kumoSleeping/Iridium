@@ -82,8 +82,10 @@ const describe = (c: Command): Command => (c.description || !COMMON.includes(c.n
  *  ones before its state has come. Those the page does itself (model, mode…) open their keys;
  *  /clear goes on in a new session. */
 export function commandsOf(s: LiveSession): Command[] {
-  if (s.commands?.length) return s.commands.map(describe);
-  return COMMON.filter((n) => n !== "effort" && (n !== "usage" || (s.agent !== "pi" && s.agent !== "agy"))).map((name) => describe({ name }));
+  const noGoQuota = s.agent === "opencode" && !(s.model || s.pick)?.startsWith("opencode-go/");
+  if (s.commands?.length) return s.commands.filter((c) => !noGoQuota || c.name !== "usage").map(describe);
+  const usage = !noGoQuota && s.agent !== "pi" && s.agent !== "agy";
+  return COMMON.filter((n) => n !== "effort" && (n !== "usage" || usage)).map((name) => describe({ name }));
 }
 
 /** A file attached. file: what goes (orig, or small where it is sent smaller); small: undefined

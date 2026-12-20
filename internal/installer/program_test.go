@@ -88,3 +88,33 @@ func TestAgyRejectsBadArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOpenCodePackages(t *testing.T) {
+	root := t.TempDir()
+	e := New(root, nil)
+	e.Writable = func(string) error { return nil }
+	var last []string
+	e.Run = func(_ context.Context, exe string, args ...string) (string, error) {
+		last = append([]string{exe}, args...)
+		return root, nil
+	}
+	e.Fetch = func(_ context.Context, url string) (io.ReadCloser, error) {
+		if url != "https://formulae.brew.sh/api/formula/opencode.json" {
+			t.Fatal(url)
+		}
+		return io.NopCloser(strings.NewReader(`{"versions":{"stable":"2.5.1"}}`)), nil
+	}
+	i := Info{Agent: api.AgentOpenCode, Source: "brew", prefix: root, Actions: []string{"upgrade"}}
+	if v, err := e.Latest(t.Context(), i); err != nil || v != "2.5.1" {
+		t.Fatal(v, err)
+	}
+	run, err := e.Plan(t.Context(), i, "upgrade", "")
+	if err != nil || run() != nil || !slices.Equal(last, []string{"brew", "upgrade", "--formula", "opencode"}) {
+		t.Fatal(last, err)
+	}
+	i = Info{Agent: api.AgentOpenCode, Source: "npm", pkg: packages[api.AgentOpenCode], Actions: []string{"install"}}
+	run, err = e.Plan(t.Context(), i, "install", "")
+	if err != nil || run() != nil || !slices.Contains(last, "opencode-ai@latest") || slices.Contains(last, "--ignore-scripts") {
+		t.Fatal(last, err)
+	}
+}

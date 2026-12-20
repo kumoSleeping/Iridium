@@ -25,7 +25,7 @@ import { farNode, isFar } from "../node";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage, type UsageAt } from "../route";
-import { currentWindows, quotaAccountKey, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
+import { currentWindows, providerName, quotaAccountKey, quotaKey, quotaRead, refreshQuota, useQuota, useReading, windowFor, windowName } from "../quota";
 
 const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -313,6 +313,10 @@ export const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : 
  *  then its Fable week; Antigravity's two families, each its 5 小时 and week); more than two such,
  *  the first a row and the rest the other; one only, its windows halved. Every window shown. */
 export function barRows<W extends { group: string; model?: string }>(windows: W[]): W[][] {
+  // Keep the short window separate even if only part of a monthly plan was reported.
+  if (windows.some((w) => w.group === "monthly")) {
+    return [windows.filter((w) => w.group === "session"), windows.filter((w) => w.group !== "session")];
+  }
   if (windows.length === 1) return windows[0]!.group === "session" ? [windows, []] : [[], windows];
   if (windows.length <= 2) return [windows.slice(0, 1), windows.slice(1, 2)];
   const by = new Map<string, W[]>();
@@ -560,10 +564,10 @@ export function AccountsQuota({ className, agent }: { className?: string; agent?
   return (
     <div className={cn("grid gap-4", className)}>
       {qs.map((q) => (
-        <section key={quotaAccountKey(q)} aria-label={q.provider || agentName(q.agent)} className="grid content-start gap-2">
+        <section key={quotaAccountKey(q)} aria-label={providerName(q.provider) || agentName(q.agent)} className="grid content-start gap-2">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <Logo agent={q.agent} size={14} />
-            <span className="shrink-0 font-medium">{q.provider || agentName(q.agent)}</span>
+            <span className="shrink-0 font-medium">{providerName(q.provider) || agentName(q.agent)}</span>
             {(q.account || q.plan) && <span className="min-w-0 truncate text-xs text-ink-3">{[q.account, q.plan].filter(Boolean).join(" ")}</span>}
           </div>
           <div>

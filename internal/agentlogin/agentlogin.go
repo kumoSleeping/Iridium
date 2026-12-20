@@ -58,9 +58,10 @@ func (w Where) dir(envKey string, def ...string) string {
 // what names the account, or the endpoint, in it), files and folders by when they were written
 // (stamped), and environment variables that point the agent elsewhere (env).
 type source struct {
-	account []field
-	stamped []string
-	env     []string
+	openCodeDB string
+	account    []field
+	stamped    []string
+	env        []string
 }
 
 // field is a file read for its fields: read says what in it counts.
@@ -92,6 +93,8 @@ func sourceOf(kind api.Agent, w Where) (source, bool) {
 	case api.AgentAgy:
 		dir := filepath.Join(w.Home, ".gemini", "antigravity-cli")
 		return source{account: []field{{filepath.Join(dir, "antigravity-oauth-token"), agyAccount}}, stamped: []string{filepath.Join(dir, "settings.json")}}, true
+	case api.AgentOpenCode:
+		return openCodeSource(w), true
 	case api.AgentPi:
 		// auth.json is written anew at each OAuth token refresh, settings.json at each model or
 		// level picked: the logins by their fields; models.json (the providers it has, by hand)
@@ -261,8 +264,9 @@ type Marker struct {
 }
 
 type marked struct {
-	stamps []string // the account files' stamps it was read at
-	fields string   // HMAC of the fields read then
+	stamps   []string // the account files' stamps it was read at
+	provider string   // OpenCode Go's active login alone
+	fields   string   // HMAC of the fields read then
 }
 
 func NewMarker(key []byte, w Where) *Marker { return &Marker{key: key, w: w} }
@@ -277,7 +281,11 @@ func (m *Marker) Mark(kind api.Agent) string {
 	mac := hmac.New(sha256.New, m.key)
 	put := func(s string) { mac.Write([]byte(s)); mac.Write([]byte{0}) }
 	put(string(kind))
-	put(m.fields(kind, src))
+	if src.openCodeDB != "" {
+		put(m.openCodeMarks(src.openCodeDB).fields)
+	} else {
+		put(m.fields(kind, src))
+	}
 	for _, p := range src.stamped {
 		put(stamp(p))
 	}
@@ -293,6 +301,9 @@ func (m *Marker) Mark(kind api.Agent) string {
 // account files is there (agy's login in a keyring).
 func (m *Marker) Account(kind api.Agent) string {
 	src, ok := sourceOf(kind, m.w)
+	if src.openCodeDB != "" {
+		return m.openCodeMarks(src.openCodeDB).provider
+	}
 	if !ok || !slices.ContainsFunc(src.account, func(a field) bool { return stamp(a.path) != "-" }) {
 		return ""
 	}

@@ -4,6 +4,7 @@
 package agents
 
 import (
+	"context"
 	"log"
 	"os"
 	"path/filepath"
@@ -42,6 +43,11 @@ type Info struct {
 	Caps agent.Caps
 	// QuotaByProvider: the model's provider selects the quota shown for a session.
 	QuotaByProvider bool
+	// ProbeModels and ProbeQuota permit a temporary holder for a catalog or quota.
+	ProbeModels, ProbeQuota bool
+	// DirectQuota asks the CLI independently of a session. Its quota belongs to
+	// the currently active provider account and is live only on that provider.
+	DirectQuota func(context.Context, agent.SpawnOptions) (*agent.Usage, error)
 	// BalanceProvider names the provider whose account Driver.Balance reads.
 	BalanceProvider string
 	// Presets: it takes an agent preset (SpawnOptions.Preset), at launch only (dsh's tools and
@@ -87,7 +93,7 @@ type Info struct {
 
 var all = []Info{
 	{
-		Agent: api.AgentClaude, Name: "Claude",
+		Agent: api.AgentClaude, Name: "Claude", ProbeModels: true, ProbeQuota: true,
 		// claude --help (2.1.318); "default" is still taken as manual's old name. New sessions
 		// start in auto (the user's choice, 2026-11-05): Claude decides what to ask.
 		Caps: agent.Caps{
@@ -106,7 +112,7 @@ var all = []Info{
 		Proc: Proc{Programs: []string{"claude"}, ExeIn: "/claude/versions/", Flags: []string{"--resume", "-r", "--session-id"}},
 	},
 	{
-		Agent: api.AgentCodex, Name: "Codex",
+		Agent: api.AgentCodex, Name: "Codex", ProbeModels: true, ProbeQuota: true,
 		Caps: agent.Caps{
 			Modes: codex.Modes, DefaultMode: codex.DefaultMode, ModeSwitch: "next turn", Quota: true,
 			ModelEfforts: true, Effort: true,
@@ -128,7 +134,7 @@ var all = []Info{
 		Visualizations: func(env []string) string { return filepath.Join(transcript.CodexHome(env), "visualizations") },
 	},
 	{
-		Agent: api.AgentPi, Name: "pi",
+		Agent: api.AgentPi, Name: "pi", ProbeModels: true,
 		QuotaByProvider: true,
 		Caps: agent.Caps{
 			Modes: pi.Modes, DefaultMode: pi.DefaultMode, ModeSwitch: "restart", Efforts: pi.Levels, ModelEfforts: true,
@@ -181,15 +187,15 @@ var all = []Info{
 		Proc: Proc{Programs: []string{"agy"}, Open: agyOpen, Flags: []string{"--conversation"}},
 	},
 	{
-		Agent: api.AgentOpenCode, Name: "OpenCode",
+		Agent: api.AgentOpenCode, Name: "OpenCode", ProbeModels: true, DirectQuota: agy.OpenCodeQuota,
 		Caps: agent.Caps{Modes: agy.OpenCodeModes, DefaultMode: "build", ModeSwitch: "now", ReplayInput: true, Quota: true}, QuotaByProvider: true,
 		OwnID: true, OwnRecord: true,
 		New: func(session string, emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return agy.New(agy.Options{OpenCode: true, Session: session, Emit: emit, Logf: logf})
 		},
 		ToolsHash: agy.ToolsHash, Find: ownRecord, Format: transcript.Own,
-		SessionEnv: []string{"OPENCODE_IRIDIUM_SESSION"}, HomeDir: ".local/share/opencode", HomeVars: []string{"OPENCODE_CONFIG_DIR"},
-		Proc: Proc{Programs: []string{"opencode"}},
+		SessionEnv: []string{"OPENCODE_IRIDIUM_SESSION"}, HomeDir: ".local/share/opencode", HomeVars: []string{"OPENCODE_CONFIG_DIR", "OPENCODE_DATA_DIR"},
+		Proc: Proc{Programs: []string{"opencode", "opencode-cli"}, Flags: []string{"--session", "-s"}},
 	},
 }
 
@@ -228,9 +234,9 @@ func ToolsHash(a api.Agent) string {
 func Homes(home string, getenv func(string) string) []string {
 	var out []string
 	if home != "" {
-		out = append(out, filepath.Join(home, ".config", "opencode"))
+		out = append(out, filepath.Join(home, ".config", "opencode"), filepath.Join(home, ".local", "state", "opencode"))
 	}
-	for _, key := range []string{"XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
+	for _, key := range []string{"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
 		if dir := getenv(key); dir != "" {
 			out = append(out, filepath.Join(dir, "opencode"))
 		}
@@ -245,7 +251,15 @@ func Homes(home string, getenv func(string) string) []string {
 			}
 		}
 	}
-	return out
+	seen := make(map[string]bool)
+	return slices.DeleteFunc(out, func(dir string) bool {
+		key := filepath.Clean(dir)
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+		return false
+	})
 }
 
 // SessionVars are the variables naming the session a process was started from, in the order

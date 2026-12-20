@@ -23,7 +23,7 @@ import { useQuery } from "./api/query";
 import { ChevronRight, CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { api, queryClient } from "./api/client";
-import { type Agent, type Apps, type Me, SystemID, type Usage, type UsageRow } from "./api/types.gen";
+import { type Agent, type AgentQuota, type Apps, type Me, type Quota, SystemID, type Usage, type UsageRow } from "./api/types.gen";
 import { hitRate } from "./chat/meters";
 import { t, useLang } from "./i18n";
 import { SystemMark } from "./me";
@@ -61,6 +61,14 @@ const withinScope = (scope: UsageScope) => (previous: Usage | undefined, query?:
 const useUsage = (days: number, at: UsageAt, scope: UsageScope) => useQuery({ ...usageQ(days, at, scope), placeholderData: withinScope(scope) });
 /** The range the page opens on, days. */
 const FIRST_RANGE = 7;
+// A billing month can overlap 32 calendar days, including both partial days.
+const MONTH_DAYS = 32;
+const hasMonth = (qs: AgentQuota[]) => qs.some((q) => q.windows.some((w) => w.group === "monthly"));
+async function quotaAhead(client: typeof queryClient, at: UsageAt | undefined, scope: UsageScope) {
+  const q = usageQuotaQ(scope);
+  await client.prefetchQuery(q);
+  if (hasMonth(quotaRead(client.getQueryData<Quota>(q.queryKey)))) await client.prefetchQuery(usageQ(MONTH_DAYS, at, scope));
+}
 /** What the page first draws, asked for ahead of it as a key to it is pointed at or pressed
  *  (docs/前端设计规范.md "弹窗、页面打开时就是完整的"): everyone's, as that key asks. */
 export const usageAhead = (at?: UsageAt) => {
@@ -69,7 +77,7 @@ export const usageAhead = (at?: UsageAt) => {
   // Everyone's here: its 额度 too, and the usage here its 5 小时 and 7 天 windows are split by.
   if (at?.node || at?.session || !canUseHost(queryClient.getQueryData<Me>(["me"]))) return;
   void queryClient.prefetchQuery(usageQ(1, at, scope));
-  void queryClient.prefetchQuery(usageQuotaQ(scope));
+  void quotaAhead(queryClient, at, scope);
   if (scope === "used") void queryClient.prefetchQuery(quotaQ); // The local accounts to refresh on open.
 };
 /** The last days' usage by weekday and hour: the heat map's. */
@@ -127,7 +135,9 @@ const MAKERS: Record<string, string> = { gpt: "GPT", deepseek: "DeepSeek", glm: 
 
 /** A model as people say it: no provider, no date; versions with dots ("mistral/deepseek-v4-1-flash-1017":
  *  DeepSeek V4.1 Flash; claude-opus-5-5: Opus 5.5; gpt-6.1-sol: GPT-6.1 Sol). */
-export function prettyModel(model: string): string {
+export function prettyModel(model: string, agent?: Agent): string {
+  // OpenCode model IDs may contain nested paths and meaningful variant suffixes.
+  if (agent === "opencode" && model) return model;
   const bare = model.split("/").pop()?.replace(/[@:].*$/, "") ?? "";
   // A row that names no model (its agent's logo beside it says whose): so said, never its agent's name.
   if (!bare) return t("usage.unknownModel");
@@ -152,7 +162,7 @@ export function prettyModel(model: string): string {
 
 /** A model's key: its harness and its name as people say it, so one model under two routes or
  *  spellings (deepseek-flash, deepseek-official/deepseek-flash) is one line. */
-const modelKey = (r: UsageRow) => `${r.agent}\u0000${prettyModel(r.model)}`;
+const modelKey = (r: UsageRow) => `${r.agent}\u0000${prettyModel(r.model, r.agent)}`;
 /** A model's line in the tables: a CLI's use of it apart (CLI 补发统计). The chart's parts stay
  *  modelKey's: a bar is the model's whole. */
 const lineKey = (r: UsageRow) => (r.cli ? `${modelKey(r)}\u0000cli` : modelKey(r));
@@ -415,7 +425,7 @@ export function UsagePage() {
       const other = scope === "used" ? "agents" : "used";
       void qc.prefetchQuery(usageQ(days, where, other));
       if (canUseHost(qc.getQueryData<Me>(["me"]))) {
-        void qc.prefetchQuery(usageQuotaQ(other));
+        void quotaAhead(qc, where, other);
         void qc.prefetchQuery(usageQ(1, where, other));
         void qc.prefetchQuery(usageQ(7, where, other));
       }
@@ -433,8 +443,12 @@ export function UsagePage() {
   useEffect(() => void (here && refreshQuota()), [here]);
   const hourQ = useQuery({ ...usageQ(1, where, scope), enabled: here && quota.length > 0 }).data;
   const weekQ = useQuery({ ...usageQ(7, where, scope), enabled: here && quota.length > 0 }).data;
+  const monthly = here && hasMonth(quota);
+  const monthData = useQuery({ ...usageQ(MONTH_DAYS, where, scope), enabled: monthly }).data;
+  const monthQ = monthly ? monthData : undefined;
   const hourU = useMemo(() => keyUsage(hourQ), [hourQ, keyUsage]);
   const weekU = useMemo(() => keyUsage(weekQ), [weekQ, keyUsage]);
+  const monthU = useMemo(() => keyUsage(monthQ), [monthQ, keyUsage]);
   const s = useMemo(() => summarize(rows, day, m.value), [rows, day, m]);
   const groups = useMemo(() => grouped(u, s.byLogin, scope), [u, s.byLogin, scope]);
   // Colours from every login in the range, so a harness taken out recolours no one: each its
@@ -442,12 +456,12 @@ export function UsagePage() {
   // Include logins seen only in a quota window. Node views share the raw login's hue across nodes.
   const ids = useMemo(() => {
     const avatars = new Map<string, string | undefined>();
-    for (const snapshot of nodes ? [hourQ, weekQ, q.data] : [hourU, weekU, u]) {
+    for (const snapshot of nodes ? [hourQ, weekQ, monthQ, q.data] : [hourU, weekU, monthU, u]) {
       if (!snapshot) continue;
       for (const { terminal } of snapshot.rows) avatars.set(terminal, snapshot.terminals[terminal]?.avatar);
     }
     return [...avatars];
-  }, [nodes, hourQ, weekQ, q.data, hourU, weekU, u]);
+  }, [nodes, hourQ, weekQ, monthQ, q.data, hourU, weekU, monthU, u]);
   // The rows in the measure's order: reordered, each slides from where it was to where it is.
   const listRef = useRef<HTMLElement>(null);
   const spots = useRef(new Map<string, number>());
@@ -540,7 +554,7 @@ export function UsagePage() {
       if (!isModel(id)) return nodes ? groupName(id) : who(u, id).name;
       const [agent, model] = id.split("\u0000") as [Agent, string];
       // No logo beside it in the chart: an unknown model says whose agent's it is.
-      const name = prettyModel(model);
+      const name = prettyModel(model, agent);
       return name === t("usage.unknownModel") ? `${agentName(agent)} ${name}` : name;
     },
   };
@@ -629,8 +643,8 @@ export function UsagePage() {
   ];
   // Quota follows harness filters. Left-hand login and node selections apply to usage alone.
   const quotaShares = here && (
-    <UsageQuota qs={quota} hour={hourU} week={weekU} hidden={hidden} order={nodes ? [] : s.order}
-      color={loginColor} name={(id) => who(u?.terminals[id] ? u : weekU?.terminals[id] ? weekU : hourU, id).name}
+    <UsageQuota qs={quota} hour={hourU} week={weekU} month={monthU} hidden={hidden} order={nodes ? [] : s.order}
+      color={loginColor} name={(id) => who(u?.terminals[id] ? u : weekU?.terminals[id] ? weekU : hourU?.terminals[id] ? hourU : monthU, id).name}
       nodes={nodes ? { order: groups.map((g) => g.id), name: groupName, avatar: (id) => u?.terminals[id]?.avatar || nodeIn(id, apps?.apps).face } : undefined} />
   );
   const figure = u && <Figure text={metric === "cost" ? dollars(total) : tokens(Math.round(total))} k={metric} />;
@@ -1504,7 +1518,7 @@ function ModelLine({ md }: { md: ModelSum }) {
         <Logo agent={md.agent} size={13} />
       )}
       <span className="min-w-0 truncate text-ink-2" title={md.model}>
-        {prettyModel(md.model)}
+        {prettyModel(md.model, md.agent)}
       </span>
       <span className="text-right text-ink-3">
         <Hit s={md.sum} />

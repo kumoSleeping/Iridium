@@ -215,6 +215,7 @@ describe("a node's channel's members", () => {
         { app: "kumo", id: "script:ci", name: "ci", approvedAt: 1 },
         { app: "kumo", id: "claude~abc123", name: "seat", approvedAt: 1 },
         { app: "starfx", id: "u2", name: "StarFX_Mac", approvedAt: 1 },
+        { app: "starfx", id: "opencode", name: "OpenCode", approvedAt: 1 },
         { app: "starfx", id: "agy", name: "agy", approvedAt: 1 },
         { app: "starfx", id: "codex", name: "codex", approvedAt: 1 },
         { app: "starfx", id: "agent:maki-2", name: "Maki", approvedAt: 1 },

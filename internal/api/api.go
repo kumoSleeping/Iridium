@@ -15,8 +15,8 @@ const (
 	AgentCodex    Agent = "codex"
 	AgentPi       Agent = "pi"
 	AgentDsh      Agent = "dsh"
-	AgentOpenCode Agent = "opencode"
 	AgentAgy      Agent = "agy"
+	AgentOpenCode Agent = "opencode"
 )
 
 // Agents are the kinds.

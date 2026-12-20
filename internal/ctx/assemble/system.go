@@ -18,7 +18,7 @@ type Self struct {
 	// computer's system ("linux", "darwin", "windows"), Dir its driver directory.
 	Ir, Machine, OS, Dir string
 	// Lang: the user's language as the web settings set it ("zh", "en"; "" not known).
-	// Agent: the driver kind ("claude", "pi", "dsh", "agy", "codex").
+	// Agent: the driver kind ("claude", "pi", "dsh", "agy", "codex", "opencode").
 	Lang, Agent string
 	// Remote: at another machine than Iridium's own (an executor's); IR: it has ir; Auto: its agent
 	// has Claude's auto mode, whose classifier may deny a step.

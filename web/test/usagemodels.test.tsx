@@ -32,3 +32,7 @@ test("a model unknown is said so, its agent by its logo", () => {
   expect(el.textContent).not.toContain("Codex");
   expect(el.querySelector('[aria-label="Codex"]')).not.toBeNull();
 });
+
+test("OpenCode usage preserves nested model names and variants", () => {
+  for (const id of ["local/family/provider:high", "local/family/provider:low"]) expect(prettyModel(id, "opencode")).toBe(id);
+});

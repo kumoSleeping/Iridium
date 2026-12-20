@@ -22,7 +22,7 @@ import { reduced } from "../motion";
 import { HomeOnlineMax, type Agent, type HomeLogin, type HomeWindow, type Role, type Session } from "../api/types.gen";
 import { t, useLang, type Lang } from "../i18n";
 import { createAt } from "../places";
-import { useQuota } from "../quota";
+import { providerName, useQuota } from "../quota";
 import { openSettings, openUsage } from "../route";
 import { BookOpen } from "lucide-react";
 import { useCarried, useList } from "../store";
@@ -294,7 +294,7 @@ const quotaSize = (small?: boolean, big?: boolean) => ({ logo: small ? 13 : big 
 function QuotaGroup({ agent, provider, wins, small, big }: { agent: Agent; provider?: string; wins: HomeWindow[]; small?: boolean; big?: boolean }) {
   const { logo, width, bar } = quotaSize(small, big);
   return (
-    <span className="flex items-center gap-1.5" title={provider}>
+    <span className="flex items-center gap-1.5" title={providerName(provider)}>
       <Logo agent={agent} size={logo} />
       <MiniBars q={{ agent, provider }} windows={wins} stale={false} width={width} bar={bar} className="shrink-0" />
     </span>

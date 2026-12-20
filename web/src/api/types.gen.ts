@@ -16,9 +16,9 @@ export const AgentClaude = "claude";
 export const AgentCodex = "codex";
 export const AgentPi = "pi";
 export const AgentDsh = "dsh";
-export const AgentOpenCode = "opencode";
 export const AgentAgy = "agy";
-export type Agent = typeof AgentClaude | typeof AgentCodex | typeof AgentPi | typeof AgentDsh | typeof AgentOpenCode | typeof AgentAgy;
+export const AgentOpenCode = "opencode";
+export type Agent = typeof AgentClaude | typeof AgentCodex | typeof AgentPi | typeof AgentDsh | typeof AgentAgy | typeof AgentOpenCode;
 /**
  * AgentInfo is what an agent Iridium hosts can do (GET /v1/internal/agents).
  */

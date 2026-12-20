@@ -108,12 +108,15 @@ func ScanWithRefs(ctx context.Context, state, home, claude string, env []string,
 	inv := Inventory{Records: map[api.Agent]int64{}, Cache: map[string]Volume{}, files: map[string][]Entry{}}
 	codex := cmp.Or(agent.GetEnv(env, "CODEX_HOME"), filepath.Join(home, ".codex"))
 	pi := cmp.Or(agent.GetEnv(env, "PI_CODING_AGENT_SESSION_DIR"), filepath.Join(cmp.Or(agent.GetEnv(env, "PI_CODING_AGENT_DIR"), filepath.Join(home, ".pi/agent")), "sessions"))
+	openCode := cmp.Or(agent.GetEnv(env, "OPENCODE_DATA_DIR"), filepath.Join(cmp.Or(agent.GetEnv(env, "XDG_DATA_HOME"), filepath.Join(home, ".local", "share")), "opencode"))
 	dirs := map[api.Agent][]string{
 		api.AgentClaude: {filepath.Join(claude, "projects")},
 		api.AgentCodex:  {filepath.Join(codex, "sessions"), filepath.Join(codex, "archived_sessions")},
 		api.AgentPi:     {pi},
 		api.AgentDsh:    {filepath.Join(cmp.Or(agent.GetEnv(env, "DSH_HOME"), filepath.Join(home, ".dsh")), "sessions")},
 		api.AgentAgy:    {filepath.Join(home, ".gemini/antigravity-cli/conversations")},
+		// OpenCode keeps all sessions in one database. Exclude credentials and repositories.
+		api.AgentOpenCode: {filepath.Join(openCode, "opencode.db"), filepath.Join(openCode, "opencode.db-wal"), filepath.Join(openCode, "opencode.db-shm"), filepath.Join(openCode, "storage", "session"), filepath.Join(openCode, "storage", "message"), filepath.Join(openCode, "storage", "part")},
 	}
 	for a, roots := range dirs {
 		for _, path := range roots {

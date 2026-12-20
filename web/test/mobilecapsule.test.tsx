@@ -372,6 +372,13 @@ describe("MobileCapsule States A, B, and C", () => {
 
   test("compactQuotaBars merges multi-agent windows into two rows via barRows", () => {
     expect(compactQuotaBars(undefined)).toEqual([null, null]);
+    const go = [
+      { agent: "opencode", provider: "opencode-go", group: "session", percent: 12 },
+      { agent: "opencode", provider: "opencode-go", group: "weekly", percent: 82 },
+      { agent: "opencode", provider: "opencode-go", group: "monthly", percent: 49 },
+    ] as const;
+    expect(compactQuotaBars(go)).toEqual([12, 82]);
+    expect(compactQuotaBars(go.slice(1))).toEqual([null, 82]);
     expect(
       compactQuotaBars([
         { agent: "claude", group: "session", percent: 18 },

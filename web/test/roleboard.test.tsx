@@ -153,7 +153,7 @@ test("a new OpenCode role saves the selected provider/model without an effort", 
   const catalog: AgentChoices = {
     models: [
       { value: "opencode/big-pickle", name: "Big Pickle", default: true, noEffort: true },
-      { value: "opencode/deepseek-v4.1-flash-free", name: "DeepSeek Flash", noEffort: true },
+      { value: "local/family/provider:high", name: "DeepSeek Flash", noEffort: true },
     ],
     efforts: [],
   };
@@ -168,7 +168,7 @@ test("a new OpenCode role saves the selected provider/model without an effort", 
   await act(async () => item.click());
   const create = [...host.querySelectorAll("button")].find((b) => b.textContent === t("role.create"))!;
   await act(async () => create.click());
-  expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "opencode", model: "opencode/deepseek-v4.1-flash-free" }));
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "opencode", model: "local/family/provider:high" }));
   expect(made.mock.calls[0]?.[0]).not.toHaveProperty("effort");
 });
 

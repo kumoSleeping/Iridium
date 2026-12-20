@@ -89,6 +89,7 @@ func (e *Engine) Plan(ctx context.Context, i Info, action, addonID string) (func
 			if action == "reinstall" {
 				args = append(args, "--force")
 			}
+			// opencode-ai needs postinstall to replace its placeholder with the platform binary.
 			if i.Agent == api.AgentPi {
 				args = append(args, "--ignore-scripts")
 			}
@@ -99,6 +100,12 @@ func (e *Engine) Plan(ctx context.Context, i Info, action, addonID string) (func
 		p, err := e.Run(ctx, "brew", "--prefix")
 		if err != nil || p != i.prefix {
 			return nil, errors.New("Homebrew prefix mismatch")
+		}
+		if i.Agent == api.AgentOpenCode {
+			if err = e.checkDir(filepath.Join(p, "Cellar", "opencode")); err != nil {
+				return nil, err
+			}
+			return command("brew", action, "--formula", "opencode")
 		}
 		if err = e.checkDir(filepath.Join(p, "Caskroom", i.cask)); err != nil {
 			return nil, err
