@@ -253,6 +253,30 @@ describe("a node's channel's members", () => {
     expect(people.map((r) => r.member)).toEqual(["home/win", "kumo/*", "kumo/u1", "starfx/*", "starfx/u2"]);
     expect(others.map((r) => r.member)).toEqual(["kumo/u1", "starfx/u2"]);
   });
+
+  test("local channel @ people returns empty while members are not loaded", async () => {
+    client.setQueryData(["apps"], {
+      apps: [
+        { id: "home", name: "Winsov8-2", web: true },
+        { id: "kumo", name: "kumo", type: "iridium" },
+      ],
+      logins: [
+        { app: "home", id: "win", name: "WindowsSov8", approvedAt: 1 },
+        { app: "kumo", id: "u1", name: "kumo", approvedAt: 1 },
+      ],
+      invites: [],
+    });
+    let people: AgentRow[] = [];
+    let others: AgentRow[] = [];
+    function Probe() {
+      people = usePeople(undefined);
+      others = useNamed({ channel: "c1", agents: [], members: undefined, may: true, call: () => {} }).others;
+      return null;
+    }
+    await draw(<Probe />);
+    expect(people).toEqual([]);
+    expect(others).toEqual([]);
+  });
 });
 
 // 唤醒's list in a node's channel (kumo #5108): the rows otae's own page has, of the apps and

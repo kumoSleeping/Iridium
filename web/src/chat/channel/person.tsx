@@ -255,6 +255,7 @@ function rowOf({ member, agent, nick, name, avatar, node }: { member: string; ag
 export function usePeople(members?: ChannelMembers): AgentRow[] {
   const apps = useApps().data;
   return useMemo(() => {
+    if (!members) return [];
     // A node's channel (api.ts farMembers): its members as they are, its node said.
     const out: AgentRow[] = [];
     if (members && isFar(members.channel)) out.push(...members.members.map((m) => rowOf({ member: m.member, agent: m.agent, nick: m.name || m.member, name: "", avatar: m.avatar, node: m.node })));
