@@ -277,6 +277,44 @@ describe("a node's channel's members", () => {
     expect(people).toEqual([]);
     expect(others).toEqual([]);
   });
+
+  test("far channel @ people keeps peer members and logins without local apps or Link agents in logins", async () => {
+    client.setQueryData(["apps"], {
+      apps: [
+        { id: "home", name: "Winsov8-2", web: true },
+        { id: "kumo", name: "kumo", type: "iridium" },
+      ],
+      logins: [
+        { app: "home", id: "win", name: "WindowsSov8", approvedAt: 1 },
+        { app: "kumo", id: "u1", name: "kumo", approvedAt: 1 },
+      ],
+      invites: [],
+    });
+    const members: ChannelMembers = {
+      channel: "otae/c1",
+      joined: true,
+      members: [
+        { member: "otae/agent:k1", name: "Kaede", node: "otae", agent: "claude" },
+        { member: "home/u2", name: "kumo2" },
+      ],
+      apps: [
+        { id: "otae", name: "otae", web: true, member: "otae/*", whole: true },
+        { id: "home", name: "kumo", type: "iridium", member: "home/*", whole: true },
+      ],
+      logins: [
+        { app: "home", id: "u2", name: "kumo2", member: "home/u2" },
+        { app: "otae", id: "u1", name: "otae", member: "otae/u1", node: "otae" },
+        { app: "home", id: "agent:stale", name: "Stale", member: "home/agent:stale" },
+      ],
+    };
+    let others: AgentRow[] = [];
+    function Probe() {
+      others = useNamed({ channel: "otae/c1", agents: [], members, may: true, call: () => {} }).others;
+      return null;
+    }
+    await draw(<Probe />);
+    expect(others.map((r) => r.member)).toEqual(["otae/agent:k1", "home/u2", "otae/u1"]);
+  });
 });
 
 // 唤醒's list in a node's channel (kumo #5108): the rows otae's own page has, of the apps and

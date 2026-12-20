@@ -314,7 +314,7 @@ export const setFarPeople = (m: ChannelMembers, people: string[]) => (farPeople.
 
 async function farMembers(id: string): Promise<ChannelMembers> {
   const there = get<ChannelMembers>(`/v1/internal/channels/${enc(id)}/members`).catch(() => undefined);
-  const members: ChannelMembers["members"] = [];
+  const raw: ChannelMembers["members"] = [];
   let next: string | undefined;
   do {
     const l = await sat<{ data?: { user?: SatoriUser; nick?: string; avatar?: string }[]; next?: string }>("guild.member.list", { ...(next ? { next } : {}), _data: { channel_id: id } });
@@ -322,11 +322,13 @@ async function farMembers(id: string): Promise<ChannelMembers> {
       const u = m.user;
       if (!u?.id) continue;
       const avatar = m.avatar || u.avatar;
-      members.push({ member: u.id, name: m.nick || u.nick || u.name || u.id, ...(avatar ? { avatar } : {}), ...(u._data?.node ? { node: u._data.node } : {}), ...(u._data?.agent ? { agent: u._data.agent as Agent } : {}) });
+      raw.push({ member: u.id, name: m.nick || u.nick || u.name || u.id, ...(avatar ? { avatar } : {}), ...(u._data?.node ? { node: u._data.node } : {}), ...(u._data?.agent ? { agent: u._data.agent as Agent } : {}) });
     }
     next = l.next || undefined;
   } while (next);
   const full = await there;
+  const keep = full?.logins ? new Set([...full.members.map((m) => m.member), ...full.logins.map((l) => l.member)]) : undefined;
+  const members = keep ? raw.filter((m) => keep.has(m.member)) : raw;
   for (const m of members) {
     const x = full?.members.find((y) => y.member === m.member);
     // The member ID routes the record. The session can run on a different node.

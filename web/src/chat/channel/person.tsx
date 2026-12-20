@@ -256,25 +256,38 @@ export function usePeople(members?: ChannelMembers): AgentRow[] {
   const apps = useApps().data;
   return useMemo(() => {
     if (!members) return [];
-    // A node's channel (api.ts farMembers): its members as they are, its node said.
+    // A node's channel (api.ts farMembers): its members and logins as its node gave them.
     const out: AgentRow[] = [];
-    if (members && isFar(members.channel)) out.push(...members.members.map((m) => rowOf({ member: m.member, agent: m.agent, nick: m.name || m.member, name: "", avatar: m.avatar, node: m.node })));
-    const ps = members && isFar(members.channel) ? [] : peopleOf(members);
-    for (const a of apps?.apps ?? []) {
-      if (isComputer(a)) continue;
-      // All of this page's logins are no one to name: each of them is here (kumo, 2026-12-08:
-      // never Ir-Web).
-      const app = appPrefix(a);
-      if (hasApp(ps, app) && !a.web) out.push(rowOf({ member: `${app}/*`, nick: a.name, name: t("channel.app"), avatar: a.avatar }));
-      const link = a.type === NODE_TYPE;
-      for (const l of (apps?.logins ?? []).filter((x) => x.app === a.id)) {
-        // Under a Link app, apps.logins also carries peer agent sessions (agent:*), scripts, and
-        // shared agent kinds; peer agents belong in a channel only via members.members.
-        if (link && !isLinkPerson(l.id)) continue;
-        const member = `${app}/${l.id}`;
-        // Of another Iridium (its app's login): its node's badge says so, not its app's name.
-        const node = who(member).node;
-        if (hasLogin(ps, app, l.id)) out.push(rowOf({ member, nick: l.name, name: a.web || node ? "" : a.name, avatar: l.avatar, node }));
+    if (isFar(members.channel)) {
+      const seenMembers = new Set<string>();
+      for (const m of members.members) {
+        seenMembers.add(m.member);
+        out.push(rowOf({ member: m.member, agent: m.agent, nick: m.name || m.member, name: "", avatar: m.avatar, node: m.node }));
+      }
+      const links = new Set((members.apps ?? []).filter((a) => a.type === NODE_TYPE).map((a) => a.id));
+      for (const l of members.logins ?? []) {
+        if (seenMembers.has(l.member) || (links.has(l.app) && !isLinkPerson(l.id))) continue;
+        seenMembers.add(l.member);
+        out.push(rowOf({ member: l.member, nick: l.name || l.member, name: "", avatar: l.avatar, node: l.node }));
+      }
+    } else {
+      const ps = peopleOf(members);
+      for (const a of apps?.apps ?? []) {
+        if (isComputer(a)) continue;
+        // All of this page's logins are no one to name: each of them is here (kumo, 2026-12-08:
+        // never Ir-Web).
+        const app = appPrefix(a);
+        if (hasApp(ps, app) && !a.web) out.push(rowOf({ member: `${app}/*`, nick: a.name, name: t("channel.app"), avatar: a.avatar }));
+        const link = a.type === NODE_TYPE;
+        for (const l of (apps?.logins ?? []).filter((x) => x.app === a.id)) {
+          // Under a Link app, apps.logins also carries peer agent sessions (agent:*), scripts, and
+          // shared agent kinds; peer agents belong in a channel only via members.members.
+          if (link && !isLinkPerson(l.id)) continue;
+          const member = `${app}/${l.id}`;
+          // Of another Iridium (its app's login): its node's badge says so, not its app's name.
+          const node = who(member).node;
+          if (hasLogin(ps, app, l.id)) out.push(rowOf({ member, nick: l.name, name: a.web || node ? "" : a.name, avatar: l.avatar, node }));
+        }
       }
     }
     // A bound pair's two logins are one row (docs/link.md "账号绑定"): its name and face, no node.
