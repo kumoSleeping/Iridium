@@ -56,10 +56,8 @@ export function resetPhonePanelMaximized() {
 const told = new Map<string, Set<(g: number) => void>>();
 const SNAP = 28; // px from its first height (or the window's top) where, let go, it goes there
 const DISMISS = 36; // px dragged below its floor where, let go, it goes away
-// From the conversation: the finger goes DEAD px up before the sheet moves, then the sheet follows
-// at RESIST of its pace; let go, it comes out once OPEN of it is out (and the finger went MIN px past
-// DEAD at least), or FLICK of it on a quick flick up. A long press first is choosing words: not a swipe.
-const LOG = { DEAD: 32, RESIST: 0.7, OPEN: 0.4, FLICK: 0.22, MIN: 160, SPEED: 0.8, HOLD: 400 };
+// A long press first is choosing words: not a swipe.
+const HOLD = 400;
 const SETTLED = 120; // ms its height is still before the chat is told it
 /** Its first height, but the one as tall as what it holds. Unified with --phone-panel-h so
  *  Sheet (Sessions/Inbox/Search) and PHONE FileWindow (Usage/Terminal/Files) keep one steady top edge. */
@@ -461,12 +459,12 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
     return () => removeEventListener("keydown", key);
   }, [open]);
 
-  // A vertical swipe: up from the composer while shut (its box too while it has nothing to scroll), or
-  // from the conversation resting at its newest; down from the grip or the head while out. Undecided
+  // A vertical swipe: up from the composer while shut (its box too while it has nothing to scroll);
+  // down from the grip or the head while out. Undecided
   // till it has moved 8px; then it is the sheet's only if it went more down or up than across, and a
   // way it may go. Held still there first, the finger sizes it instead, up or down.
   useEffect(() => {
-    let from: { x: number; y: number; t: number; open: boolean; h: number; log: boolean; box: boolean } | null = null;
+    let from: { x: number; y: number; t: number; open: boolean; h: number; box: boolean } | null = null;
     let mine = false;
     let held = false; // the finger sizes it
     let at = 0;
@@ -477,7 +475,6 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
     let floor = 0;
     let first = 0; // its first height, px: let go near it, it goes back to it
     let maxed = false; // as tall as the window as it was taken: let go near the top, it stays so
-    let travel = 0; // from the conversation: px the finger went up past LOG.DEAD
     let last = { y: 0, t: 0, v: 0 };
     let raf = 0;
     const paintSize = () => {
@@ -514,7 +511,7 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
     // stack bring it (wheel below).
     const begin = (x: number, y: number, t: number, el: Element | null, mouse: boolean) => {
       if (!el?.closest) return;
-      // Shut, a swipe up brings it (the composer, its box, the conversation at rest at its newest);
+      // Shut, a swipe up brings it (the composer, its box);
       // out, its head dragged up or down sizes it at once, no hold first; dragged past its floor
       // (not full-page) and let go, it closes without saving that height, or by a press outside it or the Ir again.
       const { open } = now.current;
@@ -530,7 +527,7 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
         // From the composer's stack (and the empty pane's box) alone: not from the conversation,
         // where a finger moving up is reading on (kumo, 2026-11-25: it came up from anywhere).
         if (!el.closest(`[${PULL}]`)) return;
-        from = { x, y, t, open, h: height(), log: false, box: !!box };
+        from = { x, y, t, open, h: height(), box: !!box };
         mine = false;
         held = false;
         last = { y, t, v: 0 };
@@ -541,7 +538,7 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
       if (!box || !panel.current!.contains(el) || y - Math.max(box.top, top) > (now.current.head || HEAD) || el.closest(`${OWN_MOVES}, input, textarea`)) return;
       if (now.current.size === "full") return;
       maxed = now.current.maximized;
-      from = { x, y, t, open, h: height(), log: false, box: false };
+      from = { x, y, t, open, h: height(), box: false };
       mine = false;
       held = true;
       last = { y, t, v: 0 };
@@ -590,23 +587,20 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
       }
       if (!mine) {
         const dx = Math.abs(x - from.x);
-        if ((from.log || from.box) && t - from.t > LOG.HOLD) {
+        if (from.box && t - from.t > HOLD) {
           from = null;
           return false;
         }
         if (Math.max(Math.abs(dy), dx) < 8) return false;
-          if (Math.abs(dy) < dx * (from.log ? 1.5 : 1.2) || (from.open ? dy < 0 : dy > 0)) {
+        if (Math.abs(dy) < dx * 1.2 || dy > 0) {
           from = null;
           return false;
         }
         mine = true;
         // Coming out: what it will show, told before it is seen.
-        if (!from.open) now.current.onPull?.(from.x);
+        now.current.onPull?.(from.x);
       }
-      if (from.log) {
-        travel = Math.max(0, -dy - LOG.DEAD);
-        at = Math.min(1, (travel * LOG.RESIST) / from.h);
-      } else at = Math.min(1, Math.max(0, (from.open ? from.h - dy : -dy) / from.h));
+      at = Math.min(1, Math.max(0, -dy / from.h));
       last = { y, t, v: (y - last.y) / Math.max(1, t - last.t) };
       setDrag(at);
       return true;
@@ -665,13 +659,8 @@ export function Sheet({ open, setOpen, size: want, raised, name, head = 0, from:
         // No tap where it was held and moved; held on a key and let go where it was, the key's.
         if (mine) swallowClick(500);
       } else if (from && mine) {
-        // A flick decides by its way; a slow drag by where it was let go: put away once a quarter of
-        // it went down.
-        const out = from.log
-          ? travel >= LOG.MIN && (at >= LOG.OPEN || (at >= LOG.FLICK && last.v < -LOG.SPEED))
-          : Math.abs(last.v) > 0.4
-            ? last.v < 0
-            : at > (from.open ? 0.75 : 0.5);
+        // A flick decides by its way; a slow drag by where it was let go: out once half of it is up.
+        const out = Math.abs(last.v) > 0.4 ? last.v < 0 : at > 0.5;
         now.current.setOpen(out, from.x);
         setDrag(null);
       }
