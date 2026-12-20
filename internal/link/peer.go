@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/kumoSleeping/iridium/internal/handoff"
+	"github.com/kumoSleeping/iridium/internal/netproxy"
 )
 
 // PeerPath is where an Iridium dials another for their connection.
@@ -80,7 +81,7 @@ func (m *Manager) peerDial(ctx context.Context, _, addr string) (net.Conn, error
 
 // transport serves requests to paired Iridiums exclusively over their peer connections.
 func (m *Manager) transport() *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
+	t := netproxy.CloneDefault()
 	t.Proxy = nil
 	t.DialContext = m.peerDial
 	t.ForceAttemptHTTP2 = false

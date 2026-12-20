@@ -32,6 +32,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/install"
+	"github.com/kumoSleeping/iridium/internal/netproxy"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
@@ -78,6 +79,7 @@ func init() {
 }
 
 func main() {
+	netproxy.Install()
 	cucli.Version = version.Version
 	switch programName {
 	case "ir-cu":
