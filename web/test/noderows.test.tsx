@@ -94,12 +94,16 @@ describe("a node's channel", () => {
   test("its members by guild.member.list (_data.channel_id), each a person with its node; the apps and logins among its people as its node gives them", async () => {
     let body: unknown;
     const apps = [{ id: "qq", name: "QQ", type: "bot", member: "bee/qq/*", whole: true }];
-    const logins = [{ app: "qq", id: "1", name: "ann_QQ", member: "bee/qq/1", node: "bee" }];
+    const logins = [
+      { app: "qq", id: "1", name: "ann_QQ", member: "bee/qq/1", node: "bee" },
+      { app: "bee", id: "ann", name: "Ann", member: "bee/ann", node: "bee" },
+      { app: "home", id: "k1", name: "kumo", member: "home/k1" },
+    ];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url === "/v1/internal/channels/bee%2Fc1/members") return json({ channel: "bee/c1", joined: true, members: [{ member: "bee/agent:s1", node: "home" }], apps, logins });
       expect(url).toBe("/v1/guild.member.list");
       body = JSON.parse(String(init.body));
-      return json({ data: [{ user: { id: "bee/agent:s1", name: "Mio", avatar: "/v1/internal/nodes/bee/avatar?src=x", _data: { node: "bee" } }, nick: "mio" }, { user: { id: "bee/ann", name: "Ann", _data: { node: "bee" } } }, { user: { id: "home/k1", name: "kumo" } }] });
+      return json({ data: [{ user: { id: "bee/agent:s1", name: "Mio", avatar: "/v1/internal/nodes/bee/avatar?src=x", _data: { node: "bee" } }, nick: "mio" }, { user: { id: "bee/ann", name: "Ann", _data: { node: "bee" } } }, { user: { id: "home/k1", name: "kumo" } }, { user: { id: "home/codex", name: "codex" } }, { user: { id: "home/agent:other", name: "Other" } }] });
     });
     const ms = await api.members("bee/c1");
     expect(body).toEqual({ _data: { channel_id: "bee/c1" } });

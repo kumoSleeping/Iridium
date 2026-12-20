@@ -37,14 +37,14 @@ describe("mobile bottom panel maximize and restore", () => {
     window.matchMedia = origMatchMedia;
   });
 
-  function draw() {
+  function draw(setOpen: (o: boolean, x?: number) => void = () => {}) {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     act(() => {
       root.render(
         <Tooltip.Provider>
-          <Sheet open setOpen={() => {}} size="half" name="phone" from={() => true} label="会话" onHeight={() => {}}>
+          <Sheet open setOpen={setOpen} size="half" name="phone" from={() => true} label="会话" onHeight={() => {}}>
             <div>sessions</div>
           </Sheet>
           <Dialog.Root open>
@@ -185,6 +185,39 @@ describe("mobile bottom panel maximize and restore", () => {
       document.documentElement.style.removeProperty("--phone-panel-h");
       act(() => root.unmount());
       host.remove();
+    }
+  });
+
+  test("dragged 36px+ past its floor and let go: closes without overwriting the saved height", () => {
+    localStorage.setItem("sheetH.phone", "0.75");
+    const setOpen = vi.fn();
+    const { sheetEl, done } = draw(setOpen);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    Object.defineProperty(sheetEl, "offsetHeight", { configurable: true, value: 600 });
+    sheetEl.getBoundingClientRect = () =>
+      ({ top: 200, bottom: 800, left: 0, right: 390, width: 390, height: 600, x: 0, y: 200, toJSON() {} }) as DOMRect;
+    const grip = sheetEl.querySelector<HTMLElement>("[data-phone-handle]")!;
+    const mouse = (type: string, target: EventTarget, y: number) =>
+      act(() => {
+        target.dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+            pointerType: "mouse",
+            button: 0,
+            clientX: 180,
+            clientY: y,
+          }),
+        );
+      });
+    try {
+      mouse("pointerdown", grip, 210);
+      mouse("pointermove", window, 460);
+      mouse("pointerup", window, 460);
+      expect(setOpen).toHaveBeenCalledWith(false, 180);
+      expect(localStorage.getItem("sheetH.phone")).toBe("0.75");
+    } finally {
+      localStorage.removeItem("sheetH.phone");
+      document.documentElement.style.removeProperty("--phone-panel-h");
+      done();
     }
   });
 });
