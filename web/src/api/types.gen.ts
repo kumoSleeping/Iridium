@@ -1004,6 +1004,11 @@ export interface App {
    */
   online: boolean;
   /**
+   * Path ("direct" or "public") and Latency (ms, 0 if unmeasured) for online Link peers.
+   */
+  path?: string;
+  latency?: number /* int64 */;
+  /**
    * Far: another Iridium that takes seats (its agents added to a channel as agents are, POST
    * internal/channels/{id}/far): it is connected and said so. Shares: the logins it shares here,
    * each a role or a kind of agent of its own.
@@ -3472,9 +3477,12 @@ export interface ServerLink {
    */
   app?: string;
   /**
-   * Connected: its event stream to B is up now; Error: why the last try failed.
+   * Connected: its event stream to B is up now; Path is "direct" or "public" when connected,
+   * Latency is the latest RTT in milliseconds (0 if unmeasured); Error: why the last try failed.
    */
   connected: boolean;
+  path?: string;
+  latency?: number /* int64 */;
   error?: string;
   /**
    * Pairing: it has no TOKEN yet: "asking" (B not asked yet), "pending" (a person at B is to
@@ -4187,6 +4195,37 @@ export interface Settings {
    * pairing), applied across settings, invite panels, role pickers, and file browser.
    */
   linkOrder: string[];
+  /**
+   * LinkDirect: optional LAN/loopback direct-connection settings and current network snapshot.
+   */
+  linkDirect: LinkDirectSettings;
+}
+/**
+ * DirectNet identifies a network by default gateway MAC (lowercase aa:bb:cc:dd:ee:ff)
+ * or "if:<iface>" when an interface genuinely has no default gateway.
+ */
+export interface DirectNet {
+  gw: string;
+  name?: string;
+  auto?: boolean; // true on Windows Private / Domain networks
+}
+/**
+ * LinkDirectSettings is the direct-link section of Settings.
+ */
+export interface LinkDirectSettings {
+  on: boolean;
+  port?: number /* int */;
+  nets: DirectNet[];
+  anynet?: boolean;
+  current?: DirectNet[];
+}
+/**
+ * LinkDirectPatch updates direct-link settings; absent fields are left unchanged.
+ */
+export interface LinkDirectPatch {
+  on?: boolean;
+  nets?: DirectNet[];
+  anynet?: boolean;
 }
 /**
  * SyncSet is PUT /v1/internal/apps/{id}/sync: 同步更新 with that Iridium on or off, on both sides.
@@ -4203,6 +4242,7 @@ export interface SettingsPatch {
   lang?: string;
   beta?: boolean;
   linkOrder?: string[];
+  linkDirect?: LinkDirectPatch;
 }
 
 //////////

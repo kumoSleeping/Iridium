@@ -175,7 +175,13 @@ func (m *Manager) List() []View {
 	out := []View{}
 	for _, l := range m.links {
 		v := l.view()
-		v.Connected = l.App != "" && m.PeerUp(l.App)
+		if l.App != "" {
+			if up, path, lat, _ := m.PeerInfo(l.App); up {
+				v.Connected = true
+				v.Path = path
+				v.Latency = lat
+			}
+		}
 		if st := m.status[l.ID]; st != nil {
 			v.Taken, v.TakenOwn = st.taken, st.takenOwn
 			if v.Error == "" {

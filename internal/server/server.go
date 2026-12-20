@@ -425,6 +425,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	})
 	// Refresh the hosted sessions before a Link subscribes to their first state.
 	m.PublishHosted()
+	s.applyDirect(cfg.LinkDirect)
 	s.links.Start()
 	return s
 }

@@ -20,6 +20,32 @@ type Settings struct {
 	// LinkOrder: preferred display order of linked Iridiums (peer app IDs, or link IDs before
 	// pairing), applied across settings, invite panels, role pickers, and file browser.
 	LinkOrder []string `json:"linkOrder"`
+	// LinkDirect: optional LAN/loopback direct-connection settings and current network snapshot.
+	LinkDirect LinkDirectSettings `json:"linkDirect"`
+}
+
+// DirectNet identifies a network by default gateway MAC (lowercase aa:bb:cc:dd:ee:ff)
+// or "if:<iface>" when an interface genuinely has no default gateway.
+type DirectNet struct {
+	GW   string `json:"gw"`
+	Name string `json:"name,omitempty"`
+	Auto bool   `json:"auto,omitempty"` // true on Windows Private / Domain networks
+}
+
+// LinkDirectSettings is the direct-link section of Settings.
+type LinkDirectSettings struct {
+	On      bool        `json:"on"`
+	Port    int         `json:"port,omitempty"`
+	Nets    []DirectNet `json:"nets"`
+	AnyNet  bool        `json:"anynet,omitempty"`
+	Current []DirectNet `json:"current,omitempty"`
+}
+
+// LinkDirectPatch updates direct-link settings; absent fields are left unchanged.
+type LinkDirectPatch struct {
+	On     *bool        `json:"on,omitempty"`
+	Nets   *[]DirectNet `json:"nets,omitempty"`
+	AnyNet *bool        `json:"anynet,omitempty"`
 }
 
 // SyncSet is PUT /v1/internal/apps/{id}/sync: 同步更新 with that Iridium on or off, on both sides.
@@ -29,17 +55,10 @@ type SyncSet struct {
 
 // SettingsPatch changes what it gives and nothing else. A mode "" goes back to the agent's own.
 type SettingsPatch struct {
-	IdleReap  *string           `json:"idleReap,omitempty"`
-	Modes     map[string]string `json:"modes,omitempty"`
-	Lang      *string           `json:"lang,omitempty"`
-	Beta      *bool             `json:"beta,omitempty"`
-	LinkOrder *[]string         `json:"linkOrder,omitempty"`
-}
-
-// DirectNet identifies a network by default gateway MAC (lowercase aa:bb:cc:dd:ee:ff)
-// or "if:<iface>" when an interface genuinely has no default gateway.
-type DirectNet struct {
-	GW   string `json:"gw"`
-	Name string `json:"name,omitempty"`
-	Auto bool   `json:"auto,omitempty"` // true on Windows Private / Domain networks
+	IdleReap   *string           `json:"idleReap,omitempty"`
+	Modes      map[string]string `json:"modes,omitempty"`
+	Lang       *string           `json:"lang,omitempty"`
+	Beta       *bool             `json:"beta,omitempty"`
+	LinkOrder  *[]string         `json:"linkOrder,omitempty"`
+	LinkDirect *LinkDirectPatch  `json:"linkDirect,omitempty"`
 }

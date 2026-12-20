@@ -55,6 +55,22 @@ type Config struct {
 	GitHub GitHub `json:"github,omitzero"`
 	// LinkOrder is the preferred display order of linked Iridiums (peer app IDs, or link IDs before pairing).
 	LinkOrder []string `json:"linkOrder,omitempty"`
+	// LinkDirect configures optional LAN/loopback direct connections between linked Iridiums.
+	LinkDirect LinkDirect `json:"linkDirect,omitzero"`
+}
+
+// LinkDirect configures optional LAN/loopback direct connections between linked Iridiums.
+type LinkDirect struct {
+	On     bool            `json:"on,omitempty"`
+	Port   int             `json:"port,omitempty"`
+	Nets   []LinkDirectNet `json:"nets,omitempty"`
+	AnyNet bool            `json:"anynet,omitempty"`
+}
+
+// LinkDirectNet identifies a trusted network by its default gateway MAC (or "if:<iface>").
+type LinkDirectNet struct {
+	GW   string `json:"gw"`
+	Name string `json:"name,omitempty"`
 }
 
 type GitHub struct {

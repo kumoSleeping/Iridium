@@ -228,6 +228,15 @@ func (m *Manager) DisableDirect() {
 	for _, l := range ls {
 		_ = l.Close()
 	}
+	var apps []string
+	m.Peers(func(app, _ string) {
+		apps = append(apps, app)
+	})
+	for _, app := range apps {
+		if up, path, _, _ := m.PeerInfo(app); up && path == "direct" {
+			m.closePeer(app)
+		}
+	}
 }
 
 func (d *directManager) stop() {

@@ -26,10 +26,10 @@ type App struct {
 	PendingAsk   *LinkAccessAsk `json:"pendingAsk,omitempty"`   // caller's pending permission ask to this linked Iridium
 	PendingOffer *LinkOfferAsk  `json:"pendingOffer,omitempty"` // pending outbound share offer to this inbound-only linked Iridium
 	RunAs        *RunHolder     `json:"runAs,omitempty"`        // live permission holder while this Bot is running work
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Type      string        `json:"type,omitempty"`   // computer (it paired as one, saying its system), else what it is shown as (bot…)
-	Avatar    string        `json:"avatar,omitempty"` // URL for <img src>
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	Type         string         `json:"type,omitempty"`   // computer (it paired as one, saying its system), else what it is shown as (bot…)
+	Avatar       string         `json:"avatar,omitempty"` // URL for <img src>
 	// Host: the host, listed with the apps but not managed. Web: this node's app, the built-in one
 	// (its logins people).
 	Host   bool `json:"host,omitempty"`
@@ -39,6 +39,9 @@ type App struct {
 	// Bot's connection (Connections), this node's login online in some browser; the host always.
 	// Written out false too.
 	Online bool `json:"online"`
+	// Path ("direct" or "public") and Latency (ms, 0 if unmeasured) for online Link peers.
+	Path    string `json:"path,omitempty"`
+	Latency int64  `json:"latency,omitempty"`
 	// Far: another Iridium that takes seats (its agents added to a channel as agents are, POST
 	// internal/channels/{id}/far): it is connected and said so. Shares: the logins it shares here,
 	// each a role or a kind of agent of its own.

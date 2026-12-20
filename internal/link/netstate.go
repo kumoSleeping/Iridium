@@ -304,6 +304,9 @@ func (m *Manager) ConfigureDirect(cfg DirectConfig, onPort func(int)) (int, erro
 
 // CurrentNets returns the last cached network snapshot for settings display (zero blocking I/O).
 func (m *Manager) CurrentNets() []api.DirectNet {
+	if m == nil {
+		return nil
+	}
 	d := m.directMgr()
 	if d == nil {
 		return nil

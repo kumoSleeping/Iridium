@@ -14,8 +14,11 @@ type ServerLink struct {
 	Offered []ServerLinkOffer `json:"offered"`
 	// App: B as an app here (its logins: who spoke there); "" none yet.
 	App string `json:"app,omitempty"`
-	// Connected: its event stream to B is up now; Error: why the last try failed.
+	// Connected: its event stream to B is up now; Path is "direct" or "public" when connected,
+	// Latency is the latest RTT in milliseconds (0 if unmeasured); Error: why the last try failed.
 	Connected bool   `json:"connected"`
+	Path      string `json:"path,omitempty"`
+	Latency   int64  `json:"latency,omitempty"`
 	Error     string `json:"error,omitempty"`
 	// Pairing: it has no TOKEN yet: "asking" (B not asked yet), "pending" (a person at B is to
 	// allow it: Code is what both sides show), "denied", "expired", "refused" (Error says why).

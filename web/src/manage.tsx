@@ -42,7 +42,7 @@ import { accessQ, HostRoster, isPersonLogin, linkAccessQ, MachineRoster, TIER_KE
 import { ask, tellTint, useApp } from "./irapp";
 import { install, useInstall } from "./install";
 import { api, write } from "./api/client";
-import { AllHarness, type ActorInfo, type ActorList, type Agent, type AgentQuota, type App, type Computer, type ExecAgent, type Joined, type Login, type MachineMember, type Need, type PendingInvite, type SecretInfo, type ServerLink } from "./api/types.gen";
+import { AllHarness, type ActorInfo, type ActorList, type Agent, type AgentQuota, type App, type Computer, type ExecAgent, type Joined, type LinkDirectPatch, type LinkDirectSettings, type Login, type MachineMember, type Need, type PendingInvite, type SecretInfo, type ServerLink } from "./api/types.gen";
 import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard } from "./confirms";
@@ -2539,8 +2539,57 @@ function LinkState({ l, peer }: { l: ServerLink; peer?: App }) {
   return (
     <>
       <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
-      {t("link.connected")}
+      {linkPathText(l.path, l.latency) || t("link.connected")}
     </>
+  );
+}
+
+function linkPathText(path?: string, latency?: number): string {
+  if (path === "direct") return latency && latency > 0 ? t("link.directMs", { ms: latency }) : t("link.direct");
+  if (path === "public") return latency && latency > 0 ? t("link.publicMs", { ms: latency }) : t("link.public");
+  return "";
+}
+
+function LinkDirectBlock({ ld }: { ld: LinkDirectSettings }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const save = (patch: LinkDirectPatch) => {
+    setBusy(true);
+    void api.putSettings({ linkDirect: patch }).then(
+      (got) => (setBusy(false), qc.setQueryData(["settings"], got)),
+      (e) => (setBusy(false), toast(t("link.directTitle"), { error: true, description: errText(e) })),
+    );
+  };
+  const current = ld.on && !ld.anynet ? (ld.current ?? []) : [];
+  return (
+    <Block>
+      <Field label={t("link.directTitle")}>
+        <Switch on={ld.on} disabled={busy} onChange={(on) => save({ on })} label={t("link.directTitle")} />
+      </Field>
+      {current.map((n) => {
+        const trusted = ld.nets.some((x) => x.gw === n.gw);
+        return (
+          <Field key={n.gw} label={t("link.allowNet")}>
+            {n.auto ? (
+              <span className="truncate text-xs text-ink-3">{`${n.name || n.gw} · ${t("link.privateNet")}`}</span>
+            ) : (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-xs text-ink-3">{n.name || n.gw}</span>
+                <Switch
+                  on={trusted}
+                  disabled={busy}
+                  label={t("link.allowNet")}
+                  onChange={(on) => {
+                    const rest = ld.nets.filter((x) => x.gw !== n.gw);
+                    save({ nets: on ? [...rest, { gw: n.gw, ...(n.name ? { name: n.name } : {}) }] : rest });
+                  }}
+                />
+              </span>
+            )}
+          </Field>
+        );
+      })}
+    </Block>
   );
 }
 
@@ -2570,6 +2619,7 @@ function LinksPage({
   const qc = useQueryClient();
   const me = useMe().data;
   const bash = adminBash(me);
+  const ld = useSettings().data?.linkDirect;
   const listRef = useRef<HTMLDivElement>(null);
   const moves = useMoves(listRef);
   moves(linkRows.map((r) => r.peerId).join(","));
@@ -2596,6 +2646,7 @@ function LinksPage({
           </span>
         }
       />
+      {bash && ld && <LinkDirectBlock ld={ld} />}
       <section aria-label="Link">
         {linkRows.length === 0 ? (
           <Block>
@@ -3529,6 +3580,14 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
 /** When an app was last seen; another Iridium's refused as of another version, that (App.old). */
 function PeerSeen({ a }: { a: App }) {
   if (a.old) return <span className="truncate text-err">{oldText(a.old)}</span>;
+  if (a.type === "iridium" && a.online && a.path) {
+    return (
+      <>
+        <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
+        {linkPathText(a.path, a.latency)}
+      </>
+    );
+  }
   return <Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />;
 }
 

@@ -484,6 +484,9 @@ func (s *Server) allApps() (api.Apps, error) {
 			// Reached as the links say (nodeOnline: their connection, whichever side dialed it), not by
 			// its connections in alone (#953: one linked back late was 已断开 here a long while).
 			app.Online = app.Online || s.nodeOnline(e.ID)
+			if up, path, lat, _ := s.links.PeerInfo(e.ID); up {
+				app.Path, app.Latency = path, lat
+			}
 			app.Far, app.Shares = s.far.Remote(e.ID).Online(), s.sharesOf(e.ID)
 			st := s.standOf(e.ID)
 			app.Version, app.Old = st.Version, st.Old

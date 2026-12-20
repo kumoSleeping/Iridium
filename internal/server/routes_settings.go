@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -27,6 +28,8 @@ func (s *Server) settings() api.Settings {
 	t := s.m.Tuned()
 	s.cmu.Lock()
 	beta, sync, linkOrder := s.cfg.Update.Beta, slices.Clone(s.cfg.Update.Sync), slices.Clone(s.cfg.LinkOrder)
+	ld := s.cfg.LinkDirect
+	ld.Nets = slices.Clone(ld.Nets)
 	s.cmu.Unlock()
 	if sync == nil {
 		sync = []string{}
@@ -38,7 +41,12 @@ func (s *Server) settings() api.Settings {
 	if modes == nil {
 		modes = map[string]string{}
 	}
-	return api.Settings{IdleReap: shortDuration(t.IdleReap), Modes: modes, Lang: t.Lang, Beta: beta, Sync: sync, LinkOrder: linkOrder}
+	nets := make([]api.DirectNet, 0, len(ld.Nets))
+	for _, n := range ld.Nets {
+		nets = append(nets, api.DirectNet{GW: n.GW, Name: n.Name})
+	}
+	direct := api.LinkDirectSettings{On: ld.On, Port: ld.Port, Nets: nets, AnyNet: ld.AnyNet, Current: s.links.CurrentNets()}
+	return api.Settings{IdleReap: shortDuration(t.IdleReap), Modes: modes, Lang: t.Lang, Beta: beta, Sync: sync, LinkOrder: linkOrder, LinkDirect: direct}
 }
 
 // linkOrder returns a copy of the configured Link display order.
@@ -118,6 +126,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		if p.LinkOrder != nil {
 			c.LinkOrder = cleanLinkOrder(*p.LinkOrder)
 		}
+		if p.LinkDirect != nil {
+			if p.LinkDirect.On != nil {
+				c.LinkDirect.On = *p.LinkDirect.On
+			}
+			if p.LinkDirect.AnyNet != nil {
+				c.LinkDirect.AnyNet = *p.LinkDirect.AnyNet
+			}
+			if p.LinkDirect.Nets != nil {
+				c.LinkDirect.Nets = cleanDirectNets(*p.LinkDirect.Nets)
+			}
+		}
 	})
 	if err != nil {
 		s.error(w, r, err)
@@ -125,6 +144,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.LinkOrder != nil {
 		s.terminalsChanged()
+	}
+	if p.LinkDirect != nil {
+		s.cmu.Lock()
+		ld := s.cfg.LinkDirect
+		ld.Nets = slices.Clone(ld.Nets)
+		s.cmu.Unlock()
+		s.applyDirect(ld)
 	}
 	// Beta 更新 turned: what is offered looked for again (a beta found with it on is not offered
 	// once it is off), as the settings' look would.
@@ -199,4 +225,35 @@ func shortDuration(d time.Duration) string {
 		v = strings.TrimSuffix(v, "0m")
 	}
 	return v
+}
+
+func cleanDirectNets(in []api.DirectNet) []config.LinkDirectNet {
+	seen := make(map[string]bool, len(in))
+	out := make([]config.LinkDirectNet, 0, len(in))
+	for _, n := range in {
+		gw := strings.ToLower(strings.TrimSpace(n.GW))
+		if gw == "" || seen[gw] {
+			continue
+		}
+		seen[gw] = true
+		out = append(out, config.LinkDirectNet{GW: gw, Name: strings.TrimSpace(n.Name)})
+	}
+	return out
+}
+
+func (s *Server) applyDirect(cfg config.LinkDirect) {
+	nets := make([]api.DirectNet, 0, len(cfg.Nets))
+	for _, n := range cfg.Nets {
+		nets = append(nets, api.DirectNet{GW: n.GW, Name: n.Name})
+	}
+	dc := serverlink.DirectConfig{On: cfg.On, Port: cfg.Port, Nets: nets, AnyNet: cfg.AnyNet}
+	if _, err := s.links.ConfigureDirect(dc, func(port int) {
+		if err := s.SaveConfig(func(c *config.Config) {
+			c.LinkDirect.Port = port
+		}); err != nil {
+			s.logf("server: save direct port: %v", err)
+		}
+	}); err != nil {
+		s.logf("server: direct links: %v", err)
+	}
 }

@@ -103,7 +103,7 @@ describe("linkorder helpers", () => {
   });
 
   test("saveLinkOrder updates caches optimistically and rolls back on failure", async () => {
-    const settings: Settings = { idleReap: "30m", modes: {}, lang: "zh", beta: false, sync: [], linkOrder: ["node_a", "node_b"] };
+    const settings: Settings = { idleReap: "30m", modes: {}, lang: "zh", beta: false, sync: [], linkOrder: ["node_a", "node_b"], linkDirect: { on: false, nets: [] } };
     const apps: Apps = { apps: [HOST, PEER_A, PEER_B], logins: LOGINS, invites: [], links: [LINK_A, LINK_B], full: true };
     queryClient.setQueryData(["settings"], settings);
     queryClient.setQueryData(["apps"], apps);
@@ -117,7 +117,7 @@ describe("linkorder helpers", () => {
 
 describe("SettingsWindow without Agents page and with Link drag-to-reorder", () => {
   test("omits Agents row and syncs Link order across Link, Members, and Roles sections on drag", async () => {
-    const settings: Settings = { idleReap: "30m", modes: {}, lang: "zh", beta: false, sync: [], linkOrder: ["node_c", "node_a", "node_b"] };
+    const settings: Settings = { idleReap: "30m", modes: {}, lang: "zh", beta: false, sync: [], linkOrder: ["node_c", "node_a", "node_b"], linkDirect: { on: false, nets: [] } };
     const apps: Apps = { apps: [HOST, PEER_A, PEER_B, PEER_C], logins: LOGINS, invites: [], links: [LINK_A, LINK_B, LINK_C], full: true };
     queryClient.setQueryData(["me"], ME);
     queryClient.setQueryData(["settings"], settings);
