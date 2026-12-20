@@ -12,6 +12,21 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hub"
 )
 
+func TestOpenCodeGoQuotaByProvider(t *testing.T) {
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	m := &Manager{o: Options{Config: cfg, Hub: hub.New(), Logf: t.Logf}, quota: map[string]keptQuota{}}
+	m.setQuota(api.AgentQuota{Agent: api.AgentOpenCode}, &agent.Usage{QuotaProvider: "opencode-go", Windows: []api.QuotaWindow{{Group: "weekly", Percent: 38}}})
+	if q := m.QuotaFor(api.AgentOpenCode, "opencode-go/deepseek-v4.1-flash"); q == nil || q.Windows[0].Percent != 38 {
+		t.Fatalf("Go quota %+v", q)
+	}
+	for _, model := range []string{"opencode/deepseek-v4.1-flash", "github-copilot/model", ""} {
+		if m.QuotaFor(api.AgentOpenCode, model) != nil {
+			t.Fatalf("Go usage shown for %q", model)
+		}
+	}
+}
+
 // A session that ran at another computer, by an Iridium before this one, has no quota of this
 // computer's: what it says is not kept, and what was kept of its login before is dropped as the
 // quota is read again.

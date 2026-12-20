@@ -996,7 +996,7 @@ func (d *Driver) Context(ctx context.Context) (*api.Context, error) {
 // TurnUsage; agy keeps no totals.
 func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error) {
 	if d.openCode {
-		return nil, agent.ErrUnsupported
+		return d.openCodeQuota(ctx)
 	}
 	// After the handshake: the account the windows are kept under is known by then. A process
 	// taken up knows its session once its output fed again has said it.

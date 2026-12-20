@@ -285,6 +285,7 @@ type keptQuota struct {
 func (m *Manager) setQuota(q api.AgentQuota, u *agent.Usage) {
 	partial := false
 	if u != nil {
+		q.Provider = cmp.Or(u.QuotaProvider, q.Provider)
 		q.Windows, q.Credits, q.PlanType, partial = u.Windows, u.Credits, u.Plan, u.Partial
 	}
 	login := m.AccountMark(q.Agent)

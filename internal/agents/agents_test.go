@@ -78,7 +78,7 @@ func TestCaps(t *testing.T) {
 		api.AgentCodex:    {Effort: true, Quota: true, ModelEfforts: true},
 		api.AgentPi:       {Effort: true, ModelEfforts: true},
 		api.AgentDsh:      {Effort: true, Balance: true, ModelEfforts: true},
-		api.AgentOpenCode: {},
+		api.AgentOpenCode: {Quota: true},
 		api.AgentAgy:      {Effort: true, Quota: true, ModelEfforts: true},
 	}
 	ctx := context.Background()

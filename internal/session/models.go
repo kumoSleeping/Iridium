@@ -423,7 +423,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 			return nil
 		}
 	}
-	if !info.Caps.Quota || (a != api.AgentClaude && a != api.AgentCodex) {
+	if !info.Caps.Quota || (a != api.AgentClaude && a != api.AgentCodex && a != api.AgentOpenCode) {
 		return nil
 	}
 	key := string(a)

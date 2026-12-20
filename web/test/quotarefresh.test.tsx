@@ -103,3 +103,17 @@ test("single-window Codex compact quota renders one bar without an empty placeho
   const el = draw(<QuotaBars agent="codex" session="s1" usageAt={{}} live using={[]} compact />);
   expect(el.querySelectorAll(".bg-fill-2")).toHaveLength(1);
 });
+
+test("OpenCode Go renders all three compact windows in the conversation header", () => {
+  const model = "opencode-go/deepseek-v4.1-flash";
+  queryClient.setQueryData(sessionQuotaQ("go", model).queryKey, {
+    agent: "opencode", provider: "opencode-go", windows: [
+      { group: "session", percent: 0 },
+      { group: "weekly", percent: 38 },
+      { group: "monthly", percent: 30 },
+    ], at: Date.now(), live: true,
+  });
+  const el = draw(<QuotaBars agent="opencode" session="go" usageAt={{}} live using={[model]} compact />);
+  expect(el.querySelectorAll(".bg-fill-2")).toHaveLength(3);
+  expect(el.querySelector("button")?.getAttribute("aria-label")).toMatch(/0%.*38%.*30%/);
+});

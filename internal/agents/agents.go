@@ -182,7 +182,7 @@ var all = []Info{
 	},
 	{
 		Agent: api.AgentOpenCode, Name: "OpenCode",
-		Caps:  agent.Caps{Modes: agy.OpenCodeModes, DefaultMode: "build", ModeSwitch: "now", ReplayInput: true},
+		Caps: agent.Caps{Modes: agy.OpenCodeModes, DefaultMode: "build", ModeSwitch: "now", ReplayInput: true, Quota: true}, QuotaByProvider: true,
 		OwnID: true, OwnRecord: true,
 		New: func(session string, emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return agy.New(agy.Options{OpenCode: true, Session: session, Emit: emit, Logf: logf})

@@ -397,10 +397,11 @@ type ProviderQuota struct {
 // Usage is a session's use so far, by model, as the agent counts it (Claude: across resumes),
 // and its quota windows where the agent reads them.
 type Usage struct {
-	CostUSD float64               `json:"costUsd"`
-	Models  map[string]ModelUsage `json:"models"`
-	Windows []api.QuotaWindow     `json:"windows,omitempty"`
-	Credits *api.QuotaCredits     `json:"credits,omitempty"`
+	QuotaProvider string                `json:"-"` // Provider owning Windows for multi-provider drivers.
+	CostUSD       float64               `json:"costUsd"`
+	Models        map[string]ModelUsage `json:"models"`
+	Windows       []api.QuotaWindow     `json:"windows,omitempty"`
+	Credits       *api.QuotaCredits     `json:"credits,omitempty"`
 	// Partial: Windows may be fewer than the account has (Claude: get_usage answered from its
 	// last reply's rate-limit headers or a snapshot, without its list of limits); one missing is
 	// kept as last read (MergeQuota). Else one missing is not there.
