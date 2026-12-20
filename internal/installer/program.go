@@ -45,7 +45,7 @@ type Engine struct {
 
 var packages = map[api.Agent]string{
 	api.AgentClaude: "@anthropic-ai/claude-code", api.AgentCodex: "@openai/codex",
-	api.AgentPi: "@earendil-works/pi-coding-agent", api.AgentDsh: "@deepseek-ai/dsh", api.AgentAgy: "",
+	api.AgentPi: "@earendil-works/pi-coding-agent", api.AgentDsh: "@deepseek-ai/dsh", api.AgentAgy: "", api.AgentOpenCode: "opencode-ai",
 }
 var casks = map[api.Agent]string{api.AgentClaude: "claude-code", api.AgentCodex: "codex", api.AgentAgy: "antigravity-cli"}
 var version = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?`)

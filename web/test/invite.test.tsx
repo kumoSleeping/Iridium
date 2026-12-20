@@ -57,15 +57,14 @@ afterEach(async () => {
 });
 
 describe("a kind's row", () => {
-  async function renderKind() {
-    const choices = { ...models, models: [...models.models, { value: "sonnet", name: "Sonnet", efforts: ["low", "high"] }] };
-    queryClient.setQueryData(choicesQ("claude", { channel: "c1" }).queryKey, choices);
+  async function renderKind(agent: "claude" | "opencode" = "claude", choices: AgentChoices = { ...models, models: [...models.models, { value: "sonnet", name: "Sonnet", efforts: ["low", "high"] }] }) {
+    queryClient.setQueryData(choicesQ(agent, { channel: "c1" }).queryKey, choices);
     vi.spyOn(api, "agentChoices").mockResolvedValue(choices);
     vi.spyOn(api, "members").mockResolvedValue({ channel: "c1", members: [] } as never);
     const sent = vi.spyOn(api, "addMember").mockResolvedValue({ channel: "c1", members: [] } as never);
     function Row() {
       const { add } = useAdd("c1");
-      return <Kind id="c1" k="claude" i={0} off={false} busy={false} add={add} wake="self" setWake={() => {}} />;
+      return <Kind id="c1" k={agent} i={0} off={false} busy={false} add={add} wake="self" setWake={() => {}} />;
     }
     await act(async () => root.render(
       <QueryClientProvider client={queryClient}>
@@ -89,6 +88,22 @@ describe("a kind's row", () => {
     await act(async () => row.click());
     expect(document.body.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toContain("Opus");
     expect(sent).not.toHaveBeenCalled();
+  });
+
+  test("inviting OpenCode keeps the provider prefix of the chosen model", async () => {
+    const { sent, row } = await renderKind("opencode", {
+      models: [
+        { value: "opencode/big-pickle", name: "Big Pickle", default: true, noEffort: true },
+        { value: "opencode/deepseek-v4.1-flash-free", name: "DeepSeek Flash", noEffort: true },
+      ],
+      efforts: [],
+    });
+    expect(row.textContent).toBe("OpenCode");
+    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("DeepSeek Flash"))!;
+    await act(async () => item.click());
+    const invite = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === t("channel.invite"))!;
+    await act(async () => invite.click());
+    expect(sent).toHaveBeenCalledWith("c1", expect.objectContaining({ agent: "opencode", model: "opencode/deepseek-v4.1-flash-free" }));
   });
 
   test("selecting a model and effort only submits the final draft on Invite", async () => {

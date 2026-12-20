@@ -10,14 +10,15 @@ from this package alone, so it imports nothing of Iridium's own.
 */
 
 /**
- * Agent is the kind of agent: claude, codex, pi, dsh, agy (Antigravity CLI).
+ * Agent is the kind of agent: claude, codex, pi, dsh, agy (Antigravity CLI), opencode.
  */
 export const AgentClaude = "claude";
 export const AgentCodex = "codex";
 export const AgentPi = "pi";
 export const AgentDsh = "dsh";
+export const AgentOpenCode = "opencode";
 export const AgentAgy = "agy";
-export type Agent = typeof AgentClaude | typeof AgentCodex | typeof AgentPi | typeof AgentDsh | typeof AgentAgy;
+export type Agent = typeof AgentClaude | typeof AgentCodex | typeof AgentPi | typeof AgentDsh | typeof AgentOpenCode | typeof AgentAgy;
 /**
  * AgentInfo is what an agent Iridium hosts can do (GET /v1/internal/agents).
  */

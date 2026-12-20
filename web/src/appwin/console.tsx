@@ -163,6 +163,7 @@ const AGENT_COLORS: Record<string, string> = {
   codex: "#10a37f",
   pi: "#6366f1",
   agy: "#8b5cf6",
+  opencode: "#64748b",
   dsh: "#3b82f6",
 };
 

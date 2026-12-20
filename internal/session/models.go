@@ -176,7 +176,7 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []
 	// Those that say their models with no session of theirs left behind: Claude writes no
 	// transcript before a turn, nor Codex a rollout, nor pi its session file.
 	switch a {
-	case api.AgentClaude, api.AgentCodex, api.AgentPi:
+	case api.AgentClaude, api.AgentCodex, api.AgentPi, api.AgentOpenCode:
 	default:
 		return nil, nil, ErrNoProbe
 	}

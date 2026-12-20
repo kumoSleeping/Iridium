@@ -58,7 +58,7 @@ test("a chip pressed writes the row; with 全部 on, all but it", async () => {
 
   const chip = (group: string, name: string) => [...card.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] button`)].find((b) => b.textContent === name)!;
   await act(async () => chip("Harness", "Claude").click());
-  expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ harness: ["codex", "pi", "dsh", "agy"] }));
+  expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ harness: ["codex", "pi", "dsh", "agy", "opencode"] }));
   const groups = card.querySelectorAll(`[role="group"]`)[1]!.getAttribute("aria-label")!;
   // Each group picked: 全部 lit; unpick one, then 全部 picks every one, and 全部 again clears all.
   expect(chip(groups, t("members.all")).getAttribute("aria-checked")).toBe("true");

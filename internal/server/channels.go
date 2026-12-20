@@ -1483,6 +1483,11 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 // (""), not the one now, where a login is known; where none is ("": an agent whose login is not
 // read, no LoginHome), each one's count.
 func (s *Server) saidNow(st *api.SessionState) bool {
+	// A linked node has its own catalog. Its session has no local login mark,
+	// which otherwise matches a local agent without a login marker.
+	if st.Node != "" {
+		return false
+	}
 	if st.Computer != "" {
 		return true
 	}

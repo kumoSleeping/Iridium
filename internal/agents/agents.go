@@ -100,9 +100,9 @@ var all = []Info{
 			return claude.New(claude.Options{Emit: emit, Logf: logf})
 		},
 		ToolsHash: claude.ToolsHash,
-		Find:    func(w Where) (string, error) { return transcript.Find(w.ClaudeHome, w.ID) },
-		Format:  transcript.Claude,
-		HomeDir: ".claude", HomeVars: []string{"CLAUDE_CONFIG_DIR"}, SessionEnv: []string{"CLAUDE_CODE_SESSION_ID"},
+		Find:      func(w Where) (string, error) { return transcript.Find(w.ClaudeHome, w.ID) },
+		Format:    transcript.Claude,
+		HomeDir:   ".claude", HomeVars: []string{"CLAUDE_CONFIG_DIR"}, SessionEnv: []string{"CLAUDE_CODE_SESSION_ID"},
 		Proc: Proc{Programs: []string{"claude"}, ExeIn: "/claude/versions/", Flags: []string{"--resume", "-r", "--session-id"}},
 	},
 	{
@@ -138,9 +138,9 @@ var all = []Info{
 			return pi.New(pi.Options{Emit: emit, Logf: logf})
 		},
 		ToolsHash: pi.ToolsHash,
-		Find:    func(w Where) (string, error) { return transcript.FindPi(transcript.PiSessions(w.Env, w.Cwd), w.ID) },
-		Format:  transcript.Pi,
-		HomeDir: ".pi", HomeVars: []string{"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"}, SessionEnv: []string{"PI_SESSION_ID"},
+		Find:      func(w Where) (string, error) { return transcript.FindPi(transcript.PiSessions(w.Env, w.Cwd), w.ID) },
+		Format:    transcript.Pi,
+		HomeDir:   ".pi", HomeVars: []string{"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"}, SessionEnv: []string{"PI_SESSION_ID"},
 		Proc: Proc{Programs: []string{"pi"}, Open: piOpen, Flags: []string{"--session-id", "--session"}, Newest: true},
 	},
 	{
@@ -157,9 +157,9 @@ var all = []Info{
 			return dsh.New(dsh.Options{Emit: emit, Logf: logf})
 		},
 		ToolsHash: dsh.ToolsHash,
-		Find:    func(w Where) (string, error) { return transcript.FindDsh(transcript.DshHome(w.Env), w.ID) },
-		Format:  transcript.Dsh,
-		HomeDir: ".dsh", HomeVars: []string{"DSH_HOME"}, SessionEnv: []string{"DSH_IRIDIUM_SESSION", "DSH_SESSION_ID"},
+		Find:      func(w Where) (string, error) { return transcript.FindDsh(transcript.DshHome(w.Env), w.ID) },
+		Format:    transcript.Dsh,
+		HomeDir:   ".dsh", HomeVars: []string{"DSH_HOME"}, SessionEnv: []string{"DSH_IRIDIUM_SESSION", "DSH_SESSION_ID"},
 		Proc: Proc{Programs: []string{"dsh"}, Open: dshOpen, Flags: []string{"--session", "--resume"}},
 	},
 	{
@@ -175,19 +175,31 @@ var all = []Info{
 			return agy.New(agy.Options{Session: session, Emit: emit, Logf: logf})
 		},
 		ToolsHash: agy.ToolsHash,
-		Find: func(w Where) (string, error) {
-			if w.Record == "" {
-				return "", nil
-			}
-			if _, err := os.Stat(w.Record); err != nil {
-				return "", nil
-			}
-			return w.Record, nil
-		},
-		Format: transcript.Own, OpenSubagent: agy.Subagent,
+		Find:      ownRecord,
+		Format:    transcript.Own, OpenSubagent: agy.Subagent,
 		HomeDir: ".gemini", SessionEnv: []string{"ANTIGRAVITY_CONVERSATION_ID"},
 		Proc: Proc{Programs: []string{"agy"}, Open: agyOpen, Flags: []string{"--conversation"}},
 	},
+	{
+		Agent: api.AgentOpenCode, Name: "OpenCode",
+		Caps:  agent.Caps{Modes: agy.OpenCodeModes, DefaultMode: "build", ModeSwitch: "now", ReplayInput: true},
+		OwnID: true, OwnRecord: true,
+		New: func(session string, emit func(agent.Event), logf func(string, ...any)) agent.Driver {
+			return agy.New(agy.Options{OpenCode: true, Session: session, Emit: emit, Logf: logf})
+		},
+		ToolsHash: agy.ToolsHash, Find: ownRecord, Format: transcript.Own,
+		SessionEnv: []string{"OPENCODE_IRIDIUM_SESSION"}, HomeDir: ".local/share/opencode", HomeVars: []string{"OPENCODE_CONFIG_DIR"},
+		Proc: Proc{Programs: []string{"opencode"}},
+	},
+}
+
+func ownRecord(w Where) (string, error) {
+	if w.Record != "" {
+		if _, err := os.Stat(w.Record); err == nil {
+			return w.Record, nil
+		}
+	}
+	return "", nil
 }
 
 // Link is what a channel's member asked for as another Iridium's agent is of (api.NewMember):
@@ -215,6 +227,14 @@ func ToolsHash(a api.Agent) string {
 // HomeVars move them): never served nor offered, they hold logins and keys.
 func Homes(home string, getenv func(string) string) []string {
 	var out []string
+	if home != "" {
+		out = append(out, filepath.Join(home, ".config", "opencode"))
+	}
+	for _, key := range []string{"XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
+		if dir := getenv(key); dir != "" {
+			out = append(out, filepath.Join(dir, "opencode"))
+		}
+	}
 	for _, i := range all {
 		if home != "" && i.HomeDir != "" {
 			out = append(out, filepath.Join(home, i.HomeDir))
@@ -260,7 +280,7 @@ func ForwardEnv(getenv func(string) string) (url, token string) {
 
 // sessionVarOrder is the order agents' session variables are believed in: dsh's before pi's (a
 // shell of dsh's model inside pi's names the nearer one).
-var sessionVarOrder = []api.Agent{api.AgentClaude, api.AgentCodex, api.AgentDsh, api.AgentPi, api.AgentAgy}
+var sessionVarOrder = []api.Agent{api.AgentClaude, api.AgentCodex, api.AgentDsh, api.AgentPi, api.AgentAgy, api.AgentOpenCode}
 
 // All is every agent's row, Claude first.
 func All() []Info { return slices.Clone(all) }

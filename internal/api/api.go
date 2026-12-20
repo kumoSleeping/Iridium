@@ -7,19 +7,20 @@ package api
 
 import "slices"
 
-// Agent is the kind of agent: claude, codex, pi, dsh, agy (Antigravity CLI).
+// Agent is the kind of agent: claude, codex, pi, dsh, agy (Antigravity CLI), opencode.
 type Agent string
 
 const (
-	AgentClaude Agent = "claude"
-	AgentCodex  Agent = "codex"
-	AgentPi     Agent = "pi"
-	AgentDsh    Agent = "dsh"
-	AgentAgy    Agent = "agy"
+	AgentClaude   Agent = "claude"
+	AgentCodex    Agent = "codex"
+	AgentPi       Agent = "pi"
+	AgentDsh      Agent = "dsh"
+	AgentOpenCode Agent = "opencode"
+	AgentAgy      Agent = "agy"
 )
 
 // Agents are the kinds.
-var Agents = []Agent{AgentClaude, AgentCodex, AgentPi, AgentDsh, AgentAgy}
+var Agents = []Agent{AgentClaude, AgentCodex, AgentPi, AgentDsh, AgentAgy, AgentOpenCode}
 
 // Known: a is one of the kinds.
 func (a Agent) Known() bool { return slices.Contains(Agents, a) }

@@ -155,7 +155,7 @@ func Default() Config {
 		Listen:    "127.0.0.1:" + strconv.Itoa(BasePort),
 		IdleReap:  Duration(30 * time.Minute),
 		StopGrace: Duration(5 * time.Second),
-		Programs:  map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "dsh": "dsh", "agy": "agy"},
+		Programs:  map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "dsh": "dsh", "agy": "agy", "opencode": "opencode"},
 		// Every agent approves by itself unless a session picks a mode that asks (2026-11-05).
 		Modes:   map[string]string{"claude": "auto", "codex": "auto", "pi": "auto"},
 		Uploads: Uploads{Keep: Duration(30 * 24 * time.Hour), MaxFile: 2 << 30},

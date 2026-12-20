@@ -17,8 +17,8 @@ import (
 func TestHomesAndSessionVars(t *testing.T) {
 	env := map[string]string{"DSH_HOME": "/srv/dsh", "CODEX_HOME": "/srv/codex"}
 	got := Homes("/home/u", func(k string) string { return env[k] })
-	for _, want := range []string{"/home/u/.claude", "/home/u/.codex", "/home/u/.pi", "/home/u/.dsh", "/home/u/.gemini", "/srv/dsh", "/srv/codex"} {
-		if !slices.Contains(got, want) {
+	for _, want := range []string{"/home/u/.claude", "/home/u/.codex", "/home/u/.pi", "/home/u/.dsh", "/home/u/.gemini", "/home/u/.local/share/opencode", "/home/u/.config/opencode", "/srv/dsh", "/srv/codex"} {
+		if !slices.Contains(got, filepath.FromSlash(want)) && !slices.Contains(got, want) {
 			t.Errorf("Homes lacks %s: %v", want, got)
 		}
 	}
@@ -27,7 +27,7 @@ func TestHomesAndSessionVars(t *testing.T) {
 			t.Errorf("%s: no HomeDir or SessionEnv", i.Agent)
 		}
 	}
-	want := []string{"IRIDIUM_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "DSH_IRIDIUM_SESSION", "DSH_SESSION_ID", "PI_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"}
+	want := []string{"IRIDIUM_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "DSH_IRIDIUM_SESSION", "DSH_SESSION_ID", "PI_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "OPENCODE_IRIDIUM_SESSION"}
 	if vars := SessionVars(); !slices.Equal(vars, want) {
 		t.Errorf("SessionVars = %v, want %v (docs/api.md)", vars, want)
 	}
@@ -74,11 +74,12 @@ func TestForwardEnv(t *testing.T) {
 // the caps are those of the driver each kind has.
 func TestCaps(t *testing.T) {
 	want := map[api.Agent]agent.Caps{
-		api.AgentClaude: {Effort: true, Ultracode: true, Applied: true, StopTask: true, Quota: true, ContextBreakdown: true},
-		api.AgentCodex:  {Effort: true, Quota: true, ModelEfforts: true},
-		api.AgentPi:     {Effort: true, ModelEfforts: true},
-		api.AgentDsh:    {Effort: true, Balance: true, ModelEfforts: true},
-		api.AgentAgy:    {Effort: true, Quota: true, ModelEfforts: true},
+		api.AgentClaude:   {Effort: true, Ultracode: true, Applied: true, StopTask: true, Quota: true, ContextBreakdown: true},
+		api.AgentCodex:    {Effort: true, Quota: true, ModelEfforts: true},
+		api.AgentPi:       {Effort: true, ModelEfforts: true},
+		api.AgentDsh:      {Effort: true, Balance: true, ModelEfforts: true},
+		api.AgentOpenCode: {},
+		api.AgentAgy:      {Effort: true, Quota: true, ModelEfforts: true},
 	}
 	ctx := context.Background()
 	for _, i := range All() {

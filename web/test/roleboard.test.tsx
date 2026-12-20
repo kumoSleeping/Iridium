@@ -149,6 +149,29 @@ test("a new role: what its parts pick is what it is made with", async () => {
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude", attach: "claude.ultracode" }));
 });
 
+test("a new OpenCode role saves the selected provider/model without an effort", async () => {
+  const catalog: AgentChoices = {
+    models: [
+      { value: "opencode/big-pickle", name: "Big Pickle", default: true, noEffort: true },
+      { value: "opencode/deepseek-v4.1-flash-free", name: "DeepSeek Flash", noEffort: true },
+    ],
+    efforts: [],
+  };
+  queryClient.setQueryData(["agents"], [...agents, { agent: "opencode", name: "OpenCode" }]);
+  queryClient.setQueryData(["agent-choices", "opencode", ""], catalog);
+  vi.mocked(api.agentChoices).mockResolvedValue(catalog);
+  const made = vi.spyOn(api, "newRole").mockImplementation(async (r) => ({ ...r, id: "n1" }) as Role);
+  const host = draw(<RoleBoard />);
+  act(() => showRole("new:opencode"));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="' + t("composer.model") + '"]')!.click());
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("DeepSeek Flash"))!;
+  await act(async () => item.click());
+  const create = [...host.querySelectorAll("button")].find((b) => b.textContent === t("role.create"))!;
+  await act(async () => create.click());
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "opencode", model: "opencode/deepseek-v4.1-flash-free" }));
+  expect(made.mock.calls[0]?.[0]).not.toHaveProperty("effort");
+});
+
 test("all role jumps route to the unified Settings roles tab", () => {
   go({ name: "home" }, true);
   openSettings("roles");

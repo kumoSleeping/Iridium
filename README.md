@@ -22,7 +22,8 @@
 - **去中心化多节点互联（Satori + 扩展协议）**
   部署上，多个 Ir 计算节点之间基于 [**Satori**](https://satori.chat/) 协议及其 Ir 扩展协议互相连接鉴权，以 `Platform / User` 模型统一处理双方用户身份与跨节点账号绑定，部分引入去中心化设计——各节点独立管理本机密钥、机器与权限名单，无需中心服务中转即可跨节点共享目录组与调度 Agent。
 - **真实 Harness 与跨机工具透传**
-  直接托管 **Claude Code**、**Codex**、**pi**、**DeepSeek Harness (dsh)** 与 **Antigravity CLI (agy)** 的真实运行环境与完整内部工具。多台机器上的多位用户可在不同 Guild / Channel 之间，通过远端 Bash 透传（`ir sh`）与跨节点文件读写，跨节点、跨计算机协同处理任务。
+  直接托管 **Claude Code**、**Codex**、**pi**、**DeepSeek Harness (dsh)**、**Antigravity CLI (agy)** 与 **OpenCode** 的真实运行环境与完整内部工具。多台机器上的多位用户可在不同 Guild / Channel 之间，通过远端 Bash 透传（`ir sh`）与跨节点文件读写，跨节点、跨计算机协同处理任务。
+  使用 OpenCode 时，运行端需能执行 `opencode acp`。若命令不在 PATH 中，可在 `config.json` 的 `programs.opencode` 中填写可执行文件的绝对路径。邀请和新建角色卡时可直接选择模型。通过 Link 使用时，两端都需支持 OpenCode，且运行端需勾选共享 OpenCode。
 - **全端浏览器 + Passkey，桌面与移动同等适配**
   除桌面端外，针对手机竖屏做了完整的触控交互与空频道发牌手牌适配。结合 Passkey 认证，任意设备打开浏览器即可安全接管与调度。
 

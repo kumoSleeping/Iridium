@@ -23,7 +23,7 @@ import (
 )
 
 func defaultPickedAgents() []string {
-	return []string{"claude", "codex", "pi", "agy", "dsh"}
+	return []string{"claude", "codex", "pi", "agy", "dsh", "opencode"}
 }
 
 func (c Config) pickedAgents() []string {

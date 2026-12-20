@@ -177,6 +177,7 @@ func defaultConsoleAgents() []ConsoleAgent {
 		{ID: "claude", Name: "Claude", Color: "#d97757", Ready: true},
 		{ID: "codex", Name: "Codex", Color: "#10a37f", Ready: true},
 		{ID: "pi", Name: "pi", Color: "#6366f1", Ready: true},
+		{ID: "opencode", Name: "OpenCode", Color: "#64748b", Ready: true},
 		{ID: "agy", Name: "Antigravity", Color: "#8b5cf6", Ready: true},
 		{ID: "dsh", Name: "DSH", Color: "#3b82f6", Ready: true},
 	}
