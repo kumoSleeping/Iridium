@@ -167,8 +167,8 @@ func TestSaidPassesOn(t *testing.T) {
 	}
 }
 
-// When progress mentions a recipient and the reply hands it work, the recipient
-// should get one call with the actual assignment.
+// A progress mention starts work before the sender calls a tool or finishes.
+// An echoed message must not dispatch twice. A new assignment still gets through.
 func TestProgressMentionAndHandoff(t *testing.T) {
 	g := newRig(t)
 	g.channel("c1", 1, "a", "b", "c", "d")
@@ -176,16 +176,21 @@ func TestProgressMentionAndHandoff(t *testing.T) {
 	g.h.agents = map[string]bool{"b": true}
 	g.called("a", "t1", "c1", 1)
 	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart})
-	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: `Waiting for <at name="b"/> and <at name="d"/>`})
+	const first = `Check the files <at name="a"/> <at name="b"/> <at name="b"/> <at name="d"/>`
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: first})
+	g.wait("both recipients before a tool or turn end", func() bool { return len(g.ss.given("b")) > 0 && len(g.ss.given("d")) > 0 })
 	g.notice("a", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
-	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: `Review the results with <at name="c"/>
-<at name="b" wait="review"/>`})
-	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnEnd})
-	g.wait("reply and progress-only mentions", func() bool {
-		return len(g.ss.given("c")) > 0 && len(g.ss.given("d")) > 0
-	})
-	if got := g.ss.given("b"); len(got) != 1 || !strings.Contains(got[0].text, "Review the results") {
-		t.Fatalf("b received %d calls, want one with the assignment", len(got))
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: first})
+	const last = `Review the results with <at name="c"/>
+<at name="b" wait="review"/>`
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: last})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnEnd, Text: last})
+	g.wait("new assignment", func() bool { return len(g.ss.given("c")) > 0 && len(g.ss.given("b")) >= 2 })
+	if got := g.ss.given("b"); len(got) != 2 || !strings.Contains(got[0].text, "Check the files") || !strings.Contains(got[1].text, "Review the results") {
+		t.Fatalf("assignments: %+v", got)
+	}
+	if len(g.ss.given("a")) != 0 || len(g.ss.given("d")) != 1 || len(g.ss.given("c")) != 1 {
+		t.Fatal("duplicate wake")
 	}
 }
 
@@ -367,5 +372,58 @@ func TestWakeListBoundPair(t *testing.T) {
 	}
 	if wake, _, _, _ := g.r.Wakes("hi", deliver.From{Member: "east/otae"}, Link{}, list); len(wake) != 0 {
 		t.Fatalf("another person woke %v", wake)
+	}
+}
+
+func TestMentionDuringParallelWork(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 1, "a", "b")
+	g.withFacts("a", "b")
+	g.called("a", "t1", "c1", 1)
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart})
+	const text = `<at name="b"/> check the files`
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeWriting, Text: text})
+	if len(g.ss.given("b")) != 0 {
+		t.Fatal("a draft woke b")
+	}
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
+	g.wait("tool closes draft", func() bool { return len(g.ss.given("b")) == 1 })
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: text})
+	g.notice("b", "t2", session.Notice{Kind: session.NoticeTaken, Text: g.ss.given("b")[0].input})
+	g.notice("b", "t2", session.Notice{Kind: session.NoticeTurnStart})
+	g.notice("b", "t2", session.Notice{Kind: session.NoticeMessage, Text: `<at name="a"/> files checked`})
+	g.wait("reply before either turn ends", func() bool { return len(g.ss.given("a")) > 0 })
+	const change = `<at name="b"/> cancel the UI task and check only dependencies`
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: change})
+	g.wait("redirect while both work", func() bool { return len(g.ss.given("b")) >= 2 })
+	g.notice("b", "t2", session.Notice{Kind: session.NoticeTurnEnd})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnEnd, Text: change})
+	if got := g.ss.given("b"); len(got) != 2 || !strings.Contains(got[1].text, "cancel the UI task") {
+		t.Fatal("echo duplicate")
+	}
+}
+
+func TestProgressMentionLimits(t *testing.T) {
+	for _, limit := range []Link{{Idle: deliver.MaxIdle}, {Hop: deliver.MaxHops}} {
+		g := newRig(t)
+		g.channel("c1", 1, "a", "b")
+		g.withFacts("a", "b")
+		g.called("a", "t1", "c1", 1)
+		g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart})
+		limit.Epoch = g.r.Chain.Of("c1", "a").Epoch
+		g.r.Chain.pass("c1", "a", limit)
+		for _, text := range []string{`Check <at name="b"/>`, `Check <at name="b"/>`} {
+			g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: text})
+		}
+		ms, _ := g.log.List("c1", 0, -1, 20)
+		pauses := 0
+		for _, m := range ms {
+			if ev := m.D.Event; ev != nil && ev.Type == "stopped" {
+				pauses++
+			}
+		}
+		if pauses != 1 || len(g.ss.given("b")) != 0 {
+			t.Fatalf("limit %+v: %d pauses, calls %v", limit, pauses, g.ss.given("b"))
+		}
 	}
 }

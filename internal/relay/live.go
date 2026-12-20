@@ -44,9 +44,6 @@ type saying struct {
 	// turn: the turn it is of (session.Notice.Turn); ch: the channel its words are written in
 	// (routeOf), "" not known yet or none.
 	turn, ch string
-	// Progress can mention the same agent as a later handoff. Keep the
-	// sequence numbers until the reply tells us which message to deliver.
-	mentions []int64
 	// seq: the message being written, 0 none; text, what there is of it; told, when it was
 	// last told; due, a noticeWritten is on its way.
 	seq  int64
@@ -473,6 +470,7 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 		st.text.Reset()
 		return
 	}
+	resumed := st.resumed != 0 && st.resumed == st.carrier && strings.TrimSpace(st.last) == strings.TrimSpace(text)
 	clean, status := satori.ExtractStatus(text)
 	var waitNote *channel.WaitNote
 	if status.Has {
@@ -536,13 +534,23 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 	if st.said == nil {
 		st.said = make(map[[32]byte]bool)
 	}
-	st.said[sha256.Sum256([]byte(text))] = true
+	key := sha256.Sum256([]byte(strings.TrimSpace(text)))
+	repeated := st.said[key] || resumed
+	st.said[key] = true
 	st.seq, st.carrier, st.last = 0, m.Seq, text
 	st.text.Reset()
 	r.flush(id, "progress", origin)
 	r.mu.Lock()
 	r.held[id] = held{m, st.turn}
 	r.mu.Unlock()
+
+	// A complete message can delegate immediately. Only final vs progress
+	// presentation needs to wait for another notice. Never route a draft.
+	if !repeated && m.Kind == channel.KindSaid && !m.D.Sent && (len(satori.Ats(m.Text)) > 0 || m.D.Wait != nil) {
+		if _, stopped := r.stoppedBy.Load(id); !stopped {
+			r.passOn(m, id)
+		}
+	}
 }
 
 // Keep the most recent channel updates for readers without record access.

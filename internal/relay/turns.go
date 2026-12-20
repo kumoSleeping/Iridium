@@ -720,7 +720,7 @@ func (r *Relay) recoverReply(c route.Call, end int64) bool {
 			r.route.Recovered(c, to)
 		}
 		r.routeSaid(m)
-		r.passOn(m, c.Session, nil)
+		r.passOn(m, c.Session)
 	}
 	return true
 }
