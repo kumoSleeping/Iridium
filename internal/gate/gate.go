@@ -254,6 +254,9 @@ func AsApp(r *http.Request, app string) *http.Request {
 
 func asApp(r *http.Request) string { v, _ := r.Context().Value(appEdge{}).(string); return v }
 
+// PeerApp returns the app authenticated via AsApp on a peer connection.
+func PeerApp(r *http.Request) string { return asApp(r) }
+
 // New opens the gate: loads the store. Close stops its sweeper.
 func New(cfg Config) (*Gate, error) {
 	if cfg.Store == nil {

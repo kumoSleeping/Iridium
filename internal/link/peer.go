@@ -61,10 +61,11 @@ type peerConn struct {
 	attached  time.Time
 	latencyMs atomic.Int64
 
-	mu       sync.Mutex
-	streams  int
-	draining bool
-	drained  chan struct{}
+	mu        sync.Mutex
+	streams   int
+	draining  bool
+	drained   chan struct{}
+	direct404 atomic.Bool
 }
 
 func newPeerConn(s *yamux.Session, dialer string, direct bool, localIP netip.Addr) *peerConn {
@@ -144,7 +145,8 @@ type peers struct {
 	conns map[string]*peerConn
 	// next is closed as a connection comes up (and made anew): what waits to dial that Iridium
 	// again dials at once (dial, driveSessions).
-	next chan struct{}
+	next   chan struct{}
+	direct *directManager
 }
 
 // peerNext is closed as the next connection comes up.
@@ -157,11 +159,19 @@ func (m *Manager) peerNext() <-chan struct{} {
 	return m.peers.next
 }
 
-// peerDial opens an HTTP stream to the Link named by the transport address (Link.addr).
+const peerAppHost = ".app.invalid"
+
+// peerDial opens an HTTP stream to the Link named by the transport address (Link.addr or app).
 func (m *Manager) peerDial(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, ErrOffline
+	}
+	if app, ok := strings.CutSuffix(host, peerAppHost); ok {
+		return m.PeerDial(ctx, app)
+	}
 	id, ok := strings.CutSuffix(host, peerHost)
-	if err != nil || !ok {
+	if !ok {
 		return nil, ErrOffline
 	}
 	l, ok := m.get(id)
@@ -311,18 +321,31 @@ func (m *Manager) attachPeer(app, dialer string, c net.Conn, client, direct bool
 	// Idle streams on the last connection go: the next request takes this one.
 	m.tr.CloseIdleConnections()
 	m.changed()
+	if d := m.directMgr(); d != nil {
+		if direct {
+			d.onDirectUp(app)
+		} else {
+			d.onPublicUp(app)
+		}
+	}
 	go m.measureLatency(pc, keepAlive)
 	if srv, ok := m.local.(PeerServer); ok {
 		go srv.ServePeer(app, trackedListener{Session: s, pc: pc})
 	}
 	<-s.CloseChan()
 	m.peers.mu.Lock()
-	if m.peers.conns[app] == pc {
+	current := m.peers.conns[app] == pc
+	if current {
 		delete(m.peers.conns, app)
 	}
 	m.peers.mu.Unlock()
 	m.tr.CloseIdleConnections()
 	m.changed()
+	if current && direct {
+		if d := m.directMgr(); d != nil {
+			d.onDirectDown(app, time.Since(pc.attached))
+		}
+	}
 	return nil
 }
 
@@ -496,14 +519,34 @@ func (m *Manager) closePeer(app string) {
 	}
 }
 
-// closePeers ends every connection (Close).
+func (m *Manager) markDirect404(app string) {
+	m.peers.mu.Lock()
+	pc := m.peers.conns[app]
+	m.peers.mu.Unlock()
+	if pc != nil && !pc.direct {
+		pc.direct404.Store(true)
+	}
+}
+
+func (m *Manager) isDirect404(app string) bool {
+	m.peers.mu.Lock()
+	pc := m.peers.conns[app]
+	m.peers.mu.Unlock()
+	return pc != nil && pc.direct404.Load()
+}
+
+// closePeers ends every connection and stops the direct listener (Close).
 func (m *Manager) closePeers() {
 	m.peers.mu.Lock()
+	d := m.peers.direct
 	cs := make([]*peerConn, 0, len(m.peers.conns))
 	for _, pc := range m.peers.conns {
 		cs = append(cs, pc)
 	}
 	m.peers.mu.Unlock()
+	if d != nil {
+		d.stop()
+	}
 	for _, pc := range cs {
 		pc.s.Close()
 	}
