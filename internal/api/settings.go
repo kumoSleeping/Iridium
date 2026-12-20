@@ -35,3 +35,11 @@ type SettingsPatch struct {
 	Beta      *bool             `json:"beta,omitempty"`
 	LinkOrder *[]string         `json:"linkOrder,omitempty"`
 }
+
+// DirectNet identifies a network by default gateway MAC (lowercase aa:bb:cc:dd:ee:ff)
+// or "if:<iface>" when an interface genuinely has no default gateway.
+type DirectNet struct {
+	GW   string `json:"gw"`
+	Name string `json:"name,omitempty"`
+	Auto bool   `json:"auto,omitempty"` // true on Windows Private / Domain networks
+}

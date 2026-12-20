@@ -100,13 +100,19 @@ type directManager struct {
 	publicBudget  func(context.Context) (context.Context, context.CancelFunc)
 	onPort        func(port int)
 
+	netMu    sync.Mutex
+	snap     netSnapshot
+	lastPoll time.Time
+
 	mu          sync.Mutex
 	on          bool
+	cfg         DirectConfig
+	watchStop   context.CancelFunc
 	port        int
 	cert        tls.Certificate
 	certFP      string
 	certReady   bool
-	listeners   []net.Listener
+	listeners   map[netip.Addr]net.Listener
 	boundAddrs  []string
 	offers      map[string]*directOffer
 	askAt       map[string]time.Time
@@ -131,6 +137,7 @@ func (m *Manager) ensureDirect() *directManager {
 	if m.peers.direct == nil {
 		d := &directManager{
 			m:           m,
+			listeners:   map[netip.Addr]net.Listener{},
 			offers:      map[string]*directOffer{},
 			askAt:       map[string]time.Time{},
 			reofferAt:   map[string]time.Time{},
@@ -182,13 +189,14 @@ func (m *Manager) EnableDirect(port int) (int, error) {
 		tm.Stop()
 		delete(d.retryTimers, app)
 	}
-	chosen, err := d.rebindLocked(port)
+	chosen, err := d.syncListenersLocked(port)
+	onPort := d.onPort
 	d.mu.Unlock()
 	if err != nil {
 		return 0, err
 	}
-	if chosen != port && d.onPort != nil {
-		d.onPort(chosen)
+	if chosen != 0 && chosen != port && onPort != nil {
+		onPort(chosen)
 	}
 	m.Peers(func(app, _ string) {
 		go d.sendOffer(app, true)
@@ -205,7 +213,10 @@ func (m *Manager) DisableDirect() {
 	d.mu.Lock()
 	d.on = false
 	d.port = 0
-	ls := d.listeners
+	ls := make([]net.Listener, 0, len(d.listeners))
+	for _, ln := range d.listeners {
+		ls = append(ls, ln)
+	}
 	d.listeners = nil
 	d.boundAddrs = nil
 	clear(d.offers)
@@ -220,11 +231,15 @@ func (m *Manager) DisableDirect() {
 }
 
 func (d *directManager) stop() {
+	d.stopWatcher()
 	d.mu.Lock()
 	d.closed = true
 	d.on = false
 	d.port = 0
-	ls := d.listeners
+	ls := make([]net.Listener, 0, len(d.listeners))
+	for _, ln := range d.listeners {
+		ls = append(ls, ln)
+	}
 	d.listeners = nil
 	d.boundAddrs = nil
 	clear(d.offers)
@@ -284,66 +299,103 @@ func (d *directManager) ensureCertLocked() error {
 	return nil
 }
 
-func (d *directManager) rebindLocked(wantPort int) (int, error) {
-	old := d.listeners
-	d.listeners = nil
-	d.boundAddrs = nil
-	for _, l := range old {
-		_ = l.Close()
+// syncListenersLocked reconciles active listeners with listenAddrs incrementally:
+// unchanged addresses keep their existing net.Listener, removed addresses are closed,
+// and only new addresses are bound. Closing a Listener leaves accepted direct sessions intact.
+func (d *directManager) syncListenersLocked(wantPort int) (int, error) {
+	if d.listeners == nil {
+		d.listeners = map[netip.Addr]net.Listener{}
 	}
-
-	addrs := d.listenAddrs()
-	if len(addrs) == 0 {
-		return wantPort, nil
-	}
-
-	var (
-		listeners []net.Listener
-		bound     []string
-	)
-	bindAll := func(port int) (int, error) {
-		for _, l := range listeners {
-			_ = l.Close()
+	if wantPort != 0 && d.port != 0 && wantPort != d.port {
+		for ip, ln := range d.listeners {
+			_ = ln.Close()
+			delete(d.listeners, ip)
 		}
-		listeners = nil
-		bound = nil
-		p := port
-		for i, ip := range addrs {
-			if len(bound) >= directMaxAddrs {
-				break
+		d.port = 0
+	}
+
+	raw := d.listenAddrs()
+	want := make([]netip.Addr, 0, min(len(raw), directMaxAddrs))
+	wantSet := make(map[netip.Addr]bool, len(raw))
+	for _, ip := range raw {
+		ip = ip.Unmap()
+		if !ip.IsValid() || wantSet[ip] {
+			continue
+		}
+		wantSet[ip] = true
+		want = append(want, ip)
+		if len(want) >= directMaxAddrs {
+			break
+		}
+	}
+
+	for ip, ln := range d.listeners {
+		if !wantSet[ip] {
+			_ = ln.Close()
+			delete(d.listeners, ip)
+		}
+	}
+	if len(want) == 0 {
+		d.port = 0
+		d.boundAddrs = nil
+		return 0, nil
+	}
+
+	p := d.port
+	if p == 0 {
+		p = wantPort
+	}
+	bindMissing := func(port int) (int, error) {
+		cur := port
+		var opened []netip.Addr
+		for i, ip := range want {
+			if _, ok := d.listeners[ip]; ok {
+				continue
 			}
-			addr := net.JoinHostPort(ip.String(), strconv.Itoa(p))
+			addr := net.JoinHostPort(ip.String(), strconv.Itoa(cur))
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
-				if i == 0 {
+				if i == 0 && len(d.listeners) == 0 {
 					return 0, err
 				}
 				d.m.logf("link: direct listen %s: %v", addr, err)
 				continue
 			}
-			if p == 0 {
-				p = ln.Addr().(*net.TCPAddr).Port
+			if cur == 0 {
+				cur = ln.Addr().(*net.TCPAddr).Port
 			}
-			listeners = append(listeners, ln)
-			bound = append(bound, net.JoinHostPort(ip.String(), strconv.Itoa(p)))
+			d.listeners[ip] = ln
+			opened = append(opened, ip)
 		}
-		return p, nil
+		for _, ip := range opened {
+			go d.acceptLoop(d.listeners[ip])
+		}
+		return cur, nil
 	}
 
-	p, err := bindAll(wantPort)
-	if err != nil && wantPort != 0 && isAddrInUse(err) {
-		p, err = bindAll(0)
+	cur, err := bindMissing(p)
+	if err != nil && len(d.listeners) == 0 && p != 0 && isAddrInUse(err) {
+		cur, err = bindMissing(0)
 	}
 	if err != nil {
+		d.port = 0
+		d.boundAddrs = nil
 		return 0, err
 	}
-	d.port = p
-	d.listeners = listeners
-	d.boundAddrs = bound
-	for _, ln := range listeners {
-		go d.acceptLoop(ln)
+	if len(d.listeners) == 0 {
+		d.port = 0
+		d.boundAddrs = nil
+		return 0, nil
 	}
-	return p, nil
+	d.port = cur
+	bound := make([]string, 0, len(d.listeners))
+	for _, ip := range want {
+		if _, ok := d.listeners[ip]; ok {
+			bound = append(bound, net.JoinHostPort(ip.String(), strconv.Itoa(cur)))
+		}
+	}
+	d.boundAddrs = bound
+	return cur, nil
 }
 
 func isAddrInUse(err error) bool {
