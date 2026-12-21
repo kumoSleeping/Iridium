@@ -172,6 +172,65 @@ func TestInviteAsGuest(t *testing.T) {
 	}
 }
 
+// Member-model invites carry Harness orthogonally with Admin and Groups (reusing checkHarness and
+// checkGrant), keeping an explicit empty harness [] distinct from legacy omitted nil.
+func TestInviteMemberRow(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	l := w.l
+	g, err := l.s.st.AddWorkspace("ga", l.work+"/ga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.s.st.Assign(w.a, g, true)
+
+	slotFor := func(name string) []byte {
+		t.Helper()
+		for _, i := range l.s.web().Invites() {
+			if i.Name == name {
+				return i.Perms
+			}
+		}
+		t.Fatalf("invite %q missing", name)
+		return nil
+	}
+	joinAs := func(name string) store.Access {
+		t.Helper()
+		info, err := l.s.gate().CreateWebLogin(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.s.joined(webapp.Joined{Endpoint: info, Perms: slotFor(name)})
+		m, err := l.s.st.AccessList(store.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Users[l.s.personID(info.ID)]
+	}
+
+	// Harness-only member restricted to group g: Bash follows Harness, All stays false.
+	l.want(200, "socket", "POST", "/v1/internal/invites", map[string]any{"name": "honly", "harness": []string{"codex"}, "guilds": []int64{g}}, nil)
+	if a := joinAs("honly"); a.Admin || !a.Bash || a.All || a.ShareLink || !slices.Equal(a.Guilds, []int64{g}) || !slices.Equal(a.Harness, []string{"codex"}) {
+		t.Fatalf("harness invite = %+v", a)
+	}
+
+	// Explicit empty harness [] stays empty (no Bash, not ["*"]) across inviteSlot JSON round-trip.
+	l.want(200, "socket", "POST", "/v1/internal/invites", map[string]any{"name": "chat", "harness": []string{}, "guilds": []int64{g}}, nil)
+	if a := joinAs("chat"); a.Admin || a.Bash || a.All || a.ShareLink || !slices.Equal(a.Guilds, []int64{g}) || len(a.Harness) != 0 {
+		t.Fatalf("empty harness invite = %+v", a)
+	}
+
+	// Admin scoped to group g keeps selected groups and gets ShareLink matching LocalMembers.
+	l.want(200, "socket", "POST", "/v1/internal/invites", map[string]any{"name": "adm", "admin": true, "harness": []string{"*"}, "guilds": []int64{g}}, nil)
+	if a := joinAs("adm"); !a.Admin || !a.Bash || a.All || !a.ShareLink || !slices.Equal(a.Guilds, []int64{g}) || !slices.Equal(a.Harness, []string{"*"}) {
+		t.Fatalf("scoped admin invite = %+v", a)
+	}
+
+	// Unknown Harness kind and All + Guilds are rejected.
+	l.want(400, "socket", "POST", "/v1/internal/invites", map[string]any{"name": "bad", "harness": []string{"nope"}}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/invites", map[string]any{"name": "both", "all": true, "harness": []string{"*"}, "guilds": []int64{g}}, nil)
+}
+
 // A guest answers the questions of a turn it started; not a tool approval, not a question
 // of another's turn.
 func TestGuestAnswers(t *testing.T) {

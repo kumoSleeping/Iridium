@@ -802,7 +802,7 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		s.forbid(w, r, errApprove)
 		return
 	}
-	slot, err := s.slotOf(c, store.Access{Admin: req.Admin, Bash: req.Bash, All: req.All, Guilds: req.Guilds}, nil)
+	slot, err := s.slotOf(c, store.Access{Admin: req.Admin, Bash: req.Bash, All: req.All, Guilds: req.Guilds, Harness: req.Harness}, nil)
 	if err != nil {
 		s.fault(w, r, err)
 		return

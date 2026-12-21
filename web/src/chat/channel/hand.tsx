@@ -47,7 +47,7 @@ import { useCarried, useList, useListRow, useSession } from "../../store";
 import { MenuItems, type MenuItem } from "../../sidebar";
 import { agentName, AGENTS, CardAvatar, cn, DialogPortal, fine, keep, kept, Logo, MenuPortal, PeerFace, PHONE, tilde, useLongPress, useMedia, useMenuAt, usePointAnchor } from "../../ui";
 import { type At, choicesQ, draftDefault, draftEffort, HERE, knownModel, notePicked, pickedEffort } from "../choices";
-import { CardEffortLine, CardRunsLine, featKeys, nextPick, pickedKey, presetName, startKeys } from "../meters";
+import { CardEffortLine, CardQuotaBars, CardRunsLine, featKeys, nextPick, pickedKey, presetName, startKeys } from "../meters";
 import { addingAt, pressAdd } from "./adding";
 import { DRILL_BACK, DRILL_CHIP, DRILL_ON, genericHeld } from "./generics";
 import { anyOf, drawDecorCards, drawHandIdentity, handNameCandidates, hasIdentity, moreNames, nameHeld, seeded } from "./handname";
@@ -2706,6 +2706,13 @@ export function CardKey({
       >
         <Check size={phone ? 10 : 13} strokeWidth={3} />
       </span>
+      <CardQuotaBars
+        agent={c.agent}
+        using={[value, entry?.value, entry?.resolved, entry?.name]}
+        local={!c.node && !farChannel}
+        picked={on}
+        phone={phone}
+      />
       <CardAvatar
         data-card-avatar=""
         disabled={held && !on}
@@ -2718,7 +2725,7 @@ export function CardKey({
         }}
         className={cn(
           FACE_RING,
-          "g-press grid cursor-pointer place-items-center overflow-hidden rounded-face bg-paper text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/35",
+          "g-press pointer-events-auto grid cursor-pointer place-items-center overflow-hidden rounded-face bg-paper text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink/35",
           CARD_FACE[phone ? 1 : 0],
         )}
       >

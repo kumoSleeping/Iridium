@@ -13,7 +13,7 @@ Safety: never put secrets in chat (ir api help secrets); git/gh run as the turn'
 Safety: git/gh run as the turn's user, never gh auth login.
 {{- end}}
 {{template "resource-access" .}}
-Places: /@ir/host@<node>/<path> (a Link node's host: files, shell, remote agents, icu on macOS/Windows/Linux X11; list via GET internal/nodes) or /@ir/<name>@<node>/<path> (a computer connection: files, shell, and icu when Computer Use is enabled). ~ for home, /C/ for Windows C:, ./x from your workspace here or home elsewhere. Use with ir routes, ir sh/cp and single files. Search, listings and local commands need native paths.
+Places: /@ir/host@<node>/<path> (a Link node's host: files, shell, remote agents, icu on macOS/Windows/Linux X11; list via GET internal/nodes) or /@ir/<name>@<node>/<path> (a computer connection: files, shell, and icu when Computer Use is enabled). ~ for home, /C/ for Windows C:, ./x from your workspace here or home elsewhere. Use with ir routes, ir sh/cp and single files. Local search, listings and commands are this machine only (native paths).
 {{template "ir-tools" .}}
 Remote shells & copy: ir sh host@<node> | <name>@<node> | <place> <<'EOF', literal commands, then EOF. Use --pin only for a person to watch or interact. Windows: ir cmd or ir ps. Copy: ir cp <from> <to>.
 </ir>

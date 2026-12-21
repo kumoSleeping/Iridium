@@ -56,7 +56,6 @@ const toggle = (el: HTMLElement, label = t("access.bash")) => el.querySelector<H
 const keyOf = (el: HTMLElement, words: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === words);
 // The channels' line (guest.tsx GrantPicker) and its popover's rows, in the page's portal.
 const line = (el: HTMLElement, label = t("guest.channels")) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("role") !== "radio" && b.textContent?.startsWith(label));
-const folders = (el: HTMLElement) => line(el, t("guest.folders"));
 const rows = () => [...document.body.querySelectorAll<HTMLButtonElement>('[role="group"] button[role="checkbox"]')];
 const rowOf = (name: string) => rows().find((b) => b.textContent?.includes(name));
 /** Opens the line's popover, presses the rows named, then 确定. */
@@ -114,7 +113,10 @@ for (const bash of [false, true]) {
 }
 
 describe("the invite form", () => {
-  test("an invitation can be narrowed to the selected groups", async () => {
+  const chipIn = (el: HTMLElement, group: string, label: string) =>
+    [...(el.querySelector(`[role="group"][aria-label="${group}"]`)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.textContent?.trim() === label);
+
+  test("uses the member-card controls (admin switch, Harness, groups)", async () => {
     expect(sendable(false, { guilds: [], channels: [] })).toBe(true);
     expect(sendable(true, { guilds: [], channels: [] })).toBe(false);
     expect(sendable(true, { guilds: [1], channels: [] })).toBe(true);
@@ -122,25 +124,32 @@ describe("the invite form", () => {
     const invite = vi.spyOn(api, "invite").mockResolvedValue({ id: "i1", url: "http://x/_ir/join#t", expiresAt: 1 });
     const el = await draw(<NewInvite done={() => {}} />);
     const make = () => keyOf(el, t("manage.makeLink"))!;
-    // Master starts at Admin (Admin[Bash] merged into Admin).
-    expect(pillOf(el, t("access.admin"))?.getAttribute("aria-checked")).toBe("true");
+    // Master starts as Member with all Harness and all groups; legacy 3-tier pills are gone.
+    expect(pillOf(el, t("access.groupsOnly"))).toBeUndefined();
+    expect(toggle(el, t("members.manage"))?.getAttribute("aria-checked")).toBe("true");
+    expect(chipIn(el, "Harness", t("members.all"))?.getAttribute("aria-checked")).toBe("true");
+    expect(chipIn(el, t("members.groups"), t("members.all"))?.getAttribute("aria-checked")).toBe("true");
     expect(make().disabled).toBe(false);
-    await click(pillOf(el, t("access.groupsOnly")));
+
+    // Clearing admin, Harness, and groups disables creating an empty invite link.
+    await click(toggle(el, t("members.manage")));
+    await click(chipIn(el, "Harness", t("members.all")));
+    await click(chipIn(el, t("members.groups"), t("members.all")));
     expect(make().disabled).toBe(true);
-    await click(folders(el));
-    // The folder groups, no channel by itself.
-    expect(rows().map((r) => r.textContent)).toEqual(["proj", "side"]);
-    await click(rowOf("proj"));
-    await click(keyOf(document.body, t("guest.pick")));
+
+    // Selecting a single group without Harness creates a pure chat guest invite (harness: []).
+    await click(chipIn(el, t("members.groups"), "proj"));
     expect(make().disabled).toBe(false);
     await click(make());
-    expect(invite).toHaveBeenCalledWith("", expect.objectContaining({ bash: false, all: false, guilds: [1] }));
+    expect(invite).toHaveBeenLastCalledWith("", { admin: false, all: false, guilds: [1], harness: [] });
 
-    // A non-Master Member also starts at Member and can invite as Member.
+    // A non-Master Member also starts with full member controls and can scope groups orthogonally.
     as(FULL);
     const elAdmin = await draw(<NewInvite done={() => {}} />);
-    expect(pillOf(elAdmin, t("access.admin"))?.getAttribute("aria-checked")).toBe("true");
-    expect(pillOf(elAdmin, t("access.user"))).toBeTruthy();
+    expect(toggle(elAdmin, t("members.manage"))?.getAttribute("aria-checked")).toBe("true");
+    await click(chipIn(elAdmin, t("members.groups"), "proj"));
+    await click(keyOf(elAdmin, t("manage.makeLink")));
+    expect(invite).toHaveBeenLastCalledWith("", { admin: true, all: false, guilds: [2], harness: ["*"] });
   });
 });
 

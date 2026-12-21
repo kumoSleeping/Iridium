@@ -63,9 +63,13 @@ type ui struct {
 	lamps     map[string]railLamps  // what each Iridium's page last said for the rail (rail.go)
 	nameNote  map[string]string     // why this computer's name was last not taken at an Iridium (its 名字 row)
 	nwin      int
-	toldReady bool      // the Iridiums' pages told an update is ready (updateChanged)
-	quitting  bool      // the app quits: its windows of their own are opened again at the next start
-	facesAt   time.Time // when the faces were fetched last (syncFacesSoon)
+	toldReady bool // the Iridiums' pages told an update is ready (updateChanged)
+	quitting  bool // the app quits: its windows of their own are opened again at the next start
+	// starting: startWindows at work. One more meanwhile (the Dock's icon pressed, the app opened
+	// again, as it starts) opens none: each saw no window yet and opened every kept one, all
+	// kept twice for the next start.
+	starting bool
+	facesAt  time.Time // when the faces were fetched last (syncFacesSoon)
 
 	hubMu       sync.Mutex
 	hubDue      bool
@@ -450,6 +454,18 @@ func (u *ui) openMainIn(m *mainWin) {
 // showed, the one used last (Config.FrontWindow) in front; none kept, one on the Iridium used
 // last, else the first in the rail; with none in the list, the app's first page (who one is).
 func (u *ui) startWindows() {
+	u.mu.Lock()
+	if u.starting {
+		u.mu.Unlock()
+		return
+	}
+	u.starting = true
+	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		u.starting = false
+		u.mu.Unlock()
+	}()
 	c, _ := loadConfig()
 	if len(c.Servers) == 0 {
 		u.showHome("who")

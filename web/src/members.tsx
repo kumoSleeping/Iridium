@@ -10,8 +10,10 @@ import { api } from "./api/client";
 import type { Agent, Login, MachineAccess, MachineMember, RunHolder, ServerLink, ServerLinkOffer, ServerLinkPatch } from "./api/types.gen";
 import { useAgents, useApps, useMe, isMaster } from "./data";
 import { GroupChip, GroupMark, useShownGroups, useAccessWrite, type Shown } from "./guest";
+import { KIND_HUES } from "./hues";
 import { t } from "./i18n";
 import { accessQ, isPersonLogin } from "./machineroster";
+import { colorVar } from "./tagcolor";
 import { errText, toast } from "./toast";
 import { AGENTS, agentName, Avatar, cn, Logo, PeerFace, ServerFace, Switch, useSure } from "./ui";
 import { useBinds } from "./who";
@@ -164,15 +166,12 @@ export function KindChip({
   return (
     <GroupChip
       on={on}
+      hue={kind === ALL ? "var(--tag-blue)" : KIND_HUES[kind]}
       {...(onClick ? { onClick } : {})}
       {...(disabled ? { disabled } : {})}
       {...(capped ? { capped } : {})}
       {...(title ? { title } : {})}
-      face={
-        <span className={cn("grid transition-[filter,opacity] duration-(--dur-2)", (!on || capped) && "opacity-55 grayscale", !on && !capped && "group-enabled:group-hover:opacity-90 group-enabled:group-hover:grayscale-0")}>
-          {kind === ALL ? null : <Logo agent={kind as Agent} size={14} />}
-        </span>
-      }
+      face={kind === ALL ? undefined : <Logo agent={kind as Agent} size={14} />}
       name={kind === ALL ? t("members.all") : agentName(kind as Agent)}
     />
   );
@@ -475,7 +474,7 @@ function BoundList({ who }: { who: string }) {
 }
 
 /** A row's rights: 设为管理员 switch (ShareLink merged into admin, kumo #975/#994), then Harness and groups. */
-function Rights({
+export function Rights({
   kind,
   row,
   put,
@@ -632,15 +631,16 @@ function Rights({
                   capped
                   title={t("members.capped")}
                   face={<GroupMark w={w} />}
+                  {...(w.color ? { hue: colorVar(w.color) } : {})}
                   name={w.name}
                   {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })}
                 />
               );
             }
             if (!allowed) {
-              return <GroupChip key={w.id} on={false} disabled title={t("members.notOffered")} face={<GroupMark w={w} />} name={w.name} />;
+              return <GroupChip key={w.id} on={false} disabled title={t("members.notOffered")} face={<GroupMark w={w} />} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} />;
             }
-            return <GroupChip key={w.id} on={on} face={<GroupMark w={w} />} name={w.name} {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />;
+            return <GroupChip key={w.id} on={on} face={<GroupMark w={w} />} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />;
           })}
         </div>
       </Part>
@@ -852,7 +852,7 @@ function LinkScopeCard({
         <div role="group" aria-label={t("members.groups")} className="flex flex-wrap gap-1.5">
           <GroupChip on={ceiling.allGroups} name={t("members.all")} {...(patch ? { onClick: toggleAllGroups } : { disabled: true })} />
           {groups.map((w) => (
-            <GroupChip key={w.id} on={ceiling.allGroups || ceiling.groups.includes(w.id)} face={<GroupMark w={w} />} name={w.name} {...(patch ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />
+            <GroupChip key={w.id} on={ceiling.allGroups || ceiling.groups.includes(w.id)} face={<GroupMark w={w} />} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(patch ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />
           ))}
         </div>
       </Part>

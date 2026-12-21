@@ -95,7 +95,7 @@ func TestComputers(t *testing.T) {
 func TestUpdateAndTakePrompt(t *testing.T) {
 	t.Parallel()
 	upd := UpdateBlock(Update{Reason: "compacted", Agent: "agy", IR: true, Channel: "dev", ChannelID: "c1"})
-	if !strings.Contains(upd, `<update reason="compacted">`) || !strings.Contains(upd, "/@ir/ files: use ir MCP read/edit/write") || !strings.Contains(upd, "<iridium:done/>") {
+	if !strings.Contains(upd, `<update reason="compacted">`) || !strings.Contains(upd, "<guild folder> is usually where work starts") || !strings.Contains(upd, "native paths are this machine only") || !strings.Contains(upd, "/@ir/ files: use ir MCP read/edit/write") || !strings.Contains(upd, "<iridium:done/>") {
 		t.Fatalf("unexpected update block:\n%s", upd)
 	}
 	// Alone inside <iridium> before <channel>: empty <iridium> wrapper is stripped cleanly.
@@ -168,7 +168,15 @@ func TestSystemPromptRemoteFilePassthrough(t *testing.T) {
 		t.Errorf("codex prompt:\n%s", codex)
 	}
 	for _, s := range []string{claude, dsh, agy, codex} {
-		for _, bad := range []string{"ir_read", "see tool", "<computer>@<node>:<path>"} {
+		for _, want := range []string{
+			"<channel name>: title. <guild folder>: usually where work starts.",
+			"Local search, listings and commands are this machine only (native paths).",
+		} {
+			if !strings.Contains(s, want) {
+				t.Errorf("prompt missing %q:\n%s", want, s)
+			}
+		}
+		for _, bad := range []string{"ir_read", "see tool", "<computer>@<node>:<path>", "your files are there"} {
 			if strings.Contains(strings.ToLower(s), bad) {
 				t.Errorf("prompt unexpectedly contains %q:\n%s", bad, s)
 			}

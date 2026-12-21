@@ -27,14 +27,14 @@ const quotaAt = (session?: string, model?: string) => (session ? sessionQuotaQ(s
 
 /** Read a session's account independently of this node's accounts.
  *  Keep both behind the same permission check, including cached data. */
-export const useQuota = (session?: string, model?: string): Quota | undefined => {
+export const useQuota = (session?: string, model?: string, enabled = true): Quota | undefined => {
   const full = useHostAccess();
   const q = useQuery<AgentQuota | Quota | null, Error, Quota>({
     ...(quotaAt(session, model) as { queryKey: readonly string[]; queryFn: () => Promise<AgentQuota | Quota | null>; select?: (q: AgentQuota | Quota | null) => Quota; staleTime: number }),
-    enabled: full,
+    enabled: full && enabled,
     refetchInterval: quotaQ.refetchInterval,
   }).data;
-  return full ? q : undefined;
+  return full && enabled ? q : undefined;
 };
 
 /** A session's read is independent of this node's and of other nodes'. */
@@ -127,6 +127,21 @@ export const quotaRead = (q: Quota | undefined): AgentQuota[] =>
 export const quotaAccountKey = (q: Pick<AgentQuota, "agent" | "provider" | "account">) => [q.agent, q.provider ?? "", q.account ?? ""].join(":");
 export const quotaKey = (q: Pick<AgentQuota, "agent" | "provider" | "account">, w: QuotaWindow) => [quotaAccountKey(q), w.group, w.model ?? ""].join(":");
 
+/** Selects the account quota for agent + model, mirroring Go Manager.QuotaFor: for provider-scoped
+ *  agents (pi, dsh, opencode — or whenever entries carry a provider), only matches when the model's
+ *  "provider/" prefix equals q.provider (so dsh official balance only appears for
+ *  deepseek-official/*, and plugin quotas match their exact provider). */
+export function quotaFor(list: readonly AgentQuota[], agent: Agent, using: readonly (string | undefined)[]): AgentQuota | undefined {
+  const candidates = list.filter((a) => a.agent === agent);
+  if (!candidates.length) return undefined;
+  const scoped = agent === "pi" || agent === "dsh" || agent === "opencode" || candidates.some((a) => !!a.provider);
+  if (!scoped) return candidates.find((a) => !a.provider);
+  const model = using.find((u) => !!u && u.includes("/"));
+  if (!model) return undefined;
+  const provider = model.slice(0, model.indexOf("/"));
+  return provider ? candidates.find((a) => a.provider === provider) : undefined;
+}
+
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Whether window w is this session's: one of all its models (no model), Claude's Fable window
  *  (always, the user, 2026-11-15), or of the models it uses (one of a window shared by several,
@@ -165,6 +180,16 @@ export function windowName(agent: Agent, w: QuotaWindow, provider?: string): str
   const base = label ? t(label) : w.group;
   if (agent === "agy" && w.model) return `${w.model} ${base}`;
   return `${providerName(provider) || agentName(agent)} ${base}${w.model ? ` ${w.model}` : ""}`;
+}
+
+/** Short window tag for a compact single-line quota strip ("5h", "7d", "Fable", or "Gemini 5h"
+ *  when two windows share the same model family). */
+export function shortWindowTag(w: QuotaWindow, all?: readonly QuotaWindow[]): string {
+  const span = w.group === "session" ? "5h" : w.group === "daily" ? "1d" : w.group === "weekly" ? "7d" : w.group === "monthly" ? "30d" : w.group;
+  if (!w.model) return span;
+  const name = w.model.split(" · ")[0]!;
+  const shared = all?.some((o) => o !== w && o.model === w.model);
+  return shared ? `${name} ${span}` : name;
 }
 
 /** An agent's plan as its quota read says it (Claude, Antigravity), in a word: Max, Pro; none known, "". */

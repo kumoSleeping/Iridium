@@ -85,8 +85,8 @@ test("a chip pressed writes the row; with 全部 on, all but it", async () => {
   // Chips have hover classes in both states and flip aria-checked optimistically before the network returns (kumo #950).
   let resolveSlow!: (v: { who: string; admin: boolean; bash: boolean }) => void;
   set.mockImplementationOnce(() => new Promise((r) => (resolveSlow = r)));
-  expect(chip(groups, "proj").className).toContain("enabled:hover:bg-(--wash)");
-  expect(chip(groups, "side").className).toContain("enabled:hover:bg-fill");
+  expect(chip(groups, "proj").className).toContain("enabled:hover:bg-(--fill)");
+  expect(chip(groups, "side").className).toContain("g-chip-on");
   expect(chip(groups, "proj").getAttribute("aria-checked")).toBe("false");
   await act(async () => chip(groups, "proj").click());
   // Lit immediately while the PUT promise is still pending!

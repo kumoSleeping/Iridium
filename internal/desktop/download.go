@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/netproxy"
 )
 
 // A download from a window's own Iridium is the app's own, not the web view's: the web view says
@@ -18,12 +20,11 @@ import (
 
 // dlClient has no deadline for the whole body, only for the answer to start and for a pause in
 // it: a large file takes as long as it takes.
-var dlClient = &http.Client{Transport: &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
+var dlClient = &http.Client{Transport: netproxy.Wrap(&http.Transport{
 	DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
 	TLSHandshakeTimeout:   15 * time.Second,
 	ResponseHeaderTimeout: 30 * time.Second,
-}}
+})}
 
 // fetch saves raw at path via a unique hidden .part file in the same directory, renamed at the end
 // and removed on error or cancellation (no half a file left under the name). progress is called

@@ -78,9 +78,7 @@ export function AgentOfferRows({
     return <div className="flex h-9 items-center px-2.5 text-sm text-ink-3">{t("manage.none")}</div>;
   }
   return (
-    <div
-      className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-1.5 px-2.5 py-1.5"
-    >
+    <div className="mx-2.5 my-1.5 grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-1.5 rounded-[14px] bg-(--tray) p-1.5">
       {agents.map((a) => {
         const lit = onToggle ? !!selected?.includes(a) : true;
         const { version, plan } = about?.(a) ?? {};
@@ -91,15 +89,15 @@ export function AgentOfferRows({
                 <Logo agent={a} size={18} />
               </span>
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{agentName(a)}</span>
-              {plan && <span className="g-tag shrink-0 rounded-sm px-1 text-[10.5px] leading-4 font-normal text-ink-3">{plan}</span>}
+              {plan && <span className="shrink-0 rounded-sm bg-(--fill) px-1 text-[10.5px] leading-4 font-normal text-ink-3">{plan}</span>}
             </span>
             <span className="flex h-4 items-center gap-1 pl-6.5 font-mono text-[11px] text-ink-3 tabular-nums">
               <span className="min-w-0 flex-1 truncate">{version}</span>
-              {onToggle && lit && <Check size={13} className="shrink-0 text-ink" aria-hidden />}
+              {onToggle && lit && <Check size={13} className="shrink-0 text-ink-2" aria-hidden />}
             </span>
           </>
         );
-        const card = cn("flex min-w-0 flex-col gap-1 rounded-lg px-3 py-2.5 text-left transition-colors duration-(--dur-2)", lit ? "g-picked text-ink" : "g-tag text-ink-3");
+        const card = cn("flex min-w-0 flex-col gap-1 rounded-[10px] px-3 py-2.5 text-left transition-[color,background-color,box-shadow] duration-(--dur-2)", lit ? "g-dock-on" : "bg-transparent text-ink-3");
         return onToggle ? (
           <button
             key={a}

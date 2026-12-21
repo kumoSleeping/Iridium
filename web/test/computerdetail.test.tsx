@@ -81,7 +81,7 @@ describe("a computer's page", () => {
     expect(el.querySelector(`button[aria-label="${t("access.master")}"]`)).toBeNull();
   });
 
-  test("anyone other than the owner (including admins) has no controls on another user's personal computer", async () => {
+  test("anyone other than the owner (including admins) has no owner controls, while granted 管理 can edit the roster", async () => {
     for (const viewer of [ADMIN, OTHER]) {
       as(viewer);
       const el = await draw(<ComputerDetail a={MAC} />);
@@ -90,7 +90,20 @@ describe("a computer's page", () => {
       expect(foldersLine(el)).toBeUndefined();
       expect(sharedLine(el)).toBeUndefined();
       expect(deleteKey(el)).toBeUndefined();
+      expect(el.textContent).toContain(t("computers.rosterHint"));
+      expect(el.querySelector(`[data-flip="item:roster-add:${MAC.id}"]`)).toBeNull();
     }
+
+    // Backend populates master when the caller holds 管理 on the connection roster.
+    as(OTHER);
+    queryClient.setQueryData(["machineAccess", MAC.id], {
+      master: OWNER.id,
+      users: [{ who: OTHER.id, admin: true, bash: true }],
+    });
+    const elMgr = await draw(<ComputerDetail a={MAC} />);
+    expect(shellSwitch(elMgr)).toBeNull();
+    expect(deleteKey(elMgr)).toBeUndefined();
+    expect(elMgr.querySelector(`[data-flip="item:roster-add:${MAC.id}"]`)).toBeTruthy();
   });
 
   test("personal computers live under Me (not a top-level Computers sidebar section) with no sharing picker", async () => {

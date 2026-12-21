@@ -82,6 +82,13 @@
   --rail: var(--paper);
   --rail-edge: oklch(0 0 0 / 0.055);
   --picked: oklch(1 0 0);
+  --tray: oklch(0.946 0.002 260);
+  --lift-soft: 0 1px 2px oklch(0 0 0 / 0.07), 0 2.5px 7px -2px oklch(0 0 0 / 0.06);
+  --chip-bg-a: 13%;
+  --chip-ink-mix: var(--ink);
+  --chip-ink-a: 74%;
+  --cap-bg: color-mix(in oklch, var(--tag-orange) 12%, transparent);
+  --cap-orange: color-mix(in oklch, var(--tag-orange) 82%, var(--ink));
   --picked-shadow: inset 0 -0.5px 0 oklch(0 0 0 / 0.03), 0 0 0 0.5px oklch(0 0 0 / 0.076), 0 0.5px 1px -0.5px oklch(0 0 0 / 0.16), 0 1.25px 2.5px -1.25px oklch(0 0 0 / 0.085), 0 2.5px 5px -2.5px oklch(0 0 0 / 0.048), 0 4px 8px -4px oklch(0 0 0 / 0.026);
   /* The same, its shadow kept within a menu's 6px of padding (a menu's item: kumo, 2026-11-30, a
      scrolling menu cut the larger one off, and a line inside alone looked a box): the same
@@ -180,6 +187,13 @@
   --rail: var(--paper);
   --rail-edge: oklch(1 0 0 / 0.06);
   --picked: oklch(0.235 0 0);
+  --tray: oklch(0.148 0 0);
+  --lift-soft: inset 0 0.5px 0 oklch(1 0 0 / 0.11), 0 1.5px 4px oklch(0 0 0 / 0.4);
+  --chip-bg-a: 21%;
+  --chip-ink-mix: white;
+  --chip-ink-a: 68%;
+  --cap-bg: color-mix(in oklch, var(--tag-orange) 16%, transparent);
+  --cap-orange: color-mix(in oklch, var(--tag-orange) 86%, var(--ink));
   --picked-shadow: inset 0 0.5px 0 oklch(1 0 0 / 0.12), inset 0 -0.5px 0 oklch(0 0 0 / 0.22), 0 0 0 0.5px oklch(1 0 0 / 0.075), 0 0.5px 1px -0.5px oklch(0 0 0 / 0.65), 0 1.25px 2.25px -1.25px oklch(0 0 0 / 0.42), 0 2.25px 4px -2.25px oklch(0 0 0 / 0.22), 0 3.25px 5.5px -3.25px oklch(0 0 0 / 0.1);
   --picked-in: inset 0 0.5px 0 oklch(1 0 0 / 0.12), inset 0 -0.5px 0 oklch(0 0 0 / 0.22), inset 0 0 0 0.5px oklch(1 0 0 / 0.075), 0 0.5px 1px -0.5px oklch(0 0 0 / 0.6), 0 1.25px 2.25px -1.25px oklch(0 0 0 / 0.38), 0 2.25px 4px -2.25px oklch(0 0 0 / 0.2), 0 3.25px 5.5px -3.25px oklch(0 0 0 / 0.09);
   --wash: oklch(1 0 0 / 0.045);
@@ -1468,6 +1482,28 @@ html[data-slicing="1"] * {
 @utility g-picked {
   background-color: var(--picked);
   box-shadow: var(--picked-shadow);
+}
+@utility g-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background-color: var(--tray);
+}
+@utility g-dock-on {
+  background-color: var(--picked);
+  box-shadow: var(--lift-soft);
+  color: var(--ink);
+}
+@utility g-chip-on {
+  background-color: color-mix(in oklch, var(--hue, var(--tag-blue)) var(--chip-bg-a), transparent);
+  color: color-mix(in oklch, var(--hue, var(--tag-blue)) var(--chip-ink-a), var(--chip-ink-mix));
+}
+@utility g-chip-cap {
+  background-color: var(--cap-bg);
+  color: var(--cap-orange);
+  text-decoration: line-through;
 }
 /* A member's card its bound one's tag pressed points at (members.tsx BindTag): a ring of the
    set's colour, gone in a second. */

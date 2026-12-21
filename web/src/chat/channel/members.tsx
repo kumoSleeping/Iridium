@@ -2,8 +2,9 @@
 // disc, its lamp on the corner. A press opens its card (as QQ's: call it here, see its record); the right button, or a finger held down, its menu: call, compact, clear, model (the
 // composer's model menu, its effort track in it), approval mode, stop, 编辑资料, its own session, 注入记录 (what the
 // channel gave it), out, its colour at the foot (a row's six dots, colors.tsx). The same menu is its row's among the members (top.tsx): one
-// implementation (MemberItems; its list, menu.ts). Its context and usage are not here: they
-// have their keys after its model's name (docs/前端设计规范.md "一样东西一个地方").
+// implementation (MemberItems; its list, menu.ts). Its compact quota row sits on the card and
+// at the top of the menu, opening QuotaDetail (kumo, 2026-12-19); its context stays after its
+// model's name and on its member row.
 import { Menu } from "@base-ui/react/menu";
 import { change } from "../../pending";
 import { Popover } from "@base-ui/react/popover";
@@ -27,7 +28,7 @@ import { Marked, sessionTags, TagDots, useAgentColor, type Tags } from "../../co
 import { sameRole, saveAsRole, useRoles } from "../../roles";
 import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, Switch, Tip, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
-import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
+import { MODEL_POPUP, modelView, QuotaDetail, QuotaSummary, SessionModels, SessionQuotaRow, useModelMenu, useMode, useSessionQuota } from "../meters";
 import { Frame } from "./edit";
 import { badgeSize, isFar } from "../../node";
 import { prefetchChoices } from "../choices";
@@ -40,7 +41,8 @@ import { recordAhead, showRecord } from "../recordopen";
 import { memberError } from "./key";
 import { callOf, validNick, type AgentRow } from "./lib";
 import { agentOfRecord, canOf, isAgent, localSession, otherOf, recordOf, who, type Can } from "../../who";
-import { nodeStateAhead } from "../../chats";
+import { nodeStateAhead, sessionQuotaQ } from "../../chats";
+import { openUsage, type UsageAt } from "../../route";
 import { memberMenu, type MenuKey } from "./menu";
 import { recvWords, useRecvGroups, useRecvName } from "./recv";
 import { WakeList } from "./wakelist";
@@ -137,6 +139,11 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
         if (a.agent && can.model) prefetchChoices(qc, [a.agent], isFar(channel) ? { channel } : { node, login: a.agent });
       }
       if (may && full && can.edit) prefetchEdit(qc, channel, rec ?? a.session, true);
+      if (full && (rec ?? a.session)) {
+        const sid = rec ?? a.session;
+        const st = getCarried<LiveSession>(`session:${sid}`);
+        void qc.prefetchQuery(sessionQuotaQ(sid, st?.model));
+      }
     },
     [qc, a.member, a.session, a.agent, channel, rec, may, full, can.edit, can.model],
   );
@@ -180,8 +187,8 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
 
 
 /** An agent's card (the user, 2026-11-13, as QQ's; the one card, profilecard.tsx): its
- *  background, its face, nick, what it runs as, its state; not its context or usage, which have
- *  their own keys after its model's name (docs/前端设计规范.md "一样东西一个地方").
+ *  background, its face, nick, what it runs as, its state, its compact quota row (kumo, 2026-12-19);
+ *  its context stays after its model's name and on its member row.
  *  Editable agents support inline avatar, name and working directory editing directly on
  *  the card (same pattern as GroupCard; no 编辑资料 button or menu item). Keys: 提及 and 上下文. */
 export function AgentCard({ channel, a, can = canOf(a), call, record, may, done }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; done: () => void }) {
@@ -191,6 +198,10 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
   // its card keeps 提及.
   const full = useHostAccess();
   const rec = nodeRec(a) ?? a.session;
+  const cardSession = useSession(rec);
+  const cardRow = useListRow(localSession(a));
+  const cardAt: UsageAt = cardSession?.node || a.node ? { session: rec } : {};
+  const cardUsing = cardSession ? [cardSession.model, cardSession.pick, modelView(cardSession).name] : [];
   const editable = may && full && can.edit && !!rec;
   const whoId = rec ? agentOfRecord(rec) : "";
   const pq = profileQ(channel, rec || undefined);
@@ -345,6 +356,18 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
             <div className="flex min-w-0 flex-col px-2">
               <NodeLine node={node} />
               {editable && !isFar(channel) && <WorkingDirectory id={rec} agent />}
+              {full && rec && (
+                <SessionQuotaRow
+                  agent={a.agent}
+                  machine={cardSession?.computer ?? cardRow?.computer}
+                  session={rec}
+                  usageAt={cardAt}
+                  live={cardSession?.live ?? cardRow?.live ?? false}
+                  using={cardUsing}
+                  usage={can.usage}
+                  onUsage={done}
+                />
+              )}
               {me && (
                 <div data-card-wake="" className="flex min-h-8 items-center gap-2 py-1 text-xs">
                   <span className={cn("inline-flex min-w-0 flex-1 items-center gap-1 text-ink-2 transition-opacity duration-(--dur-1)", !wakesMe && "opacity-45")}>
@@ -523,7 +546,7 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
 }
 
 /** A member's menu, at a point: its items (MemberItems) in a menu of their own. */
-function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | null; close: () => void } & Parameters<typeof MemberItems>[0]) {
+function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | null; close: () => void } & Omit<Parameters<typeof MemberItems>[0], "done">) {
   const anchor = usePointAnchor(at);
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
@@ -535,7 +558,7 @@ function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | nu
             {/* In the phone's layout its next levels are its pages, no menu beside a row (kumo, 2026-11-25). */}
             <Paged>
               <div className="g-stagger flex flex-col">
-                <MemberItems {...items} />
+                <MemberItems {...items} done={close} />
               </div>
             </Paged>
           </Menu.Popup>
@@ -551,7 +574,7 @@ function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | nu
  *  may: the one looking is of the channel's people; else only what reads is offered. call:
  *  "@nick" into the composer; record: its session's record, where the page has its own way
  *  there; ask: 移出, 编辑资料, opened by the one who draws the menu (MemberAsks). */
-export function MemberItems({ channel, a, may, call, record, ask }: { channel: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (kind: AskKind) => void }) {
+export function MemberItems({ channel, a, may, call, record, ask, done }: { channel: string; a: AgentRow; may: boolean; call?: (nick: string) => void; record?: (session: string, name?: string) => void; ask: (kind: AskKind) => void; done?: () => void }) {
   // Its session's state: this Iridium's, or a node's agent's as its node gave it (nodeRec: asked
   // with its channel's first screen and as its face or row is pointed at, chats.ts nodeStateAhead),
   // its menu the same (docs/link.md "谁"; kumo, 2026-12-08: 远端和本地一样).
@@ -570,10 +593,42 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
       </Menu.Item>
     ) : null;
   }
-  return <Items channel={channel} a={a} s={s} may={may} call={call} record={record} ask={ask} />;
+  return <Items channel={channel} a={a} s={s} may={may} call={call} record={record} ask={ask} done={done} />;
 }
 
-function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof MemberItems>[0] & { s: LiveSession }) {
+/** Compact one-line quota row at the top of MemberItems; hovering/tapping opens QuotaDetail. */
+function SessionQuotaMenu({ agent, machine, session, usageAt, live, using, usage, done, sep }: { agent: AgentRow["agent"]; machine?: string; session: string; usageAt: UsageAt; live: boolean; using: (string | undefined)[]; usage: boolean; done?: () => void; sep: boolean }) {
+  const found = useSessionQuota(agent, machine, session, live, using);
+  if (!found) return null;
+  const { q, windows, balance, credits, stale, model, refresh } = found;
+  const toUsage = usage
+    ? () => {
+        done?.();
+        openUsage(usageAt);
+      }
+    : undefined;
+  return (
+    <>
+      <Deeper
+        bare
+        rowClass="h-auto min-h-8 py-1.5"
+        row={
+          <span className="flex min-w-0 flex-1 items-center" onPointerEnter={refresh} onPointerDown={refresh} onFocus={refresh}>
+            <QuotaSummary q={q} windows={windows} balance={balance} credits={credits} stale={stale} />
+          </span>
+        }
+        title={windows.length ? t("quota.title") : credits && !balance.length ? t("quota.credits") : t("quota.balance")}
+        i={0}
+        popup={cn(POPUP, "w-[min(calc(300px*var(--s)),calc(100vw-16px))] p-3.5")}
+      >
+        <QuotaDetail q={q} windows={windows} live={live} session={session} model={model} toUsage={toUsage} />
+      </Deeper>
+      {sep && <div role="separator" className="mx-2.5 my-1 border-t border-(--edge)" />}
+    </>
+  );
+}
+
+function Items({ channel, a, s, may, call, record, ask, done }: Parameters<typeof MemberItems>[0] & { s: LiveSession }) {
   useLang();
   const qc = useQueryClient();
   // A guest: no 编辑资料 of an agent, no record (docs/api.md "身份"; menu.ts memberMenu).
@@ -697,8 +752,22 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   // this one (its state says it).
   const listed = useListRow(far || s.node ? undefined : localSession(a));
   const tags = !may ? undefined : far ? agentTags(far, s) : listed ? sessionTags(listed) : agentTags(a.session, s);
+  const quotaAt: UsageAt = s.node || a.node ? { session: sid } : {};
   return (
     <>
+      {full && sid && (
+        <SessionQuotaMenu
+          agent={a.agent}
+          machine={s.computer}
+          session={sid}
+          usageAt={quotaAt}
+          live={s.live}
+          using={[s.model, s.pick, modelView(s).name]}
+          usage={can.usage}
+          done={done}
+          sep={list.length > 0 || !!tags}
+        />
+      )}
       {list.map((x, i) => draw[x.key](i, x.disabled))}
       {tags && <TagDots tags={tags} i={list.length} />}
     </>

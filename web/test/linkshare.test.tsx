@@ -120,12 +120,12 @@ describe("a Link's ceiling and per-person sharing (Scheme A)", () => {
     const hGroup = aliceCard.querySelector<HTMLElement>('[role="group"][aria-label="Harness"]')!;
     const codexBtn = [...hGroup.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Codex")!;
     expect(codexBtn.disabled).toBe(false);
-    expect(codexBtn.className).toContain("line-through");
+    expect(codexBtn.className).toContain("g-chip-cap");
     await click(codexBtn);
     expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ harness: ["claude"] }));
     const sideBtn = chipOf(aliceCard, "side")!;
     expect(sideBtn.disabled).toBe(false);
-    expect(sideBtn.className).toContain("line-through");
+    expect(sideBtn.className).toContain("g-chip-cap");
     await click(sideBtn);
     expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ all: false, guilds: [1] }));
   });

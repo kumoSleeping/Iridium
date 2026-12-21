@@ -12,9 +12,9 @@ import { FolderMark } from "./groupcard";
 import type { FolderColors } from "./guilds";
 import { t } from "./i18n";
 import type { Machine } from "./machines";
-import { Pills } from "./pills";
 import { usePlaces } from "./reorder";
-import { Field, FIELD_LINE, Unfold } from "./rows";
+import { Field, FIELD_LINE } from "./rows";
+import { colorVar } from "./tagcolor";
 import { useList } from "./store";
 import { errText, toast } from "./toast";
 import { buildTree, machineOf } from "./tree";
@@ -165,44 +165,6 @@ function accessTierOptions(
   if (allowUser || current === "user") options.push({ value: "user", label: t("access.user") });
   if (!groups || groups.length > 0 || current === "guilds") options.push({ value: "guilds", label: t("access.groupsOnly") });
   return options;
-}
-
-/** Form-only tier fields for creating a new invite link (before any login exists to grant). */
-export function AccessFields({
-  value,
-  set,
-  isLink,
-  groups,
-}: {
-  isLink?: boolean;
-  groups?: Shown[];
-  value: MachineGrant;
-  set: (g: MachineGrant) => void;
-}) {
-  const me = useMe().data;
-  const tier = tierOf(value);
-  const options = accessTierOptions(me, tier, { groups });
-  const caps = tierCaps(value, isLink);
-  return (
-    <>
-      <Field label={t("access.tier")}>
-        <Pills
-          wrap
-          label={t("access.tier")}
-          value={tier}
-          onChange={(next) => {
-            const picked = next === "guilds" ? (value.guilds?.length ? value.guilds : groups?.length === 1 ? [groups[0]!.id] : []) : undefined;
-            set(grantOfTier(next, picked));
-          }}
-          options={options}
-        />
-      </Field>
-      <Unfold open={tier === "guilds"} bleed>
-        <GroupPicker options={groups} picked={value.guilds ?? []} set={(guilds) => set(grantOfTier("guilds", guilds))} />
-      </Unfold>
-      {caps && <div className="px-2.5 pb-1 text-xs text-ink-3">{caps}</div>}
-    </>
-  );
 }
 
 /** Immediate-apply tier menu shared by AccessPopover and PersonCard: clicking a tier applies it
@@ -577,7 +539,7 @@ function ChannelMark({ s, size }: { s: Session; size: number }) {
 /** One thing a guest may be given, as the picker lists it: a folder group, or a channel:
  *  its id, its name, its face; gone, one given that no longer may be (drawn faint, there to be
  *  taken off). */
-export type Grant = { id: string; name: string; face: ReactNode; gone?: boolean };
+export type Grant = { id: string; name: string; face: ReactNode; hue?: string; gone?: boolean };
 
 /** A folder group's mark, reusing the sidebar's FolderMark (custom avatar, folder colour, remote badge). */
 export function GroupMark({ w }: { w?: Pick<Shown, "avatar" | "name" | "color" | "remote" | "m" | "off"> }) {
@@ -594,7 +556,7 @@ export function GroupMark({ w }: { w?: Pick<Shown, "avatar" | "name" | "color" |
 export function folderGrants(groups: Shown[], list: Session[], given: Given): Grant[] {
   // A group given before and not drawn now (emptied, gone): still there, to be taken off.
   const gone = given.guilds.filter((g) => !groups.some((w) => w.id === g)).map((g) => ({ id: `g:${g}`, name: String(g), face: <GroupMark />, gone: true }));
-  const gs = [...groups.map((w) => ({ id: `g:${w.id}`, name: w.name, face: <GroupMark w={w} /> })), ...gone];
+  const gs = [...groups.map((w) => ({ id: `g:${w.id}`, name: w.name, face: <GroupMark w={w} />, ...(w.color ? { hue: colorVar(w.color) } : {}) })), ...gone];
   const chs = given.channels.map((id) => {
     const s = list.find((x) => x.id === id);
     return { id: `c:${id}`, name: s ? titleOf(s) : id, face: s ? <ChannelMark s={s} size={18} /> : <GroupMark />, gone: !s || !grantable(s) || !!s.archived };
@@ -696,13 +658,13 @@ function useOverflowCount(ref: RefObject<HTMLDivElement | null>, count: number):
   return hidden;
 }
 
-/** A chip of a group (its face, its name): picked, white and lifted (g-picked); else only fainter
- *  (as Pills). Constant font-medium keeps chip widths stable when toggled so sibling chips never
- *  jitter horizontally. No onClick: read-only, drawn picked. kind="action" renders a plain action
- *  button rather than a checkbox. */
+/** A chip of a group or Harness kind (γ · borderless hue wash, selection-redesign-v2):
+ *  unselected is transparent with dimmed desaturated icon; selected washes lightly with its hue
+ *  and shows a bare check. Constant font-medium keeps chip widths stable when toggled. */
 export function GroupChip({
   face,
   name,
+  hue,
   on,
   onClick,
   disabled,
@@ -713,6 +675,7 @@ export function GroupChip({
 }: {
   face?: ReactNode;
   name: ReactNode;
+  hue?: string;
   on: boolean;
   onClick?: () => void;
   disabled?: boolean;
@@ -721,19 +684,27 @@ export function GroupChip({
   title?: string;
   className?: string;
 }) {
+  const interactive = !!(onClick || disabled);
   const look = cn(
-    "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow,opacity] duration-(--dur-2)",
+    "flex h-[27px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow,opacity] duration-(--dur-2)",
     capped
-      ? "bg-transparent text-ink-3 line-through opacity-80 outline-1 -outline-offset-1 outline-dashed outline-[color-mix(in_oklch,var(--tag-orange)_60%,transparent)]"
+      ? "g-chip-cap opacity-95"
       : on
-        ? "g-picked text-ink"
-        : "g-tag text-ink-3",
+        ? "g-chip-on pr-[8.5px]"
+        : "bg-transparent text-ink-3",
     className,
   );
-  if (!onClick && !disabled)
+  const icon = face && (
+    <span className={cn("grid shrink-0 transition-[filter,opacity] duration-(--dur-2)", !on && !capped && "opacity-44 grayscale group-enabled:group-hover:opacity-90 group-enabled:group-hover:grayscale-0", capped && "opacity-45 grayscale")}>
+      {face}
+    </span>
+  );
+  const chk = interactive && on && !capped && kind === "toggle" && <Check size={11} strokeWidth={2.5} aria-hidden className="shrink-0 opacity-90" />;
+  const style = hue ? ({ "--hue": hue } as CSSProperties) : undefined;
+  if (!interactive)
     return (
-      <span title={title} className={look}>
-        {face}
+      <span title={title} style={style} className={look}>
+        {icon}
         {name}
       </span>
     );
@@ -745,19 +716,21 @@ export function GroupChip({
       aria-checked={kind === "toggle" ? on : undefined}
       disabled={disabled}
       onClick={onClick}
+      style={style}
       className={cn(
         "group g-press enabled:cursor-pointer",
         look,
         capped
           ? "enabled:hover:opacity-100"
           : on
-            ? "enabled:hover:bg-fill enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--ink)_20%,transparent)]"
-            : "enabled:hover:bg-(--wash) enabled:hover:text-ink enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--ink)_22%,transparent)]",
-        "disabled:opacity-50",
+            ? "enabled:hover:brightness-[0.97]"
+            : "enabled:hover:bg-(--fill) enabled:hover:text-ink-2",
+        "disabled:opacity-45",
       )}
     >
-      {face}
+      {icon}
       {name}
+      {chk}
     </button>
   );
 }
@@ -804,22 +777,22 @@ export function LinkGroupPicker({
   const fixedPx = Math.min(Math.max((visible.length + 1) * LINK_ROW_PX + 14, 84), LINK_MAX_PX);
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5 px-2.5 py-1">
+    <div className="mx-2.5 my-1 flex min-w-0 items-center gap-1.5 rounded-full bg-(--tray) px-2 py-1">
       <div
         ref={trackRef}
         role="group"
         aria-label={t("link.groups")}
         className={cn(
-          "no-bar flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden py-0.5",
+          "no-bar flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden",
           hidden > 0 && "[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)]",
         )}
       >
         <GroupChip name={t("link.groupsAll")} on={all} {...(onChange ? { onClick: toggleAll } : {})} />
         {visible.map((o) =>
           all ? (
-            <GroupChip key={o.id} face={o.face} name={o.name} on={!declined.includes(ids(o))} disabled={!declined.includes(ids(o))} {...(onTake && declined.includes(ids(o)) ? { onClick: () => onTake(declined.filter((g) => g !== ids(o))) } : {})} />
+            <GroupChip key={o.id} face={o.face} name={o.name} {...(o.hue ? { hue: o.hue } : {})} on={!declined.includes(ids(o))} disabled={!declined.includes(ids(o))} {...(onTake && declined.includes(ids(o)) ? { onClick: () => onTake(declined.filter((g) => g !== ids(o))) } : {})} />
           ) : (
-            <GroupChip key={o.id} face={o.face} name={o.name} on={picked.includes(ids(o))} {...(onChange ? { onClick: () => flip(ids(o)) } : {})} />
+            <GroupChip key={o.id} face={o.face} name={o.name} {...(o.hue ? { hue: o.hue } : {})} on={picked.includes(ids(o))} {...(onChange ? { onClick: () => flip(ids(o)) } : {})} />
           ),
         )}
       </div>
@@ -832,7 +805,7 @@ export function LinkGroupPicker({
                 type="button"
                 data-link-groups-more=""
                 aria-label={t("top.more")}
-                className="g-press g-tag group flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-ink-2 whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--dur-2) hover:text-ink data-popup-open:g-picked data-popup-open:text-ink"
+                className="g-press g-dock-on group flex h-6.5 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-ink-2 whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--dur-2) hover:text-ink data-popup-open:text-ink"
               >
                 <span>{t("top.more")}</span>
                 {hidden > 0 && <span className="text-[11px] font-normal text-ink-3 tabular-nums">+{hidden}</span>}

@@ -260,21 +260,32 @@ func (s *Server) coveredBy(people []string, p string) bool {
 
 // An approved invitation stores the exact host grant. A channel selected
 // on an agent's request becomes explicit membership when the login joins.
+// HarnessSet keeps an explicit empty harness slice ([]) distinct from an
+// omitted nil slice on legacy invites when the slot round-trips through JSON.
 type inviteSlot struct {
 	store.Access
-	Channels []string `json:"channels,omitempty"`
+	HarnessSet bool     `json:"harnessSet,omitempty"`
+	Channels   []string `json:"channels,omitempty"`
 }
 
 func (s *Server) slotOf(c caller, a store.Access, channels []string) (inviteSlot, error) {
 	var slot inviteSlot
-	if (a.All || a.Admin || a.Bash) && (len(a.Guilds) > 0 || len(channels) > 0) {
+	memberWrite := a.Harness != nil
+	if (a.All || (!memberWrite && (a.Admin || a.Bash))) && (len(a.Guilds) > 0 || len(channels) > 0) {
 		return slot, fmt.Errorf("%w: give all-group access or specific groups", session.ErrBadRequest)
 	}
 	by := s.can(c.Identity, store.Host)
-	if err := s.checkGrant(&a, by, s.isMasterCaller(c), nil, false); err != nil {
+	if memberWrite {
+		if err := s.checkHarness(&a, nil); err != nil {
+			return slot, err
+		}
+		a.ShareLink = a.Admin
+	}
+	if err := s.checkGrant(&a, by, s.isMasterCaller(c), nil, memberWrite); err != nil {
 		return slot, err
 	}
 	slot.Access = a
+	slot.HarnessSet = memberWrite
 	for _, ch := range channels {
 		if !by.All && !s.entersHere(c, ch) {
 			return slot, &access.Denied{What: "inviting to channel " + ch, Need: access.NeedUser, Rule: "or entering that channel"}
@@ -293,6 +304,9 @@ func readSlot(b []byte) inviteSlot {
 	var slot inviteSlot
 	if len(b) != 0 && json.Unmarshal(b, &slot) != nil {
 		return inviteSlot{}
+	}
+	if slot.HarnessSet && slot.Harness == nil {
+		slot.Harness = []string{}
 	}
 	return slot
 }

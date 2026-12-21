@@ -182,6 +182,16 @@ export function useHues(who: [id: string, avatar: string | undefined][]): Map<st
  *  was a pale cyan). */
 export const BRAND: Record<string, number> = { claude: 39, codex: 170, dsh: 270, pi: 29, agy: 258, opencode: 215 };
 
+/** Brand tints for borderless γ chips (selection-redesign-v2). */
+export const KIND_HUES: Record<string, string> = {
+  claude: "#D97757",
+  codex: "#5d6b7a",
+  pi: "#4D9ABF",
+  dsh: "#4f6cd6",
+  agy: "#3186FF",
+  opencode: "#0e7490",
+};
+
 /** A card's colour: its own (Role.color) if it has one, else its hue's (the hand's band, roleboard.tsx). */
 export const cardTint = (hue: number, own?: string) => own ? colorVar(own) : `oklch(0.62 0.14 ${Math.round(hue)})`;
 

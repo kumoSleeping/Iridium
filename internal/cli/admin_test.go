@@ -156,7 +156,7 @@ func TestAdmin(t *testing.T) {
 	person, agent := daemonFor(t)
 
 	// ir token is gone: an app comes by pairing. So are the commands ir api covers.
-	for _, gone := range []string{"token", "invite", "apps", "profile", "secret", "usage", "needs", "allow", "deny"} {
+	for _, gone := range []string{"token", "apps", "profile", "secret", "usage", "needs", "allow", "deny"} {
 		if _, ok := adminCommands[gone]; ok {
 			t.Errorf("ir %s is still there", gone)
 		}
@@ -325,7 +325,7 @@ func TestCallSaysItsTerminal(t *testing.T) {
 // Each admin command's -h is its help, never an argument (kumo #76): ir master -h sets no Master.
 func TestAdminHelp(t *testing.T) {
 	person, _ := daemonFor(t)
-	for _, args := range [][]string{{"master", "-h"}, {"master", "--help"}, {"public", "-h"}, {"login", "-h"}, {"login", "link", "-h"}, {"logout", "--help"}} {
+	for _, args := range [][]string{{"invite", "-h"}, {"invite", "--help"}, {"master", "-h"}, {"master", "--help"}, {"public", "-h"}, {"login", "-h"}, {"login", "link", "-h"}, {"logout", "--help"}} {
 		if r := ir(args...); r.code != 0 || !strings.Contains(r.out, "ir "+args[0]) {
 			t.Errorf("ir %s: %+v", strings.Join(args, " "), r)
 		}

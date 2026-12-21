@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/netproxy"
 )
 
 // publicHTTP is the client of ir public. It looks host names up at 1.1.1.1 first, then as the
@@ -18,7 +20,7 @@ func publicHTTP() *http.Client {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, "1.1.1.1:53")
 	}}
 	d := &net.Dialer{Timeout: 10 * time.Second}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr := netproxy.CloneDefault()
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err == nil && net.ParseIP(host) == nil {

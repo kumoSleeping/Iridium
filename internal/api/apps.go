@@ -430,12 +430,13 @@ type Me struct {
 
 // NewInvite grants a new login access, or issues another device for Login.
 type NewInvite struct {
-	Name   string  `json:"name,omitempty"`
-	Admin  bool    `json:"admin,omitempty"`
-	Bash   bool    `json:"bash,omitempty"`
-	All    bool    `json:"all,omitempty"`
-	Guilds []int64 `json:"guilds,omitempty"`
-	Login  string  `json:"login,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Admin   bool     `json:"admin,omitempty"`
+	Bash    bool     `json:"bash,omitempty"`
+	All     bool     `json:"all,omitempty"`
+	Guilds  []int64  `json:"guilds,omitempty"`
+	Harness []string `json:"harness,omitempty"`
+	Login   string   `json:"login,omitempty"`
 }
 
 // Invite is a new invite of this node. URL holds the secret: only a login of this node (or a person's

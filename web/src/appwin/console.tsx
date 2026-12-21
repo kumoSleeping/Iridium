@@ -5,6 +5,7 @@ import { Popover } from "@base-ui/react/popover";
 import {
   Bell,
   BellOff,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleArrowUp,
@@ -14,7 +15,8 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { KIND_HUES } from "../hues";
 import { Segmented } from "../segmented";
 import { IrMark, PopSurface, Switch, TerminalIcon, cn } from "../ui";
 import { WinKeyPair } from "../winkey";
@@ -158,14 +160,7 @@ type MetricKey = "cpu" | "mem" | "read" | "write";
 type ModKey = "shell" | "icu" | "agent" | "web";
 type CapKey = "shell" | "icu" | "agent";
 
-const AGENT_COLORS: Record<string, string> = {
-  claude: "#d97757",
-  codex: "#10a37f",
-  pi: "#6366f1",
-  agy: "#8b5cf6",
-  opencode: "#0e7490",
-  dsh: "#3b82f6",
-};
+const AGENT_COLORS: Record<string, string> = KIND_HUES;
 
 const ZERO_SAMPLE: ProcSample = {
   at: 0,
@@ -275,8 +270,11 @@ const POP_ROW =
 
 const POP_BTN = cn(POP_ROW, "g-press text-left transition-colors duration-(--dur-1) hover:g-picked");
 
-const TAG_BTN =
-  "g-press inline-flex h-[27px] items-center gap-1.5 rounded-full px-2.5 text-xs text-ink-3 transition-[color,background,box-shadow] duration-(--dur-1) hover:text-ink disabled:opacity-40 disabled:pointer-events-none";
+const DOCK_BTN =
+  "g-press inline-flex h-6 shrink-0 items-center gap-[5.5px] rounded-full px-[9px] text-[11.5px] font-medium whitespace-nowrap text-ink-3 transition-[color,background-color,box-shadow] duration-(--dur-1) hover:text-ink-2 disabled:pointer-events-none disabled:opacity-40";
+
+const CHIP_BTN =
+  "g-press inline-flex h-[27px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap text-ink-3 transition-[color,background-color,opacity] duration-(--dur-1) hover:bg-(--fill) hover:text-ink-2 disabled:pointer-events-none disabled:opacity-45";
 
 function sendConsoleMod(payload: Record<string, unknown>) {
   ask("ir:console:mod:" + JSON.stringify(payload));
@@ -686,6 +684,21 @@ function PeerDetailContent({
           <FolderPlus size={14} aria-hidden />
           <span>{w("添加文件夹")}</span>
         </span>
+      </button>
+
+      <div className="mx-1.5 my-1 h-px bg-edge" />
+
+      <button
+        type="button"
+        onClick={() => ask("ir:open:" + peer.url)}
+        className="g-press flex w-full items-center justify-between rounded-[9px] px-2.5 py-2 text-xs font-medium transition-opacity hover:opacity-90"
+        style={{
+          color: "color-mix(in oklch, var(--tag-blue) 76%, var(--ink))",
+          background: "color-mix(in oklch, var(--tag-blue) 10%, transparent)",
+        }}
+      >
+        <span>{w("共享成员")}</span>
+        <span>{w("前往 {name} 调整", { name: peer.name || peer.host || peer.url })} ↗</span>
       </button>
 
       <div className="mx-1.5 my-1 h-px bg-edge" />
@@ -1252,34 +1265,32 @@ export function ConsolePage({
             <button
               type="button"
               disabled={readyAgentIds.length === 0}
-              className={cn(
-                TAG_BTN,
-                every ? "g-picked font-medium text-ink" : "shadow-[inset_0_0_0_1px_var(--edge)]",
-              )}
+              style={{ "--hue": "var(--tag-blue)" } as CSSProperties}
+              className={cn(CHIP_BTN, every && "g-chip-on pr-[8.5px]")}
               onClick={toggleAllAgents}
             >
-              {w("全部")}
+              <span>{w("全部")}</span>
+              {every && <Check size={11} strokeWidth={2.5} aria-hidden className="shrink-0 opacity-90" />}
             </button>
             {st.agents.map((a) => {
               const on = st.mod.agent.picked.includes(a.id);
-              const color = a.color || AGENT_COLORS[a.id] || "var(--ink-3)";
+              const color = a.color || AGENT_COLORS[a.id] || "var(--tag-blue)";
               return (
                 <button
                   key={a.id}
                   type="button"
                   disabled={!a.ready}
-                  className={cn(
-                    TAG_BTN,
-                    on ? "g-picked font-medium text-ink" : "shadow-[inset_0_0_0_1px_var(--edge)]",
-                  )}
+                  style={{ "--hue": color } as CSSProperties}
+                  className={cn(CHIP_BTN, on && "g-chip-on pr-[8.5px]")}
                   onClick={() => toggleOneAgent(a.id)}
                 >
                   <span
                     aria-hidden
-                    className="inline-block size-1.5 shrink-0 rounded-full"
-                    style={{ background: color, opacity: on ? 1 : 0.4 }}
+                    className="inline-block size-1.5 shrink-0 rounded-full transition-opacity duration-(--dur-1)"
+                    style={{ background: color, opacity: on ? 1 : 0.35 }}
                   />
                   <span>{a.name}</span>
+                  {on && <Check size={11} strokeWidth={2.5} aria-hidden className="shrink-0 opacity-90" />}
                 </button>
               );
             })}
@@ -1809,35 +1820,49 @@ export function ConsolePage({
                             {initialOf(p.name, p.host)}
                           </span>
                         )}
-                        <span className="truncate text-sm font-medium text-ink">{p.name || p.host || p.url}</span>
-                        <span className="flex shrink-0 items-center gap-1.5 text-xs text-ink-3 max-[680px]:hidden">
-                          <Lamp tone={any && p.online !== false ? "on" : "off"} />
-                          <span className="tabular-nums">{statText}</span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-sm font-medium text-ink">{p.name || p.host || p.url}</span>
+                            <span className="flex shrink-0 items-center gap-1.5 text-xs text-ink-3 max-[680px]:hidden">
+                              <Lamp tone={any && p.online !== false ? "on" : "off"} />
+                              <span className="tabular-nums">{statText}</span>
+                            </span>
+                          </span>
+                          {(sOn || cOn) && (
+                            <span className="truncate text-[11px] text-ink-3">
+                              {w("共享成员")} · {w("前往 {name} 调整", { name: p.name || p.host || p.url })} ↗
+                            </span>
+                          )}
                         </span>
                       </Popover.Trigger>
 
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => togglePeerCap(p.url, "shell")}
-                          className={cn(TAG_BTN, sOn && "g-picked font-medium text-ink")}
-                        >
-                          {w("终端与文件")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => togglePeerCap(p.url, "icu")}
-                          className={cn(TAG_BTN, cOn && "g-picked font-medium text-ink")}
-                        >
-                          Computer Use
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => togglePeerCap(p.url, "agent")}
-                          className={cn(TAG_BTN, aOn && "g-picked font-medium text-ink")}
-                        >
-                          {w("Agent 驱动")}
-                        </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="g-dock">
+                          <button
+                            type="button"
+                            onClick={() => togglePeerCap(p.url, "shell")}
+                            className={cn(DOCK_BTN, sOn && "g-dock-on")}
+                          >
+                            {sOn && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-run" />}
+                            <span>{w("终端与文件")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => togglePeerCap(p.url, "icu")}
+                            className={cn(DOCK_BTN, cOn && "g-dock-on")}
+                          >
+                            {cOn && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-run" />}
+                            <span>Computer Use</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => togglePeerCap(p.url, "agent")}
+                            className={cn(DOCK_BTN, aOn && "g-dock-on")}
+                          >
+                            {aOn && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-run" />}
+                            <span>{w("Agent 驱动")}</span>
+                          </button>
+                        </div>
                         <button
                           type="button"
                           aria-label={w("服务器详情")}

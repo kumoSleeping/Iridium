@@ -12,14 +12,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/cmdline"
 )
 
-// createNoWindow: the child's console is its own and never shown, so none flashes up when the
-// executor has no console of its own (its children's output goes to pipes and files).
-const createNoWindow = 0x08000000
-
 // setGroup starts the process in a group of its own, its console hidden; its tree is ended with
 // taskkill /T. A cmd.exe line goes as cmd.exe reads it (cmdline.CmdExeLine), not Go's quoting.
 func setGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow, HideWindow: true}
+	cmdline.Background(cmd)
+	cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP
 	if line, ok := cmdline.CmdExeLine(cmd.Args); ok {
 		cmd.SysProcAttr.CmdLine = line
 	}
@@ -35,7 +32,7 @@ func killTree(cmd *exec.Cmd, hard bool) {
 	if hard {
 		args = append([]string{"/F"}, args...)
 	}
-	_ = exec.Command("taskkill", args...).Run()
+	_ = cmdline.Background(exec.Command("taskkill", args...)).Run()
 }
 
 func signalOf(ps *os.ProcessState) string { return "" }

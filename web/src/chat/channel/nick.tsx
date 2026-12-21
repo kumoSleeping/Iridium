@@ -12,7 +12,11 @@ import { ahead } from "../../prefetch";
 import { PopSurface } from "../../ui";
 import { cardAhead } from "./gate";
 import { Face, MemberPic } from "./face";
-import { agentID, localSession, who } from "../../who";
+import { useHostAccess } from "../../data";
+import { sessionQuotaQ } from "../../chats";
+import { getCarried } from "../../store";
+import type { SessionState as LiveSession } from "../../api/types.gen";
+import { agentID, localSession, recordOf, who } from "../../who";
 import { InQuote } from "../inquote";
 import { Worded } from "../mention";
 import { fromSatori } from "../refs";
@@ -113,10 +117,21 @@ function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
   const ch = useContext(Nicks);
   const inQuote = useContext(InQuote);
   const qc = useQueryClient();
+  const full = useHostAccess();
   const [open, setOpen] = useState(false);
   const key = useRef<HTMLButtonElement>(null);
   const color = useAgentColor(m);
   if (!ch) return <>{m.nick}</>;
+  const prefetch = () => {
+    cardAhead(qc, m.member);
+    if (!m.person && full) {
+      const sid = recordOf(m);
+      if (sid) {
+        const st = getCarried<LiveSession>(`session:${sid}`);
+        void qc.prefetchQuery(sessionQuotaQ(sid, st?.model));
+      }
+    }
+  };
   const body = (
     <>
       <Marked color={color} wrap>
@@ -131,7 +146,7 @@ function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         render={
-          <button ref={key} type="button" {...ahead(() => cardAhead(qc, m.member))} className={`${LINK} underline decoration-ink-4 underline-offset-2 hover:decoration-ink-2`}>
+          <button ref={key} type="button" {...ahead(prefetch)} className={`${LINK} underline decoration-ink-4 underline-offset-2 hover:decoration-ink-2`}>
             {body}
           </button>
         }

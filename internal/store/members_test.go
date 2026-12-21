@@ -91,3 +91,46 @@ func TestChangeAccessHarnessDerivesBashAndOrthogonalGroups(t *testing.T) {
 		t.Fatalf("管理成员 keeps picked groups: %+v", a)
 	}
 }
+
+// Legacy paired computers with empty apps.type still resolve owner and accept roster updates
+// when present in the machines table (matching routes_apps.go). Non-computer apps stay excluded.
+func TestLegacyComputerEmptyTypeAccess(t *testing.T) {
+	t.Parallel()
+	st, _ := open(t)
+	g, err := gate.New(gate.Config{Self: st.Node(), Store: st.Gate()})
+	must(t, err)
+	defer g.Close()
+	owner, err := g.CreateWebLogin("owner")
+	must(t, err)
+	peer, err := g.CreateWebLogin("peer")
+	must(t, err)
+	comp, _, err := g.CreateApp("oldmac", "")
+	must(t, err)
+	bot, _, err := g.CreateApp("plainbot", "")
+	must(t, err)
+	_, err = g.SetOwner(comp.ID, owner.ID)
+	must(t, err)
+	_, err = g.SetOwner(bot.ID, owner.ID)
+	must(t, err)
+	must(t, st.SetMachine(comp.ID, []byte(`{"os":"darwin"}`)))
+
+	ownerWho := st.Node() + "/" + owner.ID
+	peerWho := st.Node() + "/" + peer.ID
+	m, err := st.AccessList(comp.ID)
+	must(t, err)
+	if m.Master != ownerWho {
+		t.Fatalf("legacy computer master = %q, want %q", m.Master, ownerWho)
+	}
+	must(t, st.ChangeAccess(comp.ID, peerWho, ownerWho, &Access{Bash: true}))
+	m, err = st.AccessList(comp.ID)
+	must(t, err)
+	if !m.Users[peerWho].Bash {
+		t.Fatalf("legacy computer grant missing: %+v", m.Users)
+	}
+	// An unrecorded app with empty type must not be treated as a computer.
+	bm, err := st.AccessList(bot.ID)
+	must(t, err)
+	if bm.Master != "" {
+		t.Fatalf("non-computer app resolved master %q", bm.Master)
+	}
+}

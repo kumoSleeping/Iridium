@@ -350,7 +350,7 @@ export function MachineRoster({ machine, manage }: { machine: string; manage: bo
   const wild: Member = {
     who: wildcard,
     name: t("link.localEveryone"),
-    line: t("roster.hereEveryoneLine"),
+    line: t("roster.hereEveryoneLine", { node: apps?.ownName || "Iridium" }),
     ...(wildGrant ? { grant: wildGrant } : {}),
     // An agent kind's: its Master's alone (Members do not change one another's).
     editable: manage && (use !== "agent" || isMaster(me)),

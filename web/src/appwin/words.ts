@@ -217,6 +217,8 @@ const EN: Record<string, string> = {
   未设置: "Not set",
   清除: "Clear",
   快捷键已被占用或无法注册: "Shortcut unavailable or already in use",
+  共享成员: "Shared access",
+  "前往 {name} 调整": "Manage in {name}",
 };
 
 type Lang = "zh" | "en";

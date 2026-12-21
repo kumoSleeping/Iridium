@@ -26,3 +26,22 @@ func TestAPIKey(t *testing.T) {
 		t.Fatalf("stored file first: %q", k)
 	}
 }
+
+func TestOfficialBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want bool
+	}{
+		{"https://api.deepseek.com", true},
+		{"https://api.deepseek.com/v1", true},
+		{"https://api.deepseek.com:443/v1", true},
+		{"https://api.deepseek.com.example.com", false},
+		{"https://api.deepseek.com:8443", false},
+		{"http://api.deepseek.com", false},
+		{"https://relay.example.com", false},
+	} {
+		if got := officialBaseURL(tc.base); got != tc.want {
+			t.Errorf("officialBaseURL(%q) = %v, want %v", tc.base, got, tc.want)
+		}
+	}
+}
