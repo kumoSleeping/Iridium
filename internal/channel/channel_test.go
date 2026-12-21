@@ -534,3 +534,32 @@ func TestHandoffNeed(t *testing.T) {
 	}
 	check(second, "", "failed", false)
 }
+
+func TestFinalConcurrentWithRevise(t *testing.T) {
+	s, r, _ := rig(t)
+	r.blocks["s1"] = nil
+	for range 20 {
+		m, err := s.Begin("room", "s1", "handoff", false, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			s.Final(m)
+		}()
+		go func() {
+			defer wg.Done()
+			woken := true
+			s.Revise("room", m.Seq, nil, func(d *Data) {
+				d.Wait = &WaitNote{Text: "review", Targets: []WaitWho{{Kind: "agent", ID: "b", Woken: &woken}}}
+			})
+		}()
+		wg.Wait()
+		got, ok := s.Get("room", m.Seq)
+		if !ok || !got.D.Final || got.D.Wait == nil || len(got.D.Wait.Targets) != 1 || got.D.Wait.Targets[0].Woken == nil || !*got.D.Wait.Targets[0].Woken {
+			t.Fatalf("seq %d lost concurrent update: %+v", m.Seq, got.D)
+		}
+	}
+}

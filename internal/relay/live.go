@@ -470,8 +470,9 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 		st.text.Reset()
 		return
 	}
-	resumed := st.resumed != 0 && st.resumed == st.carrier && strings.TrimSpace(st.last) == strings.TrimSpace(text)
 	clean, status := satori.ExtractStatus(text)
+	resumed := st.resumed != 0 && st.resumed == st.carrier &&
+		(strings.TrimSpace(st.last) == strings.TrimSpace(text) || (clean != "" && strings.TrimSpace(st.last) == strings.TrimSpace(clean)))
 	var waitNote *channel.WaitNote
 	if status.Has {
 		waitNote = r.applyStatus(ch, id, st.turn, st.seq, status)

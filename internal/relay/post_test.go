@@ -427,3 +427,26 @@ func TestProgressMentionLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestResumedMentionWithStatusTagDoesNotDoubleWake(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 1, "a", "b")
+	g.withFacts("a", "b")
+	g.called("a", "t1", "c1", 1)
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart})
+	// Simulate a mid-turn restart recovery where st.last holds the persisted
+	// clean text (status tag stripped) while the replayed notice still carries it.
+	g.r.mu.Lock()
+	st := g.r.live["a"]
+	g.r.mu.Unlock()
+	m, err := g.log.Begin("c1", "a", `Check <at name="b"/>`, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.ch, st.carrier, st.resumed, st.last = "c1", m.Seq, m.Seq, m.Text
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Check <at name=\"b\"/>\n<iridium:working/>"})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnEnd})
+	if got := g.ss.given("b"); len(got) != 0 {
+		t.Fatalf("resumed replay with status tag woke b: %+v", got)
+	}
+}

@@ -768,6 +768,8 @@ func (s *Service) Final(m Message) Message {
 	if m.D.Final || m.Seq == 0 {
 		return m
 	}
+	unlock := s.lock(m.Channel)
+	defer unlock()
 	m.D.Final = true
 	// Read again: it may have been found in the record meanwhile.
 	if cur, ok, err := s.st.ChannelMessage(m.Channel, m.Seq); err == nil && ok {
