@@ -797,7 +797,14 @@ func (s *Server) lastSaid(m channel.Message, over map[string]store.Overlay) *api
 			text = strings.TrimSpace(text + " " + word)
 		}
 	}
-	last := &api.LastSaid{Role: "user", Text: head(text, 200), From: m.Name, At: m.At, Writing: m.D.Writing}
+	if strings.TrimSpace(text) == "" && m.D.Wait != nil {
+		text = m.D.Wait.Text
+	}
+	text = head(text, 200)
+	if text == "" {
+		return nil
+	}
+	last := &api.LastSaid{Role: "user", Text: text, From: m.Name, At: m.At, Writing: m.D.Writing}
 	if id, agent := s.sessionOf(m.Author); agent {
 		last.Role, last.From, last.Nick, last.Session, last.Color = "assistant", "", s.ch.Shown(id), id, s.agentColor(id, over)
 	} else if app, login, ok := strings.Cut(m.Author, "/"); ok {

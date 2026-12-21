@@ -2022,33 +2022,40 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 		if slices.ContainsFunc(l, func(w remoteWords) bool { return w.Seq > seq }) {
 			return
 		}
-		// Its row: the last words, when.
+		// Its row: the last words, when. Keep the existing preview when a status-only message
+		// (e.g. a trailing <iridium:working/>) carries no words of its own.
+		text := head(satori.Plain(satori.Parse(satori.WithNames(m.Content, s.nameOfID)), nil), 200)
+		if text == "" {
+			text = head(remoteWaitText(m), 200)
+		}
 		for i, c := range n.Channels {
 			if c.ID == ch && c.Data != nil {
 				d := *c.Data
-				d.Last = &api.LastSaid{Role: "user", Text: satori.Plain(satori.Parse(satori.WithNames(m.Content, s.nameOfID)), nil), At: m.CreatedAt}
-				if m.User != nil {
-					d.Last.Nick = cmp.Or(m.User.Name, m.User.ID)
-				}
-				if kind != channel.KindUser {
-					d.Last.Role = "assistant"
-					var sess string
+				if text != "" {
+					d.Last = &api.LastSaid{Role: "user", Text: text, At: m.CreatedAt}
 					if m.User != nil {
-						_, sess, _ = ident.Session(m.User.ID)
+						d.Last.Nick = cmp.Or(m.User.Name, m.User.ID)
 					}
-					for _, ag := range d.Agents {
-						if (sess != "" && ag.Session == sess) || (sess == "" && d.Last.Nick != "" && ag.Nick == d.Last.Nick) {
-							d.Last.Session, d.Last.Color = ag.Session, ag.Color
-							break
+					if kind != channel.KindUser {
+						d.Last.Role = "assistant"
+						var sess string
+						if m.User != nil {
+							_, sess, _ = ident.Session(m.User.ID)
 						}
-					}
-				} else {
-					// A person's: by name and whole ID, as this node's rows are (lastSaid), so
-					// the row says 你： for the one looking and the name for another (kumo #118:
-					// "undefined:" as the words came).
-					if m.User != nil {
+						for _, ag := range d.Agents {
+							if (sess != "" && ag.Session == sess) || (sess == "" && d.Last.Nick != "" && ag.Nick == d.Last.Nick) {
+								d.Last.Session, d.Last.Color = ag.Session, ag.Color
+								break
+							}
+						}
+					} else if m.User != nil {
+						// A person's: by name and whole ID, as this node's rows are (lastSaid), so
+						// the row says 你： for the one looking and the name for another (kumo #118:
+						// "undefined:" as the words came).
 						d.Last.From, d.Last.FromTerminal, d.Last.Nick = m.User.Name, m.User.ID, ""
 					}
+				}
+				if kind == channel.KindUser {
 					d.Needs = ""
 					d.NeedsFor = nil
 					d.NeedsNames = nil
@@ -2083,6 +2090,19 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 		s.remoteAts(app, ch, seq, m)
 		s.unreadSoon(ch)
 	}
+}
+
+func remoteWaitText(m *satori.Message) string {
+	d, ok := m.Data.(map[string]any)
+	if !ok {
+		return ""
+	}
+	w, ok := d["wait"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	t, _ := w["text"].(string)
+	return t
 }
 
 // remoteGuildEvent takes guild-added, guild-updated or guild-removed of Iridium app (a group it

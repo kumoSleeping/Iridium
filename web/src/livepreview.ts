@@ -15,6 +15,10 @@ const active = new Set<string>();
 function show(id: string, message: Preview) {
   const text = firstWords(fromSatori(message.text), 200);
   const prev = getCarried<Preview>(key(id));
+  if (!text) {
+    if (prev?.seq === message.seq) clear(id);
+    return;
+  }
   if (prev?.seq === message.seq && prev.text === text) return;
   active.add(id);
   setCarried(key(id), { ...message, text });
@@ -50,10 +54,15 @@ events.add((e) => {
   const kind = m._data?.kind ?? e._data?.kind;
   if (kind !== "progress" && kind !== "reply" && kind !== "user") return;
   if (!m.created_at || !Number.isSafeInteger(seq) || (prev && seq < prev.seq)) return;
-  if (kind === "user" || (!m._data?.writing && seq !== prev?.seq)) return clear(id);
+  const text = blockOf(m).text || m._data?.wait?.text || "";
+  if (kind === "user") return clear(id);
+  if (!m._data?.writing && seq !== prev?.seq) {
+    if (firstWords(fromSatori(text), 200)) clear(id);
+    return;
+  }
 
   // A live edit carries the full message, including any work and attachment elements.
-  show(id, { seq, role: "assistant", at: m.created_at, session: m._data?.session, nick: m.user?.name, text: blockOf(m).text ?? "" });
+  show(id, { seq, role: "assistant", at: m.created_at, session: m._data?.session, nick: m.user?.name, text });
 });
 
 // A list in flight can still show the first word after the final edit. Hand back to the
@@ -64,7 +73,7 @@ onCarried((k) => {
   for (const { id, last } of rows ?? []) {
     if (!active.has(id) || !last?.at) continue;
     const p = getCarried<Preview>(key(id))!;
-    if (last.at > p.at || (last.at === p.at && !last.writing)) clear(id);
+    if ((last.text && last.at > p.at) || (last.at === p.at && !last.writing)) clear(id);
   }
 });
 
@@ -80,7 +89,7 @@ opened.add((node) => {
 export function useLastSaid(s: Session): LastSaid | undefined {
   const p = useCarried<Preview>(s.channel ? key(s.id) : null);
   const last = s.last;
-  if (!p?.text || (last?.at ?? 0) > p.at) return last;
+  if (!p?.text || (last?.text && (last.at ?? 0) > p.at)) return last;
   if (last?.at !== p.at) return p;
   if (last.role !== "assistant" || (last.session && last.session !== p.session)) return last;
   return { ...last, text: p.text };

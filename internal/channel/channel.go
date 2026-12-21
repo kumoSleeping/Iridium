@@ -797,17 +797,28 @@ func (s *Service) List(channel string, before, after int64, limit int) ([]Messag
 }
 
 // Latest is the last thing someone said in the channel, including the words streamed so far.
+// Messages with no previewable content (e.g. a trailing <iridium:working/> with no words, files,
+// or wait text) are skipped so the channel preview does not turn blank.
 func (s *Service) Latest(channel string) (Message, bool) {
 	rows, err := s.st.ChannelMessages(channel, 0, -1, 20)
 	if err != nil {
 		return Message{}, false
 	}
 	for i := len(rows) - 1; i >= 0; i-- {
-		if m := read(rows[i]); m.Kind == KindUser || m.Kind == KindSaid {
-			return s.WithDraft(m), true
+		m := read(rows[i])
+		if m.Kind != KindUser && m.Kind != KindSaid {
+			continue
+		}
+		m = s.WithDraft(m)
+		if hasPreview(m) {
+			return m, true
 		}
 	}
 	return Message{}, false
+}
+
+func hasPreview(m Message) bool {
+	return strings.TrimSpace(m.Text) != "" || len(m.D.Files) > 0 || (m.D.Wait != nil && strings.TrimSpace(m.D.Wait.Text) != "")
 }
 
 // Search are channel's messages that have all of words, the latest limit of them, in order.

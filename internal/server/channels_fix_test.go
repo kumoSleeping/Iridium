@@ -528,3 +528,109 @@ func TestChannelLastSaidColor(t *testing.T) {
 		t.Fatalf("cleared color still present on last: %+v", row.Last)
 	}
 }
+
+// A trailing status-only agent message (e.g. only <iridium:working/> with no body text) must not
+// leave the channel preview blank ("Nick: "); it falls back to the previous spoken message, uses
+// wait text when present, or leaves Last nil if nothing has words yet.
+func TestChannelLastSaidSkipsEmptyStatusMessages(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "hello"})
+	l.waitReply("web", ch, "ok: hello")
+	ag := l.agentOf(ch)
+
+	addStatus := func(channelID string, w *channel.WaitNote) {
+		t.Helper()
+		m, err := l.s.ch.Begin(channelID, ag, "", false, 0)
+		if err != nil {
+			t.Fatalf("begin status-only message: %v", err)
+		}
+		if _, ok := l.s.ch.Revise(channelID, m.Seq, nil, func(d *channel.Data) {
+			d.Final = true
+			d.Wait = w
+		}); !ok {
+			t.Fatalf("revise status-only message failed")
+		}
+	}
+
+	// Trailing <iridium:working/> with no text keeps the preceding reply as preview.
+	addStatus(ch, &channel.WaitNote{Working: true})
+	row, ok := l.s.channelRow(ch)
+	if !ok || row.Last == nil || row.Last.Text != "ok: #1: hello" {
+		t.Fatalf("after working-only message: got ok=%v last=%+v, want text %q", ok, row.Last, "ok: #1: hello")
+	}
+
+	// Trailing status-only message with a wait note previews the wait text.
+	addStatus(ch, &channel.WaitNote{Text: "确认方案后继续"})
+	row, ok = l.s.channelRow(ch)
+	if !ok || row.Last == nil || row.Last.Text != "确认方案后继续" {
+		t.Fatalf("after wait-note-only message: got ok=%v last=%+v, want text %q", ok, row.Last, "确认方案后继续")
+	}
+
+	// A channel whose only message is status-only has nil Last rather than empty Text.
+	bare := l.create(200, "web", api.NewSession{Cwd: atHost(l.work)})
+	addStatus(bare, &channel.WaitNote{Working: true})
+	row, ok = l.s.channelRow(bare)
+	if !ok || row.Last != nil {
+		t.Fatalf("bare channel with only working tag: got ok=%v last=%+v, want nil Last", ok, row.Last)
+	}
+}
+
+// A remote Link event for a status-only message (empty content, e.g. <iridium:working/>) must
+// preserve the cached Last preview instead of overwriting it with empty text.
+func TestRemoteEventPreservesLastOnEmptyStatusMessage(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	const app = "peer"
+	const ch = "peer/c1"
+	l.s.remotes.update(l.s, app, func(n *remoteNode) {
+		n.Channels = []satori.Channel{{
+			ID:   ch,
+			Name: "Peer Room",
+			Data: &api.Session{
+				ID:      ch,
+				Channel: true,
+				Title:   "Peer Room",
+				Last:    &api.LastSaid{Role: "assistant", Nick: "Satoshi", Text: "正在排查问题", At: 1000},
+			},
+		}}
+	})
+
+	lastOf := func() *api.LastSaid {
+		var got *api.LastSaid
+		l.s.remotes.read(l.s, app, func(n *remoteNode) {
+			got = n.Channels[0].Data.Last
+		})
+		return got
+	}
+
+	l.s.remoteEvent(app, satori.Event{
+		Type:    "message-created",
+		Channel: &satori.Channel{ID: "c1"},
+		Message: &satori.Message{
+			ID:        "12",
+			Content:   "",
+			CreatedAt: 2000,
+			User:      &satori.User{ID: "peer/agent:s1", Name: "Satoshi"},
+			Data:      map[string]any{"kind": "reply", "wait": map[string]any{"working": true}},
+		},
+	})
+	if got := lastOf(); got == nil || got.Text != "正在排查问题" {
+		t.Fatalf("working-only remote event overwrote preview: got %+v", got)
+	}
+
+	l.s.remoteEvent(app, satori.Event{
+		Type:    "message-created",
+		Channel: &satori.Channel{ID: "c1"},
+		Message: &satori.Message{
+			ID:        "13",
+			Content:   "",
+			CreatedAt: 3000,
+			User:      &satori.User{ID: "peer/agent:s1", Name: "Satoshi"},
+			Data:      map[string]any{"kind": "reply", "wait": map[string]any{"text": "等确认"}},
+		},
+	})
+	if got := lastOf(); got == nil || got.Text != "等确认" {
+		t.Fatalf("wait-text remote event preview: got %+v, want %q", got, "等确认")
+	}
+}

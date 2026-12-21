@@ -383,7 +383,10 @@ export function useSaidLine() {
     }
     return yours(l) ? t("jump.you") : l.from ? `${l.from}: ` : "";
   };
-  return (l?: LastSaid, of?: Pick<Session, "subagent" | "parent" | "workflow">) => l && `${l.role === "user" ? by(l, of) : ""}${l.text}`;
+  return (l?: LastSaid, of?: Pick<Session, "subagent" | "parent" | "workflow">) => {
+    const text = l?.text.trim();
+    return text ? `${l!.role === "user" ? by(l!, of) : ""}${text}` : undefined;
+  };
 }
 
 export type { Me, Settings, UpdateState, Workspace };

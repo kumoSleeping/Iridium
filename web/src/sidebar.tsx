@@ -2129,10 +2129,11 @@ let saidNow: ReturnType<typeof useSaidLine> = () => undefined;
  *  menu, and position. A channel with no messages shows its agents' names. */
 function SessionPreview({ s, one, members }: { s: Session; one?: StackMember; members: ReturnType<typeof useListed> }) {
   const last = useLastSaid(s);
-  if (last?.role === "user") return saidNow(last, s);
+  const text = last?.text.trim() ?? "";
+  if (last?.role === "user" && text) return saidNow(last, s);
   const agents = s.agents;
   const colorAt = (i: number) => (members?.[i] ? members[i].color || undefined : agents?.[i]?.color || undefined);
-  if (!last) {
+  if (!last || !text) {
     const names = isMulti(s) && agents?.flatMap((a, i) => (a.nick ? [{ nick: a.nick, color: colorAt(i), key: a.session || String(i) }] : []));
     if (!names || !names.length) return one ? agentName(one.agent) : s.channel ? "" : agentName(s.agent);
     return names.map((m, i) => (
@@ -2154,7 +2155,7 @@ function SessionPreview({ s, one, members }: { s: Session; one?: StackMember; me
       <Marked color={color} inline className={color ? "text-ink-2" : undefined}>
         {last.nick || agents?.[i]?.nick || agentName(one?.agent ?? s.agent)}
       </Marked>
-      {`: ${last.text}`}
+      {`: ${text}`}
     </>
   );
 }
