@@ -1532,6 +1532,7 @@ export const zh = {
   "app.runLocal": "在本机运行 Iridium",
   "app.run": "运行",
   "app.settings": "APP 设置",
+  "app.consoleUpgrade": "请升级桌面端以使用本机控制台",
   "app.notInApp": "未在 APP 中打开",
   "app.downloadTitle": "下载桌面端",
   "app.downloadKey": "下载",

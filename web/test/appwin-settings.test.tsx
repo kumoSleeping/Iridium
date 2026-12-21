@@ -1,6 +1,5 @@
-// Phase 2: All desktop App Settings live in local mygo://localhost (#console + #prefs);
-// server web SettingsWindow (manage.tsx) strips all injected desktop settings and shows the
-// download page only in regular browsers (!appState).
+// Desktop settings live in the local console. The server page offers downloads in browsers
+// and an upgrade path to desktop clients that still send the old settings request.
 import { Tooltip } from "@base-ui/react/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
@@ -13,7 +12,7 @@ import type { ConsoleState } from "../src/appwin/console";
 import { HomeRoot } from "../src/appwin/main";
 import { setLang, t } from "../src/i18n";
 import { SettingsWindow } from "../src/manage";
-import { go } from "../src/route";
+import { go, route, useRoute } from "../src/route";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -377,6 +376,51 @@ describe("local #console + #prefs & web Settings desktop injection removal", () 
     await act(async () => host.querySelector<HTMLElement>('[data-flip="settings:ir"]')!.click());
     expect(host.textContent).not.toContain(t("app.localServer"));
 
+    await act(async () => root.unmount());
+  });
+
+  test("legacy desktop settings opens the upgrade page and uses the desktop updater", async () => {
+    const invoke = vi.fn();
+    Object.assign(window, { _wails: { invoke } });
+    const app = { app: "ir-app", version: "b.76cfc7b", os: "windows", servers: [], update: "" };
+    const press = () => tell({ openSettings: { tab: "app", toggle: true } });
+    function Settings() {
+      const r = useRoute();
+      return r.name === "settings" ? (
+        <SettingsWindow fullPage tab={r.tab} theme="light" setTheme={() => {}} onClose={() => {}} />
+      ) : null;
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+      tell({ ...app, updateError: "context deadline exceeded" });
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Tooltip.Provider>
+            <Settings />
+          </Tooltip.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => press());
+    expect(host.textContent).toContain(app.version);
+    expect(host.textContent).toContain("context deadline exceeded");
+    expect(host.textContent).toContain(`irm ${INSTALL_PS1} | iex`);
+    expect(host.querySelector('[data-flip="settings:app"]')).toBeNull();
+    const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === label)!;
+    await act(async () => button(t("app.check")).click());
+    expect(invoke).toHaveBeenLastCalledWith("ir:update");
+    await act(async () => tell({ ...app, updatePct: 37 }));
+    expect(host.textContent).toContain(t("app.downloadingPct", { n: 37 }));
+
+    await act(async () => tell({ ...app, update: "b.219b88d" }));
+    await act(async () => button(t("app.restartTo", { v: "b.219b88d" })).click());
+    expect(invoke).toHaveBeenLastCalledWith("ir:update:restart");
+    await act(async () => press());
+    expect(route().name).toBe("home");
+    expect(host.textContent).toBe("");
     await act(async () => root.unmount());
   });
 });

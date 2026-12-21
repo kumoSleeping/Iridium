@@ -1532,6 +1532,7 @@ export const en: Dict = {
   "app.runLocal": "Run Iridium on this computer",
   "app.run": "Run",
   "app.settings": "App Settings",
+  "app.consoleUpgrade": "Update the desktop app to use the local console.",
   "app.notInApp": "Not in App",
   "app.downloadTitle": "Desktop App",
   "app.downloadKey": "Download",

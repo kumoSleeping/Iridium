@@ -1,8 +1,6 @@
-// App download & one-click install page inside the unified Web Settings window (manage.tsx) when
-// opened in a regular browser outside the desktop app. Desktop client preferences and per-server
-// controls live in the local lightweight mygo://localhost pages (#console + #prefs).
+// Browser downloads and the upgrade path for clients predating the local console.
 import { Download, ExternalLink } from "lucide-react";
-import { type ComponentType, type ReactNode, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import {
   appDownload,
   appInstallCommand,
@@ -15,6 +13,7 @@ import {
 import { Code } from "./chat/hl";
 import { useUpdate } from "./data";
 import { t, useLang } from "./i18n";
+import { ask, type AppState } from "./irapp";
 import { Field } from "./rows";
 import { Segmented } from "./segmented";
 import { CopyKey } from "./ui";
@@ -35,13 +34,47 @@ function FieldLabel({ title, sub }: { title: ReactNode; sub?: ReactNode }) {
 const LINK_KEY =
   "g-press inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-sm whitespace-nowrap text-ink hover:g-picked pointer-coarse:h-10";
 
-/** Browser-only App page inside Settings: direct download, GitHub Releases link, and OS-switched
- *  one-click install commands/scripts. */
+function AppUpgrade({ app, Block }: { app: AppState; Block: ComponentType<SettingsBlockProps> }) {
+  const [checking, setChecking] = useState(false);
+  useEffect(() => setChecking(false), [app]);
+  const check = () => {
+    setChecking(true);
+    ask("update");
+  };
+  const pct = app.updatePct;
+  return (
+    <Block>
+      <Field label={<FieldLabel title={t("app.version")} sub={app.version} />}>
+        {app.updating ? (
+          typeof pct === "number" ? t("app.updatingPct", { n: pct }) : t("app.updating")
+        ) : app.update ? (
+          <button type="button" className={LINK_KEY} onClick={() => ask("update", "restart")}>
+            {t("app.restartTo", { v: app.update })}
+          </button>
+        ) : typeof pct === "number" ? (
+          t("app.downloadingPct", { n: pct })
+        ) : checking ? (
+          t("app.checking")
+        ) : (
+          <button type="button" className={LINK_KEY} onClick={check}>
+            {t("app.check")}
+          </button>
+        )}
+      </Field>
+      {app.updateError && !checking && (
+        <div role="alert" className="px-2.5 text-xs wrap-anywhere text-err">{app.updateError}</div>
+      )}
+    </Block>
+  );
+}
+
 export function AppDownloadPage({
   Head,
   Block,
   pwa,
+  app,
 }: {
+  app: AppState | null;
   Head: ComponentType<SettingsHeadProps>;
   Block: ComponentType<SettingsBlockProps>;
   pwa?: ReactNode;
@@ -49,13 +82,18 @@ export function AppDownloadPage({
   useLang();
   const update = useUpdate().data;
   const direct = appDownload();
-  const [os, setOs] = useState<DesktopOS>(() => detectDesktopOS());
+  const [os, setOs] = useState<DesktopOS>(() => {
+    if (app?.os === "darwin") return "macos";
+    if (app?.os === "windows" || app?.os === "linux") return app.os;
+    return detectDesktopOS();
+  });
   const installCmd = appInstallCommand(os);
   const scriptUrl = appInstallScript(os);
 
   return (
     <div className="@container flex flex-col">
-      <Head name={t("app.settings")} figures={<span>{t("app.notInApp")}</span>} />
+      <Head name={t("app.settings")} figures={t(app ? "app.consoleUpgrade" : "app.notInApp")} />
+      {app && <AppUpgrade app={app} Block={Block} />}
       <Block title={t("app.downloadTitle")}>
         {direct && (
           <Field label={<FieldLabel title={direct.os} sub={formatAppSize(direct, update?.appSizes)} />}>

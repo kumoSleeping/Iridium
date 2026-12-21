@@ -39,7 +39,7 @@ import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef
 import { WinKeys } from "./appkey";
 import { AppDownloadPage } from "./appsettings";
 import { accessQ, HostRoster, isPersonLogin, linkAccessQ, MachineRoster, peerLoginsQ, TIER_KEY } from "./machineroster";
-import { ask, tellTint, useApp } from "./irapp";
+import { ask, needsAppUpgrade, tellTint, useApp } from "./irapp";
 import { install, useInstall } from "./install";
 import { api, write } from "./api/client";
 import { AllHarness, type ActorInfo, type ActorList, type Agent, type AgentQuota, type App, type Computer, type ExecAgent, type Joined, type LinkDirectPatch, type LinkDirectSettings, type Login, type MachineMember, type Need, type PendingInvite, type SecretInfo, type ServerLink, type Color, type Role } from "./api/types.gen";
@@ -268,7 +268,7 @@ export function SettingsWindow({
   const showLinks = linkRows.length > 0 || bash;
 
   const tops: string[] = ["me", "looks", "fun", "cache", "guide"];
-  if (!appState) tops.push("app");
+  if (!appState || needsAppUpgrade()) tops.push("app");
   if (seesIr) tops.push("ir");
   if (bash) tops.push("harness", "storage");
   if (seesRoles) tops.push("roles");
@@ -570,8 +570,8 @@ export function SettingsWindow({
       <CachePage />
     ) : cur === "storage" ? (
       <ServerStoragePage />
-    ) : cur === "app" && !appState ? (
-      <AppDownloadPage Head={Head} Block={Block} pwa={installHow ? <Block><InstallField /></Block> : undefined} />
+    ) : cur === "app" ? (
+      <AppDownloadPage Head={Head} Block={Block} app={appState} pwa={!appState && installHow && <Block><InstallField /></Block>} />
     ) : cur === "ir" ? (
       <IrPage host={computers.find((a) => a.host)} />
     ) : cur === "harness" ? (
