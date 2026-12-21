@@ -5,6 +5,7 @@
 // terminal comes later.
 import { Plus } from "lucide-react";
 import { t, useLang } from "../i18n";
+import { useCompositorFold } from "../fold";
 import { FIELD_LINE } from "../rows";
 import { cn, IconKey } from "../ui";
 import { openShell, showTerm, termAhead, termName, termState, useTerms } from "./open";
@@ -14,10 +15,12 @@ export function TermRows({ computer, may }: { computer: string; may: boolean }) 
   useLang();
   const list = useTerms().filter((x) => !x.ended && (x.computer || "local") === computer);
   const any = may || list.length > 0;
+  const { clipRef, curtainRef, innerRef, ever } = useCompositorFold({ open: any });
   return (
-    <div className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", any ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
-      <div className="min-h-0 overflow-hidden">
-        <section className="flex flex-col py-2">
+    <div ref={clipRef} aria-hidden={!any || undefined} inert={!any || undefined} className="fold-clip">
+      <div ref={curtainRef} className="fold-curtain">
+        <div ref={innerRef} className="fold-inner">
+          {ever && <section className="flex flex-col py-2">
           <div className="flex min-h-7 items-center">
             <span className="pt-1 text-[length:calc(11px*var(--s))] leading-4 text-ink-4">{t("tty.title")}</span>
             {may && (
@@ -35,7 +38,8 @@ export function TermRows({ computer, may }: { computer: string; may: boolean }) 
               </span>
             </button>
           ))}
-        </section>
+          </section>}
+        </div>
       </div>
     </div>
   );

@@ -24,6 +24,7 @@ test("an animation made by script only where it is listed", () => {
   expect(using(/\.animate\(/)).toEqual([
     "chat/channel/jump.ts", // the message a quote went to, lit for a moment (colour only)
     "chat/longwords.tsx", // long words opened or folded: their own height
+    "fold.ts", // compositor-only accordion/fold curtain & sibling FLIP
     "motion.ts", // sliding keys and message arrival
     "moves.ts", // rows that change places
     "usage.tsx", // the usage panel's numbers

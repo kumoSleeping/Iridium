@@ -3,6 +3,7 @@
 // from the settings so that 管理 and the cache page, which use them, do not pull the settings in.
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useCompositorFold } from "./fold";
 import { cn, intoView } from "./ui";
 
 /** fold: shut till its title is pressed (the approval modes, the user, 2026-11-06). */
@@ -85,19 +86,25 @@ export function Field({ label, children, onClick, open, extra }: { label: ReactN
 /** What a line opens, unfolding under it (its height slides; shut, it stays drawn till folded),
  *  scrolled into sight as it opens. bleed: what is in it reaches 8px out at each side, as a line's
  *  pressed ground does (-mx-2), not cut off where it unfolds. */
-export function Unfold({ open, bleed, children }: { open: boolean; bleed?: boolean; children: ReactNode }) {
-  const [shown, setShown] = useState(open);
-  if (open && !shown) setShown(true);
+export function Unfold({ open, bleed, noScroll, children }: { open: boolean; bleed?: boolean; noScroll?: boolean; children: ReactNode }) {
+  const { clipRef, curtainRef, innerRef, ever } = useCompositorFold({
+    open,
+    onOpened: noScroll ? undefined : intoView,
+  });
   return (
     <div
+      ref={clipRef}
       aria-hidden={!open || undefined}
       inert={!open || undefined}
-      onTransitionEnd={(e) => e.target === e.currentTarget && (open ? intoView(e.currentTarget) : setShown(false))}
-      className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", open ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0", bleed && "-mx-2")}
+      className={cn("fold-clip -mx-2 px-2", bleed && "-mx-4 px-2")}
     >
       {/* Its clip a little wider than what it holds: a lifted row's hairline and shadow at either
           edge were cut off by it (kumo, 2026-12-02). */}
-      <div className="-mx-2 min-h-0 overflow-hidden px-2">{shown && <div className={cn("pb-2", bleed && "flex flex-col px-2")}>{children}</div>}</div>
+      <div ref={curtainRef} className="fold-curtain">
+        <div ref={innerRef} className={cn("fold-inner pb-2", bleed && "flex flex-col px-2")}>
+          {ever && children}
+        </div>
+      </div>
     </div>
   );
 }

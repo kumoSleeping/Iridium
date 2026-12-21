@@ -545,3 +545,66 @@
     opacity: 0.45;
   }
 }
+
+/* --- compositor fold (fold.ts, members.tsx FoldCard, rows.tsx Unfold):
+   Counter-translate curtain + sibling FLIP. Runs 100% on GPU transform/opacity with zero
+   per-frame layout, style recalc, or box-shadow repaint. Overflow clip and will-change exist
+   strictly while [data-folding] is active so open dropdowns/shadows never clip and VRAM is freed. --- */
+.fold-card {
+  contain: layout style;
+}
+.fold-clip[data-fold-closed] {
+  content-visibility: hidden;
+  height: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+@supports not (content-visibility: hidden) {
+  .fold-clip[data-fold-closed] {
+    display: none;
+  }
+}
+.fold-clip[data-folding] {
+  overflow: clip;
+}
+.fold-clip[data-folding] > .fold-curtain {
+  overflow: clip;
+  will-change: transform;
+}
+.fold-clip[data-folding] > .fold-curtain > .fold-inner {
+  will-change: transform, opacity;
+}
+/* While a FoldCard is actively sliding open/closed (or acting as an ancestor curtain for a nested
+   card), suppress the 6-layer box-shadow transition on the outer wrapper and split the surface
+   onto the static head + sliding curtain so rounded corners track the bottom edge at 0 repaints. */
+.fold-card[data-folding] {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+.fold-card[data-folding] > .fold-head {
+  background-color: var(--picked);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  box-shadow:
+    inset 0 0.5px 0 var(--edge),
+    inset 0.5px 0 0 var(--edge),
+    inset -0.5px 0 0 var(--edge);
+}
+.fold-card[data-folding] > .fold-clip > .fold-curtain {
+  background-color: var(--picked);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  box-shadow:
+    inset 0 -0.5px 0 var(--edge),
+    inset 0.5px 0 0 var(--edge),
+    inset -0.5px 0 0 var(--edge);
+}
+/* Collapsed member rows inside long lists skip off-screen layout/paint via content-visibility.
+   Removed while open so g-picked's outer drop shadow is never clipped by paint containment. */
+.fold-row-cv {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 52px;
+}
+@supports not (content-visibility: auto) {
+  .fold-row-cv {
+    contain: layout style paint;
+  }
+}

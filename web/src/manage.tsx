@@ -665,8 +665,8 @@ export function SettingsWindow({
       {fullPage ? <h1 className="sr-only">{t("nav.me")}</h1> : <Dialog.Title className="sr-only">{t("nav.me")}</Dialog.Title>}
       {wide ? (
         fullPage ? (
-          <div ref={waveTint} data-tint-surface="" data-settings-desktop="" className="flex min-h-0 flex-1 bg-paper">
-            <aside className="relative flex w-[max(220px,var(--sidebar-w,292px))] shrink-0 flex-col border-r border-rail-edge bg-rail select-none [--row-bg:var(--rail)]">
+          <div data-settings-desktop="" className="flex min-h-0 flex-1 bg-paper">
+            <aside ref={waveTint} data-tint-surface="" className="relative flex w-[max(220px,var(--sidebar-w,292px))] shrink-0 flex-col border-r border-rail-edge bg-rail select-none [--row-bg:var(--rail)]">
               <div data-app-drag className="flex h-12 shrink-0 items-center gap-1.5 pr-2.5 pl-4">
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{t("nav.me")}</span>
                 <IconKey
@@ -719,8 +719,8 @@ export function SettingsWindow({
             </div>
           </div>
         ) : (
-          <div ref={waveTint} data-tint-surface="" className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)]">
-            <div className="no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail px-2 pt-3 [--row-bg:var(--rail)]">{list}</div>
+          <div className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)]">
+            <div ref={waveTint} data-tint-surface="" className="no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail px-2 pt-3 [--row-bg:var(--rail)]">{list}</div>
             {pane}
           </div>
         )
@@ -746,7 +746,7 @@ export function SettingsWindow({
           <div className="no-bar min-h-0 flex-1 overflow-y-auto px-2 pb-4">{list}</div>
         </div>
       ) : (
-        <div ref={waveTint} data-tint-surface="" data-settings-mobile="" className="flex min-h-0 flex-1 flex-col bg-paper">
+        <div data-settings-mobile="" className="flex min-h-0 flex-1 flex-col bg-paper">
           {pane}
         </div>
       )}
@@ -1097,6 +1097,7 @@ function HarnessOverviewPage({ kinds, computers, focusKey = "" }: { kinds: { age
               <FoldCard
                 key={`${kind.agent}:${focusKey === kind.agent}`}
                 who={`h:${kind.agent}`}
+                warm
                 defaultOpen={focusKey === kind.agent}
                 faint={!installed}
                 bodyClass="pr-3 pb-3 pl-3 sm:pl-[52px]"
@@ -1682,6 +1683,7 @@ function MembersOverviewPage({
           <FoldCard
             key={`m:local:${focusKey === "m:local"}`}
             who="m:local"
+            warm
             defaultOpen={focusKey === "m:local"}
             bodyClass="pr-3 pb-3 pl-3 sm:pl-[52px]"
             extra={{ "data-flip": "item:m:local", ...ahead(() => void qc.prefetchQuery(accessQ("host"))) }}
@@ -1771,8 +1773,8 @@ function BotsPage({ apps, appLogins, focusBot }: { apps: App[]; appLogins: (id: 
           <p className="m-0 px-2.5 py-2 text-xs text-ink-3">{t("manage.none")}</p>
         ) : (
           <div className="flex flex-col gap-1">
-            {sorted.map((a) => (
-              <BotFoldCard key={a.id} a={a} logins={appLogins(a.id)} defaultOpen={focusBot === a.id} />
+            {sorted.map((a, idx) => (
+              <BotFoldCard key={a.id} a={a} logins={appLogins(a.id)} defaultOpen={focusBot === a.id} warm={idx < 3} />
             ))}
           </div>
         )}
@@ -1781,7 +1783,7 @@ function BotsPage({ apps, appLogins, focusBot }: { apps: App[]; appLogins: (id: 
   );
 }
 
-function BotFoldCard({ a, logins, defaultOpen }: { a: App; logins: Login[]; defaultOpen?: boolean }) {
+function BotFoldCard({ a, logins, defaultOpen, warm }: { a: App; logins: Login[]; defaultOpen?: boolean; warm?: boolean }) {
   const me = useMe().data;
   const qc = useQueryClient();
   const canEdit = !!me && (me.admin || a.owner?.id === me.login);
@@ -1830,6 +1832,7 @@ function BotFoldCard({ a, logins, defaultOpen }: { a: App; logins: Login[]; defa
       <FoldCard
         who={a.id}
         ariaLabel={a.name}
+        warm={warm}
         defaultOpen={!!defaultOpen || !!tok}
         bodyClass="pr-3 pb-3 pl-3 sm:pl-[52px]"
         head={
@@ -3253,6 +3256,7 @@ function MyAccounts({ peers }: { peers: { peer: App; url?: string; people: Login
   return (
     <Block title={t("bind.account")}>
       <FoldCard
+        warm
         head={
           <>
             <Avatar src={me.avatar} name={me.name} size={32} pattern={me.id} />
