@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -362,8 +363,33 @@ func (s *Server) checkOffers(os []serverlink.Offer) error {
 	return nil
 }
 
-// installedOffers returns one Offer per Harness currently installed on this Iridium.
+type installedOffersCache struct {
+	mu     sync.Mutex
+	at     time.Time
+	offers []serverlink.Offer
+}
+
+const installedOffersTTL = 30 * time.Second
+
+func (s *Server) invalidateInstalledOffers() {
+	s.offersCache.mu.Lock()
+	s.offersCache.at = time.Time{}
+	s.offersCache.offers = nil
+	s.offersCache.mu.Unlock()
+}
+
+// installedOffers returns one Offer per Harness currently installed on this Iridium,
+// cached briefly to avoid repeated PATH/filesystem scans on hot Link paths.
 func (s *Server) installedOffers() []serverlink.Offer {
+	now := time.Now()
+	s.offersCache.mu.Lock()
+	if !s.offersCache.at.IsZero() && now.Sub(s.offersCache.at) < installedOffersTTL {
+		out := slices.Clone(s.offersCache.offers)
+		s.offersCache.mu.Unlock()
+		return out
+	}
+	s.offersCache.mu.Unlock()
+
 	out := make([]serverlink.Offer, 0, len(api.Agents))
 	for _, a := range agents.Describe() {
 		if s.m != nil && s.m.Missing(a.Agent) {
@@ -371,6 +397,10 @@ func (s *Server) installedOffers() []serverlink.Offer {
 		}
 		out = append(out, serverlink.Offer{Login: string(a.Agent), Agent: a.Agent})
 	}
+	s.offersCache.mu.Lock()
+	s.offersCache.at = now
+	s.offersCache.offers = slices.Clone(out)
+	s.offersCache.mu.Unlock()
 	return out
 }
 

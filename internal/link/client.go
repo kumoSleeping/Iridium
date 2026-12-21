@@ -103,7 +103,7 @@ func (m *Manager) ByApp(app string) (Link, bool) {
 	if !ok {
 		return Link{}, false
 	}
-	return m.get(id)
+	return m.Get(id)
 }
 
 func (m *Manager) Online(id string) bool {

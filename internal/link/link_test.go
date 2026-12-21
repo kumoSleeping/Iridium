@@ -233,3 +233,32 @@ func TestForwardReadRetry(t *testing.T) {
 		}
 	}
 }
+
+// Internal hot-path lookups (get, Online) must not invoke InstalledOffers (which scans PATH).
+func TestGetHotPathSkipsInstalledOffers(t *testing.T) {
+	m, err := New(filepath.Join(t.TempDir(), FileName), fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	m.InstalledOffers = func() []Offer {
+		calls++
+		return []Offer{{Login: "claude", Agent: api.AgentClaude}}
+	}
+	l, err := m.Add(Link{ID: "peer", Name: "peer", App: "there", Token: "fixture", URL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = 0
+	if _, ok := m.get(l.ID); !ok {
+		t.Fatal("missing link")
+	}
+	_ = m.Online(l.ID)
+	if calls != 0 {
+		t.Fatalf("hot-path get/Online called InstalledOffers %d times, want 0", calls)
+	}
+	got, ok := m.Get(l.ID)
+	if !ok || len(got.Offered) != 1 || calls != 1 {
+		t.Fatalf("Get: ok=%t offered=%+v calls=%d", ok, got.Offered, calls)
+	}
+}

@@ -130,6 +130,13 @@ func (m *Manager) effectiveOffers() []Offer {
 	return slices.Clone(m.InstalledOffers())
 }
 
+func (m *Manager) withOffers(l Link) Link {
+	if offers := m.effectiveOffers(); offers != nil {
+		l.Offered = offers
+	}
+	return l
+}
+
 // Start runs every link kept.
 func (m *Manager) Start() {
 	m.mu.Lock()
@@ -374,7 +381,13 @@ func (m *Manager) Tokens() map[string]string {
 }
 
 // Get is link id as kept now (its TOKEN with it: never given out).
-func (m *Manager) Get(id string) (Link, bool) { return m.get(id) }
+func (m *Manager) Get(id string) (Link, bool) {
+	l, ok := m.get(id)
+	if !ok {
+		return Link{}, false
+	}
+	return m.withOffers(l), true
+}
 
 func (m *Manager) initialize(l Link, who string) error {
 	if l.ReceiveOnly || l.App == "" || l.Token == "" || m.InitAccess == nil {
@@ -491,7 +504,10 @@ func (m *Manager) DropMasters(grant func(id, who string) error) (int, error) {
 // Outgoing excludes transports used only to reach an incoming Link.
 func (m *Manager) Outgoing(id string) (Link, bool) {
 	l, ok := m.get(id)
-	return l, ok && !l.ReceiveOnly
+	if !ok || l.ReceiveOnly {
+		return Link{}, false
+	}
+	return m.withOffers(l), true
 }
 
 func (m *Manager) SetScope(id string, p api.ServerLinkPatch) error {
@@ -529,18 +545,13 @@ func (m *Manager) edit(id string, change func(*Link)) error {
 	return err
 }
 
-// get is link id as kept now.
+// get is link id as kept now (fast in-memory lookup; callers needing Offered use Get/withOffers).
 func (m *Manager) get(id string) (Link, bool) {
-	offers := m.effectiveOffers()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, l := range m.links {
 		if l.ID == id {
-			if offers != nil {
-				l.Offered = offers
-			} else {
-				l.Offered = slices.Clone(l.Offered)
-			}
+			l.Offered = slices.Clone(l.Offered)
 			l.Declined = slices.Clone(l.Declined)
 			return l, true
 		}
@@ -604,6 +615,9 @@ func (m *Manager) dial(ctx context.Context, id string) {
 	if !m.paired(ctx, id) {
 		return
 	}
+	// Ensure the peer app exists locally before dialing so ServePeer does not close the
+	// first yamux session while waiting for backOwed to run prepareBack.
+	_, _ = m.prepareBack(ctx, id)
 	m.wg.Go(func() { m.drivePeer(ctx, id) })
 	wait := time.Second
 	for ctx.Err() == nil {
@@ -721,6 +735,7 @@ func (m *Manager) paired(ctx context.Context, id string) bool {
 // pairAsk asks B to pair l: what B answers kept (the request and its code), or that it refused.
 // An error: B not reached, or busy (asked again).
 func (m *Manager) pairAsk(ctx context.Context, l Link) error {
+	l = m.withOffers(l)
 	req := api.PairRequest{Name: l.As, Type: "iridium", Program: "Iridium", Back: m.local.Origin(), Node: m.local.Node()}
 	for _, o := range l.Offered {
 		req.Logins = append(req.Logins, api.PairLogin{ID: o.Login, Name: o.Login})
@@ -977,7 +992,7 @@ func (m *Manager) waiting(id string) bool {
 // askLogins speaks at B as each offered login of link id not approved there yet (login.get): a
 // new one is a login B's people approve once (login_pending); each one's state kept.
 func (m *Manager) askLogins(ctx context.Context, id string) {
-	l, ok := m.get(id)
+	l, ok := m.Get(id)
 	if !ok {
 		return
 	}

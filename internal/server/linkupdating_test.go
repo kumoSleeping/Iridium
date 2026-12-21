@@ -62,7 +62,8 @@ func TestLinkUpdatingNoticeAndForwardErrors(t *testing.T) {
 		}
 	}
 
-	// Verify /v1/internal/apps reports Online=false, Updating=true on both App and ServerLink.
+	// Verify /v1/internal/apps reports Online=false, Updating=true on App, and the inbound
+	// transport link view reports Connected=false, Updating=true.
 	var apps api.Apps
 	b.want(200, "web", "GET", "/v1/internal/apps", nil, &apps)
 	var gotApp *api.App
@@ -76,9 +77,10 @@ func TestLinkUpdatingNoticeAndForwardErrors(t *testing.T) {
 		t.Fatalf("App for A = %+v, want Online=false Updating=true", gotApp)
 	}
 	var gotLink *api.ServerLink
-	for i := range apps.Links {
-		if apps.Links[i].App == a.s.self {
-			gotLink = &apps.Links[i]
+	for _, lv := range b.s.links.List() {
+		if lv.App == a.s.self {
+			v := lv
+			gotLink = &v
 			break
 		}
 	}
@@ -228,6 +230,20 @@ func TestLinkPeerRedialDuringRestartStaysUpdating(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("B did not enter updating: online=%v updating=%v", b.s.nodeOnline(a.s.self), b.s.nodeUpdating(a.s.self))
 		}
+	}
+
+	// Outgoing ServerLink for A in /v1/internal/apps reports Connected=false, Updating=true.
+	var apps api.Apps
+	b.want(200, "web", "GET", "/v1/internal/apps", nil, &apps)
+	var gotLink *api.ServerLink
+	for i := range apps.Links {
+		if apps.Links[i].App == a.s.self {
+			gotLink = &apps.Links[i]
+			break
+		}
+	}
+	if gotLink == nil || gotLink.Connected || !gotLink.Updating {
+		t.Fatalf("ServerLink for A = %+v, want Connected=false Updating=true", gotLink)
 	}
 
 	// Direct peer dial to A must receive 503 starting with Retry-After: 1.

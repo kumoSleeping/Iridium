@@ -175,6 +175,7 @@ func (s *Server) runProgram(req programRequest, row programState) {
 		if row.Changed != previous {
 			publish("verify")
 			inspect()
+			s.invalidateInstalledOffers()
 			s.publishAllLinkAccess()
 			if err == nil && (row.Path == "") != (req.Action == "uninstall") {
 				err = fmt.Errorf("unexpected executable after %s: %s", req.Action, row.Path)

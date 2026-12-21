@@ -65,7 +65,7 @@ func (m *Manager) driveSessions(ctx context.Context, id string) {
 					}
 				}
 			}()
-			err = srv.ServeSessions(cctx, l, sessions.NewWS(ws))
+			err = srv.ServeSessions(cctx, m.withOffers(l), sessions.NewWS(ws))
 			cancel()
 			ws.CloseNow()
 			if !errors.Is(err, sessions.ErrPeerOld) && !errors.Is(err, sessions.ErrHereOld) {

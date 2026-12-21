@@ -460,6 +460,7 @@ func (m *Manager) PeerDial(ctx context.Context, app string) (net.Conn, error) {
 // Iridium with no such route (older) is asked again once a minute.
 func (m *Manager) drivePeer(ctx context.Context, id string) {
 	said := ""
+	fastWait := 50 * time.Millisecond
 	for wait := time.Second; ctx.Err() == nil; {
 		l, ok := m.get(id)
 		if !ok || l.URL == "" {
@@ -471,6 +472,7 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 			case <-gone:
 			}
 			wait = time.Second
+			fastWait = 50 * time.Millisecond
 			continue
 		}
 		ws, resp, err := websocket.Dial(ctx, wsURL(l.URL)+PeerPath, &websocket.DialOptions{
@@ -495,7 +497,20 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 				l.App = app
 			}
 			said, wait = "", time.Second
+			next := m.peerNext()
+			attached := time.Now()
 			_ = m.AttachPeer(l.App, m.local.Node(), websocket.NetConn(ctx, ws, websocket.MessageBinary), true)
+			if time.Since(attached) >= time.Second || m.PeerGone(l.App) != nil {
+				fastWait = 50 * time.Millisecond
+				continue
+			}
+			select {
+			case <-ctx.Done():
+			case <-next:
+				fastWait = 50 * time.Millisecond
+			case <-time.After(fastWait):
+				fastWait = min(fastWait*2, time.Second)
+			}
 			continue
 		case handoff.Starting(resp):
 			if l.App != "" {

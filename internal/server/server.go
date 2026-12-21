@@ -235,7 +235,8 @@ type Server struct {
 	stopList func()
 	listWG   sync.WaitGroup // list and side subscriptions, including an in-flight side refresh
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
-	links *serverlink.Manager
+	links      *serverlink.Manager
+	offersCache installedOffersCache
 	// peerCore: the core as webHandler made it, which serves another Iridium's requests on its
 	// connection with this one (ServePeer).
 	peerCore atomic.Pointer[http.Handler]
