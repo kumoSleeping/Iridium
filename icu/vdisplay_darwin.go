@@ -5,7 +5,6 @@ package icu
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
 	"math"
 	"os"
 	"os/exec"
@@ -25,14 +24,26 @@ type cgSize struct {
 }
 
 const (
-	axValueCGPointType    = 1
-	axValueCGSizeType     = 2
-	cgConfigureForSession = 1
+	axValueCGPointType       = 1
+	axValueCGSizeType        = 2
+	cgConfigureForSession    = 1
+	virtualDisplayVendorID   = uint32(0x4952)
+	virtualDisplayProductID  = uint32(0x1337)
+	virtualDisplaySerialBase = uint32(0x49520001)
 )
+
+type displayIdentity struct {
+	Vendor uint32
+	Model  uint32
+	Serial uint32
+}
 
 type darwinVDispAPI struct {
 	dispatchQueueCreate   func(label string, attr uintptr) uintptr
 	displayIsInMirrorSet  func(display uint32) bool
+	displayVendorNumber   func(display uint32) uint32
+	displayModelNumber    func(display uint32) uint32
+	displaySerialNumber   func(display uint32) uint32
 	beginDisplayConfig    func(cfg *uintptr) int32
 	configDisplayMirror   func(cfg uintptr, display uint32, master uint32) int32
 	configDisplayOrigin   func(cfg uintptr, display uint32, x, y int32) int32
@@ -76,6 +87,9 @@ func loadVDispAPI() (*darwinVDispAPI, error) {
 		api := &darwinVDispAPI{}
 		purego.RegisterLibFunc(&api.dispatchQueueCreate, purego.RTLD_DEFAULT, "dispatch_queue_create")
 		purego.RegisterLibFunc(&api.displayIsInMirrorSet, cg, "CGDisplayIsInMirrorSet")
+		purego.RegisterLibFunc(&api.displayVendorNumber, cg, "CGDisplayVendorNumber")
+		purego.RegisterLibFunc(&api.displayModelNumber, cg, "CGDisplayModelNumber")
+		purego.RegisterLibFunc(&api.displaySerialNumber, cg, "CGDisplaySerialNumber")
 		purego.RegisterLibFunc(&api.beginDisplayConfig, cg, "CGBeginDisplayConfiguration")
 		purego.RegisterLibFunc(&api.configDisplayMirror, cg, "CGConfigureDisplayMirrorOfDisplay")
 		purego.RegisterLibFunc(&api.configDisplayOrigin, cg, "CGConfigureDisplayOrigin")
@@ -142,17 +156,13 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 	mmW := math.Round(float64(width) * 0.35)
 	mmH := math.Round(float64(height) * 0.35)
 	objc.Send[uintptr](desc, objc.RegisterName("setSizeInMillimeters:"), cgSize{W: mmW, H: mmH})
-	// Stable per-session serial number so macOS remembers Extended-display placement and does
-	// not trigger mirror-mode resolution renegotiation on the built-in screen. Windows are
-	// explicitly evacuated before unplugging so Mission Control never strands them.
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(metaPath))
-	serial := h.Sum32() & 0x7fffffff
-	if serial == 0 {
-		serial = 1
-	}
-	objc.Send[uintptr](desc, objc.RegisterName("setProductID:"), uint32(0x1337))
-	objc.Send[uintptr](desc, objc.RegisterName("setVendorID:"), uint32(0x4952))
+	// Pick the lowest unused serial slot among active virtual displays so sequential sessions
+	// reuse slot 1 (allowing macOS to remember Extended placement without mirror renegotiation)
+	// while concurrent virtual displays receive distinct serials. Windows are explicitly
+	// evacuated before unplugging so Mission Control never strands them.
+	serial := pickVirtualDisplaySerial(activeDisplayIdentities(cg, api))
+	objc.Send[uintptr](desc, objc.RegisterName("setProductID:"), virtualDisplayProductID)
+	objc.Send[uintptr](desc, objc.RegisterName("setVendorID:"), virtualDisplayVendorID)
 	objc.Send[uintptr](desc, objc.RegisterName("setSerialNum:"), serial)
 	if q := api.dispatchQueueCreate("ltd.kumo.ir-cu.vdisplay", 0); q != 0 {
 		objc.Send[uintptr](desc, objc.RegisterName("setQueue:"), q)
@@ -269,6 +279,41 @@ func ensureAccessoryApp() objc.ID {
 		objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), int64(1))
 	}
 	return app
+}
+
+// pickVirtualDisplaySerial returns the lowest unused serial slot (starting at
+// virtualDisplaySerialBase) among currently active displays matching our virtual
+// display vendor and model IDs.
+func pickVirtualDisplaySerial(active []displayIdentity) uint32 {
+	used := make(map[uint32]struct{}, len(active))
+	for _, d := range active {
+		if d.Vendor == virtualDisplayVendorID && d.Model == virtualDisplayProductID {
+			used[d.Serial] = struct{}{}
+		}
+	}
+	for s := virtualDisplaySerialBase; ; s++ {
+		if _, taken := used[s]; !taken {
+			return s
+		}
+	}
+}
+
+func activeDisplayIdentities(cg *darwinCG, api *darwinVDispAPI) []displayIdentity {
+	var ids [16]uint32
+	var count uint32
+	if cg.getActiveDisplayList(uint32(len(ids)), &ids[0], &count) != 0 {
+		return nil
+	}
+	out := make([]displayIdentity, 0, count)
+	for i := uint32(0); i < count; i++ {
+		id := ids[i]
+		out = append(out, displayIdentity{
+			Vendor: api.displayVendorNumber(id),
+			Model:  api.displayModelNumber(id),
+			Serial: api.displaySerialNumber(id),
+		})
+	}
+	return out
 }
 
 // vdisplayNeedsConfig reports whether a newly online virtual display needs display reconfiguration

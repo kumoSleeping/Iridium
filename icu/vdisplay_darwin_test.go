@@ -25,3 +25,25 @@ func TestVDisplayNeedsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestPickVirtualDisplaySerial(t *testing.T) {
+	v, m := virtualDisplayVendorID, virtualDisplayProductID
+	s1 := virtualDisplaySerialBase
+	cases := []struct {
+		name   string
+		active []displayIdentity
+		want   uint32
+	}{
+		{"empty active list", nil, s1},
+		{"other vendor ignores slot 1", []displayIdentity{{Vendor: 0x0610, Model: 0xa042, Serial: s1}}, s1},
+		{"other model ignores slot 1", []displayIdentity{{Vendor: v, Model: 0x9999, Serial: s1}}, s1},
+		{"slot 1 taken returns slot 2", []displayIdentity{{Vendor: v, Model: m, Serial: s1}}, s1 + 1},
+		{"fills lowest gap", []displayIdentity{{Vendor: v, Model: m, Serial: s1}, {Vendor: v, Model: m, Serial: s1 + 2}}, s1 + 1},
+		{"slots 1 and 2 taken returns slot 3", []displayIdentity{{Vendor: v, Model: m, Serial: s1}, {Vendor: v, Model: m, Serial: s1 + 1}}, s1 + 2},
+	}
+	for _, tc := range cases {
+		if got := pickVirtualDisplaySerial(tc.active); got != tc.want {
+			t.Errorf("%s: pickVirtualDisplaySerial(%+v) = %#x, want %#x", tc.name, tc.active, got, tc.want)
+		}
+	}
+}
