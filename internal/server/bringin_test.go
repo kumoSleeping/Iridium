@@ -96,3 +96,21 @@ func TestWordsBringMembersIn(t *testing.T) {
 	bad := map[string]any{"channel_id": room, "content": "x", "_data": map[string]any{"members": api.ChannelSetup{People: []string{"*"}}}}
 	l.wantSat(400, "web", "message.create", bad, nil)
 }
+
+// A rejected remote name must leave the channel open and explain the failed
+// invitation without exposing the peer's raw error.
+func TestTakenNameOnLinkedInvite(t *testing.T) {
+	t.Parallel()
+	provider, viewer := start(t), start(t)
+	_, node := pairBoth(t, provider, viewer)
+	provider.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(provider.work), Nick: "Hina"})
+	room := viewer.create(200, "web", api.NewSession{Cwd: atHost(viewer.work)})
+	setup := api.ChannelSetup{Agents: []api.NewMember{{Node: node, Agent: api.AgentClaude, Nick: "Hina"}}}
+	viewer.wantSat(200, "web", "message.create", map[string]any{
+		"channel_id": room, "content": "hello", "_data": map[string]any{"members": setup},
+	}, nil)
+	said := viewer.said("web", room)
+	if len(said) != 2 || !strings.Contains(said[1], "Hina") || !strings.Contains(said[1], "名字已被占用") || len(viewer.s.ch.Agents(room)) != 0 {
+		t.Fatalf("rejected invitation: %q", said)
+	}
+}

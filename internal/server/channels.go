@@ -1179,7 +1179,11 @@ func (s *Server) notIn(c caller, id string, a api.NewMember, err error) {
 	if a.Node != "" {
 		who += "（" + a.Node + "）"
 	}
-	s.sat.Happened(id, s.actorOf(c), fmt.Sprintf("%s 未加入：%s", who, s.MaskText(err.Error())), c.ID(), nil)
+	reason := err.Error()
+	if errors.Is(err, store.ErrNickTaken) {
+		reason = "名字已被占用"
+	}
+	s.sat.Happened(id, s.actorOf(c), fmt.Sprintf("%s 未加入：%s", who, s.MaskText(reason)), c.ID(), nil)
 }
 
 // choicesTried is how many sessions of a kind are asked for their models, the latest first.
