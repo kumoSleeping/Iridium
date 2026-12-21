@@ -261,14 +261,11 @@ func (s *Service) logFiles(m channel.Message) []api.FileRef {
 	return out
 }
 
-// fileOwner is the session whose files m's attachments live under: messages sent with ir
-// (_data.paths / _data.attachments) attach to the channel they are sent to; replies taken in
-// from an agent's transcript keep their files under the agent's own session.
+// fileOwner is the session whose files m's attachments are served under: the channel, so every
+// member who sees the channel (including group-scoped logins, guests and bots that do not see an
+// agent's own session) can fetch or forward them.
 func fileOwner(m channel.Message) string {
-	if m.D.Sent {
-		return m.Channel
-	}
-	return cmp.Or(m.D.Session, m.Channel)
+	return cmp.Or(m.Channel, m.D.Session)
 }
 
 func (s *Service) withVisualizations(m channel.Message) channel.Message {

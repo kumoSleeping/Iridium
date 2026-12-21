@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -412,9 +413,11 @@ func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 	return out
 }
 
-// lookupAs is the path of file ref of session id for c: a file link (any session's) to one not
-// not a guest only if it was attached in id or by an agent of id's channel, so that a link's id
-// learned elsewhere does not reach a file through a channel c enters.
+// lookupAs is the path of file ref of session id for c: a file link (any session's) to one
+// without all-group access only if it was attached in id, by an agent of id's channel, or
+// carried/named by a message in id, so that a link's id learned elsewhere does not reach a file
+// through a channel c enters. A non-link file carried by an agent's message in channel id resolves
+// through that agent's session.
 func (s *Server) lookupAs(c caller, id, ref string) (string, error) {
 	// Another Iridium's people and agents: a file link a message of the channel shared with it
 	// names or carries, as it reads them (docs/node.md "消息里的文件"); nothing else here.
@@ -432,12 +435,19 @@ func (s *Server) lookupAs(c caller, id, ref string) (string, error) {
 		}
 		return s.files.Lookup(id, ref)
 	}
-	if !s.nonGuest(c) {
-		if at, link := s.files.LinkSession(ref); link && at != id && (s.ch == nil || !slices.Contains(s.ch.Agents(id), at)) {
+	if !s.hasAll(c) {
+		if at, link := s.files.LinkSession(ref); link && at != id &&
+			(s.ch == nil || !slices.Contains(s.ch.Agents(id), at) && !s.channelHasLink(id, ref)) {
 			return "", files.ErrNoRef
 		}
 	}
-	return s.files.Lookup(id, ref)
+	p, err := s.files.Lookup(id, ref)
+	if err != nil && !files.IsLink(ref) && errors.Is(err, files.ErrNoRef) {
+		if at, ok := s.channelFileSession(id, ref); ok && at != id {
+			return s.files.Lookup(at, ref)
+		}
+	}
+	return p, err
 }
 
 // handed is, by session, the input its agent was handed last in the turn going on: told

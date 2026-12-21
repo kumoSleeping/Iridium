@@ -1047,13 +1047,12 @@ export function AskQueue({ agents, states, asks, cwd, off }: { agents: AgentRow[
  *  members they name links): kept per message, so one drawn is not drawn again. */
 const blocks = new WeakMap<Msg, Block>();
 /** A message as its pictures are drawn (gallery-lib.ts), its files served as GroupView serves them:
- *  an agent's by its session, unless it answers an input of the channel's; any other's by the
- *  channel. None for Iridium's lines and a crash. */
+ *  by the channel, so group-scoped and guest members can read every file shown in it. None for
+ *  Iridium's lines and a crash. */
 function saidOf(m: Msg, channel: string): Said[] {
   if (!m.files.length || m.kind === "error" || isEvent(m)) return [];
   if (m.author.kind === "person") return [{ words: "", files: m.files, session: channel, person: true }];
-  const session = m.author.kind === "agent" && !m.author.node && !m.input ? m.author.session : channel;
-  return [{ words: fromSatori(msgWords(m).words), files: m.files, session, person: false }];
+  return [{ words: fromSatori(msgWords(m).words), files: m.files, session: channel, person: false }];
 }
 
 /** Keep Satori mentions intact until Assistant renders them with the channel's members. */
@@ -1161,8 +1160,8 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   const can = far && grant && !grant.bash ? { ...capabilities, open: false, record: false } : capabilities;
   // One no longer in the channel, or an outsider writing via ir: its harness as the list has it.
   const agent = now?.agent ?? listed?.agent;
-  // Where its words' files and its record are: its session's, here; another Iridium's, the
-  // channel's (its files by the channel, through its node; its record not here).
+  // Where its asks are answered: its session's, here; another Iridium's, the channel's.
+  // Files in a channel's messages are always served through the channel.
   const work = workRuns(msgs);
   const own = far ? channel : a.session;
   const active = msgs.some((m) => m.writing || m.work?.running);
@@ -1231,7 +1230,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                     <Copyable copy={withForwards(w.words, w.forwards)} who={now?.nick || a.nick || a.name} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
                       {wrap(
                         <>
-                          <Assistant b={blockFor(m)} session={m.input ? channel : own} draft={seen ? { live: !!m.writing } : undefined} />
+                          <Assistant b={blockFor(m)} session={channel} draft={seen ? { live: !!m.writing } : undefined} />
                           <Forwards fs={w.forwards} />
                         </>,
                       )}

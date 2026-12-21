@@ -5,6 +5,14 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ident"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/access"
@@ -143,4 +151,113 @@ func TestScopedBashMemberWakeAndStream(t *testing.T) {
 	if got := string(filter("session:"+w.a, []byte(`{"id":"`+w.a+`"}`))); got == "null" {
 		t.Fatal("stateFilter hid session:groupA")
 	}
+}
+
+
+// Group-scoped Bash members (like OC: Bash=true, All=false, Guilds=[g]) and guests do not see
+// an agent's own session, so channel replies must expose files under the channel ID and the
+// server must serve both links and carried non-link files through that channel ID while still
+// blocking links attached elsewhere.
+func TestChannelAgentFilesForScopedAndGuestMembers(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorldAs(t, true)
+	l, s := w.l, w.l.s
+	who := s.personID(w.guest)
+	// Give the login Bash + picked groupA (nonGuest=true, hasAll=false).
+	l.want(200, "socket", "PUT", grantPath(store.Host, who), api.MachineGrant{Guilds: []int64{w.groupA}, Harness: []string{api.AllHarness}}, nil)
+
+	// Agent attaches a UTF-8 BOM .txt file link and posts a reply naming it in channel A.
+	txtBody := append([]byte{0xef, 0xbb, 0xbf}, []byte("print('hello idw')\n")...)
+	txtPath := filepath.Join(l.work, "实验四_代码.txt")
+	if err := os.WriteFile(txtPath, txtBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var linkHere, linkElsewhere api.FileLink
+	l.want(200, "agent-in:"+w.helperA, "POST", "/v1/internal/links", map[string]string{"path": atHost(txtPath)}, &linkHere)
+	l.want(200, "socket", "POST", "/v1/internal/links", map[string]string{"path": atHost(txtPath)}, &linkElsewhere)
+	ref := strings.TrimPrefix(linkHere.Link, "ir:")
+	otherRef := strings.TrimPrefix(linkElsewhere.Link, "ir:")
+
+	// Also create a non-link file uploaded under the agent's session and carried on a channel reply.
+	nonLinkInfo := uploadInto(t, l, w.helperA, "carried.txt", []byte("from-agent-session\n"))
+	nonLinkRef := nonLinkInfo.Ref
+
+	if _, _, err := s.ch.Say(channel.Message{
+		ChannelMessage: store.ChannelMessage{
+			Channel: w.a,
+			Author:  ident.AgentOf(s.self, w.helperA),
+			Kind:    channel.KindSaid,
+			Text:    "代码见 [完整代码 TXT](" + linkHere.Link + ")",
+		},
+		D: channel.Data{Session: w.helperA, Files: []api.FileRef{nonLinkInfo}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Satori message.list must emit /files/<channel>/<ref>, never /files/<agent>/<ref>.
+	var page satori.BidiList[satori.Message]
+	if code := w.sat('B', "message.list", map[string]any{"channel_id": w.a, "limit": 20}, &page); code != 200 {
+		t.Fatalf("message.list as scoped Bash: %d", code)
+	}
+	if len(page.Data) == 0 {
+		t.Fatal("empty message.list")
+	}
+	lastContent := page.Data[len(page.Data)-1].Content
+	if !strings.Contains(lastContent, "/files/"+w.a+"/"+ref) || !strings.Contains(lastContent, "/files/"+w.a+"/"+nonLinkRef) {
+		t.Fatalf("Satori message did not use channel ID for files: %s", lastContent)
+	}
+	if strings.Contains(lastContent, "/files/"+w.helperA+"/") {
+		t.Fatalf("Satori message leaked agent session ID in file URL: %s", lastContent)
+	}
+
+	fetchAsB := func(path string, hdr map[string]string) (int, []byte, http.Header) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, l.base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+w.webTok)
+		req.Header.Set(HeaderLogin, w.login('B'))
+		req.Header.Set(satori.HeaderPlatform, s.self)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := l.web.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b, resp.Header
+	}
+
+	checkMember := func(label string) {
+		t.Helper()
+		// Preview (Range) and download via channel ID succeed for link and non-link files.
+		if code, body, _ := fetchAsB("/v1/internal/sessions/"+w.a+"/files/"+ref, map[string]string{"Range": "bytes=0-1048575"}); code != http.StatusPartialContent || string(body) != string(txtBody) {
+			t.Fatalf("%s preview Range: got %d (%q)", label, code, body)
+		}
+		if code, body, hdr := fetchAsB("/v1/internal/sessions/"+w.a+"/files/"+ref+"?download", nil); code != http.StatusOK || string(body) != string(txtBody) || !strings.HasPrefix(hdr.Get("Content-Disposition"), "attachment") {
+			t.Fatalf("%s download: got %d disp=%q", label, code, hdr.Get("Content-Disposition"))
+		}
+		if code, body, _ := fetchAsB("/v1/internal/sessions/"+w.a+"/files/"+nonLinkRef, nil); code != http.StatusOK || string(body) != "from-agent-session\n" {
+			t.Fatalf("%s carried non-link file: got %d (%q)", label, code, body)
+		}
+		// A link attached elsewhere (outside this channel) must be refused.
+		if code, _, _ := fetchAsB("/v1/internal/sessions/"+w.a+"/files/"+otherRef, nil); code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s link from elsewhere: got %d, want 422", label, code)
+		}
+	}
+
+	checkMember("scoped-bash")
+
+	// Drop Harness -> chat-only guest (Bash=false, All=false, Guilds=[groupA]) must also succeed.
+	l.want(200, "socket", "PUT", grantPath(store.Host, who), api.MachineGrant{Guilds: []int64{w.groupA}}, nil)
+	checkMember("guest")
+
+	// Even after the agent leaves the channel, historical links named in channel messages stay readable.
+	if err := s.ch.Leave(w.a, ident.AgentOf(s.self, w.helperA)); err != nil {
+		t.Fatal(err)
+	}
+	checkMember("guest-after-agent-removed")
 }

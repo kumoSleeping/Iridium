@@ -137,16 +137,27 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (string, bool) {
 // thumbnail made of it here: the picture whole); info, what it is alone. False: no such session.
 func (s *Server) farFile(w http.ResponseWriter, r *http.Request, info bool) bool {
 	id, ref := r.PathValue("id"), r.PathValue("ref")
-	if s.far.Far(id) == "" {
-		return false
-	}
 	// A link made here (linkFar) is served here, whatever session's.
 	if files.IsLink(ref) {
 		if _, err := s.files.Linked(ref); err == nil {
 			return false
 		}
 	}
-	f, src, err := sessions.ReadFile(r.Context(), s.ss, id, ref)
+	target := id
+	if s.far.Far(target) == "" {
+		var at string
+		var ok bool
+		if s.isLinkCaller(callerOf(r)) {
+			at, ok = s.carriedIn(id, ref)
+		} else {
+			at, ok = s.channelFileSession(id, ref)
+		}
+		if !ok || s.far.Far(at) == "" {
+			return false
+		}
+		target = at
+	}
+	f, src, err := sessions.ReadFile(r.Context(), s.ss, target, ref)
 	if err != nil {
 		s.fileError(w, r, err)
 		return true
