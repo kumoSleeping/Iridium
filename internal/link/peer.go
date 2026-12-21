@@ -301,6 +301,15 @@ func (m *Manager) attachPeer(app, dialer string, c net.Conn, client, direct bool
 				return nil
 			}
 		}
+		if direct {
+			// Check direct state while holding peers.mu (lock order: peers.mu -> d.mu) so a
+			// handshake finishing after DisableDirect cannot slip past its sweep of active conns.
+			if d := m.peers.direct; d != nil && !d.enabled() {
+				m.peers.mu.Unlock()
+				s.Close()
+				return nil
+			}
+		}
 		drain = was != nil && !was.s.IsClosed() && !probeFailed && ((direct && !was.direct) || (direct == was.direct && was.dialer != dialer))
 		m.peers.conns[app] = pc
 		next = m.peers.next

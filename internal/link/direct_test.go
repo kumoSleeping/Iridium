@@ -641,3 +641,167 @@ func TestDirectFastPublicPingRejectsAfterDialCancel(t *testing.T) {
 		t.Fatal("expected refused upgrade to schedule retry backoff")
 	}
 }
+
+// Disabling direct links while a handshake is in flight cancels the dial, closes unhanded
+// server connections promptly, and prevents attachPeer from bringing up a direct session.
+func TestDirectDisableDuringHandshake(t *testing.T) {
+	lMgr, err := New("", fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lMgr.Close()
+	cMgr, err := New("", fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cMgr.Close()
+
+	pL, pC := net.Pipe()
+	cSrv, err := yamux.Server(pC, yamuxConfig(t.Logf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cSrv.Close()
+	pL2, pC2 := net.Pipe()
+	lSrv, err := yamux.Server(pL2, yamuxConfig(t.Logf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lSrv.Close()
+
+	lNext := lMgr.peerNext()
+	cNext := cMgr.peerNext()
+	go func() { _ = lMgr.attachPeer("peerc", "nodec", pL, true, false) }()
+	go func() { _ = cMgr.attachPeer("peerl", "nodel", pC2, true, false) }()
+	<-lNext
+	<-cNext
+
+	if _, err := lMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct attach after DisableDirect must be rejected under peers.mu.
+	lDirect := lMgr.directMgr()
+	lDirect.mu.Lock()
+	realAddr := lDirect.boundAddrs[0]
+	certFP := lDirect.certFP
+	id := base64.RawURLEncoding.EncodeToString(make([]byte, 16))
+	key := make([]byte, 32)
+	lDirect.offers[id] = &directOffer{
+		id:      id,
+		app:     "peerc",
+		key:     key,
+		expires: time.Now().Add(time.Minute),
+	}
+	lDirect.mu.Unlock()
+
+	pingStarted := make(chan struct{}, 1)
+	dialed := make(chan struct{}, 1)
+	pingRelease := make(chan struct{})
+	directClosed := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-pingRelease:
+		default:
+			close(pingRelease)
+		}
+	})
+
+	cDirect := cMgr.directMgr()
+	cDirect.mu.Lock()
+	cDirect.dialCandidate = func(ctx context.Context, addr string) (net.Conn, error) {
+		conn, derr := (&net.Dialer{Timeout: directDialTimeout}).DialContext(ctx, "tcp", addr)
+		if derr != nil {
+			return nil, derr
+		}
+		select {
+		case dialed <- struct{}{}:
+		default:
+		}
+		return &closeSignalConn{Conn: conn, closed: directClosed}, nil
+	}
+	cDirect.publicPing = func(*yamux.Session) (time.Duration, error) {
+		select {
+		case pingStarted <- struct{}{}:
+		default:
+		}
+		<-pingRelease
+		return 10 * time.Second, nil
+	}
+	cDirect.mu.Unlock()
+
+	msg := DirectMsg{
+		V:     DirectVersion,
+		ID:    id,
+		Addrs: []string{realAddr},
+		Cert:  certFP,
+		Key:   base64.RawURLEncoding.EncodeToString(key),
+		TTL:   directDefaultTTL,
+	}
+	if err := cMgr.HandleDirect("peerl", msg); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []<-chan struct{}{pingStarted, dialed} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("in-flight dialOffer did not start both publicPing and candidate dial")
+		}
+	}
+
+	// Disable both ends while dialOffer is parked in decideUse (and serveConn waits for "use").
+	cMgr.DisableDirect()
+	lMgr.DisableDirect()
+
+	select {
+	case <-directClosed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight direct handshake did not abort promptly on DisableDirect")
+	}
+	close(pingRelease)
+
+	// Calling attachPeer directly with direct=true while disabled must close and refuse it.
+	dHere, dThere := net.Pipe()
+	defer dThere.Close()
+	if err := cMgr.attachPeer("peerl", "nodel", dHere, true, true); err != nil {
+		t.Fatalf("attachPeer returned unexpected error: %v", err)
+	}
+	if up, path, _, _ := cMgr.PeerInfo("peerl"); !up || path != "public" {
+		t.Fatalf("dialer expected to stay public after disable, got up=%v path=%q", up, path)
+	}
+	if up, path, _, _ := lMgr.PeerInfo("peerc"); !up || path != "public" {
+		t.Fatalf("listener expected to stay public after disable, got up=%v path=%q", up, path)
+	}
+
+	// Also verify serveConn closes an unhanded accepted conn immediately on DisableDirect.
+	if _, err := lMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+	lDirect.mu.Lock()
+	addr2 := lDirect.boundAddrs[0]
+	lDirect.mu.Unlock()
+	rawConn, err := net.DialTimeout("tcp", addr2, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := tls.Client(rawConn, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true})
+	defer tc.Close()
+	if err := tc.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		var buf [1]byte
+		_, _ = tc.Read(buf[:])
+	}()
+	lMgr.DisableDirect()
+	select {
+	case <-readDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("serveConn unhanded connection was not closed promptly on DisableDirect")
+	}
+}

@@ -104,24 +104,27 @@ type directManager struct {
 	snap     netSnapshot
 	lastPoll time.Time
 
-	mu          sync.Mutex
-	on          bool
-	cfg         DirectConfig
-	watchStop   context.CancelFunc
-	port        int
-	cert        tls.Certificate
-	certFP      string
-	certReady   bool
-	listeners   map[netip.Addr]net.Listener
-	boundAddrs  []string
-	offers      map[string]*directOffer
-	askAt       map[string]time.Time
-	reofferAt   map[string]time.Time
-	backoff     map[string]time.Duration
-	retryTimers map[string]*time.Timer
-	limiter     ipRateLimiter
-	sem         chan struct{}
-	closed      bool
+	mu           sync.Mutex
+	on           bool
+	activeCtx    context.Context
+	activeCancel context.CancelFunc
+	pendingConns map[net.Conn]struct{}
+	cfg          DirectConfig
+	watchStop    context.CancelFunc
+	port         int
+	cert         tls.Certificate
+	certFP       string
+	certReady    bool
+	listeners    map[netip.Addr]net.Listener
+	boundAddrs   []string
+	offers       map[string]*directOffer
+	askAt        map[string]time.Time
+	reofferAt    map[string]time.Time
+	backoff      map[string]time.Duration
+	retryTimers  map[string]*time.Timer
+	limiter      ipRateLimiter
+	sem          chan struct{}
+	closed       bool
 }
 
 func (m *Manager) directMgr() *directManager {
@@ -184,6 +187,9 @@ func (m *Manager) EnableDirect(port int) (int, error) {
 	}
 	d.closed = false
 	d.on = true
+	if d.activeCancel == nil {
+		d.activeCtx, d.activeCancel = context.WithCancel(context.Background())
+	}
 	clear(d.backoff)
 	for app, tm := range d.retryTimers {
 		tm.Stop()
@@ -204,27 +210,46 @@ func (m *Manager) EnableDirect(port int) (int, error) {
 	return chosen, nil
 }
 
-// DisableDirect stops listening and cancels pending offer retries.
-func (m *Manager) DisableDirect() {
-	d := m.directMgr()
-	if d == nil {
-		return
-	}
-	d.mu.Lock()
+func (d *directManager) resetActiveLocked() (context.CancelFunc, []net.Listener, []net.Conn) {
 	d.on = false
 	d.port = 0
+	cancel := d.activeCancel
+	d.activeCtx = nil
+	d.activeCancel = nil
 	ls := make([]net.Listener, 0, len(d.listeners))
 	for _, ln := range d.listeners {
 		ls = append(ls, ln)
 	}
 	d.listeners = nil
 	d.boundAddrs = nil
+	pending := make([]net.Conn, 0, len(d.pendingConns))
+	for c := range d.pendingConns {
+		pending = append(pending, c)
+	}
+	d.pendingConns = nil
 	clear(d.offers)
 	for app, tm := range d.retryTimers {
 		tm.Stop()
 		delete(d.retryTimers, app)
 	}
+	return cancel, ls, pending
+}
+
+// DisableDirect stops listening, aborts in-flight handshakes, and closes active direct sessions.
+func (m *Manager) DisableDirect() {
+	d := m.directMgr()
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	cancel, ls, pending := d.resetActiveLocked()
 	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, c := range pending {
+		_ = c.Close()
+	}
 	for _, l := range ls {
 		_ = l.Close()
 	}
@@ -243,20 +268,14 @@ func (d *directManager) stop() {
 	d.stopWatcher()
 	d.mu.Lock()
 	d.closed = true
-	d.on = false
-	d.port = 0
-	ls := make([]net.Listener, 0, len(d.listeners))
-	for _, ln := range d.listeners {
-		ls = append(ls, ln)
-	}
-	d.listeners = nil
-	d.boundAddrs = nil
-	clear(d.offers)
-	for app, tm := range d.retryTimers {
-		tm.Stop()
-		delete(d.retryTimers, app)
-	}
+	cancel, ls, pending := d.resetActiveLocked()
 	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, c := range pending {
+		_ = c.Close()
+	}
 	for _, l := range ls {
 		_ = l.Close()
 	}
@@ -497,6 +516,10 @@ func (d *directManager) serveConn(c net.Conn) {
 		_ = c.Close()
 		return
 	}
+	if d.pendingConns == nil {
+		d.pendingConns = map[net.Conn]struct{}{}
+	}
+	d.pendingConns[c] = struct{}{}
 	cfg := &tls.Config{
 		Certificates: []tls.Certificate{d.cert},
 		MinVersion:   tls.VersionTLS13,
@@ -506,6 +529,9 @@ func (d *directManager) serveConn(c net.Conn) {
 	tc := tls.Server(c, cfg)
 	handed := false
 	defer func() {
+		d.mu.Lock()
+		delete(d.pendingConns, c)
+		d.mu.Unlock()
 		if !handed {
 			_ = tc.Close()
 		}
@@ -568,6 +594,9 @@ func (d *directManager) serveConn(c net.Conn) {
 	if err := json.Unmarshal(useLine, &dec); err != nil || !dec.Use {
 		return
 	}
+	d.mu.Lock()
+	delete(d.pendingConns, c)
+	d.mu.Unlock()
 	_ = tc.SetDeadline(time.Time{})
 	handed = true
 	_ = d.m.attachPeer(app, hello.Node, tc, false, true)
@@ -710,11 +739,19 @@ func (d *directManager) postDirect(app string, msg DirectMsg) int {
 }
 
 func (d *directManager) dialOffer(app string, msg DirectMsg, rawKey, rawCert []byte) {
-	dialCtx, dialCancel := context.WithCancel(context.Background())
+	d.mu.Lock()
+	actCtx := d.activeCtx
+	active := d.on && !d.closed && actCtx != nil
+	d.mu.Unlock()
+	if !active {
+		return
+	}
+	dialCtx, dialCancel := context.WithCancel(actCtx)
 	defer dialCancel()
 
-	// Keep probeCtx independent of dialCtx so winning candidate TLS does not cancel RTT probing.
-	probeCtx, probeCancel, probeCh := d.startPublicProbe(context.Background(), app)
+	// Keep probeCtx independent of dialCtx so winning candidate TLS does not cancel RTT probing,
+	// while still aborting promptly when DisableDirect/stop cancels actCtx.
+	probeCtx, probeCancel, probeCh := d.startPublicProbe(actCtx, app)
 	defer probeCancel()
 
 	win := make(chan *tls.Conn, len(msg.Addrs))
@@ -784,8 +821,23 @@ func (d *directManager) dialOffer(app string, msg DirectMsg, rawKey, rawCert []b
 		}
 	}()
 
+	d.mu.Lock()
+	if !d.on || d.closed || d.activeCtx != actCtx {
+		d.mu.Unlock()
+		_ = tc.Close()
+		return
+	}
+	if d.pendingConns == nil {
+		d.pendingConns = map[net.Conn]struct{}{}
+	}
+	d.pendingConns[tc] = struct{}{}
+	d.mu.Unlock()
+
 	handed := false
 	defer func() {
+		d.mu.Lock()
+		delete(d.pendingConns, tc)
+		d.mu.Unlock()
 		if !handed {
 			_ = tc.Close()
 		}
@@ -824,14 +876,22 @@ func (d *directManager) dialOffer(app string, msg DirectMsg, rawKey, rawCert []b
 	}
 	dRTT := time.Since(t0)
 
+	if actCtx.Err() != nil {
+		return
+	}
 	if !d.decideUse(app, dRTT, probeCtx, probeCh) {
-		d.scheduleRetry(app)
+		if actCtx.Err() == nil {
+			d.scheduleRetry(app)
+		}
 		return
 	}
 	_ = tc.SetDeadline(time.Now().Add(directStepTimeout))
 	if _, err := io.WriteString(tc, `{"use":true}`+"\n"); err != nil {
 		return
 	}
+	d.mu.Lock()
+	delete(d.pendingConns, tc)
+	d.mu.Unlock()
 	_ = tc.SetDeadline(time.Time{})
 	handed = true
 	_ = d.m.attachPeer(app, d.m.local.Node(), tc, true, true)
