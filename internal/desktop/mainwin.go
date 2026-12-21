@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -56,9 +55,8 @@ type mainWin struct {
 	// veil: till when the page is covered in its own paper as the rail moves (main thread only).
 	veil time.Time
 	edit railEdit // a name being given in the rail (main thread only)
-	// editing: a field of the rail has the keyboard, which the window coming to the front (as the
-	// rail's menu closes) does not give the page.
-	editing atomic.Bool
+	// focusPage: restore the page's keyboard focus once the rail is idle (main thread).
+	focusPage bool
 	// torn: an icon let go outside the window, in tests (tearOut); nil: another window opens.
 	torn func(address string, at mui.Point)
 	// told: what its pages were told of its keys (pageChrome; toldMu's), toldAny once told.
@@ -172,16 +170,11 @@ func (u *ui) newMain(f Frame) *mainWin {
 	u.mu.Unlock()
 	go u.keepWindows()
 	w.OnFocus(func() {
-		// The page shown takes the keyboard, unless a field of the rail has it: a moment later,
-		// as the rail's menu, closing (the window in front again), says first what was chosen.
-		go func() {
-			time.Sleep(80 * time.Millisecond)
-			if p := u.pageIn(w); p != nil && !m.editing.Load() {
-				if v := p.WebView(); v != nil {
-					v.Focus()
-				}
-			}
-		}()
+		// Give a closing rail menu time to report its choice. The next frame checks
+		// whether the press that brought the window forward is still in progress.
+		time.AfterFunc(80*time.Millisecond, func() {
+			w.Update(func() { m.focusPage = true })
+		})
 		if u.setFront(m) {
 			go u.keepWindows() // which is in front, for the next start
 		}

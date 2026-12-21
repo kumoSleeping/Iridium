@@ -62,6 +62,40 @@ func TestRailTearOut(t *testing.T) {
 	}
 }
 
+// A press that activates the window can still be dragging when the page asks
+// for focus. Keep the release on the rail even when the pointer has left it.
+func TestRailDragOnActivation(t *testing.T) {
+	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
+	var torn []string
+	m := &mainWin{torn: func(a string, _ mui.Point) { torn = append(torn, a) }}
+	m.draw.rail = &railState{pal: railDay, zoom: 1, items: []railItem{
+		{url: "https://a.example", label: "a", letter: "A", loggedIn: true},
+		{url: "https://b.example", label: "b", letter: "B", loggedIn: true},
+	}}
+	u := &ui{}
+	tt := mui.NewTester(func(c *mui.Context) { m.drawIn(c, u) }, 400, 600)
+	tt.SetFocused(false)
+	tt.SetFocused(true)
+	a, ok := tt.Find("a")
+	if !ok {
+		t.Fatalf("no icon: %v", tt.Texts())
+	}
+	tt.Press(a.X+10, a.Y+10)
+	m.focusPage = true
+	tt.Frame()
+	if !m.focusPage {
+		t.Fatal("page took focus before the press became a drag")
+	}
+	tt.Move(500, 200)
+	if !m.focusPage {
+		t.Fatal("page took focus while dragging outside the rail")
+	}
+	tt.Release(500, 200)
+	if m.focusPage || !slices.Equal(torn, []string{"https://a.example"}) {
+		t.Fatalf("after release: focus pending %v, torn %v", m.focusPage, torn)
+	}
+}
+
 // Windows of one Iridium alone are gone: what an app of before kept open (away) is dropped from
 // its file, those Iridiums in the window with the rail as any other.
 func TestAwayDropped(t *testing.T) {

@@ -699,9 +699,10 @@ func (m *mainWin) drawIn(c *mui.Context, u *ui) {
 		} else {
 			root = mui.Row(c).Fill().AlignItems(mui.Stretch)
 		}
+		var pressed bool
 		root.Children(func() {
 			if shown {
-				m.railView(c, u, d.rail, lit)
+				pressed = m.railView(c, u, d.rail, lit)
 			}
 			if d.page != nil {
 				area := mui.Box(c).Grow(1).MinWidth(0)
@@ -757,6 +758,14 @@ func (m *mainWin) drawIn(c *mui.Context, u *ui) {
 				})
 			}
 		})
+		// Focusing the WebView mid-press blurs the native surface. It then loses
+		// the release that would finish the click or drop the dragged icon.
+		if m.focusPage && !pressed {
+			m.focusPage = false
+			if !m.edit.open && d.page != nil && m.win.IsFocused() {
+				d.page.Focus()
+			}
+		}
 	}
 }
 
@@ -783,7 +792,7 @@ const pageFoot = 56
 
 // railView draws the rail, its gear level with the page's foot beside it.
 // lit: a Mac's own buttons over it (winChrome), its first Iridium after them.
-func (m *mainWin) railView(c *mui.Context, u *ui, r *railState, lit bool) {
+func (m *mainWin) railView(c *mui.Context, u *ui, r *railState, lit bool) (pressed bool) {
 	p := r.body()
 	z := r.zoom
 	if z <= 0 {
@@ -813,7 +822,9 @@ func (m *mainWin) railView(c *mui.Context, u *ui, r *railState, lit bool) {
 	}
 	bar.DragWindow().Children(func() {
 		for _, it := range r.items {
-			m.railIcon(c.Key(it.url), u, r, it)
+			if m.railIcon(c.Key(it.url), u, r, it) {
+				pressed = true
+			}
 		}
 		m.railKey(c.Key("add"), u, r, iconPlus, say("添加服务器"), "add")
 		mui.Spacer(c).Grow(1)
@@ -831,6 +842,7 @@ func (m *mainWin) railView(c *mui.Context, u *ui, r *railState, lit bool) {
 	} else {
 		mui.Box(c).Width(1).Background(p.edge)
 	}
+	return pressed
 }
 
 // Only the visible server gets repeat presses. A loading page still needs the
@@ -871,8 +883,8 @@ func (m *mainWin) tearOut(u *ui, address string, at mui.Point) {
 	}()
 }
 
-// railIcon draws an Iridium in the rail.
-func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
+// railIcon draws an Iridium and reports a press even after the pointer leaves the icon.
+func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) bool {
 	p := r.body()
 	shown := r.shown == it.url
 	sw, sh := r.slot()
@@ -994,7 +1006,6 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		}
 		if menu.Item(say("改名")).Chosen() {
 			m.edit = railEdit{url: url, open: true, text: strings.TrimSuffix(it.label, " · "+say("未登录"))}
-			m.editing.Store(true)
 			if it.local && it.label == say("此电脑") {
 				m.edit.text = ""
 			}
@@ -1028,9 +1039,10 @@ func (m *mainWin) railIcon(c *mui.Context, u *ui, r *railState, it railItem) {
 		})
 		if !m.edit.open {
 			m.edit = railEdit{}
-			m.editing.Store(false)
 		}
 	}
+	_, pressed := slot.PressedButton()
+	return pressed
 }
 
 // expandSize is the rail's key at the window's top left, the rail hidden: as large as the pages'
