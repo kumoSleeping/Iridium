@@ -405,6 +405,7 @@ export const zh = {
   "msg.download": "下载",
   "msg.fileGone": "文件不可用",
   "msg.preview": "预览",
+  "msg.source": "源码",
   "msg.diagram": "Mermaid 图表",
   "msg.openTab": "在新标签页打开",
   "msg.previewCut": "仅显示前 1 MB",

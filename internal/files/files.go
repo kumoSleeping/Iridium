@@ -80,6 +80,7 @@ type Service struct {
 	links     map[string]link              // id → record, as read (links.go)
 	seenViz   map[string]seenVisualization // session NUL path → what its marker gave (visualization.go)
 	snapshots map[string]*snapshotJob      // link id → its snapshot being taken
+	mediaJobs map[string]*mediaJob         // cache key → ffmpeg transcode/thumb in flight
 }
 
 type sumKey struct {
@@ -419,8 +420,8 @@ var extTypes = map[string]string{
 	".json": "application/json", ".csv": "text/csv; charset=utf-8",
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 	".svg": "image/svg+xml", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon",
-	".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".mkv": "video/x-matroska",
-	".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac", ".opus": "audio/ogg",
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".ogv": "video/ogg", ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo", ".3gp": "video/3gpp",
+	".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac", ".opus": "audio/ogg", ".weba": "audio/webm", ".aiff": "audio/aiff", ".aif": "audio/aiff",
 	".pdf": "application/pdf", ".zip": "application/zip", ".gz": "application/gzip", ".tar": "application/x-tar",
 }
 
@@ -442,11 +443,12 @@ func kind(t string) api.FileKind {
 }
 
 func thumbable(t string) bool {
-	switch baseType(t) {
+	b := baseType(t)
+	switch b {
 	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml":
 		return true
 	}
-	return false
+	return strings.HasPrefix(b, "video/") && hasFFmpeg()
 }
 
 // Sum is the file's sha256 (hex), remembered by path, size and modification time.

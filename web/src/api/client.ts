@@ -695,9 +695,10 @@ export const api = {
     return { ...l, path: placePath(l.path) };
   },
   /** A file's content URL for the file browser; v (mtime-size) busts the browser cache on rewrite. */
-  browseFileURL: (path: string, machine: string, download = false, v?: string) => {
+  browseFileURL: (path: string, machine: string, download = false, v?: string, preview?: "media") => {
     const q = new URLSearchParams({ path: placeArg(machine, path) });
     if (download) q.set("download", "1");
+    else if (preview) q.set("preview", preview);
     if (v) q.set("v", v);
     return `/v1/internal/web/files/content?${q}`;
   },
@@ -707,8 +708,8 @@ export const api = {
   // the picture the browser has of it (the user, 2026-11-09: a shot redone showed the old one).
   // id: the session or channel whose messages' files are read there (a node's channel,
   // <node>/<ID>, with a file ref <node>/<id>: the server reads it through the link).
-  fileURL: (id: string, ref: string, download = false, v?: number) => {
-    const q = [download ? "download" : "", v ? `v=${v}` : ""].filter(Boolean).join("&");
+  fileURL: (id: string, ref: string, download = false, v?: number, preview?: "media") => {
+    const q = [download ? "download" : preview ? `preview=${preview}` : "", v ? `v=${v}` : ""].filter(Boolean).join("&");
     return `${S(id)}/files/${enc(ref)}${q ? `?${q}` : ""}`;
   },
   thumbURL: (id: string, ref: string, size = 1024, v?: number) => `${S(id)}/files/${enc(ref)}/thumb?size=${size}${v ? `&v=${v}` : ""}`,

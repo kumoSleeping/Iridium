@@ -713,18 +713,34 @@ function FilePreview({ file, dir, machine, title }: {
   machine: string;
   title: RefObject<HTMLHeadingElement | null>;
 }) {
+  const coarse = useMedia("(pointer: coarse)");
   if (!file) return <div className="grid flex-1 place-items-center text-sm text-ink-3">{t("browse.noSelection")}</div>;
 
   const filePath = join(dir, file.name);
   // Version the preview URL by mtime-size so a rewritten file fetches fresh bytes and remounts.
-  const url = api.browseFileURL(filePath, machine, false, `${file.mtime}-${file.size}`);
+  const version = `${file.mtime}-${file.size}`;
   const kind = previewKind(file.name) ?? "text";
+  const url = api.browseFileURL(filePath, machine, false, version, kind === "video" || kind === "audio" ? "media" : undefined);
+  const rawUrl = kind === "pdf" ? api.browseFileURL(filePath, machine, false, version) : url;
   const image = /\.(?:avif|bmp|gif|jpe?g|png|webp)$/i.test(file.name);
   return (
     <>
       <div className="flex shrink-0 items-center gap-2 border-b border-edge px-3 py-1">
         <h2 ref={title} tabIndex={-1} className="no-bar m-0 min-w-0 flex-1 overflow-x-auto text-sm font-medium whitespace-nowrap outline-none">{file.name}</h2>
         <span className="shrink-0 text-xs text-ink-3 tabular-nums">{size(file.size)}</span>
+        {kind === "pdf" && (
+          <Tip label={t("msg.openTab")}>
+            <a
+              href={rawUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10"
+              aria-label={t("msg.openTab")}
+            >
+              <ExternalLink size={15} />
+            </a>
+          </Tip>
+        )}
         <Tip label={t("msg.download")}>
           <a
             className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10"
@@ -735,10 +751,10 @@ function FilePreview({ file, dir, machine, title }: {
           </a>
         </Tip>
       </div>
-      <div className="no-bar relative min-h-0 flex-1 overflow-auto overscroll-contain" key={url}>
-        {image ? <ImagePreview url={url} name={file.name} /> : kind === "pdf" ? (
+      <div className={cn("no-bar relative min-h-0 flex-1", kind === "pdf" && !coarse ? "overflow-hidden" : "overflow-auto overscroll-contain")} key={url}>
+        {image ? <ImagePreview url={url} name={file.name} /> : kind === "pdf" && coarse ? (
           <div className="grid h-full place-items-center">
-            <a href={url} target="_blank" rel="noreferrer" className="g-press inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:g-picked">
+            <a href={rawUrl} target="_blank" rel="noopener noreferrer" className="g-press inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:g-picked">
               <ExternalLink size={15} />{t("msg.openTab")}
             </a>
           </div>

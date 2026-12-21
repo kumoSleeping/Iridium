@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // registers the WebP decoder
@@ -52,6 +53,19 @@ func (s *Service) Thumb(w http.ResponseWriter, r *http.Request, path string, sid
 	typ := sniff(path)
 	if baseType(typ) == "image/svg+xml" {
 		s.serve(w, r, path, typ, false)
+		return
+	}
+	if strings.HasPrefix(baseType(typ), "video/") {
+		out, err := s.videoThumbFile(r.Context(), path, side)
+		if err != nil {
+			code := http.StatusInternalServerError
+			if err == ErrNotImage {
+				code = http.StatusUnsupportedMediaType
+			}
+			http.Error(w, err.Error(), code)
+			return
+		}
+		s.serve(w, r, out, "image/jpeg", false)
 		return
 	}
 	out, otyp, err := s.thumbFile(path, side)

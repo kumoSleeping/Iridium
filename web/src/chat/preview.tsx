@@ -1,21 +1,97 @@
 // A file's preview, inside the overlay files.tsx opens (plan "网页", 2026-11-12): its first MB
-// fetched by a Range, as Markdown drawn, a table, code in its language's colours or plain text.
+// fetched by a Range, as Markdown drawn, a table, code in its language's colours, plain text,
+// sandboxed SVG image/source toggle, embedded PDF viewer, or compressed video/audio playback.
 // HTML runs in a sandboxed frame. Text previews fetch their first bytes separately.
-import { Spinner } from "../ui";
+import { cn, Spinner } from "../ui";
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import { Diagram } from "./diagram";
 import { Code } from "./hl";
 import { Markdown } from "./markdown";
-import { parseTable, PREVIEW_BYTES, PREVIEW_ROWS, rangeTotal, textOf, type PreviewKind } from "./preview-lib";
+import { decodeText, parseTable, PREVIEW_BYTES, PREVIEW_ROWS, rangeTotal, type PreviewKind, type TextEncoding } from "./preview-lib";
 import { HTMLPreview } from "./html-preview";
 
-type Got = { text: string; cut: boolean } | "binary" | "error";
+type Got = { text: string; cut: boolean; encoding: TextEncoding } | "binary" | "error";
 
-/** The preview of the file at url (served inline), of kind (not pdf: that opens in a tab). */
+/** The preview of the file at url (served inline), of kind. */
 export default function PreviewBody({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
   if (kind === "html") return <HTMLPreview url={url} name={name} />;
+  if (kind === "pdf") return <PDFPreview url={url} name={name} />;
+  if (kind === "video" || kind === "audio") return <MediaPreview url={url} name={name} kind={kind} />;
+  if (kind === "svg") return <SvgPreview url={url} name={name} />;
   return <TextPreview url={url} name={name} kind={kind} />;
+}
+
+function PDFPreview({ url, name }: { url: string; name: string }) {
+  return <iframe src={url} title={name} className="block size-full min-h-[75vh] border-0 bg-paper" />;
+}
+
+function MediaPreview({ url, name, kind }: { url: string; name: string; kind: "video" | "audio" }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (failed) return <div className="grid min-h-40 place-items-center text-sm text-ink-3">{t("msg.noPreview")}</div>;
+  if (kind === "video") {
+    return (
+      <div className="grid min-h-48 place-items-center p-4">
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          width={960}
+          height={540}
+          src={url}
+          onError={() => setFailed(true)}
+          className="block max-h-[76vh] max-w-full rounded-lg bg-fill shadow-[0_0_0_0.5px_var(--edge)]"
+          aria-label={name}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="grid min-h-40 place-items-center px-6 py-8">
+      <audio controls preload="metadata" src={url} onError={() => setFailed(true)} className="w-full max-w-md" aria-label={name} />
+    </div>
+  );
+}
+
+/** SVG preview defaults to an <img> element (scripts & external loads disabled by browser spec)
+ *  with a clean switch to inspect raw XML source. */
+function SvgPreview({ url, name }: { url: string; name: string }) {
+  const [mode, setMode] = useState<"image" | "source">("image");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setMode("image");
+    setFailed(false);
+  }, [url]);
+  const tab = (active: boolean) =>
+    cn("g-press rounded-md px-2.5 py-1 text-xs font-medium transition-colors", active ? "bg-paper text-ink shadow-[0_0_0_0.5px_var(--edge)]" : "text-ink-3 hover:text-ink");
+  return (
+    <div className="flex min-h-48 flex-col">
+      <div className="flex shrink-0 items-center justify-end border-b border-edge px-4 py-1.5">
+        <div role="tablist" className="inline-flex rounded-lg bg-fill p-0.5">
+          <button type="button" role="tab" aria-selected={mode === "image"} onClick={() => setMode("image")} className={tab(mode === "image")}>
+            {t("msg.preview")}
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "source"} onClick={() => setMode("source")} className={tab(mode === "source")}>
+            {t("msg.source")}
+          </button>
+        </div>
+      </div>
+      {mode === "image" ? (
+        failed ? (
+          <div className="grid min-h-40 place-items-center text-sm text-ink-3">{t("msg.noPreview")}</div>
+        ) : (
+          <div className="grid min-h-48 flex-1 place-items-center p-4">
+            <img src={url} alt={name} onError={() => setFailed(true)} className="block max-h-[72vh] max-w-full object-contain" />
+          </div>
+        )
+      ) : (
+        <TextPreview url={url} name={name} kind="code" />
+      )}
+    </div>
+  );
 }
 
 function TextPreview({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
@@ -26,13 +102,13 @@ function TextPreview({ url, name, kind }: { url: string; name: string; kind: Pre
     fetch(url, { headers: { Range: `bytes=0-${PREVIEW_BYTES - 1}` }, credentials: "same-origin", signal: stop.signal })
       .then(async (r) => {
         // An empty file has no first byte to give.
-        if (r.status === 416) return setGot({ text: "", cut: false });
+        if (r.status === 416) return setGot({ text: "", cut: false, encoding: "utf-8" });
         if (!r.ok) throw new Error(String(r.status));
         const bytes = new Uint8Array(await r.arrayBuffer());
         const total = r.status === 206 ? rangeTotal(r.headers.get("Content-Range")) : undefined;
         const cut = total !== undefined ? total > bytes.length : bytes.length > PREVIEW_BYTES;
-        const text = textOf(cut ? bytes.subarray(0, PREVIEW_BYTES) : bytes, cut);
-        setGot(text === null ? "binary" : { text, cut });
+        const decoded = decodeText(cut ? bytes.subarray(0, PREVIEW_BYTES) : bytes, cut);
+        setGot(decoded === null ? "binary" : { text: decoded.text, cut, encoding: decoded.encoding });
       })
       .catch(() => stop.signal.aborted || setGot("error"));
     return () => stop.abort();
@@ -40,10 +116,11 @@ function TextPreview({ url, name, kind }: { url: string; name: string; kind: Pre
 
   if (got === undefined) return <Spinner className="min-h-40" />;
   if (got === "error" || got === "binary") return <div className="grid min-h-40 place-items-center text-sm text-ink-3">{t(got === "error" ? "msg.unreadable" : "msg.noPreview")}</div>;
+  const note = [got.cut ? t("msg.previewCut") : "", got.encoding !== "utf-8" ? got.encoding.toUpperCase() : ""].filter(Boolean).join(" · ");
   return (
     <>
       <Shown text={got.text} name={name} kind={kind} cut={got.cut} />
-      {got.cut && <div className="px-5 pt-1 pb-4 text-xs text-ink-3">{t("msg.previewCut")}</div>}
+      {note && <div className="px-5 pt-1 pb-4 text-xs text-ink-3">{note}</div>}
     </>
   );
 }

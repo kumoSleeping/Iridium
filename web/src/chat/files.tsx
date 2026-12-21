@@ -4,7 +4,7 @@
 // opens in a tab of its own (2026-11-12, preview.tsx). Only paths the server says the conversation
 // named, and that exist, show; it serves them by the session.
 import { Dialog } from "@base-ui/react/dialog";
-import { Download, FileCode2, FileText, FileX2, X } from "lucide-react";
+import { Download, ExternalLink, FileCode2, FileText, FileX2, Film, Music, X } from "lucide-react";
 import { createContext, lazy, Suspense, useCallback, useContext, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Copyable } from "./copyable";
@@ -12,13 +12,13 @@ import { InQuote } from "./inquote";
 import type { FileRef } from "../api/types.gen";
 import { FileWindow } from "../file-window";
 import { t } from "../i18n";
-import { cn, IconKey, MonitorCodeIcon, Spinner, Tip } from "../ui";
+import { cn, IconKey, MonitorCodeIcon, Spinner, Tip, useMedia } from "../ui";
 import { openInlineWebPage, StageHost } from "./channel/stagestate";
 import { LonePicture, spaceShuts, useGallery } from "./gallery";
 import { wantDiagrams } from "./diagram";
 import { ahead } from "../prefetch";
 import { knownPicDims, rememberPicDims } from "./picdims";
-import { previewKind, type PreviewKind } from "./preview-lib";
+import { mediaPreviewURL, previewKind, type PreviewKind } from "./preview-lib";
 
 const PreviewBody = lazy(() => import("./preview"));
 
@@ -57,8 +57,40 @@ function Bare({ session, f }: { session: string; f: FileRef }) {
   const [lost, onLost] = useLost(url);
   if (f.kind === "image") return <Picture src={shownAs(session, f, url)} full={url} name={name} w={f.w} h={f.h} />;
   if ((f.kind === "video" || f.kind === "audio") && lost) return <Missing name={name} why={lost} />;
-  if (f.kind === "video") return <video controls preload="metadata" src={url} onError={onLost} style={{ aspectRatio: f.w && f.h ? `${f.w} / ${f.h}` : "16 / 9" }} className="block w-full max-w-120 rounded-lg shadow-[0_0_0_0.5px_var(--edge)]" aria-label={name} />;
-  if (f.kind === "audio") return <audio controls preload="metadata" src={url} onError={onLost} className="w-full max-w-85" aria-label={name} />;
+  if (f.kind === "video") {
+    const mediaSrc = api.fileURL(session, f.ref, false, f.mtime, "media");
+    const poster = f.thumb ? api.thumbURL(session, f.ref, 1024, f.mtime) : undefined;
+    return (
+      <video
+        controls
+        playsInline
+        preload={poster ? "none" : "metadata"}
+        poster={poster}
+        width={f.w || 480}
+        height={f.h || 270}
+        src={mediaSrc}
+        onError={onLost}
+        style={{ aspectRatio: f.w && f.h ? `${f.w} / ${f.h}` : "16 / 9" }}
+        className="block w-full max-w-120 rounded-lg bg-fill shadow-[0_0_0_0.5px_var(--edge)]"
+        aria-label={name}
+        {...({ loading: "lazy" } as Record<string, string>)}
+      />
+    );
+  }
+  if (f.kind === "audio") {
+    const mediaSrc = api.fileURL(session, f.ref, false, f.mtime, "media");
+    return (
+      <audio
+        controls
+        preload="none"
+        src={mediaSrc}
+        onError={onLost}
+        className="w-full max-w-85"
+        aria-label={name}
+        {...({ loading: "lazy" } as Record<string, string>)}
+      />
+    );
+  }
   return <FileCard name={name} detail={size(f.size)} href={api.fileURL(session, f.ref, true, f.mtime)} view={url} mime={f.mime} code={CODE.test(f.name)} />;
 }
 
@@ -210,17 +242,19 @@ export function Zoom({ full, name, children }: { full: string; name: string; chi
 }
 
 /** A file's preview key (previewKind): children inside, pressed it shows the file over the page,
- *  its download key beside; a PDF opens in a tab of its own. view: the file served inline, href:
- *  to download. */
+ *  its download key beside; on touch/coarse devices a PDF opens in a tab of its own. view: the
+ *  file served inline, href: to download. */
 export function Preview({ kind, name, view, href, className, label, tip, children }: { kind: PreviewKind; name: string; view: string; href: string; className?: string; label?: string; tip?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const coarse = useMedia("(pointer: coarse)");
   const tipped = (key: ReactElement) => (tip ? <Tip label={tip}>{key}</Tip> : key);
-  if (kind === "pdf")
+  if (kind === "pdf" && coarse)
     return tipped(
       <a href={view} target="_blank" rel="noopener noreferrer" aria-label={label} className={className}>
         {children}
       </a>,
     );
+  const previewSrc = kind === "video" || kind === "audio" ? mediaPreviewURL(view) : view;
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       {tipped(
@@ -228,18 +262,25 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
           {children}
         </Dialog.Trigger>,
       )}
-      <FileWindow size="fit" onKeyDown={spaceShuts(() => setOpen(false))}>
+      <FileWindow size={kind === "pdf" ? "m" : "fit"} onKeyDown={spaceShuts(() => setOpen(false))}>
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-edge pr-12 pl-4 pointer-coarse:h-13 pointer-coarse:pr-13">
           <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium">{name}</Dialog.Title>
+          {kind === "pdf" && (
+            <Tip label={t("msg.openTab")}>
+              <a href={view} target="_blank" rel="noopener noreferrer" aria-label={t("msg.openTab")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink">
+                <ExternalLink size={15} />
+              </a>
+            </Tip>
+          )}
           <Tip label={t("msg.download")}>
             <a href={href} download={name} aria-label={t("msg.download")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink">
               <Download size={15} />
             </a>
           </Tip>
         </div>
-        <div className="no-bar min-h-0 flex-1 overflow-auto overscroll-contain">
+        <div className={cn("no-bar min-h-0 flex-1", kind === "pdf" ? "overflow-hidden" : "overflow-auto overscroll-contain")}>
           <Suspense fallback={<Spinner className="min-h-40" />}>
-            <PreviewBody url={view} name={name} kind={kind} />
+            <PreviewBody url={previewSrc} name={name} kind={kind} />
           </Suspense>
         </div>
       </FileWindow>
@@ -392,13 +433,15 @@ export function Linked({ id, label, inline }: { id: string; label: string; inlin
     const href = api.fileURL(it.session, f.ref, true, f.mtime);
     const kind = previewKind(f.name, f.mime);
     const link = "inline-flex items-baseline gap-1 rounded-sm text-ink underline decoration-ink-4 underline-offset-2 hover:decoration-ink-2";
-    if (kind)
+    if (kind) {
+      const Icon = kind === "video" ? Film : kind === "audio" ? Music : FileText;
       return (
         <Preview kind={kind} name={f.name} view={api.fileURL(it.session, f.ref, false, f.mtime)} href={href} tip={`${f.name} · ${size(f.size)}`} className={cn(link, "cursor-pointer text-left")}>
-          <FileText size={13} className="shrink-0 self-center text-ink-3" />
+          <Icon size={13} className="shrink-0 self-center text-ink-3" />
           {label || f.name}
         </Preview>
       );
+    }
     return (
       <Tip label={`${f.name} · ${size(f.size)}`}>
         <a href={href} download={f.name} className={link}>

@@ -118,7 +118,11 @@ func (s *Server) serveBrowserFile(w http.ResponseWriter, r *http.Request, at *br
 		w = piecesWriter{w, n}
 	}
 	out := browserFileResponse{ResponseWriter: w}
-	files.ServePathContent(&out, r, name, mtime, src)
+	if at.fold.App() == "" && files.MediaPreview(r) {
+		s.files.ServeMediaPreview(&out, r, at.fold.Native(at.path))
+	} else {
+		files.ServePathContent(&out, r, name, mtime, src)
+	}
 	if r.Method != http.MethodGet || (out.status != http.StatusOK && out.status != http.StatusPartialContent) {
 		return
 	}

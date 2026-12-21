@@ -23,6 +23,17 @@ const sumOnServe = 64 << 20
 // SVG or HTML file cannot act as the page.
 const sandbox = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src 'self'; sandbox"
 
+// pdfCSP lets browsers run their built-in PDF viewer inside a same-origin iframe (Chrome's PDF
+// plugin is blocked by a bare CSP sandbox directive) while disallowing scripts and cross-origin framing.
+const pdfCSP = "default-src 'none'; frame-ancestors 'self'; object-src 'self'; style-src 'unsafe-inline'"
+
+func fileCSP(typ string) string {
+	if baseType(typ) == "application/pdf" {
+		return pdfCSP
+	}
+	return sandbox
+}
+
 // ServeFile serves the file at path (checked by the caller): Range and If-Range, ETag from its
 // size and modification time, its sha256 in Repr-Digest and X-Sha256 where known, its sniffed
 // type, and the sandbox CSP. Images, video, audio, PDF and plain text show inline; the rest,
@@ -40,6 +51,10 @@ func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, path string)
 			tag = ETag(st)
 		}
 		ServeHTMLPreview(w, r, filepath.Base(path), tag, f)
+		return
+	}
+	if MediaPreview(r) {
+		s.ServeMediaPreview(w, r, path)
 		return
 	}
 	s.serve(w, r, path, sniff(path), r.URL.Query().Has("download"))
@@ -198,7 +213,10 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, path, typ string
 	if kept, _ := r.Context().Value(keptKey{}).(bool); kept || versionedImage(r, typ, st.ModTime(), download) {
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	}
-	h.Set("Content-Security-Policy", sandbox)
+	h.Set("Content-Security-Policy", fileCSP(typ))
+	if baseType(typ) == "application/pdf" {
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	}
 	h.Set("Accept-Ranges", "bytes")
 	sum, ok := s.knownSum(path, st)
 	if !ok && st.Size() <= sumOnServe && r.Method == http.MethodGet && r.Header.Get("Range") == "" {
@@ -234,13 +252,22 @@ func ServePathContent(w http.ResponseWriter, r *http.Request, name string, mtime
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	typ := "application/octet-stream"
 	if !r.URL.Query().Has("download") {
-		switch candidate := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); candidate {
-		case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "application/pdf":
+		switch candidate := baseType(typeByName(name)); candidate {
+		case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/svg+xml",
+			"application/pdf",
+			"video/mp4", "video/webm", "video/ogg",
+			"audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/flac", "audio/webm":
 			typ = candidate
 		}
+	}
+	if typ == "application/pdf" {
+		h.Set("Content-Security-Policy", pdfCSP)
+	} else if strings.HasPrefix(typ, "video/") || strings.HasPrefix(typ, "audio/") {
+		h.Set("Content-Security-Policy", "default-src 'none'; media-src 'self'; sandbox")
+	} else {
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	}
 	serveContent(w, r, name, typ, mtime, src, typ == "application/octet-stream")
 }
@@ -267,7 +294,7 @@ func ServeGiven(w http.ResponseWriter, r *http.Request, name string, mtime time.
 	} else {
 		h.Set("Cache-Control", "private, no-cache")
 	}
-	h.Set("Content-Security-Policy", sandbox)
+	h.Set("Content-Security-Policy", fileCSP(typ))
 	serveContent(w, r, name, typ, mtime, src, download)
 }
 
