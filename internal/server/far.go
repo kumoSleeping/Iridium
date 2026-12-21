@@ -79,18 +79,34 @@ func (p *farPending) take(app string) bool {
 	return had
 }
 
-// PrepareLinkRestart records the delivery deadlines before the updater stops the daemon.
+type linkRestartState struct {
+	Deadlines map[string]time.Time `json:"deadlines,omitempty"`
+	Updating  map[string]time.Time `json:"updating,omitempty"`
+}
+
+// PrepareLinkRestart records the delivery and updating deadlines before the updater stops the
+// daemon, then rejects new peer dials with 503 starting and notifies online peers before closing.
 func (s *Server) PrepareLinkRestart() {
-	b, err := json.Marshal(s.far.RestartDeadlines())
+	s.restarting.Store(true)
+	state := linkRestartState{
+		Deadlines: s.far.RestartDeadlines(),
+	}
+	if s.links != nil {
+		state.Updating = s.links.UpdatingDeadlines()
+	}
+	b, err := json.Marshal(state)
 	if err == nil {
 		err = s.st.Keep(linkRestartKey, string(b))
 	}
 	if err != nil {
 		s.logf("server: saving Link reconnect deadlines: %v", err)
 	}
+	if s.links != nil {
+		s.links.NotifyUpdating(context.Background())
+	}
 }
 
-// loadFar restores the sessions and the previous daemon's one-shot reconnect windows
+// loadFar restores the sessions and the previous daemon's one-shot reconnect and updating windows
 // before the relay can hand off replies from turns still running.
 func (s *Server) loadFar() {
 	s.loadFarOf("")
@@ -98,12 +114,20 @@ func (s *Server) loadFar() {
 		if err := s.st.ForgetKept(linkRestartKey); err != nil {
 			s.logf("server: removing Link reconnect deadlines: %v", err)
 		}
-		var until map[string]time.Time
-		if err := json.Unmarshal([]byte(raw), &until); err != nil {
-			s.logf("server: reading Link reconnect deadlines: %v", err)
-			return
+		var state linkRestartState
+		if err := json.Unmarshal([]byte(raw), &state); err != nil || (len(state.Deadlines) == 0 && len(state.Updating) == 0) {
+			var legacy map[string]time.Time
+			if lerr := json.Unmarshal([]byte(raw), &legacy); lerr == nil {
+				state.Deadlines = legacy
+			} else if err != nil {
+				s.logf("server: reading Link reconnect deadlines: %v", err)
+				return
+			}
 		}
-		s.far.ResumeReconnect(until)
+		s.far.ResumeReconnect(state.Deadlines)
+		if s.links != nil && len(state.Updating) > 0 {
+			s.links.RestoreUpdating(state.Updating)
+		}
 	}
 }
 

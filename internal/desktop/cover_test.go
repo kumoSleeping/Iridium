@@ -76,3 +76,16 @@ func TestCoverPortrait(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverStartingShowsUpdateLabel(t *testing.T) {
+	if got := enWords["连接中（应用更新）"]; got != "Connecting (updating)" {
+		t.Fatalf("enWords[连接中（应用更新）] = %q", got)
+	}
+	it := &railItem{url: "https://ir.example", label: "example", letter: "E"}
+	tt := mui.NewTester(func(c *mui.Context) {
+		mui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Children(func() {
+			coverView(c, mainDraw{cover: it, loading: true, starting: true, sideW: 292}, 1, 1, railDay, false, 0)
+		})
+	}, 1100, 700)
+	tt.Frame()
+}

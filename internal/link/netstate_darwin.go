@@ -42,7 +42,7 @@ func readPlatformNets() []netIface {
 			ones, _ := ipn.Mask.Size()
 			prefixes = append(prefixes, netip.PrefixFrom(addr, ones))
 		}
-		ni := netIface{Name: ifc.Name, NetName: ifc.Name, Addrs: prefixes}
+		ni := netIface{Name: ifc.Name, Addrs: prefixes}
 		if gws := gwByIdx[ifc.Index]; len(gws) > 0 {
 			ni.HasGW = true
 			for _, gw := range gws {

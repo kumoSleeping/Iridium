@@ -40,7 +40,7 @@ describe("who", () => {
     expect(canOf("home/kumo")).toBe(CAN_NONE);
   });
   test("a bot's login: three segments; a node's people: its ID and *", () => {
-    expect(who("home/koishi/alice")).toEqual({ kind: "app", id: "home/koishi/alice", app: "koishi", login: "alice" });
+    expect(who("home/koishi/alice")).toEqual({ kind: "app", bot: true, id: "home/koishi/alice", app: "koishi", login: "alice" });
     expect(who("otae/koishi/alice")).toMatchObject({ kind: "app", node: "otae", app: "koishi", login: "alice" });
     // "agent:" after an app is a login's name, not an agent.
     expect(who("home/koishi/agent:x").kind).toBe("app");

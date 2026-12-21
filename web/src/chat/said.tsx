@@ -49,6 +49,7 @@ import { useNodeName } from "../nodebadge";
 import { useFacePop } from "./facepop";
 import { useList, useListRow } from "../store";
 import type { Agent } from "../api/types.gen";
+import { Marked } from "../marked";
 
 type You = Extract<Source, { kind: "you" }>;
 type From = Extract<Source, { kind: "letter" }>;
@@ -321,7 +322,7 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
               <ArrowUpRight size={11} className="shrink-0 text-ink-4 group-hover:text-ink-2" />
             </button>
           ) : (
-            <span className="chat-sender-name min-w-0 truncate px-0.5 text-ink-3">{name}</span>
+            <span className="chat-sender-name min-w-0 truncate px-0.5 text-ink-3">{"color" in who && who.color ? <Marked inline color={who.color}>{name}</Marked> : name}</span>
           )}
           {left && <When time={time} n={n} />}
         </div>

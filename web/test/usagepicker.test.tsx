@@ -1,0 +1,185 @@
+// The usage window's node switcher & local scope Pills (usage.tsx): absent with no linked nodes;
+// with one or more, top-left Choose switches only between this node and linked nodes (peer=),
+// offline nodes disabled unless currently open; 本机使用 | 本机 Agent renders as matching Pills
+// only on local views; missing nodes render as dimmed rows in the 节点 list (never above the chart).
+import { Dialog } from "@base-ui/react/dialog";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Apps, Usage } from "../src/api/types.gen";
+import { api, queryClient } from "../src/api/client";
+import { setLang, t } from "../src/i18n";
+import { NODE_TYPE } from "../src/node";
+import { setUsageAt } from "../src/route";
+import { UsagePage } from "../src/usage";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const emptyUsage = (model: string, missing?: string[]): Usage => ({
+  days: ["2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"],
+  rows: [{ day: "2026-12-21", terminal: "kumo", agent: "claude", model, turns: 1, input: 100, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 1 }],
+  terminals: { kumo: { name: "Kumo", app: "local" }, "node-off": { name: "Winsov8-2", app: "node-off", type: NODE_TYPE } },
+  ...(missing ? { missing } : {}),
+});
+
+const linkedApps: Apps = {
+  ownName: "Kumo-2",
+  apps: [
+    { id: "host", name: "Iridium", host: true, online: true },
+    { id: "node-on", name: "otae", type: NODE_TYPE, online: true },
+    { id: "node-off", name: "Winsov8-2", type: NODE_TYPE, online: false },
+  ],
+  logins: [],
+} as unknown as Apps;
+
+const localOnlyApps: Apps = {
+  ownName: "Kumo-2",
+  apps: [{ id: "host", name: "Iridium", host: true, online: true }],
+  logins: [],
+} as unknown as Apps;
+
+const roots: ReturnType<typeof createRoot>[] = [];
+let usageSpy: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  setLang("zh");
+  localStorage.clear();
+  queryClient.clear();
+  setUsageAt({});
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  usageSpy = vi.spyOn(api, "usage").mockImplementation(async (_days, _term, _by, _node, session, scope, peer) => {
+    if (peer) return emptyUsage(`peer:${peer}`);
+    if (session) return emptyUsage(`session:${session}`);
+    return emptyUsage(`scope:${scope}`, scope === "used" ? ["node-off"] : undefined);
+  });
+  vi.spyOn(api, "quota").mockResolvedValue({ agents: [] });
+  vi.spyOn(api, "me").mockResolvedValue({ id: "kumo", name: "Kumo", host: false, trusted: true } as never);
+});
+
+afterEach(() => {
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  document.body.innerHTML = "";
+  queryClient.clear();
+  setUsageAt({});
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function flush() {
+  for (let i = 0; i < 4; i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+function mount(apps: Apps) {
+  queryClient.setQueryData(["apps"], apps);
+  queryClient.setQueryData(["me"], { id: "kumo", name: "Kumo", host: false, trusted: true });
+  queryClient.setQueryData(["quota"], { agents: [] });
+  queryClient.setQueryData(["quota", "used"], { agents: [] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Dialog.Root open>
+          <Dialog.Portal>
+            <Dialog.Popup>
+              <UsagePage />
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </QueryClientProvider>,
+    );
+  });
+}
+
+test("hides node switcher and scope pills when there are no linked nodes", async () => {
+  mount(localOnlyApps);
+  await flush();
+  expect(document.querySelector(`[aria-label="${t("usage.nodes")}"]`)).toBeNull();
+  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).toBeNull();
+});
+
+test("node dropdown switches only nodes; scope Pills sit separately on local views; missing row lives in 节点 list", async () => {
+  mount(linkedApps);
+  await flush();
+  const trigger = document.querySelector<HTMLButtonElement>(`[aria-label="${t("usage.nodes")}"]`);
+  expect(trigger).not.toBeNull();
+  expect(trigger!.textContent).toContain("Kumo-2");
+
+  const scopeGroup = document.querySelector(`[aria-label="${t("usage.scope")}"]`);
+  expect(scopeGroup).not.toBeNull();
+  const [usedBtn, agentsBtn] = [...scopeGroup!.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  expect(usedBtn!.getAttribute("aria-checked")).toBe("true");
+
+  // Missing node renders in the 节点 section, not inside figures or chart header.
+  const nodeList = document.querySelector(`section[aria-label="${t("usage.nodes")}"]`);
+  expect(nodeList).not.toBeNull();
+  expect(nodeList!.textContent).toContain("Winsov8-2");
+  expect(nodeList!.textContent).toContain(t("status.offline"));
+  expect(nodeList!.textContent).toContain(t("usage.notIncluded"));
+  expect(document.body.textContent).not.toContain(t("usage.missing", { nodes: "Winsov8-2" }));
+
+  // Switch local scope to 本机 Agent.
+  act(() => agentsBtn!.click());
+  await flush();
+  expect(usageSpy).toHaveBeenCalledWith(7, undefined, undefined, undefined, undefined, "agents", undefined);
+  expect(agentsBtn!.getAttribute("aria-checked")).toBe("true");
+
+  // Open node dropdown: only this node + linked nodes.
+  act(() => trigger!.click());
+  await flush();
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options.map((o) => o.textContent)).toEqual([
+    "Kumo-2",
+    "Ootae",
+    `WWinsov8-2${t("status.offline")}`,
+  ]);
+  expect(options[2]!.getAttribute("aria-disabled")).toBe("true");
+
+  // Select online peer node: calls peer= and hides local scope Pills.
+  act(() => options[1]!.click());
+  await flush();
+  expect(usageSpy).toHaveBeenCalledWith(7, undefined, undefined, undefined, undefined, "agents", "node-on");
+  expect(trigger!.textContent).toContain("otae");
+  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).toBeNull();
+
+  // Switch back to local node: restores local scope Pills.
+  act(() => trigger!.click());
+  await flush();
+  const localOpt = [...document.querySelectorAll<HTMLElement>('[role="option"]')][0]!;
+  act(() => localOpt.click());
+  await flush();
+  expect(trigger!.textContent).toContain("Kumo-2");
+  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).not.toBeNull();
+});
+
+test("keeps an opened offline linked node selectable and lets the user return to local", async () => {
+  setUsageAt({ session: "node-off/s1" });
+  mount(linkedApps);
+  await flush();
+  const trigger = document.querySelector<HTMLButtonElement>(`[aria-label="${t("usage.nodes")}"]`);
+  expect(trigger).not.toBeNull();
+  expect(trigger!.textContent).toContain("Winsov8-2");
+  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).toBeNull();
+
+  act(() => trigger!.click());
+  await flush();
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options[2]!.getAttribute("aria-disabled")).not.toBe("true");
+
+  act(() => options[0]!.click());
+  await flush();
+  expect(usageSpy).toHaveBeenCalledWith(7, undefined, undefined, undefined, undefined, "used", undefined);
+  expect(trigger!.textContent).toContain("Kumo-2");
+  expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).not.toBeNull();
+});

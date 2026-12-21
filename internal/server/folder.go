@@ -146,7 +146,7 @@ func (x nodeFiles) do(ctx context.Context, method, route, path string, q url.Val
 	}
 	resp, err := x.s.linkc.Send(ctx, x.linkID, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return nil, fmt.Errorf("%w: %s", errOffline, x.s.nodeName(x.node))
+		return nil, x.s.offlineErr(x.node)
 	}
 	if err != nil {
 		return nil, err
@@ -154,7 +154,7 @@ func (x nodeFiles) do(ctx context.Context, method, route, path string, q url.Val
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, sessions.MaxFolderRead+1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", errOffline, x.s.nodeName(x.node))
+		return nil, x.s.offlineErr(x.node)
 	}
 	status := resp.StatusCode
 	if status == http.StatusUnauthorized {

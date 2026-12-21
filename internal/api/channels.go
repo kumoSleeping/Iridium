@@ -53,8 +53,22 @@ type ChannelMembers struct {
 	// Apps, Logins: who its people are (docs/channels.md "人"), as its Iridium names them: each
 	// app with one of its logins, or all of them, among the people (no computer: none is
 	// invited), and those logins. What a wake-up's list of senders is made of.
+	// Bots: Bot members explicitly joined to this channel (local and cross-Link), newest first.
 	Apps   []ChannelApp   `json:"apps"`
 	Logins []ChannelLogin `json:"logins"`
+	Bots   []ChannelBot   `json:"bots,omitempty"`
+}
+
+// ChannelBot is a Bot explicitly joined to a channel, local or from a linked Iridium.
+type ChannelBot struct {
+	App       string `json:"app"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Avatar    string `json:"avatar,omitempty"`
+	Member    string `json:"member"`
+	Node      string `json:"node,omitempty"`
+	Online    bool   `json:"online"`
+	CreatedAt int64  `json:"createdAt,omitempty"`
 }
 
 // ChannelApp is an app among a channel's people, by its ID (a node's is its node ID: docs/node.md

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -65,6 +66,13 @@ func (s *Service) Thumb(w http.ResponseWriter, r *http.Request, path string, sid
 	s.serve(w, r, out, otyp, false)
 }
 
+func (s *Service) thumbsDir() string {
+	if s.o.ThumbsDir != nil {
+		return s.o.ThumbsDir()
+	}
+	return filepath.Join(s.o.State, "thumbs")
+}
+
 func (s *Service) thumbFile(path string, side int) (string, string, error) {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -88,10 +96,13 @@ func (s *Service) thumbFile(path string, side int) (string, string, error) {
 		made = "\x00tones"
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%d%s", path, st.Size(), st.ModTime().UnixNano(), side, made)))
-	dir := filepath.Join(s.o.State, "thumbs")
+	dir := s.thumbsDir()
+	if dir == "" {
+		return "", "", errors.New("invalid thumbnail cache directory")
+	}
 	base := filepath.Join(dir, hex.EncodeToString(sum[:16]))
 	for _, ext := range []string{".jpg", ".png"} {
-		if _, err := os.Stat(base + ext); err == nil {
+		if fi, err := os.Lstat(base + ext); err == nil && fi.Mode().IsRegular() {
 			return base + ext, map[string]string{".jpg": "image/jpeg", ".png": "image/png"}[ext], nil
 		}
 	}

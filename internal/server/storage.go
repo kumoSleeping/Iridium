@@ -41,6 +41,9 @@ type CleanupQueueItem struct {
 }
 
 type spaceRequest struct {
+	Scratch     *string   `json:"scratch"`
+	Cache       *string   `json:"cache"`
+	GoCache     *string   `json:"goCache"`
 	Action      string    `json:"action"`
 	Plan        string    `json:"plan"`
 	Agent       api.Agent `json:"agent"`
@@ -51,6 +54,7 @@ type spaceRequest struct {
 	VacuumAfter bool      `json:"vacuumAfter"`
 }
 type spaceReport struct {
+	Locations storageLocations `json:"locations"`
 	storage.Inventory
 	session.ArchiveSpace
 	Plan             string             `json:"plan,omitempty"`
@@ -80,6 +84,7 @@ type spaceJob struct {
 func (s *Server) spaceStatus(w http.ResponseWriter, r *http.Request) {
 	s.space.mu.Lock()
 	row := s.space.state
+	row.Locations = s.storageLocations()
 	s.space.mu.Unlock()
 	if row.owner != callerOf(r).ID() {
 		row.Plan = ""
@@ -92,7 +97,7 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if !slices.Contains([]string{"scan", "apply", "thumbs", "links", "backups", "logs", "purge", "vacuum", "repair"}, req.Action) {
+	if !slices.Contains([]string{"locations", "scan", "apply", "thumbs", "links", "backups", "logs", "purge", "vacuum", "repair"}, req.Action) {
 		fail(w, 400, "invalid maintenance action")
 		return
 	}
@@ -103,6 +108,10 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 	row := j.state
 	if row.Running != "" {
 		fail(w, 409, "operation in progress")
+		return
+	}
+	if req.Action == "locations" {
+		s.saveLocations(w, req)
 		return
 	}
 	var applyIDs []string
@@ -298,7 +307,7 @@ func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) erro
 		return err
 	}
 	refLinks, refErr := s.st.ReferencedLinkIDs(ctx)
-	row.Inventory = storage.ScanWithRefs(ctx, s.cfg.StatePath(), home, s.cfg.ClaudeDir(), s.m.ShellEnv(), row.Keep, s.files.Unlinked, refLinks)
+	row.Inventory = storage.ScanWithRefs(ctx, s.cfg.StatePath(), s.thumbsDir(), home, s.cfg.ClaudeDir(), s.m.ShellEnv(), row.Keep, s.files.Unlinked, refLinks)
 	ids, protected, err := s.residuals(ctx, c)
 	if err != nil {
 		return err

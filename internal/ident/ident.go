@@ -28,6 +28,9 @@ const (
 	System = "system"
 	// ScriptPrefix begins the part after the node of a command's ID.
 	ScriptPrefix = "script:"
+	// BotLinkPrefix begins the login part of a Bot crossing a Link ("<node>/bot:<app>.<login>"),
+	// avoiding "/" because Link login IDs are single segments.
+	BotLinkPrefix = "bot:"
 )
 
 // Kind is what an ID is.

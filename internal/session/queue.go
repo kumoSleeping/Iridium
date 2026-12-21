@@ -99,6 +99,7 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 	}
 	// Concurrent prompts can finish together without an answer to the later one.
 	// Decide at the receiving host, for both local and linked sessions.
+	trySteer := steer && !h.midTurnInput() && len(images) == 0
 	if !h.midTurnInput() {
 		steer = false
 	}
@@ -118,6 +119,13 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 			h.qimages[in.ID] = images
 		}
 		h.mu.Unlock()
+		// A live correction can join the current turn even when earlier
+		// work is queued. Only its own ID may leave the queue on acknowledgement.
+		if trySteer && !idle && !hasPaused {
+			if accepted, _ := h.trySteer(ctx, in); accepted {
+				return in.ID, false, nil
+			}
+		}
 		if !h.midTurnInput() && idle && hasPaused {
 			if err := h.resumeLocked(); err != nil {
 				h.publish()
@@ -472,6 +480,48 @@ func (h *Hosted) resumeLocked() error {
 	return nil
 }
 
+// trySteer runs with qmu held. Keep the durable queue entry until the
+// driver confirms it joined the turn. A refusal races safely with TurnEnd.
+func (h *Hosted) trySteer(ctx context.Context, in store.Input) (bool, error) {
+	h.mu.Lock()
+	drv, ok := h.drv.(interface {
+		TrySteer(context.Context, agent.Message) (bool, error)
+	})
+	running := h.live && h.turn == agent.Running && len(h.qimages[in.ID]) == 0
+	h.mu.Unlock()
+	if !ok || !running || strings.HasPrefix(strings.TrimSpace(in.Text), "/") {
+		return false, nil
+	}
+	line := assemble.Message(in.Tag, in.Terminal, in.Text)
+	accepted, err := drv.TrySteer(ctx, agent.Message{ID: in.ID, Text: line, Human: true})
+	if err != nil {
+		h.logf("steering: delivery uncertain: %v", err)
+		h.pauseLocked([]api.Queued{{ID: in.ID}})
+		return false, err
+	}
+	if !accepted {
+		return false, nil
+	}
+	h.unqueue(in.ID)
+	if err := h.m.o.Store.SetInputState(in.ID, "sent"); err != nil {
+		h.logf("steering: %v", err)
+	}
+	h.noteMu.Lock()
+	h.mu.Lock()
+	after := h.endUntold
+	if after {
+		h.heldTaken = append(h.heldTaken, in.ID)
+	}
+	h.mu.Unlock()
+	if !after {
+		h.m.notify(Notice{Session: h.id, Kind: NoticeTaken, Text: in.ID})
+	}
+	h.noteMu.Unlock()
+	h.m.given(h.id, in.ID, line)
+	h.publish()
+	return true, nil
+}
+
 // Steer sends a queued message now, into the running turn if there is one.
 func (m *Manager) Steer(ctx context.Context, id, input string) error {
 	h, err := m.get(id)
@@ -484,11 +534,18 @@ func (m *Manager) Steer(ctx context.Context, id, input string) error {
 	i := slices.IndexFunc(h.queue, func(q api.Queued) bool { return q.ID == input })
 	var q api.Queued
 	if i >= 0 {
+		q = h.queue[i]
 		if !h.midTurnInput() && h.live && (h.turn != agent.Idle || h.awaitingTurn) {
 			h.mu.Unlock()
+			accepted, err := h.trySteer(ctx, queuedInput(id, q))
+			if accepted {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 			return fmt.Errorf("%w: this driver handles queued messages after the current turn", ErrBadRequest)
 		}
-		q = h.queue[i]
 	}
 	h.mu.Unlock()
 	if i < 0 {

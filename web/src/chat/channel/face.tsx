@@ -43,7 +43,10 @@ function askAgain() {
   again++;
   againSubs.forEach((f) => f());
 }
-opened.add(askAgain);
+opened.add((node) => {
+  if (node) return;
+  askAgain();
+});
 const AGAIN_AFTER = [2_000, 10_000, 60_000];
 const tries = new Map<string, number>();
 function failed(src: string) {

@@ -31,6 +31,8 @@ const maxOffset = 14 * 3600
 // hour, the rows' days "1T14" (Monday, 14:00; 7 is Sunday; the heat map, the user, 2026-11-10).
 // node=<name or ID>: only the turns that ran there ("" or host: this Iridium; a computer's
 // executor, for a session of before 2026-12-04, its own; the user, 2026-11-12).
+// peer=<name or ID>: this node's usage at that linked Iridium (Peer.PeerUsage), by day, hour or
+// weekhour, without needing a session ID there.
 // session=<ID>: the usage where that session's agent runs (Sessions.Usage): another Iridium's
 // for one it runs, asked of it, as its quota is (kumo, 2026-12-06: its bars held down showed
 // this Iridium's).
@@ -65,6 +67,27 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "scope is agents or used")
 		return
 	}
+	if peer := r.URL.Query().Get("peer"); peer != "" {
+		if !s.nonGuest(c) {
+			s.forbid(w, r, &access.Denied{What: "reading a linked node's usage", Need: access.NeedBash})
+			return
+		}
+		if used || !slices.Contains([]string{"", "hour", "weekhour"}, by) || r.URL.Query().Get("session") != "" || r.URL.Query().Get("node") != "" || r.URL.Query().Get("channel") != "" || r.URL.Query().Has("app") {
+			fail(w, http.StatusBadRequest, "peer is by day, hour or weekhour, with no session, node, channel, app or scope=used")
+			return
+		}
+		app, err := s.nodeRef(peer)
+		if err != nil {
+			s.error(w, r, err)
+			return
+		}
+		if app == "" {
+			fail(w, http.StatusBadRequest, "peer is another Iridium linked here")
+			return
+		}
+		s.peerUsage(w, r, c, app, days, by, offset)
+		return
+	}
 	// session=<ID>: where that session's agent runs (another Iridium's, asked of it; the kept
 	// sessions.Router says which), for one who manages and sees it.
 	if id := r.URL.Query().Get("session"); id != "" {
@@ -74,25 +97,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 		// Another Iridium's session ("<node>/<session>"): this node's usage at that Iridium.
 		if app, _, remote := s.remoteID(id); remote {
-			if err := s.readsShared(c, app); err != nil {
-				s.error(w, r, err)
-				return
-			}
-			if s.far == nil {
-				s.error(w, r, errOffline)
-				return
-			}
-			rm := s.far.Remote(app)
-			if !rm.Online() {
-				s.error(w, r, errOffline)
-				return
-			}
-			u, err := rm.PeerUsage(r.Context(), sessions.UsageAsk{Days: days, By: by, Offset: offset})
-			if err != nil {
-				s.error(w, r, err)
-				return
-			}
-			reply(w, http.StatusOK, u)
+			s.peerUsage(w, r, c, app, days, by, offset)
 			return
 		}
 		if at, ok := s.ss.Where(id); !ok || !s.seenBy(c, at) {
@@ -166,6 +171,28 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		s.farChannels(r.Context(), &out, sessions.UsageAsk{Days: days, By: by, Offset: offset, Only: only, Channel: of.Channel}, keep)
 	}
 	reply(w, http.StatusOK, out)
+}
+
+func (s *Server) peerUsage(w http.ResponseWriter, r *http.Request, c caller, app string, days int, by string, offset int) {
+	if err := s.readsShared(c, app); err != nil {
+		s.error(w, r, err)
+		return
+	}
+	if s.far == nil {
+		s.error(w, r, errOffline)
+		return
+	}
+	rm := s.far.Remote(app)
+	if !rm.Online() {
+		s.error(w, r, errOffline)
+		return
+	}
+	u, err := rm.PeerUsage(r.Context(), sessions.UsageAsk{Days: days, By: by, Offset: offset})
+	if err != nil {
+		s.error(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, u)
 }
 
 // farChannels adds to out, the usage of this one's channels (ask.Channel, or by channel), the

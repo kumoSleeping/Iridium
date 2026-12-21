@@ -261,7 +261,7 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 	as := s.linkLogin(callerOf(r), app)
 	resp, err := s.linkc.Fetch(r.Context(), id, path, r.Header, &as)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, errOffline)
+		placeError(w, s.offlineErr(app))
 		return true
 	}
 	if err != nil {
@@ -330,7 +330,7 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 	as := s.linkLogin(callerOf(r), app)
 	resp, err := s.linkc.Fetch(r.Context(), id, path, nil, &as)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, errOffline)
+		placeError(w, s.offlineErr(app))
 		return true
 	}
 	if err != nil {
@@ -444,7 +444,7 @@ func (s *Server) nodeResponse(w http.ResponseWriter, r *http.Request, app, path 
 	}
 	resp, err := s.linkc.Send(r.Context(), id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, errOffline)
+		placeError(w, s.offlineErr(app))
 		return nil
 	}
 	if err != nil {
@@ -467,7 +467,7 @@ func (s *Server) nodeSent(w http.ResponseWriter, r *http.Request, app, path stri
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		placeError(w, errOffline)
+		placeError(w, s.offlineErr(app))
 		return
 	}
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
@@ -497,7 +497,18 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, sub string)
 	if sub != "" {
 		path += "/" + sub
 	}
-	s.nodeSend(w, r, app, path, nil, func(n nodeIDs, raw []byte) []byte {
+	var bodyFn func(nodeIDs, []byte) []byte
+	if sub == "people" {
+		bodyFn = s.encodeBotLinkPeople
+	}
+	s.nodeSend(w, r, app, path, bodyFn, func(n nodeIDs, raw []byte) []byte {
+		if sub == "people" {
+			var ms api.ChannelMembers
+			if json.Unmarshal(raw, &ms) == nil && ms.Channel != "" {
+				out, _ := json.Marshal(s.decodeBotLinkMembers(n.members(ms)))
+				return out
+			}
+		}
 		raw = nodeJSON(n, raw)
 		// Its profile: its id as here; no session of that one's named as if here.
 		var p map[string]any
@@ -808,7 +819,7 @@ func (s *Server) nodeMembersAt(w http.ResponseWriter, r *http.Request, sub strin
 		if json.Unmarshal(raw, &ms) != nil {
 			return raw
 		}
-		out, _ := json.Marshal(n.members(ms))
+		out, _ := json.Marshal(s.decodeBotLinkMembers(n.members(ms)))
 		return out
 	})
 	if !had {
@@ -947,7 +958,110 @@ func (n nodeIDs) members(ms api.ChannelMembers) api.ChannelMembers {
 			l.Node = n.nodeOf(l.Member)
 		}
 	}
+	for i := range ms.Bots {
+		b := &ms.Bots[i]
+		b.Avatar = nodeFaceURL(n.app, b.Avatar)
+		if b.Node == "" && !n.own(b.Member) {
+			b.Node = n.nodeOf(b.Member)
+		}
+	}
 	return ms
+}
+
+// encodeBotLinkPeople rewrites local Bot members ("<self>/<app>/<login>" or "<self>/<app>/*")
+// into Link-safe single-segment login IDs ("<self>/bot:<app>.<login>") when updating a remote channel.
+func (s *Server) encodeBotLinkPeople(_ nodeIDs, in []byte) []byte {
+	var req api.People
+	if json.Unmarshal(in, &req) != nil || len(req.People) == 0 {
+		return in
+	}
+	out := make([]string, 0, len(req.People))
+	changed := false
+	for _, p := range req.People {
+		node, app, login, ok := ident.BotLogin(p)
+		if ok && node == s.self && s.isBotApp(app) {
+			out = append(out, ident.PersonOf(s.self, ident.BotLinkPrefix+app+"."+login))
+			changed = true
+			continue
+		}
+		if rest, cut := strings.CutPrefix(p, s.self+"/"); cut {
+			if app, star, two := strings.Cut(rest, "/"); two && star == "*" && s.isBotApp(app) {
+				if sole, found := s.singleBotLogin(app); found {
+					out = append(out, ident.PersonOf(s.self, ident.BotLinkPrefix+app+"."+sole))
+					changed = true
+					continue
+				}
+			}
+		}
+		out = append(out, p)
+	}
+	if !changed {
+		return in
+	}
+	req.People = out
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return in
+	}
+	return raw
+}
+
+// decodeBotLinkMembers maps this node's own cross-Link Bot entries ("<self>/bot:<app>.<login>")
+// back to their local Bot identity and live state.
+func (s *Server) decodeBotLinkMembers(ms api.ChannelMembers) api.ChannelMembers {
+	// Its people's entries too: the page names the people it puts back by these.
+	for i := range ms.Members {
+		if app, login, ok := s.ownBotLink(ms.Members[i].Member); ok {
+			ms.Members[i].Member = s.loginID(app, login)
+		}
+	}
+	var endpoints []gate.EndpointInfo
+	for i := range ms.Bots {
+		b := &ms.Bots[i]
+		app, login, ok := s.ownBotLink(b.Member)
+		if !ok {
+			continue
+		}
+		if endpoints == nil {
+			endpoints = s.gate().Access().Endpoints
+		}
+		b.App, b.ID, b.Node = app, login, ""
+		b.Member = s.loginID(app, login)
+		if j := slices.IndexFunc(endpoints, func(e gate.EndpointInfo) bool { return e.ID == app }); j >= 0 {
+			info := endpoints[j]
+			b.Online = info.Online > 0
+			b.CreatedAt = msMillis(info.CreatedAt)
+			if name, one := s.shownNames()[app+"/"+login]; one {
+				b.Name = name
+			}
+			if face := s.loginAvatarURL(app, login); face != "" {
+				b.Avatar = face
+			} else if info.Avatar != "" {
+				b.Avatar = info.Avatar
+			}
+		}
+	}
+	return ms
+}
+
+// ownBotLink reads "<self>/bot:<app>.<login>", one of this node's Bots as another Iridium names it.
+func (s *Server) ownBotLink(member string) (app, login string, ok bool) {
+	rest, ok := strings.CutPrefix(member, s.self+"/"+ident.BotLinkPrefix)
+	if !ok {
+		return "", "", false
+	}
+	app, login, ok = strings.Cut(rest, ".")
+	if !ok || !s.isBotApp(app) {
+		return "", "", false
+	}
+	return app, login, true
+}
+
+func msMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
 }
 
 // nodeAnswer is what another Iridium answered a call made there for one here (nodeGet) that it
@@ -979,7 +1093,7 @@ func (s *Server) nodeGet(ctx context.Context, c caller, app, path string, out an
 	as := s.linkLogin(c, app)
 	resp, err := s.linkc.Send(ctx, id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return errOffline
+		return s.offlineErr(app)
 	}
 	if err != nil {
 		return err
@@ -987,7 +1101,7 @@ func (s *Server) nodeGet(ctx context.Context, c caller, app, path string, out an
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return errOffline
+		return s.offlineErr(app)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return &nodeAnswer{status: resp.StatusCode, body: raw}

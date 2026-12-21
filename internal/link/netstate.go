@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -116,6 +117,9 @@ func buildSnapshot(ifaces []netIface, cfg DirectConfig) netSnapshot {
 		netip.IPv6Loopback():                   {},
 	}
 	seenNets := map[string]api.DirectNet{}
+	ifByNet := map[string][]string{}
+	addrsByNet := map[string][]string{}
+	seenAddrByNet := map[string]map[string]struct{}{}
 	var fpParts []string
 
 	sorted := slices.Clone(ifaces)
@@ -140,15 +144,30 @@ func buildSnapshot(ifaces []netIface, cfg DirectConfig) netSnapshot {
 		id := ifaceNetID(iface)
 		trusted := isTrustedIface(iface, cfg)
 		if id != "" {
+			netName := iface.NetName
+			if strings.EqualFold(netName, iface.Name) {
+				netName = ""
+			}
 			prev, ok := seenNets[id]
 			if !ok {
-				seenNets[id] = api.DirectNet{GW: id, Name: iface.NetName, Auto: iface.AutoTrust}
+				seenNets[id] = api.DirectNet{GW: id, Name: netName, Auto: iface.AutoTrust}
+				seenAddrByNet[id] = map[string]struct{}{}
 			} else {
 				if prev.Name == "" {
-					prev.Name = iface.NetName
+					prev.Name = netName
 				}
 				prev.Auto = prev.Auto || iface.AutoTrust
 				seenNets[id] = prev
+			}
+			if iface.Name != "" && !slices.Contains(ifByNet[id], iface.Name) {
+				ifByNet[id] = append(ifByNet[id], iface.Name)
+			}
+			for _, p := range privPrefixes {
+				ps := p.String()
+				if _, dup := seenAddrByNet[id][ps]; !dup {
+					seenAddrByNet[id][ps] = struct{}{}
+					addrsByNet[id] = append(addrsByNet[id], ps)
+				}
 			}
 		}
 		if trusted {
@@ -179,10 +198,25 @@ func buildSnapshot(ifaces []netIface, cfg DirectConfig) netSnapshot {
 		}
 		fpParts = append(fpParts, iface.Name+"|"+gwTag+"|"+autoTag+"|"+trustTag+"|"+strings.Join(addrStrs, ","))
 	}
-	for _, n := range seenNets {
+	for id, n := range seenNets {
+		if names := ifByNet[id]; len(names) > 0 {
+			n.If = strings.Join(names, " ")
+		}
+		n.Addrs = addrsByNet[id]
 		snap.current = append(snap.current, n)
 	}
 	slices.SortFunc(snap.current, func(a, b api.DirectNet) int {
+		aNoGW := strings.HasPrefix(a.GW, "if:")
+		bNoGW := strings.HasPrefix(b.GW, "if:")
+		if aNoGW != bNoGW {
+			if !aNoGW {
+				return -1
+			}
+			return 1
+		}
+		if c := strings.Compare(a.If, b.If); c != 0 {
+			return c
+		}
 		return strings.Compare(a.GW, b.GW)
 	})
 	snap.fingerprint = strings.Join(fpParts, ";")
@@ -461,4 +495,97 @@ func (d *directManager) applyNetChange(next netSnapshot, _ bool) int {
 		}
 	}
 	return chosen
+}
+
+var (
+	loopbackOnce   sync.Once
+	loopbackCached []netIface
+	readLoopback   = defaultReadLoopback
+)
+
+func defaultReadLoopback() []netIface {
+	loopbackOnce.Do(func() {
+		ifaces, err := net.Interfaces()
+		if err != nil {
+			return
+		}
+		for _, ifc := range ifaces {
+			if ifc.Flags&net.FlagLoopback == 0 {
+				continue
+			}
+			addrs, err := ifc.Addrs()
+			if err != nil {
+				continue
+			}
+			var prefixes []netip.Prefix
+			for _, a := range addrs {
+				ipn, ok := a.(*net.IPNet)
+				if !ok {
+					continue
+				}
+				addr, ok := netip.AddrFromSlice(ipn.IP)
+				if !ok {
+					continue
+				}
+				ones, _ := ipn.Mask.Size()
+				prefixes = append(prefixes, netip.PrefixFrom(addr.Unmap(), ones))
+			}
+			if len(prefixes) > 0 {
+				loopbackCached = append(loopbackCached, netIface{Name: ifc.Name, Addrs: prefixes})
+			}
+		}
+	})
+	return loopbackCached
+}
+
+func matchVia(ifaces []netIface, ip netip.Addr) *api.DirectVia {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return nil
+	}
+	// Prefer exact address match, then same-family prefix containment.
+	for _, iface := range ifaces {
+		for _, p := range iface.Addrs {
+			if p.Addr().Unmap() == ip {
+				return &api.DirectVia{If: iface.Name, Addr: netip.PrefixFrom(ip, p.Bits()).String()}
+			}
+		}
+	}
+	for _, iface := range ifaces {
+		for _, p := range iface.Addrs {
+			pa := p.Addr().Unmap()
+			if pa.Is4() == ip.Is4() && p.Contains(ip) {
+				return &api.DirectVia{If: iface.Name, Addr: netip.PrefixFrom(ip, p.Bits()).String()}
+			}
+		}
+	}
+	return nil
+}
+
+// PeerVia returns the local interface and address/prefix carrying app's active direct connection,
+// or nil when app is offline, public, or unmatched.
+func (m *Manager) PeerVia(app string) *api.DirectVia {
+	up, path, _, localIP := m.PeerInfo(app)
+	if !up || path != "direct" || !localIP.IsValid() {
+		return nil
+	}
+	ip := localIP.Unmap()
+	if ip.IsLoopback() {
+		if via := matchVia(readLoopback(), ip); via != nil {
+			return via
+		}
+		bits := 128
+		if ip.Is4() {
+			bits = 8
+		}
+		return &api.DirectVia{Addr: netip.PrefixFrom(ip, bits).String()}
+	}
+	d := m.directMgr()
+	if d == nil {
+		return nil
+	}
+	d.netMu.Lock()
+	ifaces := d.snap.ifaces
+	d.netMu.Unlock()
+	return matchVia(ifaces, ip)
 }

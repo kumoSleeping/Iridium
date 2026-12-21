@@ -3,6 +3,7 @@
 package icu
 
 import (
+	"math"
 	"sync"
 	"unsafe"
 
@@ -48,26 +49,14 @@ func loadAXAPI() (*darwinAXAPI, error) {
 	return axAPI, axErr
 }
 
-// A click on a point never means pressing the page or window around it.
-var axWholeRoles = map[string]bool{
-	"AXApplication": true, "AXWindow": true, "AXSheet": true, "AXDrawer": true,
-	"AXWebArea": true, "AXScrollArea": true, "AXSplitGroup": true, "AXBrowser": true,
-	"AXLayoutArea": true, "AXTable": true, "AXOutline": true, "AXList": true,
-}
-
-// A click in a text field puts the caret where it lands: only a mouse event does that.
-var axTextRoles = map[string]bool{"AXTextField": true, "AXTextArea": true, "AXComboBox": true}
-
-// Controls a click means. Text inside one, or an image, says AXPress too,
-// but the control is what the page listens on.
-var axControlRoles = map[string]bool{
-	"AXLink": true, "AXButton": true, "AXMenuItem": true, "AXMenuBarItem": true, "AXMenuButton": true,
-	"AXCheckBox": true, "AXRadioButton": true, "AXPopUpButton": true, "AXDisclosureTriangle": true,
-	"AXTab": true, "AXCell": true, "AXRow": true,
-}
-
 // axElementAt locates the accessibility element at pt inside the bound window,
 // enabling lazy Chromium/Electron/Gecko accessibility trees once per PID.
+//
+// Some toolkits accept AXUIElementCopyElementAtPosition on a specific AXWindow,
+// while Gecko (Firefox/Zen) rejects AXWindow roots with kAXErrorIllegalArgument
+// (-25201) and only answers on the AXApplication element. Try the target AXWindow
+// first, fall back to AXApplication, and finally fall back to a bounded geometry
+// walk on the target AXWindow when another window of the same PID overlaps pt.
 func (b *darwinInput) axElementAt(pt FloatPoint) (ax *darwinAXAPI, vapi *darwinVDispAPI, wapi *darwinWinAPI, el uintptr, release func()) {
 	var err error
 	ax, err = loadAXAPI()
@@ -116,31 +105,143 @@ func (b *darwinInput) axElementAt(pt FloatPoint) (ax *darwinAXAPI, vapi *darwinV
 		held = append(held, v)
 		return v
 	}
-	// Hit-test the bound window itself: Gecko answers an app-wide hit test
-	// from whichever of its windows has the point, covered or not.
-	scope := app
+
+	belongs := func(cand uintptr) bool {
+		if cand == 0 {
+			return false
+		}
+		var wid uint32
+		if w := attr(cand, "AXWindow"); w != 0 && vapi.axGetWindow(w, &wid) == 0 && wid != 0 {
+			if wid == b.window.ID {
+				return true
+			}
+			if b.goStr(wapi, attr(w, "AXRole")) != "AXSheet" {
+				return false
+			}
+		}
+		for cur, depth := cand, 0; cur != 0 && depth < 32; cur, depth = attr(cur, "AXParent"), depth+1 {
+			if vapi.axGetWindow(cur, &wid) == 0 && wid != 0 {
+				if wid == b.window.ID {
+					return true
+				}
+				if b.goStr(wapi, attr(cur, "AXRole")) == "AXWindow" {
+					return false
+				}
+			}
+			role := b.goStr(wapi, attr(cur, "AXRole"))
+			if role == "AXApplication" || role == "" {
+				break
+			}
+			if w := attr(cur, "AXWindow"); w != 0 && vapi.axGetWindow(w, &wid) == 0 && wid == b.window.ID {
+				return true
+			}
+		}
+		return false
+	}
+
+	var targetWin uintptr
 	if wins := attr(app, "AXWindows"); wins != 0 {
 		for i := range wapi.cfArrayGetCount(wins) {
 			w := wapi.cfArrayGetValueAtIndex(wins, i)
 			var id uint32
 			if w != 0 && vapi.axGetWindow(w, &id) == 0 && id == b.window.ID {
-				scope = w
+				targetWin = w
 				break
 			}
 		}
 	}
-	if ax.elementAtPosition(scope, float32(pt.X), float32(pt.Y), &el) != 0 || el == 0 {
-		cleanup()
-		return nil, nil, nil, 0, func() {}
+
+	if targetWin != 0 {
+		var cand uintptr
+		if ax.elementAtPosition(targetWin, float32(pt.X), float32(pt.Y), &cand) == 0 && cand != 0 {
+			held = append(held, cand)
+			if belongs(cand) {
+				el = cand
+			}
+		}
 	}
-	held = append(held, el)
-	// The element must be in the bound window, not another window of the app.
-	var wid uint32
-	if w := attr(el, "AXWindow"); w == 0 || vapi.axGetWindow(w, &wid) != 0 || wid != b.window.ID {
+	if el == 0 {
+		var cand uintptr
+		if ax.elementAtPosition(app, float32(pt.X), float32(pt.Y), &cand) == 0 && cand != 0 {
+			held = append(held, cand)
+			if belongs(cand) {
+				el = cand
+			}
+		}
+	}
+	if el == 0 && targetWin != 0 {
+		ax.setTimeout(app, 0.25)
+		el = b.axHitTestSubtree(ax, wapi, attr, targetWin, pt)
+		ax.setTimeout(app, 1)
+	}
+	if el == 0 {
 		cleanup()
 		return nil, nil, nil, 0, func() {}
 	}
 	return ax, vapi, wapi, el, cleanup
+}
+
+// axHitTestSubtree performs a bounded geometry walk inside root when system hit-testing
+// cannot target an occluded same-process window directly.
+func (b *darwinInput) axHitTestSubtree(ax *darwinAXAPI, wapi *darwinWinAPI, attr func(uintptr, string) uintptr, root uintptr, pt FloatPoint) uintptr {
+	const (
+		maxVisited = 400
+		maxDepth   = 18
+	)
+	visited := 0
+	var (
+		best      uintptr
+		bestArea  = math.MaxFloat64
+		bestDepth = -1
+	)
+	var walk func(node uintptr, depth int)
+	walk = func(node uintptr, depth int) {
+		if node == 0 || depth > maxDepth || visited >= maxVisited {
+			return
+		}
+		visited++
+		var at cgPoint
+		var size cgSize
+		hasBounds := false
+		if pos, sz := attr(node, "AXPosition"), attr(node, "AXSize"); pos != 0 && sz != 0 &&
+			ax.valueGet(pos, axValueCGPointType, unsafe.Pointer(&at)) &&
+			ax.valueGet(sz, axValueCGSizeType, unsafe.Pointer(&size)) &&
+			size.W > 0 && size.H > 0 {
+			hasBounds = true
+		}
+		contains := hasBounds && pt.X >= at.X-1 && pt.Y >= at.Y-1 && pt.X <= at.X+size.W+1 && pt.Y <= at.Y+size.H+1
+		if hasBounds && !contains {
+			role := b.goStr(wapi, attr(node, "AXRole"))
+			// Scrollable web containers can wrap off-origin children; prune unrelated branches.
+			if role != "AXWebArea" && role != "AXScrollArea" && role != "AXGroup" && role != "AXWindow" {
+				return
+			}
+			if pt.X < at.X-4 || pt.Y < at.Y-4 || pt.X > at.X+size.W+4 || pt.Y > at.Y+size.H+4 {
+				return
+			}
+		}
+		if contains && node != root {
+			area := size.W * size.H
+			if area < bestArea || (area == bestArea && depth >= bestDepth) {
+				best = node
+				bestArea = area
+				bestDepth = depth
+			}
+		}
+		children := attr(node, "AXChildren")
+		if children == 0 {
+			return
+		}
+		n := wapi.cfArrayGetCount(children)
+		for i := range n {
+			if visited >= maxVisited {
+				return
+			}
+			walk(wapi.cfArrayGetValueAtIndex(children, i), depth+1)
+		}
+	}
+	walk(root, 0)
+	return best
 }
 
 // Press performs AXPress on the control under pt in the bound window.
@@ -178,36 +279,38 @@ func (b *darwinInput) PressNamed(pt FloatPoint) (string, bool, error) {
 		return v
 	}
 
-	limit := b.window.LogicalW * b.window.LogicalH / 4
-	var first uintptr
-	for cur, depth := el, 0; cur != 0 && depth < 5; cur, depth = attr(cur, "AXParent"), depth+1 {
+	var elems []uintptr
+	var nodes []axAncestorNode
+	for cur, depth := el, 0; cur != 0 && depth < axMaxAscentDepth; cur, depth = attr(cur, "AXParent"), depth+1 {
 		role := b.goStr(wapi, attr(cur, "AXRole"))
+		node := axAncestorNode{Role: role}
 		if axWholeRoles[role] || axTextRoles[role] {
+			elems = append(elems, cur)
+			nodes = append(nodes, node)
 			break
 		}
 		var at cgPoint
 		var size cgSize
-		pos, sz := attr(cur, "AXPosition"), attr(cur, "AXSize")
-		if pos == 0 || sz == 0 || !ax.valueGet(pos, axValueCGPointType, unsafe.Pointer(&at)) || !ax.valueGet(sz, axValueCGSizeType, unsafe.Pointer(&size)) {
-			return "", false, nil
+		if pos, sz := attr(cur, "AXPosition"), attr(cur, "AXSize"); pos != 0 && sz != 0 &&
+			ax.valueGet(pos, axValueCGPointType, unsafe.Pointer(&at)) &&
+			ax.valueGet(sz, axValueCGSizeType, unsafe.Pointer(&size)) {
+			node.HasBounds = true
+			node.X, node.Y, node.W, node.H = at.X, at.Y, size.W, size.H
 		}
-		if size.W*size.H > limit || pt.X < at.X-1 || pt.Y < at.Y-1 || pt.X > at.X+size.W+1 || pt.Y > at.Y+size.H+1 {
+		node.CanPress = b.axCan(ax, wapi, cur, "AXPress")
+		elems = append(elems, cur)
+		nodes = append(nodes, node)
+		if node.HasBounds && node.CanPress && axControlRoles[role] {
 			break
-		}
-		if !b.axCan(ax, wapi, cur, "AXPress") {
-			continue
-		}
-		if axControlRoles[role] {
-			first = cur
-			break
-		}
-		if first == 0 {
-			first = cur
 		}
 	}
-	if first == 0 {
+
+	limit := b.window.LogicalW * b.window.LogicalH / 4
+	idx := pickAXPressIndex(nodes, pt, limit)
+	if idx < 0 || idx >= len(elems) {
 		return "", false, nil
 	}
+	first := elems[idx]
 	if b.axCan(ax, wapi, first, "AXScrollToVisible") {
 		sk := str("AXScrollToVisible")
 		ax.performAction(first, sk)
@@ -251,7 +354,7 @@ func (b *darwinInput) ContextMenu(pt FloatPoint) (string, bool, error) {
 		return v
 	}
 
-	for cur, depth := el, 0; cur != 0 && depth < 5; cur, depth = attr(cur, "AXParent"), depth+1 {
+	for cur, depth := el, 0; cur != 0 && depth < axMaxAscentDepth; cur, depth = attr(cur, "AXParent"), depth+1 {
 		role := b.goStr(wapi, attr(cur, "AXRole"))
 		if axWholeRoles[role] {
 			break
@@ -312,7 +415,7 @@ func (b *darwinInput) TypeAt(pt FloatPoint, text string, paste bool) (string, bo
 	}
 
 	var field uintptr
-	for cur, depth := el, 0; cur != 0 && depth < 5; cur, depth = attr(cur, "AXParent"), depth+1 {
+	for cur, depth := el, 0; cur != 0 && depth < axMaxAscentDepth; cur, depth = attr(cur, "AXParent"), depth+1 {
 		role := b.goStr(wapi, attr(cur, "AXRole"))
 		if axTextRoles[role] {
 			field = cur

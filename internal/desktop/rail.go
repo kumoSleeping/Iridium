@@ -244,6 +244,7 @@ func (u *ui) railRefreshIn(m *mainWin, c Config) {
 		}
 		u.mu.Unlock()
 		var rail *railState
+		starting := false
 		if len(c.Servers) > 0 {
 			var upd updView
 			if u.upd != nil {
@@ -265,6 +266,7 @@ func (u *ui) railRefreshIn(m *mainWin, c Config) {
 				sides[k] = v
 			}
 			u.side.Unlock()
+			starting = sides[shown].Starting
 			for _, a := range u.railOrder(c) {
 				s := c.server(a)
 				it := railItem{url: a, label: s.label(), local: s.Local, loggedIn: s.LoggedIn || s.Local && loopback(s.URL), face: faceImage(s.Face)}
@@ -321,7 +323,7 @@ func (u *ui) railRefreshIn(m *mainWin, c Config) {
 			sw = 292 // web/src/sidebar.tsx WIDTH.start
 		}
 		m.win.Update(func() {
-			m.draw = mainDraw{page: page, zoom: zoom, rail: rail, cover: cover, loading: loading, stuck: stuck, retry: retry, under: under, sideW: sw * zoom}
+			m.draw = mainDraw{page: page, zoom: zoom, rail: rail, cover: cover, loading: loading, starting: starting, stuck: stuck, retry: retry, under: under, sideW: sw * zoom}
 		})
 	}
 }
@@ -611,7 +613,11 @@ func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette, ground mui.
 				})
 			})
 			mui.Box(c).Height(6)
-			mui.Text(c, say("连接中")).FontSize(12).TextColor(p.ink3.Alpha(o))
+			label := "连接中"
+			if d.starting {
+				label = "连接中（应用更新）"
+			}
+			mui.Text(c, say(label)).FontSize(12).TextColor(p.ink3.Alpha(o))
 		})
 	})
 }

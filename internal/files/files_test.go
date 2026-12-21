@@ -637,3 +637,27 @@ func TestImageSize(t *testing.T) {
 		t.Errorf("text has a size: %+v", f)
 	}
 }
+
+func TestThumbnailCacheLocation(t *testing.T) {
+	r := newRig(t)
+	dir := t.TempDir()
+	r.s.o.ThumbsDir = func() string { return dir }
+	r.s.o.Keep = time.Hour
+	big := filepath.Join(r.work, "big.png")
+	writePNG(t, big, 200, 120)
+	thumb, _, err := r.s.thumbFile(big, 100)
+	if err != nil || filepath.Dir(thumb) != dir {
+		t.Fatal(thumb, err)
+	}
+	unrelated := filepath.Join(dir, "photo.jpg")
+	if err := os.WriteFile(unrelated, []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.s.Sweep(time.Now().Add(2 * time.Hour))
+	if _, err := os.Stat(thumb); !os.IsNotExist(err) {
+		t.Fatal("stale thumbnail", err)
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal(err)
+	}
+}

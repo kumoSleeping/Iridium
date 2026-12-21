@@ -115,7 +115,7 @@ func (s *Server) forwardNodeUpload(w http.ResponseWriter, r *http.Request, app, 
 	as := s.linkLogin(c, app)
 	resp, err := s.linkc.Send(r.Context(), id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, errOffline)
+		placeError(w, s.offlineErr(app))
 		return
 	}
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *Server) filesThere(ctx context.Context, c caller, id string, as serverl
 		return nil, fmt.Errorf("%w: _data.paths is for ir on the host's socket", session.ErrBadRequest)
 	}
 	push := func(p string) (string, error) {
-		ref, err := s.uploadThere(ctx, id, as, ch, p)
+		ref, err := s.uploadThere(ctx, id, app, as, ch, p)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", files.CleanName(p), err)
 		}
@@ -292,7 +292,7 @@ func (s *Server) filesThere(ctx context.Context, c caller, id string, as serverl
 
 // uploadThere uploads file p of this one's into channel ch of link id's Iridium as login as: its
 // ref there.
-func (s *Server) uploadThere(ctx context.Context, id string, as serverlink.Login, ch, p string) (string, error) {
+func (s *Server) uploadThere(ctx context.Context, id, app string, as serverlink.Login, ch, p string) (string, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return "", err
@@ -324,7 +324,7 @@ func (s *Server) uploadThere(ctx context.Context, id string, as serverlink.Login
 		}
 		resp, err := s.linkc.Send(ctx, id, &as, req)
 		if errors.Is(err, serverlink.ErrOffline) {
-			return errOffline
+			return s.offlineErr(app)
 		}
 		if err != nil {
 			return err

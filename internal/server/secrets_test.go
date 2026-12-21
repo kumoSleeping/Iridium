@@ -108,6 +108,7 @@ func TestSecrets(t *testing.T) {
 	// delete (decision 14; TestAccessTableFolders): an app does none of it.
 	var tok api.Token
 	tok = l.newApp("bot")
+	l.setBotOwner(tok.App.ID)
 	bot := tok.Token
 	l.want(403, bot, "PUT", "/v1/internal/secrets/BOT_KEY", api.SetSecret{Value: "abcdefgh"}, nil)
 	l.want(403, bot, "GET", "/v1/internal/secrets", nil, nil)

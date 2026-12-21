@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
+	"github.com/kumoSleeping/iridium/internal/storage"
 )
 
 // MaxChunk is the most one PUT may carry. Clients pick their chunk size (8 to 50 MB by the speed
@@ -467,10 +468,14 @@ func (s *Service) Sweep(now time.Time) {
 		s.mu.Unlock()
 		u.mu.Unlock()
 	}
-	thumbs, _ := os.ReadDir(filepath.Join(s.o.State, "thumbs"))
+	dir := s.thumbsDir()
+	if dir == "" {
+		return
+	}
+	thumbs, _ := os.ReadDir(dir)
 	for _, e := range thumbs {
-		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > keep {
-			os.Remove(filepath.Join(s.o.State, "thumbs", e.Name()))
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() && storage.IsThumbnail(e.Name()) && now.Sub(info.ModTime()) > keep {
+			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
 }

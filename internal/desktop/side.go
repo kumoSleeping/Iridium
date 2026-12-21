@@ -38,8 +38,9 @@ type sideState struct {
 }
 
 type sideAt struct {
-	Side api.Side
-	Up   bool // its stream is up now
+	Side     api.Side
+	Up       bool // its stream is up now
+	Starting bool // last dial hit handoff.ErrStarting (update restart)
 }
 
 // init makes sideState's maps (s held).
@@ -123,13 +124,21 @@ func (u *ui) sideRun(ctx context.Context, address string) {
 			u.side.Unlock()
 			return
 		}
-		if at, ok := u.side.sides[address]; ok && at.Up {
+		u.side.init()
+		at := u.side.sides[address]
+		starting := err == handoff.ErrStarting
+		changed := at.Starting != starting
+		if at.Up || changed {
 			at.Up = false
+			at.Starting = starting
 			u.side.sides[address] = at
 		}
 		u.side.Unlock()
 		u.dropNotices(address, false)
 		u.hubRefresh()
+		if changed {
+			u.railRefresh()
+		}
 		if err == handoff.ErrStarting || time.Since(began) > time.Minute {
 			wait = time.Second
 		}

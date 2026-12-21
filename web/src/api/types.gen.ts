@@ -1001,14 +1001,17 @@ export interface App {
   /**
    * Online: it can be used now, one meaning for every app: a computer's executor connected, a
    * Bot's connection (Connections), this node's login online in some browser; the host always.
-   * Written out false too.
+   * Written out false too. Updating: a linked Iridium is restarting for an update (offline now,
+   * within the reconnect window).
    */
   online: boolean;
+  updating?: boolean;
   /**
    * Path ("direct" or "public") and Latency (ms, 0 if unmeasured) for online Link peers.
    */
   path?: string;
   latency?: number /* int64 */;
+  via?: DirectVia;
   /**
    * Far: another Iridium that takes seats (its agents added to a channel as agents are, POST
    * internal/channels/{id}/far): it is connected and said so. Shares: the logins it shares here,
@@ -1049,6 +1052,28 @@ export interface App {
    */
   users?: string[];
   managedLogins?: boolean;
+  /**
+   * Channels lists caller-visible channels this Bot is explicitly joined to (settings view).
+   */
+  channels?: BotChannel[];
+  /**
+   * Color: a Bot's colour, drawn over its name as an agent's is ("" none).
+   */
+  color?: Color;
+}
+/**
+ * AppColor is PUT /v1/internal/apps/{id}/color: a Bot's colour, "" none.
+ */
+export interface AppColor {
+  color: Color;
+}
+/**
+ * BotChannel is a channel a Bot is explicitly joined to, returned on App.Channels.
+ */
+export interface BotChannel {
+  id: string;
+  name: string;
+  avatar?: string;
 }
 /**
  * AppOwner is a computer's or Bot's owner: a login of this node, by its ID and its name now.
@@ -1484,6 +1509,12 @@ export interface Invite {
  */
 export interface NewApp {
   name: string;
+  /**
+   * Color: its colour (AppColor). Decor: a decor card (id, agentName or name) whose agentName,
+   * colour and picture it is made with, copied once; Name and Color said win over the card's.
+   */
+  color?: Color;
+  decor?: string;
   /**
    * Secret: an agent's call (202, a need a person allows): the credential its TOKEN is stored
    * as, never shown to it (ir run --secret); none said: <NAME>_TOKEN.
@@ -2267,9 +2298,24 @@ export interface ChannelMembers {
    * Apps, Logins: who its people are (docs/channels.md "人"), as its Iridium names them: each
    * app with one of its logins, or all of them, among the people (no computer: none is
    * invited), and those logins. What a wake-up's list of senders is made of.
+   * Bots: Bot members explicitly joined to this channel (local and cross-Link), newest first.
    */
   apps: ChannelApp[];
   logins: ChannelLogin[];
+  bots?: ChannelBot[];
+}
+/**
+ * ChannelBot is a Bot explicitly joined to a channel, local or from a linked Iridium.
+ */
+export interface ChannelBot {
+  app: string;
+  id: string;
+  name: string;
+  avatar?: string;
+  member: string;
+  node?: string;
+  online: boolean;
+  createdAt?: number /* int64 */;
 }
 /**
  * ChannelApp is an app among a channel's people, by its ID (a node's is its node ID: docs/node.md
@@ -3055,12 +3101,24 @@ export interface Guilds {
   order?: string[];
 }
 /**
+ * NodeState is a linked node's live connection state carried in NodeRows.Nodes.
+ */
+export const NodeStateOnline = "online";
+export const NodeStateUpdating = "updating";
+export const NodeStateOffline = "offline";
+export type NodeState = typeof NodeStateOnline | typeof NodeStateUpdating | typeof NodeStateOffline;
+/**
  * NodeRows is the carried state "noderows": the folder groups and channels that linked Iridiums
  * share with this viewer, filtered to what the viewer may see.
  */
 export interface NodeRows {
   guilds: Workspace[];
   channels: Session[];
+  /**
+   * Nodes carries each visible linked node's live connection state in the same WebSocket frame
+   * as Guilds/Channels, avoiding transient flashes before /apps refreshes.
+   */
+  nodes?: { [key: string]: NodeState};
 }
 /**
  * FolderMark is what was put on a folder by hand, by its path as grouped (Session's cwd, or
@@ -3473,12 +3531,15 @@ export interface ServerLink {
    */
   app?: string;
   /**
-   * Connected: its event stream to B is up now; Path is "direct" or "public" when connected,
-   * Latency is the latest RTT in milliseconds (0 if unmeasured); Error: why the last try failed.
+   * Connected: its event stream to B is up now; Updating: B is restarting for an update while
+   * disconnected; Path is "direct" or "public" when connected, Latency is the latest RTT in
+   * milliseconds (0 if unmeasured); Error: why the last try failed.
    */
   connected: boolean;
+  updating?: boolean;
   path?: string;
   latency?: number /* int64 */;
+  via?: DirectVia;
   error?: string;
   /**
    * Pairing: it has no TOKEN yet: "asking" (B not asked yet), "pending" (a person at B is to
@@ -3594,6 +3655,16 @@ export interface LinkConfirmation {
   by: PairLogin;
   back?: LinkScope;
   admin: boolean;
+}
+/**
+ * DirectVia identifies the local interface and address/prefix carrying a direct Link connection.
+ */
+export interface DirectVia {
+  /**
+   * If is always the single interface name carrying this connection.
+   */
+  if?: string;
+  addr: string;
 }
 
 //////////
@@ -4187,6 +4258,12 @@ export interface Settings {
 export interface DirectNet {
   gw: string;
   name?: string;
+  /**
+   * If is the interface name for display; when multiple NICs share one gateway MAC it may contain
+   * space-separated interface names.
+   */
+  if?: string;
+  addrs?: string[];
   auto?: boolean; // true on Windows Private / Domain networks
 }
 /**

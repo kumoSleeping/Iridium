@@ -42,8 +42,8 @@ func TestPickVirtualDisplaySerial(t *testing.T) {
 		{"slots 1 and 2 taken returns slot 3", []displayIdentity{{Vendor: v, Model: m, Serial: s1}, {Vendor: v, Model: m, Serial: s1 + 1}}, s1 + 2},
 	}
 	for _, tc := range cases {
-		if got := pickVirtualDisplaySerial(tc.active); got != tc.want {
-			t.Errorf("%s: pickVirtualDisplaySerial(%+v) = %#x, want %#x", tc.name, tc.active, got, tc.want)
+		if got := pickVirtualDisplaySerial(tc.active, m); got != tc.want {
+			t.Errorf("%s: pickVirtualDisplaySerial(%+v, %#x) = %#x, want %#x", tc.name, tc.active, m, got, tc.want)
 		}
 	}
 }

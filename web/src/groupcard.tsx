@@ -22,7 +22,7 @@ import { groupWhy, refreshGroup } from "./guilds";
 import { t } from "./i18n";
 import { LINK_COLOR, MachineFace, OwnerBadge, shownPath, useLink, type Machine } from "./machines";
 import { NODE_TYPE, type NodeInfo } from "./node";
-import { NodeBadge, oldText } from "./nodebadge";
+import { NodeBadge, nodeStateText, oldText } from "./nodebadge";
 import { atNode, createAt, formatPlace, nodeArg } from "./places";
 import { Crop } from "./profile";
 import { openChat } from "./route";
@@ -324,8 +324,12 @@ export function GroupCard({ g, made, link, done, back }: { g: CardGroup; made: R
         state={
           g.node ? (
             <>
-              <span className="size-1.5 shrink-0 rounded-full" style={{ background: LINK_COLOR[g.node.online ? "on" : "away"] }} aria-hidden />
-              <span>{g.node.online ? t("group.connected") : t("status.offline")}</span>
+              <span
+                className="size-1.5 shrink-0 rounded-full"
+                style={{ background: LINK_COLOR[g.node.online ? "on" : g.node.updating ? "updating" : "away"] }}
+                aria-hidden
+              />
+              <span>{nodeStateText(g.node)}</span>
               {g.node.old && <span className="text-err">{oldText(g.node.old)}</span>}
             </>
           ) : (

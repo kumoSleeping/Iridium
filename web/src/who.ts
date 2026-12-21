@@ -18,11 +18,12 @@ export type WhoKind = "agent" | "person" | "app" | "script" | "system";
 /** Who an id is. id: as it is; node: the node it is of where that is another Iridium, none for
  *  this one's; session: an agent's, at its own Iridium; app, login: a person's (its node, its
  *  login) or a bot's login's; script: a command's name. */
-export type Who = { kind: WhoKind; id: string; node?: string; session?: string; app?: string; login?: string; script?: string };
+export type Who = { kind: WhoKind; id: string; node?: string; session?: string; app?: string; login?: string; script?: string; bot?: boolean };
 
-/** What begins the part after the node of an agent's ID, and of a command's. */
+/** What begins the part after the node of an agent's ID, of a command's, and of a cross-Link Bot's. */
 const AGENT = "agent:";
 const SCRIPT = "script:";
+const BOT = "bot:";
 
 // This Iridium's node ID: the page is told it in index.html (<meta name="ir-node">; internal/webui,
 // devserve, vite's dev server alike), before it draws, never once /me answers.
@@ -78,9 +79,15 @@ function read(id: string): Omit<Who, "id"> {
   const far = node === self ? {} : { node };
   if (rest.startsWith(AGENT)) return { kind: "agent", session: rest.slice(AGENT.length), ...far };
   if (rest.startsWith(SCRIPT)) return { kind: "script", script: rest.slice(SCRIPT.length), ...far };
+  // A cross-Link Bot login ("<node>/bot:<app>.<login>"): single segment after node.
+  if (rest.startsWith(BOT)) {
+    const body = rest.slice(BOT.length);
+    const dot = body.indexOf(".");
+    return { kind: "app", bot: true, app: dot > 0 ? body.slice(0, dot) : body, login: dot > 0 ? body.slice(dot + 1) : "", ...far };
+  }
   const j = rest.indexOf("/");
   // A bot's login ("<node>/<app>/<login>"; all of them, "<node>/<app>/*").
-  if (j >= 0) return { kind: "app", app: rest.slice(0, j), login: rest.slice(j + 1), ...far };
+  if (j >= 0) return { kind: "app", bot: rest.slice(j + 1) !== "*", app: rest.slice(0, j), login: rest.slice(j + 1), ...far };
   // All of a node's people ("<node>/*").
   if (rest === "*") return { kind: "app", app: node, login: "*", ...far };
   return { kind: "person", app: node, login: rest, ...far };
@@ -88,6 +95,9 @@ function read(id: string): Omit<Who, "id"> {
 
 /** id is an agent's, of any node. */
 export const isAgent = (id: string) => read(id).kind === "agent";
+
+/** id is a Bot login (local "<node>/<app>/<login>" or cross-Link "<node>/bot:<app>.<login>"). */
+export const isBotID = (id: string) => !!read(id).bot;
 
 /** Default avatar pattern seed for a person ("<node>/<login>", local or linked node);
  *  undefined for bots, apps, agents, scripts, system, or unqualified placeholders. */

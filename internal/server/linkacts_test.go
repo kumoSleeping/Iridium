@@ -408,21 +408,18 @@ func TestLinkRemotePeopleApps(t *testing.T) {
 		return out
 	}
 
-	// Everyone's channel: each app of A's whole, B itself as A's Link.
+	// Everyone's channel: B as A's Link, and Bots are excluded from "*" until explicitly named.
 	a.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"*"}}, nil)
 	var got api.ChannelMembers
 	b.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &got)
-	if x, ok := app(got, bot); !ok || x.Name != "QQ" || x.Member != node+"/"+bot+"/*" || !x.Whole {
-		t.Fatalf("the Bot at B: %+v", got.Apps)
-	}
-	if l := logins(got, bot); !slices.Equal(l, []string{node + "/" + bot + "/u1 u1_name " + node, node + "/" + bot + "/u2 u2_name " + node}) {
-		t.Fatalf("the Bot's logins at B: %q", l)
+	if _, ok := app(got, bot); ok || len(logins(got, bot)) != 0 {
+		t.Fatalf("Bot leaked under everyone '*': %+v %+v", got.Apps, got.Logins)
 	}
 	if x, ok := app(got, whose); !ok || x.Type != gate.TypeIridium || x.Member != whose+"/*" {
 		t.Fatalf("B as A's Link: %+v", got.Apps)
 	}
-	if _, ok := app(got, other); !ok {
-		t.Fatalf("the other app, of everyone: %+v", got.Apps)
+	if _, ok := app(got, other); ok {
+		t.Fatalf("the other Bot leaked under everyone '*': %+v", got.Apps)
 	}
 
 	// People chosen: the Bot's one login and B. The Bot by that login alone; the other app, not

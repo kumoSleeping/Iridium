@@ -46,11 +46,23 @@ type Guilds struct {
 	Order   []string     `json:"order,omitempty"`
 }
 
+// NodeState is a linked node's live connection state carried in NodeRows.Nodes.
+type NodeState string
+
+const (
+	NodeStateOnline   NodeState = "online"
+	NodeStateUpdating NodeState = "updating"
+	NodeStateOffline  NodeState = "offline"
+)
+
 // NodeRows is the carried state "noderows": the folder groups and channels that linked Iridiums
 // share with this viewer, filtered to what the viewer may see.
 type NodeRows struct {
 	Guilds   []Workspace `json:"guilds"`
 	Channels []Session   `json:"channels"`
+	// Nodes carries each visible linked node's live connection state in the same WebSocket frame
+	// as Guilds/Channels, avoiding transient flashes before /apps refreshes.
+	Nodes map[string]NodeState `json:"nodes,omitempty"`
 }
 
 // FolderMark is what was put on a folder by hand, by its path as grouped (Session's cwd, or

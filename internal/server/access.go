@@ -304,6 +304,7 @@ func (s *Server) revoked(id string) {
 	s.forgetBotFaces(id)
 	s.enforce(accessChange{machine: store.Host, who: s.personID(id)})
 	s.enforce(accessChange{machine: store.Host, who: ident.BotLogins(s.self, id)})
+	s.notifyBotsOfOwner(id)
 	s.watching.again(id)
 	// A person of this node's ("<self>/<id>"), an app's logins all together and each of them.
 	logins := strings.TrimSuffix(s.appMember(id), "*")
@@ -492,6 +493,9 @@ func (s *Server) appOf(info gate.EndpointInfo) api.App {
 	}
 	if info.Host() {
 		a.Host, a.Device = true, s.deviceOf(info.ID)
+	}
+	if s.appMayManageLogins(info) {
+		a.Color = s.appColor(info.ID)
 	}
 	return a
 }

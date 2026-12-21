@@ -219,6 +219,9 @@ func TestRoleLinkChainAndAccess(t *testing.T) {
 	if code := provider.asLogin(provider.s.webToken, providerUser, "GET", "/v1/internal/storage", nil, nil); code != 403 {
 		t.Fatalf("user GET storage: %d, want 403", code)
 	}
+	if code := provider.asLogin(provider.s.webToken, providerUser, "POST", "/v1/internal/storage", spaceRequest{Action: "locations"}, nil); code != 403 {
+		t.Fatalf("user POST storage locations: %d, want 403", code)
+	}
 	if code := provider.asLogin(provider.s.webToken, providerAdmin, "GET", "/v1/internal/serverlinks", nil, nil); code != 200 {
 		t.Fatalf("admin GET serverlinks: %d, want 200", code)
 	}

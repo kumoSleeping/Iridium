@@ -13,7 +13,7 @@ import { AccessMenu, tierCaps, tierLabel, useAccessActions, useShownGroups } fro
 import { Crop } from "../../profile";
 import { errText, toast } from "../../toast";
 import { Avatar, cn, usePointAnchor, ROOM_SIDE, MenuPortal } from "../../ui";
-import { appPrefix, oneID, pairOf, personPattern, who } from "../../who";
+import { appPrefix, isBotID, oneID, pairOf, personPattern, who } from "../../who";
 import { ITEM, POPUP } from "./invite";
 import { AgentCard } from "./members";
 import { userOf, type AgentRow } from "./lib";
@@ -38,9 +38,14 @@ const selfNameError = (e: unknown) => {
 export function PersonCard({ user, name, avatar, app, call }: { user: string; name: string; avatar?: string; app?: string; call?: (name: string) => void }) {
   const qc = useQueryClient();
   const me = useMe().data;
+  const appsData = useApps().data;
   const card = useCard(user);
   const node = useNode(user);
-  const editable = !!me && !node && user === me.id && (!me.local || !!me.login);
+  const w = who(user);
+  const isBotUser = isBotID(user);
+  const localBot = isBotUser && !w.node ? (appsData?.apps ?? []).find((a) => a.id === w.app) : undefined;
+  const botEditable = !!localBot && !!me && (me.admin || localBot.owner?.id === me.login);
+  const editable = botEditable || (!!me && !node && user === me.id && (!me.local || !!me.login));
   const [picture, setPicture] = useState<string>();
   const [editingAccess, setEditingAccess] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -51,6 +56,13 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
     [picture],
   );
   const saveSelf = async (p: { name?: string; avatar?: Blob }) => {
+    if (botEditable && localBot) {
+      await api.profile(p, localBot.id);
+      void qc.invalidateQueries({ queryKey: ["apps"] });
+      void qc.invalidateQueries({ queryKey: ["card"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
+      return;
+    }
     const next = await api.profile(p);
     if (me) qc.setQueryData(["me"], { ...me, name: next.name, avatar: next.avatar } satisfies Me);
     void qc.invalidateQueries({ queryKey: ["apps"] });
@@ -58,9 +70,9 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
   };
   const keys: CardKey[] = [];
   if (call) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => call(name) });
-  const currentName = editable ? me.name : name;
+  const currentName = botEditable && localBot ? localBot.name : editable && me ? me.name : name;
   const shown = nodeName(currentName, node);
-  const faceSrc = editable ? (me.avatar ?? avatar ?? card?.avatar) : (avatar ?? card?.avatar);
+  const faceSrc = botEditable && localBot ? (localBot.avatar ?? avatar ?? card?.avatar) : editable && me ? (me.avatar ?? avatar ?? card?.avatar) : (avatar ?? card?.avatar);
   const access = card?.access;
   const isLink = !!access && access.machine.startsWith("link:");
   const caps = access ? tierCaps(access, isLink) : "";
@@ -100,7 +112,7 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
         />
       )}
       <ProfileCard
-        face={<Avatar src={faceSrc} name={currentName} size={56} pattern={personPattern(user)} />}
+        face={<Avatar src={faceSrc} name={currentName} size={56} type={isBotUser ? "bot" : undefined} pattern={personPattern(user)} />}
         faceEdit={editable ? { label: t("profile.avatarChange"), onClick: () => file.current?.click() } : undefined}
         name={shown}
         title={
@@ -108,13 +120,21 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
             <InlineName
               value={currentName}
               label={t("profile.name")}
-              max={12}
+              max={botEditable ? 32 : 12}
               save={(next) => saveSelf({ name: next })}
               explain={selfNameError}
             />
           ) : undefined
         }
-        sub={node ? undefined : app}
+        sub={
+          node
+            ? isBotUser
+              ? t("bot.node")
+              : undefined
+            : localBot
+              ? [localBot.online ? t("bot.online") : t("bot.offline"), localBot.owner ? t("actors.creator", { name: localBot.owner.name }) : t("bot.noOwner")].join(" ")
+              : app
+        }
         more={
           <>
             <NodeLine node={node} />

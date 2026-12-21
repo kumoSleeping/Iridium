@@ -248,13 +248,20 @@ func (s *Server) guestPerson(p string) (string, bool) {
 }
 
 // coveredBy: people entry p is among people: named, or (not a guest) everyone or its app's all
-// are.
+// are. A Bot is never in by everyone: a local one by its name or its app's all, another
+// Iridium's ("<node>/bot:<app>.<login>") by its name alone.
 func (s *Server) coveredBy(people []string, p string) bool {
 	if slices.Contains(people, p) {
 		return true
 	}
 	if _, ok := s.guestPerson(p); ok {
 		return false
+	}
+	if _, login, ok := ident.Login(p); ok && strings.HasPrefix(login, ident.BotLinkPrefix) {
+		return false
+	}
+	if app, _, ok := s.appLoginOf(p); ok && s.isBotApp(app) {
+		return slices.Contains(people, coverOf(p))
 	}
 	return slices.Contains(people, channel.Everyone) || slices.Contains(people, coverOf(p))
 }

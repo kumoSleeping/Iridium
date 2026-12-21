@@ -12,7 +12,7 @@ import { flushSync } from "react-dom";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
-import type { Ask, Block, ChannelReads, ChannelUnreads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
+import type { Ask, Block, ChannelReads, ChannelUnreads, NodeRows, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
 import { commandDone, firstPending, firstScreen, fresh, freshState, isWhole, nodeStateSoon, QUEUE_LAG, stateAhead, type Sent } from "../../chats";
 import { NO_ME, useApps, useMe, useHostAccess, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
@@ -80,7 +80,7 @@ import { lendWork, unlendWork } from "./workkey";
 import { useOver } from "../../keepover";
 import { runsAhead, ScriptMenu, ScriptPop, useScripts, type ScriptPage } from "./script";
 import { useFacePop } from "../facepop";
-import { farNode, isFar } from "../../node";
+import { farNode, isFar, nodeIn } from "../../node";
 import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, pairOf, personPattern, recordID, recordOf, who as whoIs, type Can } from "../../who";
 import { nodeRowOf, nodeRowsRead, useNodeRow } from "../../noderows";
 
@@ -129,6 +129,9 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
   const changed = () => redraw((n) => n + 1);
   const me = useMe().data;
   const self = me ?? NO_ME;
+  const qc = useQueryClient();
+  const apps = useApps().data?.apps;
+  const nodeRows = useCarried<NodeRows>("noderows");
   const terminals = useWhoList();
   const workspaces = useWorkspaces().data;
   const confirms = useConfirms();
@@ -202,12 +205,24 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     });
   }, [moved.join(" ")]);
 
+  const farAgentsRef = useRef(farAgents);
+  farAgentsRef.current = farAgents;
+  const retryRef = useRef<((x: Sent) => Promise<void>) | null>(null);
+
   // The newest page, or what was kept; then each message as its events bring it: made, changed,
   // taken back (log.ts heard). What the events may have missed (the stream down a while) is read
   // once it is back, the messages still being written then with it.
   useEffect(() => {
     let live = true;
-    const back = () => {
+    const back = (node?: string) => {
+      if (node && node !== farNode(id)) return;
+      if (node) {
+        void qc.invalidateQueries({ queryKey: ["members", id] });
+        for (const a of farAgentsRef.current) nodeStateSoon(recordID(a.session, node));
+        for (const x of [...log.sent]) {
+          if (x.failed !== undefined && !x.leaving) void retryRef.current?.(x);
+        }
+      }
       const pending = firstPending(id);
       if (pending) {
         void pending.then(() => {
@@ -288,6 +303,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     }
     sentDone(x);
   };
+  retryRef.current = retry;
 
   // The bottom stack's height pads the conversation's end.
   const stack = useRef<HTMLDivElement>(null);
@@ -673,6 +689,10 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     return {
       who: ((a) => l().who(a)) as Who,
       call: (nick: string) => l().call(nick),
+      fill: (words: string) => {
+        composer.current?.focus();
+        composer.current?.insert(words);
+      },
       quoting: (m: Msg) => l().quoting(m),
       editing: (m: Msg) => l().editingMsg(m),
       quoted: (n: number) => l().quoted(n),
@@ -684,11 +704,17 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
     };
   }, []);
   if (!s) {
-    // A node's channel: gone once the node's rows were read without it.
-    const gone = isFar(id) ? nodeRowsRead() && !row : lost && list !== undefined && !row;
+    const farId = farNode(id);
+    const updating = !!(farId && nodeIn(farId, apps, nodeRows).updating);
+    // A node's channel: gone once the node's rows were read without it (never while updating).
+    const gone = !updating && (isFar(id) ? nodeRowsRead() && !row : lost && list !== undefined && !row);
     return (
       <div className="relative h-full">
-        {gone && <p className="g-fade m-0 pt-24 text-center text-sm text-ink-3">{t("chat.gone")}</p>}
+        {(updating || gone) && (
+          <p className="g-fade m-0 pt-24 text-center text-sm text-ink-3">
+            {t(updating ? "status.connectingUpdate" : "chat.gone")}
+          </p>
+        )}
       </div>
     );
   }
@@ -712,7 +738,7 @@ export function ChannelPage({ id, sheet = 0, record }: { id: string; sheet?: num
                 {(g) => (
                  <>
                   {g.mark !== undefined && <TimeMark at={g.mark} />}
-                  <GroupView g={g} channel={id} agents={rowAgents} who={fx.who} record={record} call={fx.call} may={may} quote={may ? fx.quoting : undefined} edit={may ? fx.editing : undefined} quoted={fx.quoted} fold={fx.fold} old={fx.old} olds={olds} jump={fx.jump} wrote={log.wrote} born={log.born} hidden={hidden} before={before} pending={fx.pending} waits={may ? waits : undefined} activeActions={activeActions} withdraw={fx.withdraw} />
+                  <GroupView g={g} channel={id} agents={rowAgents} who={fx.who} record={record} call={fx.call} onFill={fx.fill} may={may} quote={may ? fx.quoting : undefined} edit={may ? fx.editing : undefined} quoted={fx.quoted} fold={fx.fold} old={fx.old} olds={olds} jump={fx.jump} wrote={log.wrote} born={log.born} hidden={hidden} before={before} pending={fx.pending} waits={may ? waits : undefined} activeActions={activeActions} withdraw={fx.withdraw} />
                   {/* In the gap under it, over nothing: coming late, it moves nothing (docs/前端设计规范.md). */}
                   {SHOW_READS && marks.has(g.key) && <ReadMarks readers={marks.get(g.key)!} agents={agents} />}
                  </>
@@ -997,7 +1023,7 @@ function blockFor(m: Msg): Block {
  *  themselves. hidden: those whose count of what was done before them is the line of the one
  *  before (rows.ts doneBefore). */
 export type QuotedPreview = { who: string; text: string; author?: Author; plainNicks?: boolean; n?: number };
-type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string, name?: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => QuotedPreview | undefined; bars?: (session: string) => ReactNode; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; before?: ReadonlyMap<number, Before>; pending?: (x: Sent, bare: boolean) => ReactNode; waits?: ReadonlySet<number>; activeActions?: ReadonlySet<number>; withdraw?: (n: number) => Promise<unknown> };
+type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string, name?: string) => void; call: (nick: string) => void; onFill?: (words: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => QuotedPreview | undefined; bars?: (session: string) => ReactNode; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; before?: ReadonlyMap<number, Before>; pending?: (x: Sent, bare: boolean) => ReactNode; waits?: ReadonlySet<number>; activeActions?: ReadonlySet<number>; withdraw?: (n: number) => Promise<unknown> };
 
 /** Whether a group draws the same: its rows the same messages (the log keeps a message not changed
  *  the same object), the sets it reads saying the same of its messages, the rest the same values.
@@ -1040,7 +1066,7 @@ function MessageBars({ a, remote, can }: { a: AgentRow; remote: string | null; c
 
 const arriving = new WeakSet<Sent>();
 
-export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, before, pending, waits, activeActions, withdraw }: GroupProps) {
+export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, onFill, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, before, pending, waits, activeActions, withdraw }: GroupProps) {
   const a = g.author;
   const size = useChatFace();
   // Its own row of the list alone: not drawn again as any other session changes. An agent of
@@ -1167,6 +1193,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                 <ReplyActions
                   channel={channel}
                   author={agentID(a)}
+                  onFill={onFill}
                   wait={m.wait}
                   buttons={m.buttons}
                   active={!!activeActions?.has(m.n)}

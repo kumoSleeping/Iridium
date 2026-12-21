@@ -70,7 +70,7 @@ type Events interface {
 	// Happened writes an event into channel ch, done by by (ID "": no one).
 	Happened(ch string, by satori.User, text, origin string, ev *channel.Event) int64
 	// Input writes what someone wrote in channel ch (an agent's ir words: of's Sent).
-	Input(ch, id, text string, from satori.User, origin string, of ...channel.Data) int64
+	Input(ch, id, text string, from satori.User, origin string, of ...channel.Data) (seq int64, isNew bool)
 	// Said writes session's agent's words whole in channel ch (a reply written while nobody
 	// listened).
 	Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool)

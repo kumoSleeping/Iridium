@@ -136,7 +136,10 @@ type pendingAsk struct {
 
 // Driver is one session's ACP driver. See agent.Driver.
 type Driver struct {
-	openCode bool
+	openCode     bool
+	steering     bool
+	initializeID string
+	steerInput   joinedPrompt
 	agent.Base
 	agent.Emitter
 
@@ -241,6 +244,9 @@ func New(o Options) *Driver {
 }
 
 func (d *Driver) reset() {
+	d.steering = false
+	d.initializeID = ""
+	d.steerInput = joinedPrompt{}
 	d.pending = map[string]chan reply{}
 	d.acked = map[string]chan struct{}{}
 	d.toolImages = map[string][][]agent.Image{}
@@ -1056,20 +1062,35 @@ func request(id, method string, params any) map[string]any {
 // call sends a request and waits for its answer; agy's error is an error.
 func (d *Driver) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	d.mu.Lock()
-	if d.w == nil {
+	id := d.NextID()
+	if d.openCode && method == "initialize" {
+		d.initializeID = id
+	}
+	return d.callLocked(ctx, id, method, params)
+}
+
+// callLocked registers the request before releasing mu.
+func (d *Driver) callLocked(ctx context.Context, id, method string, params any) (json.RawMessage, error) {
+	w := d.w
+	if w == nil {
 		d.mu.Unlock()
 		return nil, ErrNotAttached
 	}
-	id := d.NextID()
 	ch := make(chan reply, 1)
 	d.pending[id] = ch
 	d.mu.Unlock()
 	drop := func() {
 		d.mu.Lock()
-		delete(d.pending, id)
+		if d.pending[id] == ch {
+			delete(d.pending, id)
+		}
 		d.mu.Unlock()
 	}
-	if err := d.write(request(id, method, params)); err != nil {
+	line, err := json.Marshal(request(id, method, params))
+	if err == nil {
+		err = w(line)
+	}
+	if err != nil {
 		drop()
 		return nil, err
 	}
@@ -1078,7 +1099,14 @@ func (d *Driver) call(ctx context.Context, method string, params any) (json.RawM
 		return r.result, r.err
 	case <-ctx.Done():
 		drop()
-		return nil, ctx.Err()
+		// An answer can arrive as the deadline fires. Removing the pending
+		// request and publishing the answer both happen under mu.
+		select {
+		case r := <-ch:
+			return r.result, r.err
+		default:
+			return nil, ctx.Err()
+		}
 	}
 }
 
@@ -1203,6 +1231,12 @@ func (d *Driver) ReplayInput(line []byte) {
 	if id == "" {
 		return
 	}
+	if d.openCode && f.Method == "initialize" {
+		d.mu.Lock()
+		d.initializeID = id
+		d.mu.Unlock()
+		return
+	}
 	if d.openCode && (f.Method == "session/resume" || f.Method == "session/load") {
 		if f.Params.SessionID != "" {
 			d.mu.Lock()
@@ -1291,6 +1325,11 @@ func (d *Driver) takeToolImagesLocked(name string) json.RawMessage {
 // prompt sent since is still outstanding and it carries usage or is not end_turn.
 func (d *Driver) response(f *frame, replay bool) {
 	id := idText(f.ID)
+	// Learn this on replay too, so a daemon restart keeps the live ACP capability.
+	if id != "" && id == d.initializeID {
+		d.initializeID = ""
+		d.steering = supportsSteering(f.Result)
+	}
 	var reopened string
 	if id != "" && id == d.reopenRequest {
 		reopened = d.reopenSession
@@ -1298,6 +1337,12 @@ func (d *Driver) response(f *frame, replay bool) {
 	}
 	if ch, ok := d.pending[id]; ok {
 		delete(d.pending, id)
+		if id != "" && id == d.steerInput.id && f.Error == nil && steeringOutcome(f.Result) == "injected" {
+			// Record the accepted input in stream order, before a following
+			// tool or turn end. A steering reply does not end a prompt.
+			d.take1(id)
+			d.EmitLocked(agent.Record{Entry: transcript.Entry{Kind: string(api.BlockKindUser), Text: d.steerInput.text, ID: id}, Sent: true})
+		}
 		var err error
 		if f.Error != nil {
 			err = f.Error

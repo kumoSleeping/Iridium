@@ -63,7 +63,9 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 }
 
 // runtimeUpdate is a request over the local socket from the runtime after
-// re-exec. The PID pins the request to the server it inherited.
+// re-exec. The PID pins the request to the server it inherited. With prepare=1
+// it prepares Link peers for an imminent daemon restart (notifying them and
+// rejecting redials with 503 starting) without invoking RestartOnDisk.
 func (s *Server) runtimeUpdate(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.machine() || !c.bare() {
@@ -71,7 +73,16 @@ func (s *Server) runtimeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	if q.Get("pid") != strconv.Itoa(os.Getpid()) || s.Updater == nil {
+	if q.Get("pid") != strconv.Itoa(os.Getpid()) {
+		fail(w, http.StatusConflict, "not the inherited server")
+		return
+	}
+	if q.Get("prepare") == "1" {
+		s.PrepareLinkRestart()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if s.Updater == nil {
 		fail(w, http.StatusConflict, "not the inherited server")
 		return
 	}

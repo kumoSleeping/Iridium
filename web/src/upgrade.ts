@@ -98,7 +98,8 @@ function mayReload() {
 export function watchUpgrade() {
   addEventListener("vite:preloadError", reloadAgain);
   document.addEventListener("visibilitychange", mayReload);
-  opened.add(() => {
+  opened.add((node) => {
+    if (node) return;
     served = null;
     void request("/", { cache: "no-cache" })
       .then((r) => (r.ok ? r.text() : ""))

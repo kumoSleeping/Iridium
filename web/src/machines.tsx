@@ -174,7 +174,7 @@ export function useLink(m: Machine): "on" | "slow" | "away" {
   return away ? "away" : !m.online || (m.latency ?? 0) > SLOW_MS ? "slow" : "on";
 }
 
-export const LINK_COLOR = { on: "var(--plus)", slow: "var(--need)", away: "var(--err)" };
+export const LINK_COLOR = { on: "var(--plus)", slow: "var(--need)", away: "var(--err)", updating: "var(--ink-4)" };
 
 /** A machine's link as the head shows the daemon's: a lamp, the round trip or 断开. */
 export function MachineLink({ m }: { m: Machine }) {

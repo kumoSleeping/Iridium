@@ -97,9 +97,12 @@ function slimList(list: unknown): unknown {
 
 function slimNodeRows(nr: unknown): unknown {
   if (!nr || typeof nr !== "object") return nr;
-  const channels = (nr as { channels?: unknown }).channels;
+  const obj = nr as Record<string, unknown>;
+  const channels = obj.channels;
   const slim = slimList(channels);
-  return slim === channels ? nr : { ...(nr as Record<string, unknown>), channels: slim };
+  if (slim === channels && !("nodes" in obj)) return nr;
+  const { nodes: _drop, ...rest } = obj;
+  return { ...rest, channels: slim };
 }
 
 let due: ReturnType<typeof setTimeout> | undefined;

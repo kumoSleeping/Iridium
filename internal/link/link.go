@@ -195,6 +195,8 @@ func (m *Manager) List() []View {
 				v.Connected = true
 				v.Path = path
 				v.Latency = lat
+			} else {
+				v.Updating = m.PeerUpdating(l.App)
 			}
 		}
 		if st := m.status[l.ID]; st != nil {

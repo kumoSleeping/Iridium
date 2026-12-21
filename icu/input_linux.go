@@ -37,7 +37,22 @@ func (in *xInput) LastInputMethod() string { return in.lastMethod }
 // isPointExposed checks whether pt on the bound window is not covered by any
 // higher window in EWMH stacking order. MPX sends real pointer events that hit
 // the topmost visible window, so it is only used when the point is exposed.
+func (in *xInput) popupWindowAt(rx, ry int16) x.Window {
+	popups := in.clientPopups(in.meta)
+	for i := len(popups) - 1; i >= 0; i-- {
+		p := popups[i]
+		if int(rx) >= p.x && int(rx) < p.x+p.w && int(ry) >= p.y && int(ry) < p.y+p.h {
+			return p.id
+		}
+	}
+	return 0
+}
+
 func (in *xInput) isPointExposed(pt FloatPoint) bool {
+	rx, ry := int16(math.Floor(pt.X)), int16(math.Floor(pt.Y))
+	if in.popupWindowAt(rx, ry) != 0 {
+		return true
+	}
 	wins, err := in.Windows()
 	if err != nil {
 		return false
@@ -143,6 +158,8 @@ func (in *xInput) at(rx, ry int16) (x.Window, int16, int16, error) {
 	win := in.window
 	if in.pressed != 0 {
 		win = in.pressed
+	} else if pw := in.popupWindowAt(rx, ry); pw != 0 {
+		win = pw
 	}
 	for {
 		pos, err := x.TranslateCoordinates(in.c, in.root, win, rx, ry).Reply()
@@ -158,8 +175,8 @@ func (in *xInput) at(rx, ry int16) (x.Window, int16, int16, error) {
 
 func (in *xInput) pointer(pt FloatPoint, kind, button byte) error {
 	rx, ry := int16(math.Floor(pt.X)), int16(math.Floor(pt.Y))
-	inBounds := pt.X >= in.meta.OriginX && pt.Y >= in.meta.OriginY &&
-		pt.X < in.meta.OriginX+in.meta.LogicalW && pt.Y < in.meta.OriginY+in.meta.LogicalH
+	inBounds := in.popupWindowAt(rx, ry) != 0 || (pt.X >= in.meta.OriginX && pt.Y >= in.meta.OriginY &&
+		pt.X < in.meta.OriginX+in.meta.LogicalW && pt.Y < in.meta.OriginY+in.meta.LogicalH)
 	// Prefer rootless MPX+XTEST when the target point is inside the bound window
 	// and unoccluded (or we already pressed via MPX): sends real non-send_event
 	// XI2 events accepted by GTK3/4, Qt5/6, and Chromium without touching the

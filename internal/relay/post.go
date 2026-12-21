@@ -205,9 +205,12 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	if strings.TrimSpace(words) == "" && waitNote != nil {
 		words = waitNote.Text
 	}
-	seq := r.out.Input(ch, id, text, u, lk.Origin, of)
+	seq, isNew := r.out.Input(ch, id, text, u, lk.Origin, of)
 	if seq == 0 {
 		return api.SendReply{}, errors.New("the channel did not take the message")
+	}
+	if !isNew {
+		return api.SendReply{Input: id, Seq: seq, Said: true}, nil
 	}
 	r.requestSecrets(sender, turn, ch, status)
 	// The logins it names have a mark (ats.go).

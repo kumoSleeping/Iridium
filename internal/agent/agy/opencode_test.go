@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,7 +10,85 @@ import (
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 )
+
+func TestOpenCodeSteering(t *testing.T) {
+	r := newRig(t)
+	r.d = New(Options{OpenCode: true, Emit: r.emit, Logf: t.Logf})
+	prog, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.d.Spawn(agent.SpawnOptions{Program: prog, Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Attach(r.write, 1)
+	r.answer(r.next("initialize"), `{"protocolVersion":1,"_meta":{"steering":{"supported":true}}}`)
+	r.answer(r.next("session/new"), `{"sessionId":"ses_live"}`)
+	r.opened()
+	send(t, r.d, "first", "start")
+	prompt := r.next("session/prompt")
+	r.take()
+	for _, outcome := range []string{"injected", "noRunningTurn", "promptRequired", "unknown"} {
+		done := make(chan bool, 1)
+		go func() {
+			accepted, err := r.d.TrySteer(context.Background(), agent.Message{ID: outcome, Text: assemble.Input("follow up")})
+			if (err != nil) != (outcome == "unknown") {
+				t.Errorf("outcome %q: %v", outcome, err)
+			}
+			done <- accepted
+		}()
+		req := r.next("_session/steering")
+		params := req["params"].(map[string]any)
+		if params["sessionId"] != "ses_live" || params["prompt"].([]any)[0].(map[string]any)["text"] != "follow up" {
+			t.Fatal(params)
+		}
+		r.answer(req, `{"outcome":"`+outcome+`"}`)
+		if <-done != (outcome == "injected") {
+			t.Fatal(outcome)
+		}
+	}
+	events := r.take()
+	if len(find[agent.TurnEnd](events)) != 0 || len(find[agent.Record](events)) != 1 {
+		t.Fatal(events)
+	}
+	r.answer(prompt, `{"stopReason":"end_turn"}`)
+	if len(find[agent.TurnEnd](r.take())) != 1 {
+		t.Fatal("original prompt no longer owns the turn")
+	}
+}
+
+// A new daemon reattaches to a holder without a second initialize.
+func TestOpenCodeSteeringReplay(t *testing.T) {
+	r := newRig(t)
+	r.d = New(Options{OpenCode: true, Emit: r.emit, Logf: t.Logf})
+	const supported = `{"protocolVersion":1,"_meta":{"steering":{"supported":true}}}`
+	for _, proc := range []int{1, 2} {
+		r.d.Attach(r.write, proc)
+		r.d.ReplayInput([]byte(`{"id":"init","method":"initialize"}`))
+		hello := supported
+		if proc == 2 {
+			hello = `{"protocolVersion":1}`
+		}
+		r.d.Feed([]byte(`{"id":"init","result":`+hello+` }`), true)
+		r.d.Feed([]byte(`{"id":"other","result":`+supported+` }`), true)
+		r.d.ReplayInput([]byte(`{"id":"resume","method":"session/resume","params":{"sessionId":"ses_live"}}`))
+		r.d.Feed([]byte(`{"id":"resume","result":{"configOptions":[]}}`), true)
+		r.d.ReplayInput([]byte(`{"id":"first","method":"session/prompt"}`))
+		r.d.Feed([]byte(upd(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"original"}}`)), true)
+		r.wrote = func(req map[string]any) {
+			if proc != 1 || req["method"] != "_session/steering" {
+				t.Fatal(req)
+			}
+			r.answer(req, `{"outcome":"injected"}`)
+		}
+		got, err := r.d.TrySteer(t.Context(), agent.Message{ID: "later", Text: assemble.Input("update")})
+		if err != nil || got != (proc == 1) {
+			t.Fatalf("process %d: accepted=%t err=%v", proc, got, err)
+		}
+	}
+}
 
 func startOpenCode(t *testing.T, o agent.SpawnOptions) (*rig, []string) {
 	t.Helper()

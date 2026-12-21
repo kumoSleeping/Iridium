@@ -36,6 +36,7 @@ func TestAppLimited(t *testing.T) {
 	l.waitReply("web", inB, "ok: two")
 
 	app := l.newApp("bot")
+	l.setBotOwner(app.App.ID)
 	if list := l.sessions(app.Token); len(list) != 0 {
 		t.Fatalf("named nowhere, it sees: %+v", list)
 	}

@@ -27,7 +27,8 @@ var (
 	// errNoComputer: no computer by that name or ID.
 	errNoComputer = errors.New("no such computer")
 	// errOffline: the computer or node is not connected now (409 offline).
-	errOffline = errors.New("not connected")
+	errOffline  = errors.New("not connected")
+	errUpdating = errors.New("updating")
 )
 
 // Node kinds (api.Node.Kind).
@@ -388,6 +389,9 @@ func placeError(w http.ResponseWriter, err error) bool {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_node", err.Error())
 	case errors.Is(err, errNoComputer):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", err.Error())
+	case errors.Is(err, errUpdating):
+		w.Header().Set("Retry-After", "1")
+		refuse(w, http.StatusServiceUnavailable, "node_updating", err.Error())
 	case errors.Is(err, errOffline):
 		refuse(w, http.StatusConflict, "offline", err.Error())
 	case errors.Is(err, place.ErrForm):

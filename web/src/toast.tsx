@@ -38,6 +38,7 @@ export const errText = (e: unknown) => {
   // why, and who can grant it (kumo, 2026-12-15).
   if (e instanceof ApiError) {
     const code = (e.body as { code?: unknown } | null | undefined)?.code;
+    if (code === "node_updating") return t("top.updating");
     const said = typeof code === "string" && !told.has(code) ? (t as (k: string) => string | undefined)(`code.${code}`) : undefined;
     if (said) return said;
   }

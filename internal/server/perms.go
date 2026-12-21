@@ -60,18 +60,11 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 				return store.Access{}
 			}
 			a, granted := m.Users[id.ID()]
-			if granted {
-				if ident.KindOf(id.ID()) == ident.Script {
-					return a
-				}
-				info, exists := s.gate().Endpoint(id.App)
-				if exists && s.appMayManageLogins(info) {
-					l, exists, err := s.st.Login(id.App, id.Login)
-					if err == nil && exists && !l.ApprovedAt.IsZero() {
-						return a
-					}
-				}
+			if granted && ident.KindOf(id.ID()) == ident.Script {
+				return a
 			}
+			// Bots carry no independent host permissions; their ceiling is their creator's
+			// group visibility (checked in enters/inChannel/botOwnerAllowsChannel).
 			return store.Access{}
 		}
 		if s.isNodeApp(id.App) {
@@ -320,10 +313,16 @@ func (s *Server) entersHere(c caller, id string) bool {
 func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	// Another Iridium's app, its logins, or an agent running a turn for it: the groups its link shares.
 	if l, _, ok := s.turnLink(c); ok {
+		if strings.HasPrefix(c.Login, ident.BotLinkPrefix) && !s.named(c, id) {
+			return false
+		}
 		g, found := guild()
 		return found && s.sharedChannel(c, l, g) || !c.byAgent() && s.returnChannel(c, id)
 	}
-	if c.Web() || ident.KindOf(c.ID()) == ident.Bot || ident.KindOf(c.ID()) == ident.Script {
+	if !c.Host() && !c.Web() && s.isBotApp(c.App) {
+		return s.named(c, id) && s.botOwnerAllowsChannel(c, id, guild)
+	}
+	if c.Web() || ident.KindOf(c.ID()) == ident.Script {
 		a := s.can(c.Identity, store.Host)
 		if a.All {
 			return s.grantable(id)
@@ -337,13 +336,18 @@ func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	return s.named(c, id)
 }
 
-// A local login needs an explicit mention. A Bot may also be named as a whole.
+// A local login needs an explicit mention. A Bot may also be named as a whole, and a single-login
+// Bot's bare token (no Satori-User-ID) matches its sole approved login.
 func (s *Server) named(c caller, id string) bool {
 	if c.App == "" || c.Host() || s.ch == nil {
 		return false
 	}
+	sole := ""
+	if c.Login == "" && s.isBotApp(c.App) {
+		sole, _ = s.singleBotLogin(c.App)
+	}
 	for _, m := range s.ch.People(id) {
-		if c.App != s.self && m == s.appMember(c.App) || c.Login != "" && m == s.loginID(c.App, c.Login) {
+		if c.App != s.self && m == s.appMember(c.App) || c.Login != "" && m == s.loginID(c.App, c.Login) || sole != "" && m == s.loginID(c.App, sole) {
 			return true
 		}
 	}

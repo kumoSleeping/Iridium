@@ -124,15 +124,16 @@ function leave() {
 
 export const route = () => current;
 
-/** Where the usage was asked for: where the turns ran (node: an Iridium's ID), or where a session
- *  runs (session: another Iridium's, asked of it, as its quota is); none, everyone's here. */
-export type UsageAt = { node?: string; session?: string };
+/** Where the usage was asked for: where the turns ran (node: an Iridium's ID), where a session
+ *  runs (session: another Iridium's, asked of it, as its quota is), or a linked Iridium's usage
+ *  of this one (peer: its app ID); none, everyone's here. */
+export type UsageAt = { node?: string; session?: string; peer?: string };
 const EVERYONE: UsageAt = {};
 let usageAt = EVERYONE;
 const atSubs = new Set<() => void>();
 export const setUsageAt = (at: UsageAt = EVERYONE) => {
-  const next = at.session ? { session: at.session } : at.node ? { node: at.node } : EVERYONE;
-  if (next.session === usageAt.session && next.node === usageAt.node) return;
+  const next = at.peer ? { peer: at.peer } : at.session ? { session: at.session } : at.node ? { node: at.node } : EVERYONE;
+  if (next.peer === usageAt.peer && next.session === usageAt.session && next.node === usageAt.node) return;
   usageAt = next;
   atSubs.forEach((f) => f());
 };

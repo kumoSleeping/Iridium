@@ -122,7 +122,7 @@ func (in *winInput) pressMSAA(pt FloatPoint) (pressed bool, err error) {
 		}
 		limit := in.window.LogicalW * in.window.LogicalH / 4
 		var chosen *accElem
-		for depth := 0; depth < 5; depth++ {
+		for depth := 0; depth < uiaMaxAscentDepth; depth++ {
 			v := cur.v()
 			var role variant
 			if call(cur.obj, accRole, uintptr(unsafe.Pointer(&v)), uintptr(unsafe.Pointer(&role))) != 0 || role.VT != vtI4 || msaaWholeRoles[role.i4()] {
@@ -157,10 +157,10 @@ func (in *winInput) pressMSAA(pt FloatPoint) (pressed bool, err error) {
 		if chosen == nil {
 			return
 		}
-		// The control must belong to the bound window, not a popup of the app.
+		// The control must belong to the bound window or an owned popup/context menu of it.
 		var owner windows.HWND
 		procWindowFromAccessibleObject.Call(uintptr(unsafe.Pointer(chosen.obj)), uintptr(unsafe.Pointer(&owner)))
-		if r, _, _ := procGetAncestor.Call(uintptr(owner), gaRoot); windows.HWND(r) != in.hwnd {
+		if owner != 0 && !isBoundOrOwnedPopup(owner, in.hwnd, in.window.PID) {
 			return
 		}
 		v := chosen.v()

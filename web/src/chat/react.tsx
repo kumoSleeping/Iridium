@@ -134,8 +134,10 @@ export function Reactions({ act }: { act: Act }) {
     return () => cancelAnimationFrame(f);
   }, [list.length > 0]);
   if (!shown.length) return null;
+  // Clip the extra shadow space to the shrinking row so no part of the last chip stays visible.
+  const expanded = open && list.length > 0;
   return (
-    <div className="g-reveal relative" data-open={open && list.length ? "" : undefined}>
+    <div className={cn("g-reveal relative", !expanded && "overflow-y-clip")} data-open={expanded ? "" : undefined} inert={!expanded || undefined} aria-hidden={!expanded || undefined}>
       {/* The clip the row slides open in reaches past the chips by their shadow (--picked-shadow:
           7px aside, 11px down), given back in margins so nothing moves; it takes no press itself
           (it lies over the next row's top). Cut at the chip's own edge before (kumo, 2026-12-04). */}

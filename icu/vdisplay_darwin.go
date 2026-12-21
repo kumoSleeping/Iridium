@@ -24,12 +24,10 @@ type cgSize struct {
 }
 
 const (
-	axValueCGPointType       = 1
-	axValueCGSizeType        = 2
-	cgConfigureForSession    = 1
-	virtualDisplayVendorID   = uint32(0x4952)
-	virtualDisplayProductID  = uint32(0x1337)
-	virtualDisplaySerialBase = uint32(0x49520001)
+	axValueCGPointType     = 1
+	axValueCGSizeType      = 2
+	cgConfigureForSession  = 1
+	cgConfigurePermanently = 2
 )
 
 type displayIdentity struct {
@@ -40,10 +38,15 @@ type displayIdentity struct {
 
 type darwinVDispAPI struct {
 	dispatchQueueCreate   func(label string, attr uintptr) uintptr
+	getOnlineDisplayList  func(maxDisplays uint32, onlineDisplays *uint32, displayCount *uint32) int32
 	displayIsInMirrorSet  func(display uint32) bool
 	displayVendorNumber   func(display uint32) uint32
 	displayModelNumber    func(display uint32) uint32
 	displaySerialNumber   func(display uint32) uint32
+	displayScreenSize     func(display uint32) cgSize
+	displayModeWidth      func(mode uintptr) uintptr
+	displayModeHeight     func(mode uintptr) uintptr
+	displayModeRefresh    func(mode uintptr) float64
 	beginDisplayConfig    func(cfg *uintptr) int32
 	configDisplayMirror   func(cfg uintptr, display uint32, master uint32) int32
 	configDisplayOrigin   func(cfg uintptr, display uint32, x, y int32) int32
@@ -86,10 +89,17 @@ func loadVDispAPI() (*darwinVDispAPI, error) {
 		}
 		api := &darwinVDispAPI{}
 		purego.RegisterLibFunc(&api.dispatchQueueCreate, purego.RTLD_DEFAULT, "dispatch_queue_create")
+		if sym, err := purego.Dlsym(cg, "CGGetOnlineDisplayList"); err == nil && sym != 0 {
+			purego.RegisterFunc(&api.getOnlineDisplayList, sym)
+		}
 		purego.RegisterLibFunc(&api.displayIsInMirrorSet, cg, "CGDisplayIsInMirrorSet")
 		purego.RegisterLibFunc(&api.displayVendorNumber, cg, "CGDisplayVendorNumber")
 		purego.RegisterLibFunc(&api.displayModelNumber, cg, "CGDisplayModelNumber")
 		purego.RegisterLibFunc(&api.displaySerialNumber, cg, "CGDisplaySerialNumber")
+		purego.RegisterLibFunc(&api.displayScreenSize, cg, "CGDisplayScreenSize")
+		purego.RegisterLibFunc(&api.displayModeWidth, cg, "CGDisplayModeGetWidth")
+		purego.RegisterLibFunc(&api.displayModeHeight, cg, "CGDisplayModeGetHeight")
+		purego.RegisterLibFunc(&api.displayModeRefresh, cg, "CGDisplayModeGetRefreshRate")
 		purego.RegisterLibFunc(&api.beginDisplayConfig, cg, "CGBeginDisplayConfiguration")
 		purego.RegisterLibFunc(&api.configDisplayMirror, cg, "CGConfigureDisplayMirrorOfDisplay")
 		purego.RegisterLibFunc(&api.configDisplayOrigin, cg, "CGConfigureDisplayOrigin")
@@ -110,12 +120,6 @@ func loadVDispAPI() (*darwinVDispAPI, error) {
 // RunVirtualDisplayDaemon instantiates a macOS CGVirtualDisplay and keeps it alive until ctx
 // is cancelled or the user closes the optional floating PiP monitor window.
 func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip bool, metaPath string) error {
-	if width <= 0 {
-		width = 1600
-	}
-	if height <= 0 {
-		height = 1000
-	}
 	api, err := loadVDispAPI()
 	if err != nil {
 		return err
@@ -126,6 +130,7 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 	}
 	origMainID := cg.mainDisplayID()
 	origMainBounds := cg.displayBounds(origMainID)
+	spec := resolveVirtualDisplaySpec(width, height, hiDPI, queryMainDisplayMode(cg, api, origMainID))
 
 	clsDesc := objc.GetClass("CGVirtualDisplayDescriptor")
 	clsMode := objc.GetClass("CGVirtualDisplayMode")
@@ -150,36 +155,29 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 	defer desc.Send(selRelease)
 
 	objc.Send[uintptr](desc, objc.RegisterName("setName:"), nameStr)
-	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsWide:"), uint32(width))
-	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsHigh:"), uint32(height))
-	// ~24" 16:10 physical dimensions in millimeters.
-	mmW := math.Round(float64(width) * 0.35)
-	mmH := math.Round(float64(height) * 0.35)
-	objc.Send[uintptr](desc, objc.RegisterName("setSizeInMillimeters:"), cgSize{W: mmW, H: mmH})
-	// Pick the lowest unused serial slot among active virtual displays so sequential sessions
-	// reuse slot 1 (allowing macOS to remember Extended placement without mirror renegotiation)
-	// while concurrent virtual displays receive distinct serials. Windows are explicitly
-	// evacuated before unplugging so Mission Control never strands them.
-	serial := pickVirtualDisplaySerial(activeDisplayIdentities(cg, api))
-	objc.Send[uintptr](desc, objc.RegisterName("setProductID:"), virtualDisplayProductID)
+	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsWide:"), uint32(spec.MaxPixelW))
+	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsHigh:"), uint32(spec.MaxPixelH))
+	objc.Send[uintptr](desc, objc.RegisterName("setSizeInMillimeters:"), cgSize{W: spec.SizeMMW, H: spec.SizeMMH})
+	// Key productID by resolved mode so switching between default Retina matching and explicit
+	// sizes never hits a stale WindowServer layout cached under the old 1x product ID, and pick
+	// the lowest unused serial slot among online displays of that product ID.
+	productID := virtualDisplayProductIDForSpec(spec)
+	serial := pickVirtualDisplaySerial(onlineDisplayIdentities(cg, api), productID)
+	objc.Send[uintptr](desc, objc.RegisterName("setProductID:"), productID)
 	objc.Send[uintptr](desc, objc.RegisterName("setVendorID:"), virtualDisplayVendorID)
 	objc.Send[uintptr](desc, objc.RegisterName("setSerialNum:"), serial)
 	if q := api.dispatchQueueCreate("ltd.kumo.ir-cu.vdisplay", 0); q != 0 {
 		objc.Send[uintptr](desc, objc.RegisterName("setQueue:"), q)
 	}
 
-	modeW, modeH := width, height
 	hiDPIFlag := uint32(0)
-	if hiDPI {
-		// In HiDPI mode, maxPixels is 2x logical so macOS renders crisp 2x Retina matching the main display.
-		objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsWide:"), uint32(width*2))
-		objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsHigh:"), uint32(height*2))
+	if spec.HiDPI {
 		hiDPIFlag = 1
 	}
 	mode := objc.Send[objc.ID](
 		objc.Send[objc.ID](objc.ID(clsMode), selAlloc),
 		objc.RegisterName("initWithWidth:height:refreshRate:"),
-		uint64(modeW), uint64(modeH), float64(60.0),
+		uint64(spec.ModeW), uint64(spec.ModeH), spec.RefreshRate,
 	)
 	if mode == 0 {
 		return fmt.Errorf("failed to create CGVirtualDisplayMode")
@@ -216,23 +214,41 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 		return fmt.Errorf("CGVirtualDisplay returned displayID=0")
 	}
 
-	// Poll immediately (10ms cadence) until dispID appears in active displays. Only run
-	// CGCompleteDisplayConfiguration if macOS brought the display online mirrored or overlapping
-	// the main display; skipping redundant reconfigurations avoids unnecessary main-display redraws.
+	// On macOS 26+/27+ with only a built-in screen, WindowServer brings a newly seen virtual
+	// display online as the mirror master (displacing origMainID as main and mirroring origMainID
+	// onto dispID). Unmirror both displays, pin origMainID back to its original origin so it
+	// remains primary, and extend dispID to the right of all existing screens. Try permanent
+	// persistence first so reboots remember the extended slot, falling back to session scope if
+	// CoreGraphics rejects permanent persistence for a virtual display.
 	if origMainID != 0 && origMainID != dispID {
-		waitDisplayOnline(cg, dispID, time.Second)
-		mirrored := api.displayIsInMirrorSet != nil && api.displayIsInMirrorSet(dispID)
+		waitDisplayOnline(cg, api, dispID, time.Second)
+		vdMirrored := api.displayIsInMirrorSet != nil && api.displayIsInMirrorSet(dispID)
+		mainMirrored := api.displayIsInMirrorSet != nil && api.displayIsInMirrorSet(origMainID)
+		mirrored := vdMirrored || mainMirrored
+		mainDisplaced := cg.mainDisplayID() != origMainID
 		curBounds := cg.displayBounds(dispID)
-		if vdisplayNeedsConfig(mirrored, curBounds, origMainBounds) {
-			var cfg uintptr
-			if api.beginDisplayConfig(&cfg) == 0 && cfg != 0 {
+		if vdisplayNeedsConfig(mirrored || mainDisplaced, curBounds, origMainBounds) {
+			targetX := extendedDisplayOriginX(origMainBounds.X, origMainBounds.W, nonMirroredPeerSpans(cg, api, dispID))
+			targetY := int32(math.Round(origMainBounds.Y))
+			origX := int32(math.Round(origMainBounds.X))
+			origY := int32(math.Round(origMainBounds.Y))
+			applyExtended := func(option uint32) bool {
+				var cfg uintptr
+				if api.beginDisplayConfig(&cfg) != 0 || cfg == 0 {
+					return false
+				}
 				if mirrored {
 					api.configDisplayMirror(cfg, dispID, 0)
+					api.configDisplayMirror(cfg, origMainID, 0)
 				}
-				api.configDisplayOrigin(cfg, dispID, int32(math.Round(origMainBounds.X+origMainBounds.W)), int32(math.Round(origMainBounds.Y)))
-				if api.completeDisplayConfig(cfg, cgConfigureForSession) != 0 {
-					api.cancelDisplayConfig(cfg)
+				if mirrored || mainDisplaced {
+					api.configDisplayOrigin(cfg, origMainID, origX, origY)
 				}
+				api.configDisplayOrigin(cfg, dispID, targetX, targetY)
+				return api.completeDisplayConfig(cfg, option) == 0
+			}
+			if !applyExtended(cgConfigurePermanently) {
+				_ = applyExtended(cgConfigureForSession)
 			}
 		}
 	}
@@ -282,12 +298,12 @@ func ensureAccessoryApp() objc.ID {
 }
 
 // pickVirtualDisplaySerial returns the lowest unused serial slot (starting at
-// virtualDisplaySerialBase) among currently active displays matching our virtual
-// display vendor and model IDs.
-func pickVirtualDisplaySerial(active []displayIdentity) uint32 {
+// virtualDisplaySerialBase) among currently online displays matching our virtual
+// display vendor and the resolved product/model ID.
+func pickVirtualDisplaySerial(active []displayIdentity, model uint32) uint32 {
 	used := make(map[uint32]struct{}, len(active))
 	for _, d := range active {
-		if d.Vendor == virtualDisplayVendorID && d.Model == virtualDisplayProductID {
+		if d.Vendor == virtualDisplayVendorID && d.Model == model {
 			used[d.Serial] = struct{}{}
 		}
 	}
@@ -298,15 +314,43 @@ func pickVirtualDisplaySerial(active []displayIdentity) uint32 {
 	}
 }
 
-func activeDisplayIdentities(cg *darwinCG, api *darwinVDispAPI) []displayIdentity {
-	var ids [16]uint32
-	var count uint32
-	if cg.getActiveDisplayList(uint32(len(ids)), &ids[0], &count) != 0 {
-		return nil
+func queryMainDisplayMode(cg *darwinCG, api *darwinVDispAPI, mainID uint32) mainDisplayMode {
+	if mainID == 0 || cg == nil || api == nil {
+		return mainDisplayMode{}
 	}
-	out := make([]displayIdentity, 0, count)
-	for i := uint32(0); i < count; i++ {
-		id := ids[i]
+	var out mainDisplayMode
+	if m := cg.displayCopyMode(mainID); m != 0 {
+		defer cg.displayModeRelease(m)
+		out.LogicalW = int(api.displayModeWidth(m))
+		out.LogicalH = int(api.displayModeHeight(m))
+		out.PixelW = int(cg.displayModePixelW(m))
+		out.PixelH = int(cg.displayModePixelH(m))
+		out.RefreshRate = api.displayModeRefresh(m)
+	}
+	mm := api.displayScreenSize(mainID)
+	out.SizeMMW = mm.W
+	out.SizeMMH = mm.H
+	return out
+}
+
+func onlineDisplayIDs(cg *darwinCG, api *darwinVDispAPI) []uint32 {
+	var ids [32]uint32
+	var count uint32
+	if api != nil && api.getOnlineDisplayList != nil {
+		if api.getOnlineDisplayList(uint32(len(ids)), &ids[0], &count) == 0 && count > 0 {
+			return append([]uint32(nil), ids[:count]...)
+		}
+	}
+	if cg.getActiveDisplayList(uint32(len(ids)), &ids[0], &count) == 0 && count > 0 {
+		return append([]uint32(nil), ids[:count]...)
+	}
+	return nil
+}
+
+func onlineDisplayIdentities(cg *darwinCG, api *darwinVDispAPI) []displayIdentity {
+	ids := onlineDisplayIDs(cg, api)
+	out := make([]displayIdentity, 0, len(ids))
+	for _, id := range ids {
 		out = append(out, displayIdentity{
 			Vendor: api.displayVendorNumber(id),
 			Model:  api.displayModelNumber(id),
@@ -316,8 +360,26 @@ func activeDisplayIdentities(cg *darwinCG, api *darwinVDispAPI) []displayIdentit
 	return out
 }
 
+func nonMirroredPeerSpans(cg *darwinCG, api *darwinVDispAPI, skipID uint32) [][2]float64 {
+	ids := onlineDisplayIDs(cg, api)
+	var spans [][2]float64
+	for _, id := range ids {
+		if id == 0 || id == skipID {
+			continue
+		}
+		if api.displayIsInMirrorSet != nil && api.displayIsInMirrorSet(id) {
+			continue
+		}
+		b := cg.displayBounds(id)
+		if b.W > 0 {
+			spans = append(spans, [2]float64{b.X, b.W})
+		}
+	}
+	return spans
+}
+
 // vdisplayNeedsConfig reports whether a newly online virtual display needs display reconfiguration
-// (either it is mirrored or its bounds overlap/fail to sit outside the main display).
+// (either mirroring/primary displacement occurred or its bounds overlap/fail to sit outside main).
 func vdisplayNeedsConfig(mirrored bool, cur, main cgRect) bool {
 	if mirrored {
 		return true
@@ -328,19 +390,15 @@ func vdisplayNeedsConfig(mirrored bool, cur, main cgRect) bool {
 	return cur.X < main.X+main.W && cur.X+cur.W > main.X && cur.Y < main.Y+main.H && cur.Y+cur.H > main.Y
 }
 
-func waitDisplayOnline(cg *darwinCG, dispID uint32, timeout time.Duration) {
+func waitDisplayOnline(cg *darwinCG, api *darwinVDispAPI, dispID uint32, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
-	var ids [16]uint32
 	for time.Now().Before(deadline) {
-		var count uint32
-		if cg.getActiveDisplayList(uint32(len(ids)), &ids[0], &count) == 0 {
-			for i := uint32(0); i < count; i++ {
-				if ids[i] == dispID {
-					return
-				}
+		for _, id := range onlineDisplayIDs(cg, api) {
+			if id == dispID {
+				return
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

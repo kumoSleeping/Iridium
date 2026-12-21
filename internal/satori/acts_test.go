@@ -84,8 +84,8 @@ func TestRecall(t *testing.T) {
 	r.f.peers = map[string]bool{"app1": true}
 	r.channel("s1")
 	ss := r.f.sessions["s1"].Session
-	one := r.s.Input(ss.ID, "in-1", "oops", User{ID: "u1", Name: "Alice"}, "app1")
-	two := r.s.Input(ss.ID, "in-2", "fine", User{ID: "u1", Name: "Alice"}, "app1")
+	one, _ := r.s.Input(ss.ID, "in-1", "oops", User{ID: "u1", Name: "Alice"}, "app1")
+	two, _ := r.s.Input(ss.ID, "in-2", "fine", User{ID: "u1", Name: "Alice"}, "app1")
 	if one != 1 || two != 2 {
 		t.Fatalf("numbers %d %d", one, two)
 	}

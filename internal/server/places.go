@@ -150,11 +150,16 @@ func (s *Server) hostPath(c caller, p string) (string, error) {
 // list (discover: Workspace.Scratch). Nothing in it is ever cleaned away.
 func (s *Server) scratchAt(ctx context.Context, machine string) (string, error) {
 	if machine == "" {
-		home, err := s.hostHome()
-		if err != nil {
-			return "", err
+		p := s.m.StorageLocations().Scratch
+		if p == "" {
+			home, err := s.hostHome()
+			if err != nil {
+				return "", err
+			}
+			p = filepath.Join(home, api.ScratchDir)
+		} else if resolved, err := s.files.CheckPath(p); err != nil || resolved != p {
+			return "", fmt.Errorf("unsafe scratch directory %q", p)
 		}
-		p := filepath.Join(home, api.ScratchDir)
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			return "", fmt.Errorf("the scratch folder %s: %w", p, err)
 		}

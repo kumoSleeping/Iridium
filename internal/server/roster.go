@@ -434,7 +434,9 @@ func (s *Server) accessUpdated(machine, who string) {
 		if node, app, _, ok := ident.BotLogin(who); ok && node == s.self {
 			s.watching.again(app)
 		} else {
-			s.watching.again(strings.TrimPrefix(who, s.self+"/"))
+			login := strings.TrimPrefix(who, s.self+"/")
+			s.watching.again(login)
+			s.notifyBotsOfOwner(login)
 		}
 		s.publishList()
 	case strings.HasPrefix(machine, "link:"):

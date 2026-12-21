@@ -23,7 +23,7 @@ import (
 const callTimeout = 30 * time.Second
 
 // Allow for both nodes restarting in the same update, including session adoption.
-const reconnectGrace = time.Minute
+const ReconnectGrace = time.Minute
 
 type reconnectWait struct {
 	done  chan struct{}
@@ -405,7 +405,7 @@ func (r *Remote) offErr() error {
 // A replacement failing before its hello leaves the original window in place.
 func (r *Remote) startReconnect() {
 	if r.readyLocked() {
-		r.reconnect = &reconnectWait{done: make(chan struct{}), until: time.Now().Add(reconnectGrace)}
+		r.reconnect = &reconnectWait{done: make(chan struct{}), until: time.Now().Add(ReconnectGrace)}
 	}
 }
 

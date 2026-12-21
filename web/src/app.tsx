@@ -170,7 +170,10 @@ const usageAhead = () => (loadPanels(), void import("./usage").then((m) => m.usa
 // 2026-11-25: back after a while it showed the old windows, full ones still red, for up to a
 // minute; asked each minute only while the page is in front).
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => !document.hidden && void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
-opened.add(() => void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
+opened.add((node) => {
+  if (node) return;
+  void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey });
+});
 // The roles and the quota: a non-guest's (docs/api.md "身份"), not asked for a guest.
 const fullNow = () => canUseHost(queryClient.getQueryData<Me>(["me"]));
 void settled().then(() => (fullNow() && (rolesBoardAhead(), void queryClient.prefetchQuery(quotaQ), void queryClient.prefetchQuery(cuHostsQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPanel.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 }), void queryClient.prefetchQuery(termsQ)));

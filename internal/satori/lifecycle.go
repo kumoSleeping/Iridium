@@ -259,12 +259,12 @@ func guildEvent(e entry) (api.Workspace, bool) {
 // ---- a message sent ----
 
 // Input is what someone wrote to channel ch (its input id, its text): said in the channel, under
-// the number it returns, and sent as message-created, _data.kind "user", to the logins that see
-// it. What an agent sent with ir (of's Sent) is an agent's words as those of its turns are: kind
-// "said", told as "progress".
-func (s *Service) Input(ch, id, text string, from User, origin string, of ...channel.Data) int64 {
+// the number it returns (and whether it is new), and sent as message-created, _data.kind "user",
+// to the logins that see it. What an agent sent with ir (of's Sent) is an agent's words as those
+// of its turns are: kind "said", told as "progress".
+func (s *Service) Input(ch, id, text string, from User, origin string, of ...channel.Data) (int64, bool) {
 	if id == "" {
-		return 0
+		return 0, false
 	}
 	d := append(of, channel.Data{})[0]
 	kind, told := channel.KindUser, "user"
@@ -275,12 +275,12 @@ func (s *Service) Input(ch, id, text string, from User, origin string, of ...cha
 		Kind: kind, Text: text, Ref: id, Origin: origin}, D: d})
 	if err != nil {
 		s.logf("satori: channel %s: %v", ch, err)
-		return 0
+		return 0, false
 	}
 	if isNew {
 		s.tell(m, told, origin)
 	}
-	return m.Seq
+	return m.Seq, isNew
 }
 
 // Said is text, what session's agent wrote in its turn, said whole now in channel ch where it was

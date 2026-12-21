@@ -74,6 +74,7 @@ func TestChannelWakeOrigin(t *testing.T) {
 		t.Fatalf("the second agent's turn before anyone woke it: %+v %v", o, ok)
 	}
 	tok := l.newApp("bot")
+	l.setBotOwner(tok.App.ID)
 	bot := tok.Token
 	l.nameIn(ch, tok.App.ID)
 	code, r := l.send(bot, ch, api.Send{Text: "@claude2 from the bot"})

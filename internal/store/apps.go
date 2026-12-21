@@ -189,7 +189,7 @@ func (g gateStore) Apply(c gate.Change) error {
 		for _, id := range c.DeleteEndpoints {
 			for _, q := range []string{
 				`DELETE FROM apps WHERE id = ?1`,
-				`DELETE FROM meta WHERE key IN ('ownerManual:' || ?1, 'app-managed-logins:' || ?1) OR (key='master' AND value=?2 || '/' || ?1)`,
+				`DELETE FROM meta WHERE key IN ('ownerManual:' || ?1, 'app-managed-logins:' || ?1, 'app-color:' || ?1) OR (key='master' AND value=?2 || '/' || ?1)`,
 				`DELETE FROM access WHERE machine=?1 OR who=?2 || '/' || ?1 OR (machine='host' AND substr(who, 1, length(?2) + length(?1) + 2)=?2 || '/' || ?1 || '/')`,
 				`UPDATE secrets SET master='' WHERE master=?2 || '/' || ?1`,
 				`DELETE FROM logins WHERE app = ?1 OR (app = ?2 AND id = ?1)`,

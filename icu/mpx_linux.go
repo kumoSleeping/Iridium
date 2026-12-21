@@ -12,10 +12,22 @@ import (
 )
 
 const (
+	xiOpQueryPointer    = 40
 	xiOpWarpPointer     = 41
 	xiOpChangeHierarchy = 43
 	xiOpQueryVersion    = 47
 	xiOpQueryDevice     = 48
+
+	// XInput 1.x device event offsets relative to XInputExtension FirstEvent.
+	// Xorg's ProcXTestFakeInput ignores deviceid on core event types (ButtonPress,
+	// MotionNotify, KeyPress) and routes them to Virtual core XTEST pointer; only
+	// XInput device event types target a specific XTEST slave device.
+	xiDeviceValuator      = 0
+	xiDeviceKeyPress      = 1
+	xiDeviceKeyRelease    = 2
+	xiDeviceButtonPress   = 3
+	xiDeviceButtonRelease = 4
+	xiDeviceMotionNotify  = 5
 
 	xiUseMasterPointer  = 1
 	xiUseMasterKeyboard = 2
@@ -36,6 +48,7 @@ type xMPX struct {
 	c             *xgb.Conn
 	root          x.Window
 	xiMajor       byte
+	xiEventBase   byte
 	masterPtr     uint16
 	xtestPtr      byte
 	xtestKbd      byte
@@ -53,11 +66,18 @@ func openXMPX(c *xgb.Conn, root x.Window) (*xMPX, error) {
 	if err := xtest.Init(c); err != nil {
 		return nil, err
 	}
+	xtv, err := xtest.GetVersion(c, 2, 2).Reply()
+	if err != nil || xtv == nil || xtv.MajorVersion < 2 || (xtv.MajorVersion == 2 && xtv.MinorVersion < 2) {
+		return nil, errors.New("XTEST >= 2.2 unavailable")
+	}
 	ext, err := x.QueryExtension(c, uint16(len("XInputExtension")), "XInputExtension").Reply()
 	if err != nil || ext == nil || !ext.Present {
 		return nil, errors.New("XInput2 extension unavailable")
 	}
-	m := &xMPX{c: c, root: root, xiMajor: ext.MajorOpcode}
+	if ext.FirstEvent < 64 || int(ext.FirstEvent)+xiDeviceMotionNotify > 127 {
+		return nil, errors.New("XInput device event base unavailable")
+	}
+	m := &xMPX{c: c, root: root, xiMajor: ext.MajorOpcode, xiEventBase: ext.FirstEvent}
 	if err := m.queryVersion(); err != nil {
 		return nil, err
 	}
@@ -193,7 +213,8 @@ func (m *xMPX) ensureMaster() error {
 		}
 		var xptr, xkbd byte
 		for _, d := range devs {
-			if d.id >= 256 {
+			// Bit 7 (0x80) of deviceid is reserved for MORE_EVENTS in XTestFakeInput.
+			if d.id < 2 || d.id > 127 {
 				continue
 			}
 			if d.use == xiUseSlavePointer && d.attachment == mptr && strings.Contains(d.name, "XTEST") {
@@ -230,8 +251,8 @@ func (m *xMPX) warp(rx, ry int16) error {
 	buf[0] = m.xiMajor
 	buf[1] = xiOpWarpPointer
 	xgb.Put16(buf[2:], 9)
-	xgb.Put32(buf[4:], 0)               // src_win = None
-	xgb.Put32(buf[8:], uint32(m.root))  // dst_win = root
+	xgb.Put32(buf[4:], 0)              // src_win = None
+	xgb.Put32(buf[8:], uint32(m.root)) // dst_win = root
 	xgb.Put32(buf[24:], uint32(int32(rx)<<16))
 	xgb.Put32(buf[28:], uint32(int32(ry)<<16))
 	xgb.Put16(buf[32:], m.masterPtr)
@@ -240,31 +261,52 @@ func (m *xMPX) warp(rx, ry int16) error {
 	return cookie.Check()
 }
 
-func (m *xMPX) move(rx, ry int16) error {
-	if err := m.warp(rx, ry); err != nil {
-		return err
+func (m *xMPX) queryPointer() (rx, ry int16, buttons uint32, err error) {
+	if m == nil || m.masterPtr == 0 || m.masterPtr == 2 {
+		return 0, 0, 0, errors.New("MPX master pointer not initialized")
 	}
-	return xtest.FakeInputChecked(m.c, x.MotionNotify, 0, x.TimeCurrentTime, m.root, rx, ry, m.xtestPtr).Check()
+	buf := make([]byte, 12)
+	buf[0] = m.xiMajor
+	buf[1] = xiOpQueryPointer
+	xgb.Put16(buf[2:], 3)
+	xgb.Put32(buf[4:], uint32(m.root))
+	xgb.Put16(buf[8:], m.masterPtr)
+	cookie := m.c.NewCookie(true, true)
+	m.c.NewRequest(buf, cookie)
+	rep, err := cookie.Reply()
+	if err != nil || len(rep) < 56 {
+		return 0, 0, 0, errors.New("XIQueryPointer failed")
+	}
+	rx = int16(int32(xgb.Get32(rep[16:])) >> 16)
+	ry = int16(int32(xgb.Get32(rep[20:])) >> 16)
+	if xgb.Get16(rep[34:]) > 0 && len(rep) >= 60 {
+		buttons = xgb.Get32(rep[56:])
+	}
+	return rx, ry, buttons, nil
+}
+
+func (m *xMPX) move(rx, ry int16) error {
+	return m.warp(rx, ry)
 }
 
 func (m *xMPX) button(rx, ry int16, btn byte, down bool) error {
 	if err := m.warp(rx, ry); err != nil {
 		return err
 	}
-	kind := byte(x.ButtonPress)
+	ev := m.xiEventBase + xiDeviceButtonPress
 	if !down {
-		kind = x.ButtonRelease
+		ev = m.xiEventBase + xiDeviceButtonRelease
 	}
-	return xtest.FakeInputChecked(m.c, kind, btn, x.TimeCurrentTime, m.root, rx, ry, m.xtestPtr).Check()
+	return xtest.FakeInputChecked(m.c, ev, btn, x.TimeCurrentTime, x.WindowNone, 0, 0, m.xtestPtr).Check()
 }
 
 func (m *xMPX) key(code x.Keycode, down bool) error {
 	if m == nil || m.xtestKbd == 0 {
 		return errors.New("MPX XTEST keyboard unavailable")
 	}
-	kind := byte(x.KeyPress)
+	ev := m.xiEventBase + xiDeviceKeyPress
 	if !down {
-		kind = x.KeyRelease
+		ev = m.xiEventBase + xiDeviceKeyRelease
 	}
-	return xtest.FakeInputChecked(m.c, kind, byte(code), x.TimeCurrentTime, m.root, 0, 0, m.xtestKbd).Check()
+	return xtest.FakeInputChecked(m.c, ev, byte(code), x.TimeCurrentTime, x.WindowNone, 0, 0, m.xtestKbd).Check()
 }

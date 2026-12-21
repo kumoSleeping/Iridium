@@ -64,13 +64,14 @@ func (s *Server) harnessOf(h caller) store.Access {
 		}
 		return store.Access{Harness: offeredHarness(l, s.linkRights(h))}
 	}
+	if h.App != "" && s.isBotApp(h.App) {
+		if owner, ok := s.botOwnerIdentity(h.App); ok {
+			return s.can(owner, store.Host)
+		}
+		return store.Access{}
+	}
 	if a, ok := s.hostRow(h.Identity); ok {
 		return a // an explicit host row, if set
-	}
-	if h.App != "" {
-		if info, ok := s.gate().Endpoint(h.App); ok && s.appMayManageLogins(info) && info.Owner != "" {
-			return s.can(s.webWho(info.Owner, ""), store.Host)
-		}
 	}
 	return everyKind // an app with no row: its own Perms say
 }

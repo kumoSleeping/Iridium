@@ -84,7 +84,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 			if c.serverOn() && version.Tagged() {
 				handover = func() bool { return requestHandover(ctx, o.Config, pid) }
 			}
-			go srv.checkVersion(askUpdate(o.Config), handover, 2*time.Second, time.Minute)
+			go srv.checkVersion(askUpdate(o.Config), handover, func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
 		}
 	} else if pid := leftServer(askUpdate(o.Config)); pid != 0 {
 		// The runtime before this one ended without a word (the service restarted: schtasks /End
@@ -93,7 +93,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		// hours, the app's version never came).
 		logf("runtime: server %d of a runtime that ended taken over", pid)
 		srv.adopt = pid
-		go srv.checkVersion(askUpdate(o.Config), nil, 2*time.Second, time.Minute)
+		go srv.checkVersion(askUpdate(o.Config), nil, func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
 	}
 	defer srv.stop()
 	defer j.Stop()
@@ -161,6 +161,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 				// minute after each update (502; 2026-12-05).
 				if pid := srv.server(); pid != 0 {
 					reexecKeeping(self, append(withoutEnv(os.Environ(), serverEnv), serverEnv+"="+strconv.Itoa(pid)))
+					prepareLocalRestart(ctx, o.Config, pid)
 				}
 				srv.stop()
 				reexec(self)
@@ -414,6 +415,29 @@ func requestHandover(ctx context.Context, path string, pid int) bool {
 	return resp.StatusCode == http.StatusServiceUnavailable
 }
 
+// prepareLocalRestart asks the local daemon over its unix socket to notify online Link peers and
+// reject redials with 503 starting before an update restart tears down the process.
+func prepareLocalRestart(ctx context.Context, path string, pid int) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	hc := socketClient(cfg.SocketPath(), 2500*time.Millisecond)
+	defer hc.CloseIdleConnections()
+	u := "http://ir/v1/internal/update/runtime?prepare=1&pid=" + strconv.Itoa(pid)
+	req, err := http.NewRequestWithContext(pctx, http.MethodPost, u, nil)
+	if err != nil {
+		return
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
+}
+
 // checkVersion: the server taken over is to run this binary's version once it has started again
 // on it (its update does that); one that does not (the binary replaced by other means, the server
 // not told) is stopped, and started again on this one. ask is the server's update state, asked
@@ -421,7 +445,7 @@ func requestHandover(ctx context.Context, path string, pid int) bool {
 // starting again: the version still the old one's), nor before another version has been said
 // for hold: stopped then, the gap an update without one closes came back, and a stop landing
 // after the server's restart ended the new one.
-func (c *child) checkVersion(ask func() (api.UpdateState, error), handover func() bool, every, hold time.Duration) {
+func (c *child) checkVersion(ask func() (api.UpdateState, error), handover func() bool, beforeKill func(), every, hold time.Duration) {
 	var since time.Time // another version said, no update going on, since
 	// Asked till it answers: a server starting again holds what is asked till it serves.
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(every) {
@@ -451,6 +475,9 @@ func (c *child) checkVersion(ask func() (api.UpdateState, error), handover func(
 		}
 		if time.Since(since) >= hold {
 			c.logf("runtime: server taken over runs %s, not %s: starting it again", st.Current, version.Version)
+			if beforeKill != nil {
+				beforeKill()
+			}
 			c.kill()
 			return
 		}

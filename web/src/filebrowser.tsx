@@ -6,7 +6,7 @@ import { Menu } from "@base-ui/react/menu";
 import { type UseQueryResult } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { ArrowLeft, Check, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, Group, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw } from "lucide-react";
-import { lazy, memo, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FileBrowserHandle } from "./filebrowser-trigger";
 import { makeGroup } from "./guilds";
 import { api, ApiError, queryClient } from "./api/client";
@@ -22,8 +22,10 @@ import { systems } from "./apps";
 import { canUseHost, useApps, useMachines, useMe } from "./data";
 import { t } from "./i18n";
 import { isRootFolder, MachineFace, NodePlace, pathAtMachine } from "./machines";
+import { nodeStateText } from "./nodebadge";
 import { NODE_TYPE, nodeIn } from "./node";
 import { MenuItems, type MenuItem } from "./sidebar";
+import { opened } from "./stream";
 import { errText, toast } from "./toast";
 import { mayShell, openShell, termAhead } from "./tty/open";
 import { cn, IconKey, PHONE, ServerFace, Spinner, TerminalIcon, Tip, useLongPress, useMedia, useMenuAt, usePointAnchor, MenuPortal } from "./ui";
@@ -99,6 +101,14 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
   const [typed, setTyped] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const folders = useQuery(filesQ(machine, path));
+  useEffect(() => {
+    const back = (n?: string) => {
+      if (!n || n !== machine) return;
+      void queryClient.invalidateQueries({ queryKey: ["browse-files", machine] });
+    };
+    opened.add(back);
+    return () => void opened.delete(back);
+  }, [machine]);
   const inScope = !!folders.data?.path && folders.data.open;
   const canMkdir = inScope && !folders.data?.readOnly;
   // Derive the open file from the listing so a refresh picks up a new version or drops a deleted
@@ -144,7 +154,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
       value: n.id,
       group: t("browse.linkedNodes"),
       label: <NodePlace node={n} />,
-      hint: n.online ? undefined : t("status.offline"),
+      hint: n.online ? undefined : nodeStateText(n),
       disabled: !n.online,
     })),
   ];

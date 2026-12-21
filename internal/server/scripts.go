@@ -709,7 +709,7 @@ func (s *Server) scriptSay(x store.Script, text string, lk relay.Link, quote int
 	// command's.
 	u := satori.User{ID: s.scriptMember(x.Name), Name: x.Name}
 	id := session.NewInputID()
-	seq := s.sat.Input(st.ID, id, text, u, lk.Origin, channel.Data{Script: x.Name, Quote: quote})
+	seq, _ := s.sat.Input(st.ID, id, text, u, lk.Origin, channel.Data{Script: x.Name, Quote: quote})
 	if seq == 0 {
 		return 0, errors.New("the channel did not take the message")
 	}
@@ -914,9 +914,12 @@ func (s *Server) sayCommand(c caller, from, ch string, req api.Send) (api.SendRe
 	if tag := s.m.SourceTag(from); tag != "" {
 		u.Name = tag
 	}
-	seq := s.sat.Input(st.ID, req.ID, req.Text, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c)})
+	seq, isNew := s.sat.Input(st.ID, req.ID, req.Text, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c)})
 	if seq == 0 {
 		return api.SendReply{}, errors.New("the channel did not take the message")
+	}
+	if !isNew {
+		return api.SendReply{Input: req.ID, Seq: seq, Said: true}, nil
 	}
 	lk := s.relay.Chain.Person(ch, c.ID())
 	s.heard(ch, seq, req.Text, s.readerOf(c), u.Name, lk)

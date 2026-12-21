@@ -52,9 +52,10 @@ type Sessions interface {
 }
 
 type Options struct {
-	State    string // Iridium's state directory: the key, upload records, thumbnails, the uploads fallback
-	Guard    *pathsafe.Guard
-	Sessions Sessions
+	ThumbsDir func() string // current thumbnail directory; nil uses State/thumbs
+	State     string        // Iridium's state directory: the key, upload records, thumbnails, the uploads fallback
+	Guard     *pathsafe.Guard
+	Sessions  Sessions
 	// Visualizations is where session's agent keeps its visualizations on this computer, and the
 	// agent's own id of the session they go by (agents.Info.Visualizations); "" none.
 	Visualizations func(session string) (root, as string)

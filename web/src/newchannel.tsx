@@ -3,7 +3,7 @@
 // across desktop sidebar "+" and mobile bottom dock "+".
 import { Search, X } from "lucide-react";
 import { memo, useCallback, useDeferredValue, useMemo, useState, type CSSProperties } from "react";
-import type { App, Me } from "./api/types.gen";
+import type { App, Me, NodeRows } from "./api/types.gen";
 import { useFolderColors } from "./colors";
 import { createChannelInGroup } from "./create";
 import { canUseAll, canUseHost, useApps, useMachines, useMe } from "./data";
@@ -16,6 +16,7 @@ import { nodeIn } from "./node";
 import { NodeGroupMark, NodeGroupState } from "./nodebadge";
 import { placeFromKey } from "./places";
 import { openChat } from "./route";
+import { useCarried } from "./store";
 import { folderSessions, machineOf, parentKey, type Tree, type WsNode } from "./tree";
 import { Avatar, cn, MENU_ITEM, Tip } from "./ui";
 
@@ -80,13 +81,14 @@ type RowProps = {
 
 const GroupPickRow = memo(function GroupPickRow({ w, machine, allMachines, apps, folderColor, onPick }: RowProps) {
   const away = useAway(w.machine, !!w.offline && !w.node);
-  const known = w.node ? nodeIn(w.node, apps) : undefined;
+  const nodeRows = useCarried<NodeRows>("noderows");
+  const known = w.node ? nodeIn(w.node, apps, nodeRows) : undefined;
   const node = known && w.offline ? { ...known, online: false } : known;
   const syncing = useMemo(() => {
-    if (!node?.online) return false;
+    if (!known?.online) return false;
     if (w.offline) return true;
     return w.rows.some((r) => (r.kind === "session" ? !!r.s.offline : folderSessions(r.f).some((s) => !!s.offline)));
-  }, [node?.online, w.offline, w.rows]);
+  }, [known?.online, w.offline, w.rows]);
   const off = (!!node && !node.online) || away;
   const folderGone = !!w.root && !!w.gone;
   const atRoot = useMemo(() => {
@@ -128,7 +130,7 @@ const GroupPickRow = memo(function GroupPickRow({ w, machine, allMachines, apps,
         </NodeGroupMark>
       </span>
       <span className={cn("min-w-0 flex-1 truncate", jeb(w.name))}>{w.name}</span>
-      <NodeGroupState node={node} off={away} syncing={syncing} />
+      <NodeGroupState node={known} off={away} syncing={syncing} />
       {folderGone && <span className="shrink-0 text-xs font-normal text-ink-4">{t("row.gone")}</span>}
       {machine && (
         <Tip label={machine.name} side="bottom">

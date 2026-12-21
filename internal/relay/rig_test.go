@@ -173,18 +173,20 @@ func (e *fakeEvents) Happened(ch string, by satori.User, text, origin string, ev
 	return m.Seq
 }
 
-func (e *fakeEvents) Input(ch, id, text string, from satori.User, origin string, of ...channel.Data) int64 {
+func (e *fakeEvents) Input(ch, id, text string, from satori.User, origin string, of ...channel.Data) (int64, bool) {
 	d := append(of, channel.Data{})[0]
 	kind := channel.KindUser
 	if d.Sent {
 		kind = channel.KindSaid
 	}
-	m, _, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: from.ID, Name: from.Name, Kind: kind, Text: text, Ref: id, Origin: origin}, D: d})
+	m, isNew, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: from.ID, Name: from.Name, Kind: kind, Text: text, Ref: id, Origin: origin}, D: d})
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	e.add("input", "", m)
-	return m.Seq
+	if isNew {
+		e.add("input", "", m)
+	}
+	return m.Seq, isNew
 }
 
 func (e *fakeEvents) Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool) {

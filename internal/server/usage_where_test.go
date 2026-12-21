@@ -184,9 +184,15 @@ func TestUsedUsage(t *testing.T) {
 			t.Fatalf("at %+d s: %+v %v", off, there, err)
 		}
 	}
-	for _, q := range []string{"scope=all", "scope=used&by=channel", "scope=used&node=" + A, "scope=used&app=me"} {
+	for _, q := range []string{"scope=all", "scope=used&by=channel", "scope=used&node=" + A, "scope=used&app=me", "peer=" + A + "&scope=used", "peer=" + A + "&by=channel", "peer=" + B} {
 		b.want(400, "web", "GET", "/v1/internal/usage?"+q, nil, nil)
 	}
+	b.want(200, "web", "GET", "/v1/internal/usage?peer="+A, nil, &u)
+	if got := models(u); !slices.Equal(got, []string{"b-at-a", "bot-at-a", "me-at-a", "zoned"}) {
+		t.Fatalf("peer A: %v", got)
+	}
+	b.want(403, bot.Token, "GET", "/v1/internal/usage?peer="+A, nil, nil)
+	b.want(422, "web", "GET", "/v1/internal/usage?peer=nope", nil, nil)
 	a.s.links.Close()
 	for deadline := time.Now().Add(10 * time.Second); rm.Online(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {

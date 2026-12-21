@@ -249,7 +249,11 @@ func (s *Server) removeLink(id string) error {
 func (s *Server) linkViews(c caller) []serverlink.View {
 	vs := slices.DeleteFunc(s.links.List(), func(v serverlink.View) bool { _, ok := s.links.Outgoing(v.ID); return !ok })
 	g := s.gate()
+	showVia := s.adminBash(c)
 	for i, v := range vs {
+		if showVia && v.Path == "direct" && v.App != "" {
+			vs[i].Via = s.links.PeerVia(v.App)
+		}
 		if v.Pairing != "" {
 			if l, ok := s.links.Get(v.ID); ok && l.By != nil && l.By.ID != c.ID() {
 				vs[i].Code, vs[i].Confirm = "", ""

@@ -17,6 +17,7 @@ func TestUnreadAcrossDevices(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	bot := l.newApp("bot")
+	l.setBotOwner(bot.App.ID)
 	for _, who := range []string{"ann", "bob"} {
 		if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, who, who, time.Now()); !ok || err != nil {
 			t.Fatal(ok, err)

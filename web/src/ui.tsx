@@ -743,7 +743,10 @@ export function Avatar({ src, name, size = 20, type, badge, badgeSize, badgeLabe
   const [brokenBmp, setBrokenBmp] = useState<ImageBitmap | null>(null);
   if ((!src || broken === src) && loaded !== undefined) setLoaded(undefined);
   const typed = badge ? undefined : typeMark(type);
-  const mark = badge ?? typed?.[0];
+  const isBotMark = !badge && typed?.[0] === Bot;
+  // Small avatars (16–20px) and stacked topbar avatars omit the robot corner badge;
+  // ≥ 28px avatars use a compact solid badge with a crisp 1px cut ring (no outer grey disc).
+  const mark = isBotMark && size < 28 ? undefined : (badge ?? typed?.[0]);
   const label = badgeLabel ?? (typed && t(typed[1]));
   return (
     <span className={cn("relative inline-block shrink-0", className)} style={{ width: size, height: size }}>
@@ -790,7 +793,14 @@ export function Avatar({ src, name, size = 20, type, badge, badgeSize, badgeLabe
         </span>
       )}
       {over}
-      {mark && <Badge icon={mark} size={badgeSize ?? Math.max(10, Math.round(size * 0.5))} label={label} />}
+      {mark && (
+        <Badge
+          icon={mark}
+          size={badgeSize ?? (isBotMark ? Math.max(11, Math.round(size * 0.36)) : Math.max(10, Math.round(size * 0.5)))}
+          label={label}
+          solid={isBotMark}
+        />
+      )}
     </span>
   );
 }
@@ -853,16 +863,22 @@ export function FaceChangeOver({ size }: { size?: number }) {
 
 /** A small mark on a face's bottom-right corner (a plug, a device, an agent), ringed in the colour
  *  under it so it reads apart from the face. Its parent is positioned. */
-export function Badge({ icon: Icon, size, label }: { icon: LucideIcon; size: number; label?: string }) {
+export function Badge({ icon: Icon, size, label, solid }: { icon: LucideIcon; size: number; label?: string; solid?: boolean }) {
   return (
     <span
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
-      className="absolute grid place-items-center rounded-full bg-disc text-ink-2"
-      style={{ width: size, height: size, right: -3, bottom: -3, boxShadow: "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))" }}
+      className={cn("absolute grid place-items-center rounded-full", solid ? "bg-ink text-paper" : "bg-disc text-ink-2")}
+      style={{
+        width: size,
+        height: size,
+        right: solid ? -2 : -3,
+        bottom: solid ? -2 : -3,
+        boxShadow: solid ? "0 0 0 1px var(--row-bg, var(--paper))" : "inset 0 0 0 0.5px var(--disc-edge), 0 0 0 1.5px var(--row-bg, var(--paper))",
+      }}
     >
-      <Icon aria-hidden="true" strokeWidth={2.5} style={{ width: size * 0.66, height: size * 0.66 }} />
+      <Icon aria-hidden="true" strokeWidth={solid ? 2.2 : 2.5} style={{ width: size * 0.66, height: size * 0.66 }} />
     </span>
   );
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
@@ -130,5 +131,61 @@ func TestStorageQueueApply(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(relFile)); !os.IsNotExist(err) {
 		t.Fatalf("released dir still exists: %v", err)
+	}
+}
+
+func TestStorageLocations(t *testing.T) {
+	l := start(t)
+	s := l.s
+	const path = "/v1/internal/storage"
+	var before spaceReport
+	l.want(200, "web", "GET", path, nil, &before)
+	if before.Locations.Scratch != before.Locations.DefaultScratch || before.Locations.Cache != s.cfg.StatePath() {
+		t.Fatal(before.Locations)
+	}
+	root, err := filepath.EvalSymlinks(l.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch, cache, goCache := filepath.Join(root, "workspace"), filepath.Join(root, "cache"), filepath.Join(root, "go")
+	req := spaceRequest{Action: "locations", Scratch: &scratch, Cache: &cache, GoCache: &goCache}
+	l.want(400, "web", "POST", path, spaceRequest{Action: "locations"}, nil)
+	var saved spaceReport
+	l.want(200, "web", "POST", path, req, &saved)
+	if loc := saved.Locations; loc.Cache != cache || loc.Scratch != scratch || loc.GoCache != goCache {
+		t.Fatal(loc)
+	}
+	if p, err := s.scratchAt(t.Context(), ""); err != nil || p != scratch {
+		t.Fatal(p, err)
+	}
+	if dir := s.thumbsDir(); filepath.Dir(dir) != cache || filepath.Base(dir) != "iridium-thumbs-"+s.self {
+		t.Fatal(dir)
+	}
+	env := s.m.ShellEnv()
+	for name, child := range map[string]string{"GOCACHE": "build", "GOMODCACHE": "modules", "GOTMPDIR": "tmp"} {
+		p := agent.GetEnv(env, name)
+		if p != filepath.Join(goCache, child) {
+			t.Fatal(name, p)
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			t.Fatal(p, err)
+		}
+	}
+	for _, bad := range []string{"relative", filepath.Join(s.cfg.StatePath(), "secret")} {
+		req.Scratch = &bad
+		l.want(400, "web", "POST", path, req, nil)
+	}
+	var after spaceReport
+	l.want(200, "web", "GET", path, nil, &after)
+	if after.Locations != saved.Locations {
+		t.Fatal(after.Locations)
+	}
+	empty := ""
+	l.want(200, "web", "POST", path, spaceRequest{Action: "locations", Scratch: &empty, Cache: &empty, GoCache: &empty}, &after)
+	if after.Locations != before.Locations {
+		t.Fatal(after.Locations)
+	}
+	if _, err := os.Stat(scratch); err != nil {
+		t.Fatal(err)
 	}
 }

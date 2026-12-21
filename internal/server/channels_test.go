@@ -544,6 +544,7 @@ func TestChannelPeople(t *testing.T) {
 	l.waitReply("web", ch, "ok: first")
 	first := l.agentOf(ch)
 	tok := l.newApp("bot")
+	l.setBotOwner(tok.App.ID)
 	bot := tok.Token
 	// New: the panel's and the host's, no Bot's (the user, 2026-11-13); the Bot, once named.
 	if code, _ := l.send(bot, ch, api.Send{Text: "from the bot"}); code == 200 {

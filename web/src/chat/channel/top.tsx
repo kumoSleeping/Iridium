@@ -6,11 +6,11 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Check, Plus, Users, UsersRound } from "lucide-react";
+import { Archive, Bot, Check, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
-import type { Agent, App, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
-import { agentsAt, appsAt, canUseAll, isComputer, useAppsAt, useMe, useHostAccess } from "../../data";
+import type { Agent, App, ChannelBot, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
+import { agentsAt, appsAt, canUseAll, isComputer, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
 import { namePoolQ } from "../../namepoolopen";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
@@ -23,7 +23,7 @@ import { change } from "../../pending";
 import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { Marked, useAgentColor } from "../../colors";
 import { Face, MemberFace, MemberPic } from "./face";
-import { appPrefixAt, isAgent, localSession, oneID, pairOf, personPattern, recordOf } from "../../who";
+import { appPrefixAt, isAgent, localSession, oneID, pairOf, recordOf, selfNode } from "../../who";
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
@@ -42,10 +42,10 @@ import { triggerWords, useRecvName } from "./recv";
 import { WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
 import { actsOf } from "./menu";
-import { appAll, hasApp, hasLogin, isLinkPerson, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
-import { farNode, isFar, NODE_TYPE, type Placed } from "../../node";
+import { appAll, loginOf, peopleOf } from "./setup";
+import { farNode, isFar, nodeIn, type Placed } from "../../node";
 import { useNodeName } from "../../nodebadge";
-import { PersonItems, usePersonActs } from "./person";
+import { PersonCard, PersonItems, usePersonActs } from "./person";
 
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
 
@@ -168,6 +168,13 @@ export function TopRight({ id }: { id: string }) {
   const meRow = useMe().data;
   const mine = members?.me ?? (far ? undefined : meRow?.id || undefined);
   const viewers: Viewer[] = mine && meRow && !isAway() && !told.some((v) => oneID(v.member) === oneID(mine)) ? [{ member: mine, name: meRow.name, pages: 1, since: Date.now() }, ...told] : told;
+  const joinedBots = [...(members?.bots ?? [])].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.member.localeCompare(b.member));
+  const onlineBots = joinedBots.filter((b) => b.online);
+  const stackItems = [
+    ...viewers.map((v) => ({ member: v.member, name: v.name ?? "", avatar: v.avatar })),
+    ...onlineBots.map((b) => ({ member: b.member, name: b.name, avatar: b.avatar })),
+  ].slice(0, 3);
+  const readyCount = viewers.length + onlineBots.length;
   // What an agent's menu asks with from the list (清空, 移出, 注入记录): the cards the face's
   // menu asks with, under the members' key.
   const key = useRef<HTMLButtonElement>(null);
@@ -177,8 +184,6 @@ export function TopRight({ id }: { id: string }) {
   // The + open by itself on a channel just made with no agent (create.tsx), once it may be
   // pressed (its members known). A guest too, of a channel it is in; a node's channel's too.
   const may = mayAct(members) && !members?.limited;
-  const hasBots = may && full && (apps?.apps ?? []).some(isBot);
-  const [botsOpen, setBotsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   // In the phone's layout no + of its own (kumo + Neon, 2026-11-26): the members' list has it at
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
@@ -193,7 +198,6 @@ export function TopRight({ id }: { id: string }) {
     if (asked) setAsked(null);
     if (script) setScript(null);
     if (adding) setAdding(false);
-    if (botsOpen) setBotsOpen(false);
     if (listOpen) setListOpen(false);
     if (inviteFirst) setInviteFirst(false);
   }
@@ -226,12 +230,10 @@ export function TopRight({ id }: { id: string }) {
                 phone ? "gap-0.5 px-1" : "gap-1 px-2",
               )}
             >
-              {/* Who is looking, their faces in place of the icon and how many they are: one key,
-                  not two side by side; the members' count said nothing (kumo, 2026-11-25). The
-                  names at the menu's head. */}
-              {viewers.length ? (
+              {/* Real viewers first, then online joined Bots; offline Bots excluded from count. */}
+              {stackItems.length ? (
                 <span className="flex items-center">
-                  {viewers.slice(0, 3).map((v, i) => (
+                  {stackItems.map((v, i) => (
                     <span
                       key={v.member}
                       className={cn("grid rounded-face ring-paper", phone ? "ring-[1.5px]" : "ring-2")}
@@ -244,7 +246,7 @@ export function TopRight({ id }: { id: string }) {
               ) : (
                 <Users size={16} />
               )}
-              {viewers.length > 0 && <span className="text-xs tabular-nums">{viewers.length}</span>}
+              {readyCount > 0 && <span className="text-xs tabular-nums">{readyCount}</span>}
             </button>
           }
         />
@@ -253,29 +255,13 @@ export function TopRight({ id }: { id: string }) {
             <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(344px*var(--s)),calc(100vw-16px))]")}>
               <Paged>
                 <div className="g-stagger flex flex-col">
-                  <MemberList id={id} hasBots={hasBots} intend={intend} viewers={viewers} ask={setAsked} script={(p) => requestAnimationFrame(() => setScript(p))} inviteFirst={inviteFirst} done={() => setListOpen(false)} />
+                  <MemberList id={id} intend={intend} viewers={viewers} joinedBots={joinedBots} ask={setAsked} script={(p) => requestAnimationFrame(() => setScript(p))} inviteFirst={inviteFirst} done={() => setListOpen(false)} />
                 </div>
               </Paged>
             </Menu.Popup>
           </Menu.Positioner>
         </MenuPortal>
       </Menu.Root>
-      {hasBots && !phone && (
-        <Menu.Root open={botsOpen} onOpenChange={setBotsOpen}>
-          <Menu.Trigger aria-label="Bot" className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
-            <UsersRound size={16} />
-          </Menu.Trigger>
-          <MenuPortal>
-            <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
-              <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(calc(300px*var(--s)),calc(100vw-16px))]")}>
-                <div className="g-stagger flex flex-col">
-                  <BotList id={id} />
-                </div>
-              </Menu.Popup>
-            </Menu.Positioner>
-          </MenuPortal>
-        </Menu.Root>
-      )}
       {may && (
         <Menu.Root open={adding} onOpenChange={(open) => (setAdding(open), open && ahead())}>
           {!phone && (
@@ -313,7 +299,7 @@ export function TopRight({ id }: { id: string }) {
  *  asks with, ask, drawn by the bar); no people, nor a Bot's logins (kumo, 2026-12-15: one is
  *  called by typing @); who is looking under the agents; the commands of its IR, each pressed its
  *  card (script); then 邀请. */
-function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, done }: { id: string; hasBots: boolean; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
+function MemberList({ id, intend, viewers, joinedBots, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; joinedBots: ChannelBot[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
   // A guest: its agents as a member has them; no record, no scripts (docs/api.md "身份").
   const full = useHostAccess();
@@ -338,7 +324,6 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
   // The phone's +: at the first row's end, 邀请 its next page (kumo + Neon, 2026-11-26), with no
   // 返回 at its head: as the computer's + opens it, its row of tabs at the top (kumo, 2026-11-26).
   const pages = usePages();
-  const botId = `bots:${id}`;
   const inviteId = `invite:${id}`;
   const plus = !!pages && may;
   const openPage = (id: string, title: string) => {
@@ -349,16 +334,11 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
     if (plus && inviteFirst) invite();
   }, [plus, inviteFirst]);
   const viewing = viewers.length > 0 ? t("channel.viewing") : "";
-  const first = agents.length > 0 || (isFar(id) && (members?.members ?? []).some((m) => isAgent(m.member))) ? t("channel.agents") : viewing;
+  const first = agents.length > 0 || (isFar(id) && (members?.members ?? []).some((m) => isAgent(m.member))) ? t("channel.agents") : viewing || (joinedBots.length > 0 ? "Bot" : "");
   const head = (label: string) =>
     plus && label === first ? (
       <div className="flex items-center">
         <div className={cn(HEAD, "min-w-0 flex-1 pt-1")}>{label}</div>
-        {hasBots && (
-          <button type="button" aria-label="Bot" onClick={() => openPage(botId, "Bot")} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
-            <UsersRound size={15} />
-          </button>
-        )}
         <button type="button" aria-label={t("channel.invite")} onClick={invite} {...prefetchAhead(intend)} className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink">
           <Plus size={15} />
         </button>
@@ -368,14 +348,26 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
     );
   // A node's channel: its agents as it has them (FarMembers).
   const far = isFar(id);
+  const botRow = (b: ChannelBot, i: number) => (
+    <Deeper
+      key={b.member}
+      title={b.name}
+      i={i}
+      popup={cn(POPUP, "overflow-hidden p-0 w-[min(calc(320px*var(--s)),calc(100vw-16px))]")}
+      row={
+        <span className={cn("flex min-w-0 flex-1 items-center gap-2.5", !b.online && "opacity-50 grayscale")}>
+          <MemberFace member={b.member} name={b.name} avatar={b.avatar} node={b.node} size={16} />
+          <span className="min-w-0 flex-1 truncate">{b.name}</span>
+          <span className="shrink-0 text-xs text-ink-3">{b.online ? t("bot.online") : t("bot.offline")}</span>
+        </span>
+      }
+    >
+      <PersonCard user={b.member} name={b.name} avatar={b.avatar} call={speaks ? lent.call : undefined} />
+    </Deeper>
+  );
   return (
     <>
       {plus && !first && head("")}
-      {hasBots && pages && (
-        <PageOf pages={pages} id={botId} title="Bot">
-          <BotList id={id} />
-        </PageOf>
-      )}
       {plus && pages && (
         <PageOf pages={pages} id={inviteId} title={t("channel.invite")} bare>
           <InviteBody id={id} done={done} />
@@ -401,6 +393,29 @@ function MemberList({ id, hasBots, intend, viewers, ask, script, inviteFirst, do
           {viewers.map((v) => (
             <PersonSub key={v.member} of={v.member} name={v.name ?? ""} face={<MemberFace member={v.member} name={v.name} avatar={v.avatar} size={16} />} call={speaks ? lent.call : undefined} />
           ))}
+        </>
+      )}
+      {joinedBots.length > 0 && (
+        <>
+          {head("Bot")}
+          {joinedBots.slice(0, 3).map((b, i) => botRow(b, i))}
+          {joinedBots.length > 3 && (
+            <Deeper
+              title={t("bot.all")}
+              i={3}
+              popup={cn(POPUP, SUB)}
+              row={
+                <>
+                  <Bot size={15} className="shrink-0 text-ink-2" />
+                  <span className="min-w-0 flex-1 truncate">{t("bot.all")}</span>
+                </>
+              }
+            >
+              <div className="g-stagger flex max-h-[min(calc(320px*var(--s)),55vh)] flex-col overflow-y-auto">
+                {joinedBots.map((b, i) => botRow(b, i))}
+              </div>
+            </Deeper>
+          )}
         </>
       )}
       {/* Its subagents at work are in the work key's panel (workkey.tsx; kumo + Neon, 2026-11-26). */}
@@ -518,18 +533,56 @@ function Invite({ id, done }: { id: string; done: () => void }) {
 
 const check = (on: boolean) => <span className="grid size-3.5 place-items-center text-ink">{on && <Check size={14} />}</span>;
 
+type BotEntry = {
+  key: string;
+  app: App;
+  prefix: string;
+  member: string;
+  name: string;
+  avatar?: string;
+  online: boolean;
+  hasOwner: boolean;
+  createdAt: number;
+  group: string;
+};
+
 const isBot = (a: App) => !isComputer(a) && a.type !== "iridium" && !a.web && !a.host;
 
-/** The channel's Bot access list, using the hosting node's login IDs. */
+function botEntriesOf(apps: App[], logins: Login[], node: string | undefined, group: string): BotEntry[] {
+  return apps
+    .filter(isBot)
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.id.localeCompare(b.id))
+    .map((a) => {
+      const prefix = appPrefixAt(a, node);
+      const ls = logins.filter((l) => l.app === a.id);
+      const sole = ls.length >= 1 ? ls[0] : undefined;
+      return {
+        key: `${node ?? selfNode()}:${a.id}`,
+        app: a,
+        prefix,
+        member: sole ? loginOf(prefix, sole.id) : appAll(prefix),
+        name: a.name,
+        avatar: a.avatar || sole?.avatar,
+        online: a.online,
+        hasOwner: !!a.owner,
+        createdAt: a.createdAt ?? 0,
+        group,
+      };
+    });
+}
+
+/** Fixed Bot section at the foot of the + panel (visible across node tabs): flat direct toggle rows,
+ *  sorted newest→oldest, no search box, capped at 5 inline before "全部 Bot ›". */
 export function BotList({ id }: { id: string }) {
   const qc = useQueryClient();
   const members = useMembers(id);
   const far = isFar(id);
   const node = farNode(id);
   const d = useAppsAt(id).data;
+  const localData = useApps().data;
   const set = (ms: ChannelMembers) => {
     if (far) {
-      qc.setQueryData<ChannelMembers>(["members", id], (old) => (old ? setFarPeople({ ...old, apps: ms.apps, logins: ms.logins, joined: ms.joined }, rawPeople(ms.members)) : ms));
+      qc.setQueryData<ChannelMembers>(["members", id], (old) => (old ? setFarPeople({ ...old, apps: ms.apps, logins: ms.logins, bots: ms.bots, joined: ms.joined }, rawPeople(ms.members)) : ms));
       void qc.invalidateQueries({ queryKey: ["members", id] });
     } else {
       qc.setQueryData<ChannelMembers>(["members", id], ms);
@@ -537,60 +590,76 @@ export function BotList({ id }: { id: string }) {
   };
   const run = (f: () => Promise<ChannelMembers>) => void f().then(set, (e) => toast(memberError(e), { error: true }));
   const people = peopleOf(members, farPeopleOf(members));
-  // No computers: they are not invited (the owner, 2026-11-14).
-  const apps = (d?.apps ?? []).filter((a) => !isComputer(a));
-  // Each app by what its logins' IDs begin with (who.ts appPrefixAt: a bot "<node>/<app>"), its
-  // logins' entries by theirs.
-  const whole = new Map(apps.map((a) => [a.id, appPrefixAt(a, node)]));
-  const appOf = (l: Login) => whole.get(l.app) ?? l.app;
-  const ids = apps.map((a) => appPrefixAt(a, node));
-  const appById = new Map(apps.map((a) => [a.id, a]));
-  const loginsOf = (app: string) =>
-    (d?.logins ?? []).filter((l) => appOf(l) === app && (appById.get(l.app)?.type !== NODE_TYPE || isLinkPerson(l.id)));
-  const idsOf = (app: string) => loginsOf(app).map((l) => l.id);
-  const setPeople = (p: string[]) => run(() => api.setPeople(id, p));
-  // A guest (docs/api.md "身份"): in by the folder groups it is given, and the channels given by
-  // themselves, which the people follow. Its row is that: checked while it enters this channel, a
-  // press naming it among the people or taking its name out; one in by this channel's group is in
-  // by the group, not pressed here. None where it may not be given (an agent's own session).
-  const guests = new Set((d?.logins ?? []).filter((l) => !l.bash && apps.some((a) => a.web && a.id === l.app)).map((l) => loginOf(appOf(l), l.id)));
-  const apart = (m: string) => guests.has(m);
-  const row = useList()?.find((x) => x.id === id);
-  const grantable = !!row?.grantable;
-  const byGroup = (l: Login) => !!row?.workspace && !!l.guilds?.includes(row.workspace);
-  const enters = (l: Login) => people.includes(loginOf(appOf(l), l.id)) || byGroup(l);
-  const entry = (l: Login) => {
-    const me = loginOf(appOf(l), l.id);
-    run(() => api.setPeople(id, enters(l) ? people.filter((p) => p !== me) : [...people, me]).finally(() => void qc.invalidateQueries({ queryKey: ["apps"] })));
+  const hostLabel = far ? nodeIn(node!, localData?.apps).name : t("bot.local");
+  const remoteBots = botEntriesOf(d?.apps ?? [], d?.logins ?? [], node, hostLabel);
+  const localBots = far ? botEntriesOf(localData?.apps ?? [], localData?.logins ?? [], selfNode(), t("bot.local")) : [];
+  const entries = [...remoteBots, ...localBots];
+  if (!entries.length) return null;
+
+  const isJoined = (e: BotEntry) =>
+    people.includes(e.member) ||
+    people.includes(appAll(e.prefix)) ||
+    (members?.bots ?? []).some((b) => b.member === e.member || (b.app === e.app.id && (far ? b.node === node || (!b.node && e.prefix.startsWith(`${selfNode()}/`)) : !b.node)));
+
+  const toggle = (e: BotEntry) => {
+    const on = isJoined(e);
+    // Preserve "*" and all other human/Bot entries; "*" never grants Bot membership.
+    const next = on
+      ? people.filter((p) => p !== e.member && p !== appAll(e.prefix) && !p.startsWith(`${e.prefix}/`))
+      : [...people.filter((p) => p !== e.member), e.member];
+    run(() => api.setPeople(id, next));
   };
-  const shown = (app: string) => loginsOf(app).filter((l) => !apart(loginOf(app, l.id)) || grantable);
-  const isIn = (app: string, l: Login) => (apart(loginOf(app, l.id)) ? enters(l) : hasLogin(people, app, l.id, apart));
-  const loginRows = (app: string) => (
-    <>
-      <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me, apart))} className={ITEM}>
-        {check(hasApp(people, app))}
-        <span className="flex-1 font-medium">{t("channel.everyone")}</span>
-      </Menu.Item>
-      {shown(app).map((l) => (
-        <Menu.Item key={l.id} closeOnClick={false} disabled={members?.me === loginOf(app, l.id) || (apart(loginOf(app, l.id)) && byGroup(l))} onClick={() => (apart(loginOf(app, l.id)) ? entry(l) : setPeople(pressLogin(people, ids, idsOf, app, l.id, members?.me, apart)))} className={ITEM}>
-          {check(isIn(app, l))}
-          <Avatar src={l.avatar} name={l.name} size={16} pattern={personPattern(loginOf(app, l.id))} />
-          <span className="min-w-0 flex-1 truncate">{l.name}</span>
-        </Menu.Item>
-      ))}
-    </>
-  );
-  return apps.filter(isBot).map((a) => {
-    const name = a.name;
-    const app = appPrefixAt(a, node);
-    const now = hasApp(people, app) ? t("channel.everyone") : String(shown(app).filter((l) => isIn(app, l)).length || "");
-    const icon = <Avatar src={a.avatar} name={a.name} size={16} type={a.type} />;
+
+  const renderRow = (e: BotEntry) => {
+    const joined = isJoined(e);
+    const faded = !e.hasOwner || !e.online;
+    const status = !e.hasOwner ? t("bot.noOwner") : e.online ? t("bot.online") : t("bot.offline");
     return (
-      <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
-        {loginRows(app)}
-      </Sub>
+      <Menu.Item key={e.key} closeOnClick={false} disabled={!e.hasOwner} onClick={() => toggle(e)} className={ITEM}>
+        {check(joined)}
+        <span className={cn("flex min-w-0 flex-1 items-center gap-2", faded && "opacity-50 grayscale")}>
+          <Avatar src={e.avatar} name={e.name} size={16} type="bot" />
+          <span className="min-w-0 flex-1 truncate">{e.name}</span>
+          <span className="shrink-0 text-xs text-ink-3">{status}</span>
+        </span>
+      </Menu.Item>
     );
-  });
+  };
+
+  const renderGrouped = (list: BotEntry[]) => {
+    const groups = new Set(list.map((e) => e.group));
+    if (groups.size <= 1) return list.map(renderRow);
+    const seen = new Set<string>();
+    return list.flatMap((e) => {
+      const head = !seen.has(e.group) ? [<div key={`h:${e.group}`} className={HEAD}>{e.group}</div>] : [];
+      seen.add(e.group);
+      return [...head, renderRow(e)];
+    });
+  };
+
+  return (
+    <div className="mt-1 border-t border-(--edge) pt-1">
+      <div className={HEAD}>Bot</div>
+      {renderGrouped(entries.slice(0, 5))}
+      {entries.length > 5 && (
+        <Deeper
+          title={t("bot.all")}
+          i={0}
+          popup={cn(POPUP, SUB)}
+          row={
+            <>
+              <Bot size={15} className="shrink-0 text-ink-2" />
+              <span className="min-w-0 flex-1 truncate">{t("bot.all")}</span>
+            </>
+          }
+        >
+          <div className="g-stagger flex max-h-[min(calc(320px*var(--s)),55vh)] flex-col overflow-y-auto">
+            {renderGrouped(entries)}
+          </div>
+        </Deeper>
+      )}
+    </div>
+  );
 }
 
 /** Invite agents from this channel's node or an Iridium linked to it. */
@@ -610,6 +679,7 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
       setWake={setWake}
       done={done}
       tabs={peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />, name: a.name, body: <FarRows id={id} app={a} logins={(d?.logins ?? []).filter((l) => l.app === a.id)} wake={wake} setWake={setWake} done={done} /> }))}
+      footer={full && !members?.limited ? <BotList id={id} /> : undefined}
     />
   );
 }

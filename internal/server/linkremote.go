@@ -223,6 +223,7 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 	}
 	member := s.botUser(c.App, c.Login)
 	agent := strings.HasPrefix(c.Login, "agent:")
+	isBot := strings.HasPrefix(c.Login, ident.BotLinkPrefix)
 	var missed []sharedLine
 	if agent {
 		var behind bool
@@ -239,7 +240,7 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 	from := session.FromLogin(c.App, c.Login, sourceTag(satori.Caller{AppName: node, LoginName: name}))
 	// A person's command to an agent here ("@nick /compact"): its agent's alone, as one of this
 	// one's people gives it (sendAs; docs/link.md "谁"), allowed as it is to a guest of the channel.
-	if !agent {
+	if !agent && !isBot {
 		if to, cmd, ok := s.relay.Command(ch, text, true); ok {
 			return s.command(ctx, c, from, ch, to, api.Send{Text: cmd, Attachments: refs, ID: o.ID})
 		}
@@ -249,17 +250,23 @@ func (s *Server) linkPost(ctx context.Context, c caller, l serverlink.Link, ch, 
 		return api.SendReply{}, fileErr{err}
 	}
 	// Whose turn its words begin: its person's; its agent's, the person there it works for
-	// (_data.for, keepLinkFor: written whole, one of that Iridium's).
+	// (_data.for, keepLinkFor: written whole, one of that Iridium's). A Bot's stays its own:
+	// linkGrant caps it at its creator's grant less admin, bash and sharing.
 	origin := s.identity(c.App, c.Login, name)
 	if f, ok := s.linkForOf(member); agent && ok {
 		if login, of := strings.CutPrefix(f.ID, c.App+"/"); of && login != "" {
 			origin = s.identity(c.App, login, cmp.Or(f.Name, login))
 		}
 	}
-	origin.Limited = c.Limited
+	origin.Limited = c.Limited || isBot
+	user := satori.User{ID: member, Name: name}
+	if isBot {
+		user.IsBot = true
+		user.Avatar = s.loginAvatarURL(c.App, c.Login)
+	}
 	r, err := s.relay.Post(ctx, relay.Post{Channel: ch, Text: text, Given: given, Images: images, Files: s.files.Refs(ch, refs), ID: o.ID, Quote: o.Quote,
 		From: from,
-		User: satori.User{ID: member, Name: name}, Member: member, By: c.App,
+		User: user, Member: member, By: c.App,
 		Origin: origin,
 		May:    func(string) error { return nil }, BeforeWake: beforeWake}) // shared with it: its people and agents wake those here
 	if err == nil && agent {
@@ -354,6 +361,13 @@ func (s *Server) remoteID(id string) (app, rest string, ok bool) {
 func (s *Server) readsShared(c caller, app string) error {
 	if err := s.checkHop(c, app); err != nil {
 		return err
+	}
+	if !c.Web() && !c.Host() && s.isBotApp(c.App) {
+		owner, ok := s.botOwnerCaller(c)
+		if !ok {
+			return errSharedGuest.Doing("reading what " + s.nodeName(app) + " shares")
+		}
+		return s.readsShared(owner, app)
 	}
 	if c.Web() {
 		if a, known := s.receivedGrant(c, app); known {
@@ -542,7 +556,7 @@ func (s *Server) forwardTo(ctx context.Context, c caller, app, method string, bo
 	n := s.nodeIDs(app)
 	raw, err := s.linkc.Call(ctx, id, as, method, body)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return nil, fmt.Errorf("%w: %s", errOffline, s.Tag(app))
+		return nil, s.offlineErr(app)
 	}
 	if c.session != "" {
 		var e *satori.Error
@@ -725,6 +739,29 @@ func (s *Server) linkLogin(c caller, app string) serverlink.Login {
 				as.FaceVersion, as.Face = st.Face, func() []byte {
 					img, _, _ := s.ss.Face(context.Background(), id)
 					return img
+				}
+			}
+		}
+	}
+	if !allRev && !c.Web() && !c.Host() && c.session == "" && s.isBotApp(c.App) {
+		if owner, ok := s.botOwnerCaller(c); ok {
+			login := c.Login
+			if login == "" {
+				if sole, found := s.singleBotLogin(c.App); found {
+					login = sole
+				}
+			}
+			if login != "" {
+				as.ID = ident.BotLinkPrefix + c.App + "." + login
+				as.Name = s.shownName(c.App, login, c.Name)
+				as.For = owner.ID()
+				as.ForName = cmp.Or(s.Tag(owner.ID()), owner.Name, owner.Login)
+				as.Limited = !s.hasAll(owner)
+				as.FaceVersion, as.Face = "", nil
+				if img, v, exists, err := s.st.Avatar(s.loginAvatarKey(c.App, login)); err == nil && exists && len(img) > 0 {
+					as.FaceVersion, as.Face = v, func() []byte { return img }
+				} else if img, v := s.gate().AvatarOf(c.App); len(img) > 0 {
+					as.FaceVersion, as.Face = v, func() []byte { return img }
 				}
 			}
 		}
@@ -1011,6 +1048,19 @@ func (s *Server) nodeOnline(app string) bool {
 	}
 	id, ok := s.linkc.Of(app)
 	return ok && s.linkc.Online(id)
+}
+
+// nodeUpdating: Iridium app is offline within its update-restart window.
+func (s *Server) nodeUpdating(app string) bool {
+	return s.links != nil && !s.nodeOnline(app) && s.links.PeerUpdating(app)
+}
+
+// offlineErr returns errUpdating while app is within its update-restart window, else errOffline.
+func (s *Server) offlineErr(app string) error {
+	if s.nodeUpdating(app) {
+		return fmt.Errorf("%w: %s", errUpdating, s.Tag(app))
+	}
+	return fmt.Errorf("%w: %s", errOffline, s.Tag(app))
 }
 
 const (
@@ -1510,7 +1560,19 @@ func (s *Server) nodeRowsFor(c caller) []byte {
 		if s.readsShared(c, app) != nil {
 			continue
 		}
-		online := s.nodeOnline(app)
+		updating := s.nodeUpdating(app)
+		online := !updating && s.nodeOnline(app)
+		if out.Nodes == nil {
+			out.Nodes = make(map[string]api.NodeState)
+		}
+		switch {
+		case online:
+			out.Nodes[app] = api.NodeStateOnline
+		case updating:
+			out.Nodes[app] = api.NodeStateUpdating
+		default:
+			out.Nodes[app] = api.NodeStateOffline
+		}
 		gs, gLive, gWarm := cachedRemoteView(s, c, app, online, now, "guild.list", func(n *remoteNode) []satori.Guild { return n.Guilds })
 		cs, cLive, cWarm := cachedRemoteView(s, c, app, online, now, "channel.list", func(n *remoteNode) []satori.Channel { return n.Channels })
 		if online && (!gWarm || !cWarm) {
@@ -1588,8 +1650,16 @@ func (b satoriBackend) RemoteGuilds(ctx context.Context, c satori.Caller) []sato
 // remoteLists is what of returns of each Iridium linked here, asked at once, in their order: for
 // one who reads what they share (manager) alone.
 func remoteLists[T any](s *Server, cl caller, of func(app string, online bool) []T) []T {
-	if s.linkc == nil || !cl.Web() && !cl.Host() {
+	if s.linkc == nil {
 		return nil
+	}
+	if !cl.Web() && !cl.Host() {
+		if !s.isBotApp(cl.App) {
+			return nil
+		}
+		if _, ok := s.botOwnerCaller(cl); !ok {
+			return nil
+		}
 	}
 	apps := s.nodeApps()
 	got := make([][]T, len(apps))
@@ -1881,11 +1951,11 @@ func (s *Server) remoteEvent(app string, ev satori.Event) {
 			return true
 		}
 		a, known := n.Audiences[ch]
-		return here.Audience != nil && (!known || a != *here.Audience)
+		return here.Audience != nil && (!known || !a.Same(*here.Audience))
 	}
 	s.remotes.updateIf(s, app, changed, func(n *remoteNode) {
 		if strings.HasPrefix(here.Type, "channel-") || strings.HasPrefix(here.Type, "guild-member-") ||
-			here.Type == "message-deleted" || here.Audience != nil && n.Audiences[ch] != *here.Audience {
+			here.Type == "message-deleted" || here.Audience != nil && !n.Audiences[ch].Same(*here.Audience) {
 			n.invalidate("channel.list")
 			structural = true
 		}
@@ -2266,5 +2336,15 @@ func (s *Server) remoteVisible(c caller, app, ch string) bool {
 		return !modern && s.nonGuest(c)
 	}
 	a.Guild = s.cachedGuild(app, a.Guild)
+	if !c.Web() && !c.Host() && s.isBotApp(c.App) {
+		login := c.Login
+		if login == "" {
+			login, _ = s.singleBotLogin(c.App)
+		}
+		if login == "" || !slices.Contains(a.Bots, ident.PersonOf(s.self, ident.BotLinkPrefix+c.App+"."+login)) {
+			return false
+		}
+		return s.seesRemote(c, app, a)
+	}
 	return s.seesRemote(c, app, a)
 }

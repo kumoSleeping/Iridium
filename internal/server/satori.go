@@ -339,7 +339,20 @@ func (s *Server) satoriUser(c caller) satori.User {
 				name = l.Name
 			}
 		}
-		return satori.User{ID: s.botUser(c.App, c.Login), Name: name}
+		u := satori.User{ID: s.botUser(c.App, c.Login), Name: name}
+		if s.isNodeApp(c.App) && strings.HasPrefix(c.Login, ident.BotLinkPrefix) {
+			u.IsBot = true
+			u.Avatar = s.loginAvatarURL(c.App, c.Login)
+		} else if s.isBotApp(c.App) {
+			u.IsBot = true
+			u.Avatar = s.loginAvatarURL(c.App, c.Login)
+			if u.Avatar == "" {
+				if info, ok := s.gate().Endpoint(c.App); ok {
+					u.Avatar = info.Avatar
+				}
+			}
+		}
+		return u
 	case c.Login != "":
 		return satori.User{ID: s.personID(c.Login), Name: c.Name}
 	}
@@ -582,6 +595,8 @@ func (b satoriBackend) Fault(err error) (int, string) {
 		return http.StatusConflict, "behind" // an agent's ir, before it read the channel
 	case errors.Is(err, errNoNode):
 		return http.StatusUnprocessableEntity, "no_such_node"
+	case errors.Is(err, errUpdating):
+		return http.StatusServiceUnavailable, "node_updating"
 	case errors.Is(err, errOffline):
 		return http.StatusConflict, "offline" // another Iridium's channel, that one not reached
 	case errors.Is(err, store.ErrNickTaken):
@@ -656,6 +671,9 @@ func (b satoriBackend) Member(c satori.Caller, id string) bool {
 	if _, ok := b.s.linkOf(cl); ok {
 		return b.s.entersHere(cl, id) // another Iridium: what its link shares
 	}
+	if app, _, ok := b.s.remoteID(id); ok {
+		return b.s.remoteVisible(cl, app, id)
+	}
 	return b.s.named(cl, id)
 }
 
@@ -706,7 +724,14 @@ func (b satoriBackend) UserOf(id string) (satori.User, bool) {
 	}
 	if !isNode(info) {
 		n, ok := b.s.shownNames()[app+"/"+login]
-		return satori.User{ID: id, Name: n}, ok
+		if !ok {
+			return satori.User{}, false
+		}
+		face := b.s.loginAvatarURL(app, login)
+		if face == "" {
+			face = info.Avatar
+		}
+		return satori.User{ID: id, Name: n, Avatar: face, IsBot: true}, true
 	}
 	u := satori.User{ID: id, XData: &satori.UserData{Node: app}}
 	l, there, err := b.s.st.Login(app, login)
@@ -722,6 +747,8 @@ func (b satoriBackend) UserOf(id string) (satori.User, bool) {
 	if strings.HasPrefix(login, "agent:") {
 		u.IsBot = true
 		u.XData.Agent, u.XData.Runs = l.Agent, l.Runs
+	} else if strings.HasPrefix(login, ident.BotLinkPrefix) {
+		u.IsBot = true
 	}
 	return u, true
 }

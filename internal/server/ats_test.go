@@ -76,6 +76,7 @@ func TestChannelAts(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	bot := l.newApp("bot")
+	l.setBotOwner(bot.App.ID)
 	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "ann", "Ann", time.Now()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}

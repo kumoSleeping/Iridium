@@ -3,7 +3,7 @@
 // ("<app>/<login>"), its channels and groups here "<app>/<ID>", a session it runs for this one
 // carries its app's ID (Session.node). The one place that reads it (nodeOf): when the server marks
 // what it brings from a node (Satori's _data.node), only this changes.
-import type { App } from "./api/types.gen";
+import type { App, NodeRows } from "./api/types.gen";
 
 /** The app type a node is here (docs/link.md: a Link is the other's Satori app). */
 export const NODE_TYPE = "iridium";
@@ -11,7 +11,7 @@ export const NODE_TYPE = "iridium";
 /** A node as a face's badge and a card show it: its app's ID, name and face (none: its name's
  *  first letter, ui.tsx PeerFace), and whether it is connected now. */
 /** old: its connection refused as of another version (App.old: "peer" it is older, "here" this one is). */
-export type NodeInfo = { id: string; name: string; face?: string; online: boolean; old?: string };
+export type NodeInfo = { id: string; name: string; face?: string; online: boolean; updating?: boolean; old?: string };
 
 /** What may say where it is: an ID (an identity's "<node>/…", a resource's "<node>/<id>"), or a row with its node
  *  (a session, a channel's member, a Satori user, channel or guild) or with its ID. */
@@ -34,11 +34,18 @@ export function nodeOf(x: Placed, at?: Nodes): string | undefined {
   return (typeof at === "string" ? at === app : at.some((a) => a.id === app && a.type === NODE_TYPE)) ? app : undefined;
 }
 
-/** Node id as the apps have it; one not among them (gone, not listed yet): its ID as its name,
- *  no face, not connected. */
-export function nodeIn(id: string, apps?: readonly Pick<App, "id" | "name" | "avatar" | "online" | "old">[]): NodeInfo {
+/** Node id as the apps (and live carried noderows, when present) have it; one not among them
+ *  (gone, not listed yet): its ID as its name, no face, not connected. */
+export function nodeIn(
+  id: string,
+  apps?: readonly Pick<App, "id" | "name" | "avatar" | "online" | "updating" | "old">[],
+  rows?: Pick<NodeRows, "nodes">,
+): NodeInfo {
   const a = apps?.find((x) => x.id === id);
-  return { id, name: a?.name || id, face: a?.avatar || undefined, online: !!a?.online, old: a?.old || undefined };
+  const st = rows?.nodes?.[id];
+  const online = st !== undefined ? st === "online" : !!a?.online;
+  const updating = st !== undefined ? st === "updating" : !a?.online && !!a?.updating;
+  return { id, name: a?.name || id, face: a?.avatar || undefined, online, updating, old: a?.old || undefined };
 }
 
 /** A channel or group of a node, by its ID here ("<node>/<ID>", docs/node.md "目标"); this

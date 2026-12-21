@@ -335,3 +335,29 @@ func LoadImageFile(path string) (image.Image, error) {
 	img, _, err := image.Decode(f)
 	return img, err
 }
+
+// compositePopupImage draws the overlapping portion of a top-level popup/menu
+// screenshot (at screen origin popX, popY) onto a bound window screenshot (at
+// screen origin winX, winY).
+func compositePopupImage(dst *image.RGBA, winX, winY int, src image.Image, popX, popY int) bool {
+	if dst == nil || src == nil {
+		return false
+	}
+	db := dst.Bounds()
+	sb := src.Bounds()
+	winRect := image.Rect(winX, winY, winX+db.Dx(), winY+db.Dy())
+	popRect := image.Rect(popX, popY, popX+sb.Dx(), popY+sb.Dy())
+	inter := winRect.Intersect(popRect)
+	if inter.Empty() {
+		return false
+	}
+	dstRect := image.Rect(
+		inter.Min.X-winX+db.Min.X,
+		inter.Min.Y-winY+db.Min.Y,
+		inter.Max.X-winX+db.Min.X,
+		inter.Max.Y-winY+db.Min.Y,
+	)
+	srcPt := image.Pt(inter.Min.X-popX+sb.Min.X, inter.Min.Y-popY+sb.Min.Y)
+	draw.Draw(dst, dstRect, src, srcPt, draw.Src)
+	return true
+}

@@ -92,11 +92,10 @@ func readPlatformNets() []netIface {
 		adapterGUID := strings.ToLower(strings.Trim(windows.BytePtrToString(aa.AdapterName), "{}"))
 		ni := netIface{Name: name}
 		if wc, ok := cats[adapterGUID]; ok {
-			ni.NetName = wc.name
+			if !strings.EqualFold(wc.name, name) {
+				ni.NetName = wc.name
+			}
 			ni.AutoTrust = wc.cat == nlmCatPrivate || wc.cat == nlmCatDomain
-		}
-		if ni.NetName == "" {
-			ni.NetName = name
 		}
 		for ua := aa.FirstUnicastAddress; ua != nil; ua = ua.Next {
 			if ip, ok := sockaddrIP(ua.Address.Sockaddr); ok {

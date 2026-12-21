@@ -71,7 +71,8 @@ onCarried((k) => {
 // The first screen can arrive before the socket opens. Only a reconnect can have
 // previews left over from a previous stream.
 let connectedBefore = false;
-opened.add(() => {
+opened.add((node) => {
+  if (node) return;
   if (connectedBefore) active.forEach(clear);
   connectedBefore = true;
 });

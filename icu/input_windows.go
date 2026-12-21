@@ -112,17 +112,32 @@ func lparam(x, y int32) uintptr {
 	return uintptr(uint32(uint16(int16(x))) | uint32(uint16(int16(y)))<<16)
 }
 
-// childAt is the deepest child window under a screen point and the point in
-// its client coordinates, scaled to the window's own DPI. Call within physical.
-func (in *winInput) childAt(pt FloatPoint) (windows.HWND, int32, int32, error) {
-	w := in.window
-	if !(pt.X >= w.OriginX && pt.Y >= w.OriginY && pt.X < w.OriginX+w.LogicalW && pt.Y < w.OriginY+w.LogicalH) {
-		return 0, 0, 0, fmt.Errorf("target outside window %d", w.ID)
+func (in *winInput) popupAt(pt FloatPoint) windows.HWND {
+	px, py := int32(math.Round(pt.X)), int32(math.Round(pt.Y))
+	for _, p := range winClientPopups(in.hwnd, in.window.PID) {
+		if px >= p.rect.Left && px < p.rect.Right && py >= p.rect.Top && py < p.rect.Bottom {
+			return p.hwnd
+		}
 	}
+	return 0
+}
+
+// childAt is the deepest child window under a screen point (including owned
+// popups and context menus) and the point in its client coordinates, scaled to
+// the window's own DPI. Call within physical.
+func (in *winInput) childAt(pt FloatPoint) (windows.HWND, int32, int32, error) {
 	h := in.hwnd
 	if in.captured != 0 {
 		h = in.captured
 	} else {
+		if pop := in.popupAt(pt); pop != 0 {
+			h = pop
+		} else {
+			w := in.window
+			if !(pt.X >= w.OriginX && pt.Y >= w.OriginY && pt.X < w.OriginX+w.LogicalW && pt.Y < w.OriginY+w.LogicalH) {
+				return 0, 0, 0, fmt.Errorf("target outside window %d", w.ID)
+			}
+		}
 		for {
 			p := [2]int32{int32(math.Round(pt.X)), int32(math.Round(pt.Y))}
 			procScreenToClient.Call(uintptr(h), uintptr(unsafe.Pointer(&p)))
@@ -240,21 +255,30 @@ func (in *winInput) PinchZoom(pt FloatPoint, delta int) error {
 	return in.wheel(pt, 0, delta, in.keys()|mkControl)
 }
 
-// focus is the control that has keyboard focus inside the bound window, read
-// from the window's own thread: it holds focus even in the background.
+// focus is the control that has keyboard focus inside the bound window (or an
+// active popup/menu owned by it), read from the window's own thread.
 func (in *winInput) focus() (h windows.HWND, err error) {
 	physical(func() {
 		tid, _, _ := procGetWindowThreadProcessId.Call(uintptr(in.hwnd), 0)
 		var gi guiThreadInfo
 		gi.Size = uint32(unsafe.Sizeof(gi))
 		h = in.hwnd
-		if r, _, _ := procGetGUIThreadInfo.Call(tid, uintptr(unsafe.Pointer(&gi))); r != 0 && gi.Focus != 0 {
-			root, _, _ := procGetAncestor.Call(uintptr(gi.Focus), gaRoot)
-			if windows.HWND(root) != in.hwnd {
-				err = fmt.Errorf("keyboard focus is in another window of the app; keyboard input withheld")
+		if r, _, _ := procGetGUIThreadInfo.Call(tid, uintptr(unsafe.Pointer(&gi))); r != 0 {
+			if gi.MenuOwner != 0 && isBoundOrOwnedPopup(gi.MenuOwner, in.hwnd, in.window.PID) {
+				if gi.Focus != 0 {
+					h = gi.Focus
+				} else {
+					h = gi.MenuOwner
+				}
 				return
 			}
-			h = gi.Focus
+			if gi.Focus != 0 {
+				if !isBoundOrOwnedPopup(gi.Focus, in.hwnd, in.window.PID) {
+					err = fmt.Errorf("keyboard focus is in another window of the app; keyboard input withheld")
+					return
+				}
+				h = gi.Focus
+			}
 		}
 	})
 	return h, err

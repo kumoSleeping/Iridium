@@ -57,7 +57,10 @@ func TestCleanOnlyPreviewedCache(t *testing.T) {
 }
 
 func TestScanWithRefsAndLegacyQueueItems(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	put := func(name string, age time.Duration) string {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -89,7 +92,18 @@ func TestScanWithRefsAndLegacyQueueItems(t *testing.T) {
 		_, err := os.Stat(filepath.Join(root, "links", id+".json"))
 		return os.IsNotExist(err)
 	}
-	inv := ScanWithRefs(t.Context(), root, root, filepath.Join(root, ".claude"), nil, 3, unlinked, map[string]bool{"aaaaaaaaaa": true})
+	oldThumb := put("thumbs/12345678901234567890123456789012.png", time.Hour)
+	customThumb := put("custom/12345678901234567890123456789012.png", time.Hour)
+	inv := ScanWithRefs(t.Context(), root, filepath.Join(root, "custom"), root, filepath.Join(root, ".claude"), nil, 3, unlinked, map[string]bool{"aaaaaaaaaa": true})
+	if err := inv.Clean(t.Context(), "thumbs", unlinked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(oldThumb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(customThumb); !os.IsNotExist(err) {
+		t.Fatal("custom thumbnail not removed", err)
+	}
 	if inv.Cache["legacy_backups"].Count != 2 || inv.Cache["released"].Count != 1 || inv.Cache["stacks"].Count != 1 || inv.Cache["remote_dsh"].Count != 1 || inv.Cache["unreferenced_links"].Count != 1 {
 		t.Fatalf("unexpected cache inventory: %+v", inv.Cache)
 	}

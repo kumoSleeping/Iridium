@@ -199,6 +199,12 @@ describe("sourceOf", () => {
     expect(sourceOf(undefined, undefined, me, terminals, sessions, ws, { parent: "s2" })).toEqual(machineSaid);
     expect(sourceOf("Iridium", "Iridium", me, terminals, sessions, ws, { subagent: true, parent: "s2" })).toEqual({ kind: "iridium" });
   });
+  test("a Bot's colour goes over its name, whether its login is a person's row or a letter", () => {
+    const bots: Who[] = [...terminals, { id: "n/bot1/main", name: "Kobayashi", web: true, color: "blue" }, { id: "n/bot2/*", name: "Tohru", color: "#e22b30" }];
+    expect(sourceOf("Kobayashi", "n/bot1/main", me, bots, sessions)).toMatchObject({ kind: "you", name: "Kobayashi", color: "blue" });
+    expect(sourceOf("Tohru", "n/bot2/*", me, bots, sessions)).toMatchObject({ kind: "letter", name: "Tohru", color: "#e22b30" });
+    expect(sourceOf("QQ", "q", me, bots, sessions)).not.toHaveProperty("color");
+  });
 });
 
 // Rows of the tree are channels (a session is no row of a group); a subagent is none.

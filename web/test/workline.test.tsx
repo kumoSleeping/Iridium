@@ -41,6 +41,7 @@ beforeEach(() => {
   vi.stubGlobal("requestIdleCallback", (cb: IdleRequestCallback) => (idleQueue.push(cb), idleQueue.length));
   vi.stubGlobal("cancelIdleCallback", () => {});
   queryClient.setQueryData(["me"], LOCAL_ME);
+  queryClient.setQueryData(["apps"], { apps: [], logins: [], invites: [] });
 });
 afterEach(() => {
   for (const r of roots.splice(0)) act(() => r.unmount());

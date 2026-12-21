@@ -258,7 +258,7 @@ export function DirectoryRow({
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="text-sm font-medium text-ink">{label}</span>
               <span dir="auto" className="truncate font-mono text-xs text-ink-3">
-                {shownDir || t("manage.unbound")}
+                {shownDir || t(unbind ? "manage.unbound" : "space.defaultFolder")}
               </span>
             </span>
             <ChevronRight
@@ -295,7 +295,7 @@ export function DirectoryRow({
           {shownDir}
         </span>
       ) : (
-        <span className="ml-auto text-xs text-ink-4">{t("manage.unbound")}</span>
+        <span className="ml-auto text-xs text-ink-4">{t(unbind ? "manage.unbound" : "space.defaultFolder")}</span>
       )}
     </button>
   );
@@ -325,5 +325,5 @@ export function WorkingDirectory({ id, agent }: { id: string; agent?: boolean })
     await change(id, { cwd }, () => (agent ? api.patch(id, { cwd: path }, false) : api.patchChannel(id, { cwd: path })));
     for (const channel of agent ? session.in ?? [] : [id]) void queryClient.invalidateQueries({ queryKey: ["members", channel] });
   };
-  return <DirectoryRow path={session.cwd || "~/Iridium"} save={save} />;
+  return <DirectoryRow path={session.cwd || ""} save={save} />;
 }

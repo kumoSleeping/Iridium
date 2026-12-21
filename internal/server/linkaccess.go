@@ -37,6 +37,23 @@ func (s *Server) linkGrant(l serverlink.Link, id gate.Identity, wildcard bool) s
 	if !l.On || !id.Node || !ident.IsPerson(id.ID()) {
 		return store.Access{}
 	}
+	if strings.HasPrefix(id.Login, ident.BotLinkPrefix) {
+		f, ok := s.linkForOf(s.botUser(id.App, id.Login))
+		if !ok || f.ID == "" {
+			return store.Access{}
+		}
+		ownerNode, ownerLogin, ok := ident.Login(f.ID)
+		if !ok {
+			return store.Access{}
+		}
+		g := s.linkGrantNode(l, gate.Identity{Self: s.self, Node: true, App: ownerNode, Login: ownerLogin}, wildcard)
+		g.Admin, g.Bash, g.ShareLink = false, false, false
+		return g
+	}
+	return s.linkGrantNode(l, id, wildcard)
+}
+
+func (s *Server) linkGrantNode(l serverlink.Link, id gate.Identity, wildcard bool) store.Access {
 	if id.App == l.App {
 		return s.boundLink(l, id.ID(), s.linkRow(l, id.ID(), wildcard))
 	}
@@ -352,6 +369,13 @@ func (s *Server) publishLinkAccess(id string) {
 	}
 	s.linkFeed.Set(id, out)
 	s.watching.again(l.App)
+	if s.gate() != nil {
+		for _, e := range s.gate().Access().Endpoints {
+			if s.appMayManageLogins(e) {
+				s.watching.again(e.ID)
+			}
+		}
+	}
 }
 
 // Push the same snapshot on the private sessions connection, outside the public watch keys.
@@ -570,11 +594,25 @@ func (b satoriBackend) PeerAudience(c satori.Caller, id string) *satori.Audience
 	}
 	// Snapshot the peer, independent of the login requesting this page.
 	peer := caller{Identity: gate.Identity{App: l.App}}
-	return &satori.Audience{Guild: g, Return: b.s.returnChannel(peer, id)}
+	var bots []string
+	if b.s.ch != nil {
+		prefix := l.App + "/" + ident.BotLinkPrefix
+		for _, p := range b.s.ch.People(id) {
+			if strings.HasPrefix(p, prefix) {
+				bots = append(bots, p)
+			}
+		}
+		slices.Sort(bots)
+	}
+	return &satori.Audience{Guild: g, Return: b.s.returnChannel(peer, id), Bots: bots}
 }
 
 func (s *Server) seesRemote(c caller, app string, a satori.Audience) bool {
 	if !c.Web() && !c.Host() {
+		if s.isBotApp(c.App) {
+			owner, ok := s.botOwnerCaller(c)
+			return ok && s.seesRemote(owner, app, a)
+		}
 		return false
 	}
 	if a.Return && s.hasAll(c) && s.offersTo(app) {

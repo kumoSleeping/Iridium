@@ -97,6 +97,9 @@ func (m *Manager) remoteTop(root string) bool {
 func (m *Manager) scratch(root string) bool {
 	machine, p, ok := strings.Cut(root, ":")
 	if !ok || strings.HasPrefix(root, "/") || filepath.IsAbs(root) {
+		if p := m.StorageLocations().Scratch; p != "" {
+			return root == p
+		}
 		if m.o.LoginHome != "" && root == filepath.Join(m.o.LoginHome, api.ScratchDir) {
 			return true
 		}

@@ -155,6 +155,14 @@ func (s *Server) personHolderOf(who, fallbackName string) *api.RunHolder {
 	return &api.RunHolder{Who: who, Name: cmp.Or(p.Name, fallbackName, who), Avatar: p.Avatar}
 }
 
+func (s *Server) isBotApp(appID string) bool {
+	if appID == "" || appID == s.self || s.gate() == nil {
+		return false
+	}
+	info, ok := s.gate().Endpoint(appID)
+	return ok && s.appMayManageLogins(info)
+}
+
 func (s *Server) botOwnerIdentity(appID string) (gate.Identity, bool) {
 	if appID == "" {
 		return gate.Identity{}, false
@@ -168,6 +176,39 @@ func (s *Server) botOwnerIdentity(appID string) (gate.Identity, bool) {
 		return gate.Identity{}, false
 	}
 	return s.webWho(e.ID, e.Name), true
+}
+
+func (s *Server) botOwnerCaller(c caller) (caller, bool) {
+	id, ok := s.botOwnerIdentity(c.App)
+	if !ok {
+		return caller{}, false
+	}
+	return caller{Identity: id}, true
+}
+
+func (s *Server) botOwnerAllowsChannel(c caller, id string, guild func() (int64, bool)) bool {
+	owner, ok := s.botOwnerCaller(c)
+	if !ok {
+		return false
+	}
+	return s.nonGuestAtGuild(owner, id, guild) || s.enters(owner, id, guild)
+}
+
+// notifyBotsOfOwner re-evaluates streams and turns for every Bot owned by login ("" for all Bots).
+func (s *Server) notifyBotsOfOwner(login string) {
+	if s.gate() == nil {
+		return
+	}
+	for _, e := range s.gate().Access().Endpoints {
+		if !s.appMayManageLogins(e) {
+			continue
+		}
+		if login != "" && e.Owner != login {
+			continue
+		}
+		s.watching.again(e.ID)
+		s.enforce(accessChange{machine: store.Host, who: ident.BotLogins(s.self, e.ID)})
+	}
 }
 
 // resolveBotOrigin determines whose permissions a Satori Bot runs with when posting in channel ch:

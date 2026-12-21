@@ -52,7 +52,7 @@ func (s *Server) validateWake(ch string, on []api.Trigger) error {
 			default:
 				// Include people on Links sharing this group, just as the wake menu does.
 				if people == nil {
-					apps, logins, err := s.peopleOf(ch)
+					apps, logins, _, err := s.peopleOf(ch)
 					if err != nil {
 						return err
 					}

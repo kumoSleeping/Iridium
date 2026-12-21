@@ -203,6 +203,7 @@ func TestAppsAndClaude(t *testing.T) {
 	l.waitReply("web", mine, "ok: mine")
 
 	tok := l.newApp("bot")
+	l.setBotOwner(tok.App.ID)
 	bot, botID := tok.Token, tok.App.ID
 	if !strings.HasPrefix(bot, "ir_") {
 		t.Fatalf("token: %+v", tok.App)
@@ -241,6 +242,7 @@ func TestAppsAndClaude(t *testing.T) {
 
 	// Another app wakes Claude in a channel that names it; it makes none.
 	own := l.newApp("mybot")
+	l.setBotOwner(own.App.ID)
 	l.create(403, own.Token, api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "hello"})
 	its := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(l.work), Text: "first"})
 	l.waitReply("web", its, "ok: first")
@@ -460,6 +462,18 @@ func (l *live) newApp(name string) api.Token {
 		l.t.Fatal(err)
 	}
 	return api.Token{App: l.s.appOf(info), Token: tok}
+}
+
+// setBotOwner assigns Bot app id to this node's local login (meID) or login if given.
+func (l *live) setBotOwner(id string, login ...string) {
+	l.t.Helper()
+	owner := l.s.meID()
+	if len(login) > 0 && login[0] != "" {
+		owner = login[0]
+	}
+	if _, err := l.s.gate().SetOwner(id, owner); err != nil {
+		l.t.Fatal(err)
+	}
 }
 
 // mine makes computer id the one this machine's own ir and page are logged in as (meName): its

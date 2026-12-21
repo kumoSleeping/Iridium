@@ -15,18 +15,19 @@ import { LINK } from "./gallery-lib";
  *  no device. */
 /** node (you, letter): the node one of another Iridium's is on (node.ts nodeOf), its badge on the face. */
 export type Source =
-  | { kind: "you"; name: string; avatar?: string; pattern?: string; device: Device; system?: boolean; node?: string }
-  | { kind: "letter"; name: string; avatar?: string; pattern?: string; channel: boolean; type?: string; agent?: Agent; session?: string; workflow?: boolean; where?: string; node?: string }
+  | { kind: "you"; name: string; avatar?: string; pattern?: string; device: Device; system?: boolean; node?: string; color?: string }
+  | { kind: "letter"; name: string; avatar?: string; pattern?: string; color?: string; channel: boolean; type?: string; agent?: Agent; session?: string; workflow?: boolean; where?: string; node?: string }
   | { kind: "iridium" };
 
 /** What sourceOf needs to know of who sent a message: an app (host: the node's row, this Iridium),
  *  or a login (web: a person of this node, a bot's login). */
-export type Who = { id: string; name: string; avatar?: string; device?: Device; host?: boolean; web?: boolean; type?: string };
+/** color: a Bot's (App.color), drawn over its name. */
+export type Who = { id: string; name: string; avatar?: string; device?: Device; host?: boolean; web?: boolean; type?: string; color?: string };
 
 /** Your words from terminal x. */
 export const yours = (x: Who): Extract<Source, { kind: "you" }> => {
   const pattern = personPattern(x.id);
-  return { kind: "you", name: x.name, avatar: x.avatar, device: x.device ?? "computer", ...(pattern ? { pattern } : {}) };
+  return { kind: "you", name: x.name, avatar: x.avatar, device: x.device ?? "computer", ...(pattern ? { pattern } : {}), ...(x.color ? { color: x.color } : {}) };
 };
 /** A relay of Iridium's under name: its mark, no device. */
 const relay = (name: string): Extract<Source, { kind: "you" }> => ({ kind: "you", name, device: "none", system: true });
@@ -75,7 +76,7 @@ export function sourceOf(from: string | undefined, terminal: string | undefined,
   if (!e && (from === "Iridium" || from === "主机" || from === "本机")) return machine();
   // A plugin writes "[name·sender]": the plugin's avatar, the whole tag as the name.
   const pattern = personPattern(e?.id ?? terminal);
-  return { kind: "letter", name: from, avatar: e?.avatar, channel: true, ...(e?.type ? { type: e.type } : {}), ...(pattern ? { pattern } : {}) };
+  return { kind: "letter", name: from, avatar: e?.avatar, channel: true, ...(e?.type ? { type: e.type } : {}), ...(pattern ? { pattern } : {}), ...(e?.color ? { color: e.color } : {}) };
 }
 
 /** src with the device its words were sent from (a browser's passkey's), when it is a person's

@@ -27,11 +27,12 @@ import (
 
 // newFiles is the file service over the manager's sessions, its guard denying the state and
 // config directories and the agents' homes, all but the state directory's uploads.
-func newFiles(cfg config.Config, ss sessions.Sessions, visualizations func(string) (string, string), logf func(string, ...any)) *files.Service {
+func newFiles(cfg config.Config, ss sessions.Sessions, visualizations func(string) (string, string), thumbsDir func() string, logf func(string, ...any)) *files.Service {
 	state := cfg.StatePath()
 	deny := pathsafe.Deny(state, filepath.Dir(config.DefaultPath()), cfg.ClaudeDir())
 	return files.New(files.Options{
 		State:          state,
+		ThumbsDir:      thumbsDir,
 		Guard:          pathsafe.New(nil, deny, []string{files.UploadsFallback(state)}),
 		Sessions:       sessionsOf{ss},
 		Visualizations: visualizations,

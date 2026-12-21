@@ -319,6 +319,9 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 			s.logf("satori: %v", err)
 		}
 	}
+	if e.Status == http.StatusServiceUnavailable && e.Code == "node_updating" {
+		w.Header().Set("Retry-After", "1")
+	}
 	reply(w, e.Status, errorBody{Code: e.Code, Message: e.Message})
 }
 

@@ -73,7 +73,7 @@ func (r *Router) RestartDeadlines() map[string]time.Time {
 		rm.mu.Lock()
 		switch {
 		case rm.readyLocked():
-			until[app] = now.Add(reconnectGrace)
+			until[app] = now.Add(ReconnectGrace)
 		case rm.reconnect != nil && rm.reconnect.until.After(now):
 			until[app] = rm.reconnect.until
 		}
@@ -87,7 +87,7 @@ func (r *Router) RestartDeadlines() map[string]time.Time {
 func (r *Router) ResumeReconnect(until map[string]time.Time) {
 	now := time.Now()
 	for app, end := range until {
-		if !end.After(now) || end.After(now.Add(reconnectGrace)) {
+		if !end.After(now) || end.After(now.Add(ReconnectGrace)) {
 			continue
 		}
 		rm := r.Remote(app)

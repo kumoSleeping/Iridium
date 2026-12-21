@@ -45,11 +45,11 @@ import { AppLead, AppName } from "./appkey";
 import { change, clearChannelNeed, isMaking, MAKING, moveChannel, patchSessions, wasFlip } from "./pending";
 import { clearFavorites, hiddenKey, setGroupHidden, useHiddenGroups, inOpenFavorites, isFavorite, keepFavoriteRows, keptFavoriteRow, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
 import { listFromDevice } from "./device/first";
-import type { SideRow } from "./api/types.gen";
+import type { NodeRows, SideRow } from "./api/types.gen";
 import { PLACE_DRAG, SESSION_DRAG } from "./chat/refs";
 import { atOf, badge, isQuiet, isReadLocally, markAllRead, markOpened, markRead, setQuiet, unreadOf, useAt, useQuiet, useUnread, useUnreadTick } from "./unread";
 import { channelFaces, Face, FaceStack, type StackMember } from "./chat/channel/face";
-import { MachineFace, OwnerBadge, remoteOf, shownPath, useAway, useMachine, type Machine } from "./machines";
+import { LINK_COLOR, MachineFace, OwnerBadge, remoteOf, shownPath, useAway, useMachine, type Machine } from "./machines";
 import { FolderMark, GroupEdit, GroupKey } from "./groupcard";
 import { ChannelFaceKey } from "./channelrowcard";
 import { NewChannelPick, usePickableGroups } from "./newchannel";
@@ -60,7 +60,7 @@ import { ANY, AWAY, dropMark, dropTarget, groupHeadTarget, endDrag, listDrop, pi
 import { usePx } from "./chat/size";
 import { badgeSize, isFar, nodeIn, nodeOf, type NodeInfo } from "./node";
 import { nodeRowsRead, useNodeRows } from "./noderows";
-import { NodeGroupMark, NodeGroupState, NodeOn, useNode } from "./nodebadge";
+import { NodeGroupMark, NodeGroupState, NodeOn, nodeStateText, useNode } from "./nodebadge";
 import { closeAnySwipe, SwipeRow, type SwipeAction } from "./swipe";
 
 const STEP = 18;
@@ -186,6 +186,7 @@ export function Sidebar(p: Props) {
   // group's mark; not connected, the group greyed, 已断开 after its name. What is made, moved or
   // changed there is done there (docs/link.md "对方 agent 的操作").
   const apps = useApps().data?.apps;
+  const nodeRows = useCarried<NodeRows>("noderows");
   // A node's group: a channel made there with access to all shared groups or this group (create.tsx useNewHere).
   const makes = (w: WsNode) => {
     if (!w.node) return full || (w.id > 0 && !w.machine);
@@ -836,16 +837,19 @@ export function Sidebar(p: Props) {
   // away: its computer not connected (GroupAway).
   const groupBody = (w: WsNode, away: boolean, sub = false) => {
     const open = p.expanded(w.key);
-    // Its node as the apps have it; the group read as last known (offline) greyed all the same.
-    const known = w.node ? nodeIn(w.node, apps) : undefined;
+    // Its node as the live noderows/apps have it; the group read as last known (offline) greyed all the same.
+    const known = w.node ? nodeIn(w.node, apps, nodeRows) : undefined;
     const node = known && w.offline ? { ...known, online: false } : known;
+    const wKeys = groupKeysOf(w);
+    const wSessions = w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
+    const syncing = !!known?.online && (!!w.offline || wSessions.some((s) => !!s.offline));
     // Its node or its computer not connected: the whole group greyed, its channels read, none made
     // (kumo, 2026-12-09: a computer's as a node's).
     const off = (!!node && !node.online) || away;
     // Its "+" as it is, or one that takes no press while where it is is not connected, saying so.
     const plusOf = (target: WsNode, key: string, name: string, shown: boolean) =>
       off ? (
-        <Tip label={t("status.offline")}>
+        <Tip label={!away && syncing ? t("status.syncing") : !away && node ? nodeStateText(node) : t("status.offline")}>
           <span className="grid" onClick={(e) => e.stopPropagation()}>
             <button type="button" disabled aria-label={t("nav.newHere", { ws: name })} className={cn(plusKey(shown), "pointer-events-none disabled:opacity-40")}>
               <Plus size={15} />
@@ -904,9 +908,6 @@ export function Sidebar(p: Props) {
         </div>
       );
     };
-    const wKeys = groupKeysOf(w);
-    const wSessions = w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
-    const syncing = !!node?.online && (!!w.offline || wSessions.some((s) => !!s.offline));
     return (
       <>
         <WsRow
@@ -1944,7 +1945,7 @@ function WsRow({ avatar, groupColor, flip, id, name, root, sessions, hung, machi
               ) : (
                 <span className={cn("truncate font-medium", jeb(name))}>{name}</span>
               )}
-              <NodeGroupState node={node} off={away} syncing={syncing} />
+              <NodeGroupState node={syncing && node ? { ...node, online: true } : node} off={away} syncing={syncing} />
               {/* Its folder gone (docs/channels.md "路径不存在"): kept, said after its name. */}
               {folderGone && <span className="ml-2 shrink-0 text-xs font-normal text-ink-4">{t("row.gone")}</span>}
               {/* At another machine: its Bot's face after the name, its link said at the head. */}
@@ -2322,14 +2323,22 @@ export const SessionRow = memo(function SessionRow({ s, group: wsGroup, where, d
   // Gone a moment (a proxy's cut, a Mac waking) is not shown as gone (machines.tsx useAway). A
   // node's channel with its node not connected: the row greyed instead (as its group's).
   const farOff = far && (!!s.offline || (!!farNode && !farNode.online));
+  const farUpdating = far && !!farNode?.updating;
   // In a group whose computer is not connected (groupOff): greyed with it, as a node's, no lamp of
   // its own (the group's row says it).
   const away = useAway(s.computer, !!s.offline && !far) && !busy && !groupOff;
-  const end = slot || mark || lamp || away ? (
+  const end = slot || mark || lamp || away || farUpdating ? (
     <span className="flex items-center gap-1.5">
       {mark}
       {slot}
-      {!busy && (away ? <span className="row-lamp g-pop" data-s="offline" role="img" aria-label={t("status.offline")} /> : <Lamp status={status} />)}
+      {!busy &&
+        (away ? (
+          <span className="row-lamp g-pop" data-s="offline" role="img" aria-label={t("status.offline")} />
+        ) : farUpdating ? (
+          <span className="size-1.5 shrink-0 rounded-full" style={{ background: LINK_COLOR.updating }} role="img" aria-label={t("top.updating")} />
+        ) : (
+          <Lamp status={status} />
+        ))}
     </span>
   ) : undefined;
   const pickBox = picking && !pickDisabled ? (
@@ -2375,7 +2384,7 @@ export const SessionRow = memo(function SessionRow({ s, group: wsGroup, where, d
           one={one}
           onOpen={() => (record ? (markOpened(s.id), showRecord(s.id, title)) : onSelect(s.id))}
         >
-          <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(one?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
+          <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(one?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), farUpdating ? t("top.updating") : away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
             <span className="relative grid">
               <RowFace s={s} group={group} one={one} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
               {/* At another computer (out of its group): its owner's face on the corner (kumo, 2026-12-08). */}

@@ -95,6 +95,8 @@ var (
 )
 
 type Manager struct {
+	locations atomic.Pointer[StorageLocations]
+
 	o      Options
 	att    attachments // what is attached to sessions' pages (attach.go)
 	hints  hints       // Iridium's lines waiting for an agent's next message (hints.go)
@@ -204,6 +206,10 @@ func New(o Options) (*Manager, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{o: o, ctx: ctx, cancel: cancel, hosted: map[string]*Hosted{}, quota: map[string]keptQuota{}, listWake: make(chan struct{}, 1)}
 	m.listCond = sync.NewCond(&m.listMu)
+	var locations StorageLocations
+	if o.Store != nil && json.Unmarshal([]byte(o.Store.Kept(locationsKey)), &locations) == nil {
+		m.locations.Store(&locations)
+	}
 	m.Tune(TunablesOf(o.Config))
 	o.Hub.Provide = m.provide
 	if o.Remote != nil {
@@ -1300,6 +1306,13 @@ func (m *Manager) agentEnv() []string {
 		env = agent.SetEnv(env, "PATH", p)
 	} else {
 		env = agent.SetEnv(env, "PATH", withHomeBin(agent.GetEnv(env, "PATH")))
+	}
+	if root := m.StorageLocations().GoCache; root != "" {
+		tmp := filepath.Join(root, "tmp")
+		_ = os.MkdirAll(tmp, 0o700)
+		env = agent.SetEnv(env, "GOCACHE", filepath.Join(root, "build"))
+		env = agent.SetEnv(env, "GOMODCACHE", filepath.Join(root, "modules"))
+		env = agent.SetEnv(env, "GOTMPDIR", tmp)
 	}
 	if m.o.Config.ClaudeHome != "" {
 		env = agent.SetEnv(env, "CLAUDE_CONFIG_DIR", m.o.Config.ClaudeHome)

@@ -108,6 +108,7 @@ var accessTable = map[string]accessRow{
 	"POST internal/link/binds":                       {who: "LKR"},             // another Iridium's own: of its logins
 	"POST internal/link/asks":                        {who: "LKR"},             // another Iridium's own: permission asks and reverse offers
 	"POST internal/link/direct":                      {},                       // peer connection only (gate.PeerApp); refused everywhere else
+	"POST internal/link/updating":                    {},                       // peer connection only (gate.PeerApp); refused everywhere else
 	"POST internal/binds":                            {who: "HMSGN"},           // a person of this node
 	"DELETE internal/binds":                          {who: "HMSGN", nf: true}, // no pair: 404
 	"PUT internal/binds/looks":                       {who: "HMSGN", nf: true}, // no pair: 404
@@ -291,6 +292,7 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/apps/{id}":                         {who: "HMS"},
 	"DELETE internal/apps/{id}/logins/{login}":          {who: "HMS"},
 	"PUT internal/apps/{id}/managed-logins":             {who: "HMS", body: `{"on":true}`},
+	"PUT internal/apps/{id}/color":                      {who: "HMS", body: `{"color":"blue"}`},
 	"GET internal/apps/{id}/logins/{login}/avatar":      {who: "HMSGNAPLKR", nf: true},
 	"PUT internal/apps/{id}/logins/{login}/avatar":      {who: "HMS"},
 	"DELETE internal/apps/{id}/logins/{login}/avatar":   {who: "HMS"},
@@ -340,13 +342,13 @@ var accessTable = map[string]accessRow{
 	"POST internal/update/runtime":                      {who: "H", skip: true},         // Host socket without a login, covered by TestRuntimeUpdate.
 	"POST internal/link/update":                         {body: `{"version":"v1.2.3"}`}, // L names a login; the bare Link token is tested by TestSyncUpdateNotice
 	"GET internal/face":                                 {who: "HMSGNAPLKR", nf: true},
-	"GET internal/nodes/{node}/avatar":                  {who: "HMSLKR", nf: true}, // no such node: a 422 of its own; another Iridium's person too: a face of a node this one links, its + of a channel here lists it (rule one)
-	"GET internal/nodes/{node}/logins":                  {who: "HMSGN", nf: true},  // no such node: a 422 of its own
-	"POST internal/nodes/{node}/guilds/{guild}/decline": {who: "HMS", nf: true},    // no such node: a 422 of its own
-	"POST internal/nodes/{node}/ask-access":             {who: "HMSGN", nf: true},  // no such node: a 422 of its own
-	"DELETE internal/nodes/{node}/ask-access":           {who: "HMSGN", nf: true},  // no such node: a 422 of its own
-	"POST internal/nodes/{node}/offer-link":             {who: "HMS", nf: true},    // no such node: a 422 of its own
-	"DELETE internal/nodes/{node}/offer-link":           {who: "HMS", nf: true},    // no such node: a 422 of its own
+	"GET internal/nodes/{node}/avatar":                  {who: "HMSLKRP", nf: true}, // no such node: a 422 of its own; another Iridium's person too, and a Bot whose owner reads what that node shares
+	"GET internal/nodes/{node}/logins":                  {who: "HMSGN", nf: true},   // no such node: a 422 of its own
+	"POST internal/nodes/{node}/guilds/{guild}/decline": {who: "HMS", nf: true},     // no such node: a 422 of its own
+	"POST internal/nodes/{node}/ask-access":             {who: "HMSGN", nf: true},   // no such node: a 422 of its own
+	"DELETE internal/nodes/{node}/ask-access":           {who: "HMSGN", nf: true},   // no such node: a 422 of its own
+	"POST internal/nodes/{node}/offer-link":             {who: "HMS", nf: true},     // no such node: a 422 of its own
+	"DELETE internal/nodes/{node}/offer-link":           {who: "HMS", nf: true},     // no such node: a 422 of its own
 	"PUT internal/face":                                 {who: "HMS"},
 	"DELETE internal/face":                              {who: "HMS"},
 	"PUT internal/name":                                 {who: "HMS", body: `{"name":"x"}`, skip: true}, // renames the node: the table's own name for it changed
@@ -465,6 +467,7 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	if err := l.s.st.Keep("master", l.s.personID(w.kumo)); err != nil {
 		t.Fatal(err)
 	}
+	l.setBotOwner(w.bot.App.ID, w.kumo)
 	info, err := l.s.gate().CreateWebLogin("guest")
 	if err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/draw"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -54,6 +55,8 @@ var (
 const (
 	gwOwner            = 4
 	gaRoot             = 2
+	gaRootOwner        = 3
+	gwlStyle           = ^uintptr(16 - 1) // -16
 	gwlExStyle         = ^uintptr(20 - 1) // -20
 	wsExToolWindow     = 0x80
 	wsExAppWindow      = 0x40000
@@ -71,6 +74,11 @@ type winRect struct{ Left, Top, Right, Bottom int32 }
 
 func (r winRect) w() int32 { return r.Right - r.Left }
 func (r winRect) h() int32 { return r.Bottom - r.Top }
+
+type winPopup struct {
+	hwnd windows.HWND
+	rect winRect
+}
 
 // physical runs f on one OS thread that reads and writes physical pixels:
 // every coordinate this backend hands out or takes is a screen pixel, the
@@ -144,15 +152,21 @@ type monitorInfo struct {
 	Flags   uint32
 }
 
+var (
+	enumMonitorsMu   sync.Mutex
+	enumMonitorsOut  []Display
+	enumMonitorsOnce sync.Once
+	enumMonitorsCB   uintptr
+)
+
 func (b *winBackend) Displays() ([]Display, error) {
-	var out []Display
-	physical(func() {
-		cb := windows.NewCallback(func(h, _ uintptr, _ *winRect, _ uintptr) uintptr {
+	enumMonitorsOnce.Do(func() {
+		enumMonitorsCB = windows.NewCallback(func(h, _ uintptr, _ *winRect, _ uintptr) uintptr {
 			mi := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
 			if r, _, _ := procGetMonitorInfoW.Call(h, uintptr(unsafe.Pointer(&mi))); r != 0 {
 				m := mi.Monitor
-				out = append(out, Display{
-					Index: len(out), ID: uint32(h), Main: mi.Flags&1 != 0,
+				enumMonitorsOut = append(enumMonitorsOut, Display{
+					Index: len(enumMonitorsOut), ID: uint32(h), Main: mi.Flags&1 != 0,
 					OriginX: float64(m.Left), OriginY: float64(m.Top),
 					LogicalW: float64(m.w()), LogicalH: float64(m.h()),
 					PixelW: int(m.w()), PixelH: int(m.h()), Scale: 1,
@@ -160,11 +174,18 @@ func (b *winBackend) Displays() ([]Display, error) {
 			}
 			return 1
 		})
-		procEnumDisplayMonitors.Call(0, 0, cb, 0)
 	})
-	if len(out) == 0 {
+	enumMonitorsMu.Lock()
+	defer enumMonitorsMu.Unlock()
+	enumMonitorsOut = enumMonitorsOut[:0]
+	physical(func() {
+		procEnumDisplayMonitors.Call(0, 0, enumMonitorsCB, 0)
+	})
+	if len(enumMonitorsOut) == 0 {
 		return nil, fmt.Errorf("no display found")
 	}
+	out := make([]Display, len(enumMonitorsOut))
+	copy(out, enumMonitorsOut)
 	return out, nil
 }
 
@@ -187,7 +208,7 @@ func (b *winBackend) Capture(ctx context.Context, d Display) (image.Image, error
 }
 
 // blit draws into a top-down 32-bit DIB of w x h and returns it as RGBA.
-func blit(w, h int, draw func(dc uintptr) bool) (*image.RGBA, error) {
+func blit(w, h int, drawFn func(dc uintptr) bool) (*image.RGBA, error) {
 	if w < 1 || h < 1 || w*h > 64<<20 {
 		return nil, fmt.Errorf("invalid capture size %dx%d", w, h)
 	}
@@ -205,7 +226,7 @@ func blit(w, h int, draw func(dc uintptr) bool) (*image.RGBA, error) {
 	defer procDeleteObject.Call(bmp)
 	old, _, _ := procSelectObject.Call(dc, bmp)
 	defer procSelectObject.Call(dc, old)
-	if !draw(dc) {
+	if !drawFn(dc) {
 		return nil, fmt.Errorf("capture failed")
 	}
 	src := unsafe.Slice((*byte)(bits), w*h*4)
@@ -232,19 +253,127 @@ type bitmapInfo struct {
 func (b *winBackend) Windows() ([]Window, error)    { return b.list(false) }
 func (b *winBackend) AllWindows() ([]Window, error) { return b.list(true) }
 
+var (
+	enumWindowsMu   sync.Mutex
+	enumWindowsAll  bool
+	enumWindowsOut  []Window
+	enumWindowsOnce sync.Once
+	enumWindowsCB   uintptr
+)
+
 // list walks top-level windows front to back, as the taskbar shows them.
 func (b *winBackend) list(all bool) ([]Window, error) {
-	var out []Window
-	physical(func() {
-		cb := windows.NewCallback(func(h, _ uintptr) uintptr {
-			if w, ok := describe(windows.HWND(h)); ok && (all || !w.Offscreen) {
-				out = append(out, w)
+	enumWindowsOnce.Do(func() {
+		enumWindowsCB = windows.NewCallback(func(h, _ uintptr) uintptr {
+			if w, ok := describe(windows.HWND(h)); ok && (enumWindowsAll || !w.Offscreen) {
+				enumWindowsOut = append(enumWindowsOut, w)
 			}
 			return 1
 		})
-		procEnumWindows.Call(cb, 0)
 	})
+	enumWindowsMu.Lock()
+	defer enumWindowsMu.Unlock()
+	enumWindowsAll = all
+	enumWindowsOut = enumWindowsOut[:0]
+	physical(func() {
+		procEnumWindows.Call(enumWindowsCB, 0)
+	})
+	out := make([]Window, len(enumWindowsOut))
+	copy(out, enumWindowsOut)
 	return out, nil
+}
+
+func winClassName(h windows.HWND) string {
+	var buf [128]uint16
+	n, _, _ := procGetClassNameW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// isBoundOrOwnedPopup reports whether target is bound itself, a descendant of bound,
+// an owned popup/dialog of bound (GA_ROOTOWNER), or a visible popup menu (#32768 /
+// dropdown / tool popup) belonging to boundPID.
+func isBoundOrOwnedPopup(target, bound windows.HWND, boundPID int32) bool {
+	if target == 0 || bound == 0 {
+		return false
+	}
+	if target == bound {
+		return true
+	}
+	if root, _, _ := procGetAncestor.Call(uintptr(target), gaRoot); windows.HWND(root) == bound {
+		return true
+	}
+	rootTop := target
+	if r, _, _ := procGetAncestor.Call(uintptr(target), gaRoot); r != 0 {
+		rootTop = windows.HWND(r)
+	}
+	rootOwner, _, _ := procGetAncestor.Call(uintptr(rootTop), gaRootOwner)
+	owner, _, _ := procGetWindow.Call(uintptr(rootTop), gwOwner)
+	ownedByBound := windows.HWND(rootOwner) == bound || windows.HWND(owner) == bound
+	var pid uint32
+	procGetWindowThreadProcessId.Call(uintptr(rootTop), uintptr(unsafe.Pointer(&pid)))
+	samePID := boundPID > 0 && int32(pid) == boundPID
+	style, _, _ := procGetWindowLongPtrW.Call(uintptr(rootTop), gwlStyle)
+	exStyle, _, _ := procGetWindowLongPtrW.Call(uintptr(rootTop), gwlExStyle)
+	return isWinPopupCandidate(winClassName(rootTop), ownedByBound, samePID, style, exStyle)
+}
+
+var (
+	winPopupEnumMu    sync.Mutex
+	winPopupEnumBound windows.HWND
+	winPopupEnumPID   int32
+	winPopupEnumOut   []winPopup
+	winPopupEnumOnce  sync.Once
+	winPopupEnumCB    uintptr
+)
+
+// winClientPopups returns visible non-cloaked top-level popup/menu HWNDs belonging
+// to bound in front-to-back Z-order. Call within physical. Uses a single cached
+// Win32 callback so repeated captures never leak Go callback slots (limited to 2000).
+func winClientPopups(bound windows.HWND, boundPID int32) []winPopup {
+	winPopupEnumOnce.Do(func() {
+		winPopupEnumCB = windows.NewCallback(func(h, _ uintptr) uintptr {
+			cand := windows.HWND(h)
+			if cand == 0 || cand == winPopupEnumBound {
+				return 1
+			}
+			if v, _, _ := procIsWindowVisible.Call(h); v == 0 {
+				return 1
+			}
+			if ic, _, _ := procIsIconic.Call(h); ic != 0 {
+				return 1
+			}
+			var cloaked uint32
+			procDwmGetWindowAttribute.Call(h, dwmCloaked, uintptr(unsafe.Pointer(&cloaked)), 4)
+			if cloaked != 0 {
+				return 1
+			}
+			if !isBoundOrOwnedPopup(cand, winPopupEnumBound, winPopupEnumPID) {
+				return 1
+			}
+			r, ok := frame(cand)
+			if !ok || r.w() <= 1 || r.h() <= 1 {
+				return 1
+			}
+			winPopupEnumOut = append(winPopupEnumOut, winPopup{hwnd: cand, rect: r})
+			return 1
+		})
+	})
+
+	winPopupEnumMu.Lock()
+	defer winPopupEnumMu.Unlock()
+	winPopupEnumBound = bound
+	winPopupEnumPID = boundPID
+	winPopupEnumOut = winPopupEnumOut[:0]
+	procEnumWindows.Call(winPopupEnumCB, 0)
+	if len(winPopupEnumOut) == 0 {
+		return nil
+	}
+	res := make([]winPopup, len(winPopupEnumOut))
+	copy(res, winPopupEnumOut)
+	return res
 }
 
 // describe reads one top-level window. Call within physical.
@@ -302,9 +431,30 @@ func processName(pid uint32) string {
 	return strings.TrimSuffix(filepath.Base(windows.UTF16ToString(buf[:n])), ".exe")
 }
 
+func captureHWNDPrintWindow(h windows.HWND) (*image.RGBA, winRect, error) {
+	var full winRect
+	procGetWindowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&full)))
+	vis, _ := frame(h)
+	raw, err := blit(int(full.w()), int(full.h()), func(dc uintptr) bool {
+		r, _, _ := procPrintWindow.Call(uintptr(h), dc, pwRenderFull)
+		return r != 0
+	})
+	if err != nil {
+		return nil, vis, err
+	}
+	crop := image.Rect(int(vis.Left-full.Left), int(vis.Top-full.Top), int(vis.Right-full.Left), int(vis.Bottom-full.Top)).Intersect(raw.Bounds())
+	if !crop.Empty() && crop != raw.Bounds() {
+		out := image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
+		draw.Draw(out, out.Bounds(), raw, crop.Min, draw.Src)
+		return out, vis, nil
+	}
+	return raw, vis, nil
+}
+
 // CaptureWindow renders one window without raising it. Prefers Windows.Graphics.Capture
 // (DWM composition) for non-minimized windows so occluded GPU/Chromium windows render
-// cleanly, falling back to PrintWindow(PW_RENDERFULLCONTENT) when WGC is unavailable.
+// cleanly, falling back to PrintWindow(PW_RENDERFULLCONTENT) when WGC is unavailable,
+// and composites any visible owned popups/context menus (#32768, dropdowns) on top.
 func (b *winBackend) CaptureWindow(ctx context.Context, w Window) (image.Image, error) {
 	var img *image.RGBA
 	var err error
@@ -318,19 +468,32 @@ func (b *winBackend) CaptureWindow(ctx context.Context, w Window) (image.Image, 
 		procGetWindowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&full)))
 		vis, _ := frame(h)
 		if wgcImg, werr := b.captureWGC(h); werr == nil && wgcImg != nil {
-			img = wgcImg
+			crop := image.Rect(int(vis.Left-full.Left), int(vis.Top-full.Top), int(vis.Right-full.Left), int(vis.Bottom-full.Top)).Intersect(wgcImg.Bounds())
+			if !crop.Empty() && crop != wgcImg.Bounds() {
+				img = image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
+				draw.Draw(img, img.Bounds(), wgcImg, crop.Min, draw.Src)
+			} else {
+				img = wgcImg
+			}
 		} else {
-			img, err = blit(int(full.w()), int(full.h()), func(dc uintptr) bool {
-				r, _, _ := procPrintWindow.Call(uintptr(h), dc, pwRenderFull)
-				return r != 0
-			})
+			img, vis, err = captureHWNDPrintWindow(h)
 			if err != nil {
 				return
 			}
 		}
-		crop := image.Rect(int(vis.Left-full.Left), int(vis.Top-full.Top), int(vis.Right-full.Left), int(vis.Bottom-full.Top)).Intersect(img.Bounds())
-		if !crop.Empty() && crop != img.Bounds() {
-			img = img.SubImage(crop).(*image.RGBA)
+
+		winRectPx := image.Rect(int(vis.Left), int(vis.Top), int(vis.Left)+img.Bounds().Dx(), int(vis.Top)+img.Bounds().Dy())
+		popups := winClientPopups(h, w.PID)
+		// Composite in back-to-front order (EnumWindows returned front-to-back).
+		for i := len(popups) - 1; i >= 0; i-- {
+			p := popups[i]
+			pRect := image.Rect(int(p.rect.Left), int(p.rect.Top), int(p.rect.Right), int(p.rect.Bottom))
+			if pRect.Intersect(winRectPx).Empty() {
+				continue
+			}
+			if pImg, pVis, perr := captureHWNDPrintWindow(p.hwnd); perr == nil && pImg != nil {
+				compositePopupImage(img, int(vis.Left), int(vis.Top), pImg, int(pVis.Left), int(pVis.Top))
+			}
 		}
 	})
 	return img, err

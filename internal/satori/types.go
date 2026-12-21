@@ -240,6 +240,20 @@ type PageData struct {
 // Audience travels only between nodes. One event stream carries both
 // shared groups and return channels for all logins on the receiving node.
 type Audience struct {
-	Guild  int64 `json:"guild,omitempty"`
-	Return bool  `json:"return,omitempty"`
+	Guild  int64    `json:"guild,omitempty"`
+	Return bool     `json:"return,omitempty"`
+	Bots   []string `json:"bots,omitempty"`
+}
+
+// SameAudience reports whether a and b grant identical visibility (including explicit Link Bots).
+func (a Audience) Same(b Audience) bool {
+	if a.Guild != b.Guild || a.Return != b.Return || len(a.Bots) != len(b.Bots) {
+		return false
+	}
+	for i := range a.Bots {
+		if a.Bots[i] != b.Bots[i] {
+			return false
+		}
+	}
+	return true
 }

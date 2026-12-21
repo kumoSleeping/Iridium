@@ -115,4 +115,4 @@ const AGENT_KINDS = new Set(["claude", "codex", "pi", "dsh", "agy", "opencode"])
 /** Whether login id of a Link app ("iridium") represents a peer person rather than a shared agent
  *  kind, a peer agent session ("agent:*"), a channel script ("script:*"), or a legacy seat. */
 export const isLinkPerson = (login: string) =>
-  !!login && !login.startsWith("agent:") && !login.startsWith("script:") && !AGENT_KINDS.has(login) && !isSeat(login);
+  !!login && !login.startsWith("agent:") && !login.startsWith("script:") && !login.startsWith("bot:") && !AGENT_KINDS.has(login) && !isSeat(login);

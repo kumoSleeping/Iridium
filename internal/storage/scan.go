@@ -40,6 +40,10 @@ type Inventory struct {
 }
 
 var thumb = regexp.MustCompile(`^[a-f0-9]{32}\.(jpg|png)$`)
+
+// IsThumbnail recognizes only generated thumbnail names.
+func IsThumbnail(name string) bool { return thumb.MatchString(name) }
+
 var backup = regexp.MustCompile(`^iridium\.db\.v[0-9]+(\.[0-9]+)*\.bak$`)
 var legacyBackup = regexp.MustCompile(`^(iridium\.db\.(greeted|own)\.bak|iridium\.db\.v[0-9]+(\.[0-9]+)*\.bak\.[0-9]+(-journal)?|iridium\.db\.bak-[^/]+|iridium\.(no)?own\.txt)$`)
 var stackDump = regexp.MustCompile(`^stacks-[0-9]{8}-[0-9]{6}\.txt$`)
@@ -98,13 +102,13 @@ func (x Entry) Current(ctx context.Context) bool {
 // Scan counts recognized record directories, not the login and configuration
 // files alongside them. Only explicitly disposable, non-session files qualify.
 func Scan(ctx context.Context, state, home, claude string, env []string, keep int, unlinked func(string) bool) Inventory {
-	return ScanWithRefs(ctx, state, home, claude, env, keep, unlinked, nil)
+	return ScanWithRefs(ctx, state, filepath.Join(state, "thumbs"), home, claude, env, keep, unlinked, nil)
 }
 
 // ScanWithRefs extends Scan with optional referencedLinks (link IDs referenced in channel messages)
 // so logical orphan attachments (links/<id>/ + <id>.json with zero message references) can be
 // queued separately from physical orphans.
-func ScanWithRefs(ctx context.Context, state, home, claude string, env []string, keep int, unlinked func(string) bool, referencedLinks map[string]bool) Inventory {
+func ScanWithRefs(ctx context.Context, state, thumbsDir, home, claude string, env []string, keep int, unlinked func(string) bool, referencedLinks map[string]bool) Inventory {
 	inv := Inventory{Records: map[api.Agent]int64{}, Cache: map[string]Volume{}, files: map[string][]Entry{}}
 	codex := cmp.Or(agent.GetEnv(env, "CODEX_HOME"), filepath.Join(home, ".codex"))
 	pi := cmp.Or(agent.GetEnv(env, "PI_CODING_AGENT_SESSION_DIR"), filepath.Join(cmp.Or(agent.GetEnv(env, "PI_CODING_AGENT_DIR"), filepath.Join(home, ".pi/agent")), "sessions"))
@@ -137,7 +141,7 @@ func ScanWithRefs(ctx context.Context, state, home, claude string, env []string,
 		names     *regexp.Regexp
 		age       time.Duration
 	}{
-		{"thumbs", filepath.Join(state, "thumbs"), thumb, 0},
+		{"thumbs", thumbsDir, thumb, 0},
 		{"backups", state, backup, 0},
 		{"legacy_backups", state, legacyBackup, 0},
 		{"stacks", state, stackDump, 0},
@@ -145,6 +149,10 @@ func ScanWithRefs(ctx context.Context, state, home, claude string, env []string,
 		{"logs", filepath.Join(claude, "debug"), debug, 7 * 24 * time.Hour},
 		{"logs", filepath.Join(codex, "log"), rotated, 7 * 24 * time.Hour},
 	} {
+		if spec.dir == "" {
+			inv.Incomplete = true
+			continue
+		}
 		ds, err := os.ReadDir(spec.dir)
 		if err != nil && !os.IsNotExist(err) {
 			inv.Incomplete = true

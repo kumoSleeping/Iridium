@@ -2538,10 +2538,11 @@ export function CardKey({
     ? (addingAt(channel)?.node === c.node.id ? addingAt(channel)!.cwd : "")
     : farChannel
       ? (channelSession?.cwd ?? "")
-      : (channelSession && !channelSession.computer && !channelSession.node && channelSession.cwd) || "~/Iridium";
+      : (channelSession && !channelSession.computer && !channelSession.node && channelSession.cwd) || "";
   const rawDir = pickedDir?.display ?? defaultDir;
-  const locationText = rawDir ? `${hostName}:${tilde(rawDir)}` : hostName;
-  const fullLocation = rawDir ? `${hostName}:${rawDir}` : hostName;
+  const fallback = c.node || farChannel ? hostName : `${hostName} ${t("space.defaultFolder")}`;
+  const locationText = rawDir ? `${hostName}:${tilde(rawDir)}` : fallback;
+  const fullLocation = rawDir ? `${hostName}:${rawDir}` : fallback;
   const nodeApp = c.node ? appsData?.apps?.find((a) => a.id === c.node!.id) : undefined;
   const canPickDir =
     allGroups &&

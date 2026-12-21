@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"io"
 	"log"
+	"math"
 	"math/bits"
 	"slices"
 	"strings"
@@ -24,16 +26,23 @@ import (
 // One connection per script. DISPLAY and XAUTHORITY belong to the host,
 // never to the remote caller. No probing other users' displays.
 type xDesktop struct {
-	c                 *xgb.Conn
-	setup             *x.SetupInfo
-	screen            *x.ScreenInfo
-	root              x.Window
-	stack, title, pid x.Atom
-	composite, shape  bool
-	hasRandr          bool
-	marker            x.Window
-	mpx               *xMPX
-	mpxTried          bool
+	c                          *xgb.Conn
+	setup                      *x.SetupInfo
+	screen                     *x.ScreenInfo
+	root                       x.Window
+	stack, clients, title, pid x.Atom
+	composite, shape           bool
+	hasRandr                   bool
+	marker                     x.Window
+	mpx                        *xMPX
+	mpxTried                   bool
+}
+
+type xPopup struct {
+	id     x.Window
+	x, y   int
+	w, h   int
+	visual x.Visualid
 }
 
 var silenceXGBOnce sync.Once
@@ -60,7 +69,7 @@ func NewNativeBackend() (Backend, error) {
 	}
 	b := &xDesktop{c: c, setup: s, screen: s.DefaultScreen(c)}
 	b.root = b.screen.Root
-	for name, a := range map[string]*x.Atom{"_NET_CLIENT_LIST_STACKING": &b.stack, "_NET_WM_NAME": &b.title, "_NET_WM_PID": &b.pid} {
+	for name, a := range map[string]*x.Atom{"_NET_CLIENT_LIST_STACKING": &b.stack, "_NET_CLIENT_LIST": &b.clients, "_NET_WM_NAME": &b.title, "_NET_WM_PID": &b.pid} {
 		atom, err := x.InternAtom(c, false, uint16(len(name)), name).Reply()
 		if err != nil {
 			c.Close()
@@ -204,16 +213,38 @@ func (b *xDesktop) AllWindows() ([]Window, error) { return b.list(true) }
 
 func (b *xDesktop) list(all bool) ([]Window, error) {
 	// EWMH lists client IDs, not the decoration frames created by a WM.
+	// When _NET_CLIENT_LIST_STACKING is not yet populated (e.g. fresh xfwm4 session),
+	// order _NET_CLIENT_LIST (or reparented ICCCM client children) by root QueryTree Z-order.
 	var ids []x.Window
 	for data := b.prop(b.root, b.stack); len(data) >= 4; data = data[4:] {
 		ids = append(ids, x.Window(xgb.Get32(data)))
 	}
 	if len(ids) == 0 {
+		known := map[x.Window]bool{}
+		for data := b.prop(b.root, b.clients); len(data) >= 4; data = data[4:] {
+			known[x.Window(xgb.Get32(data))] = true
+		}
 		tree, err := x.QueryTree(b.c, b.root).Reply()
 		if err != nil {
 			return nil, err
 		}
-		ids = tree.Children
+		for _, top := range tree.Children {
+			if known[top] {
+				ids = append(ids, top)
+				continue
+			}
+			if len(known) > 0 {
+				if sub, err := x.QueryTree(b.c, top).Reply(); err == nil && sub != nil {
+					for _, ch := range sub.Children {
+						if known[ch] {
+							ids = append(ids, ch)
+						}
+					}
+				}
+				continue
+			}
+			ids = append(ids, top)
+		}
 	}
 	slices.Reverse(ids)
 	var out []Window
@@ -242,19 +273,70 @@ func (b *xDesktop) list(all bool) ([]Window, error) {
 	return out, nil
 }
 
+func sameX11Client(a, b, resourceMask uint32) bool {
+	return resourceMask != 0 && (a&^resourceMask) == (b&^resourceMask)
+}
+
+// clientPopups returns viewable override-redirect top-level windows (GTK/Qt/Chromium
+// context menus, dropdowns, combobox popups) owned by w in bottom-to-top stacking order.
+func (b *xDesktop) clientPopups(w Window) []xPopup {
+	tree, err := x.QueryTree(b.c, b.root).Reply()
+	if err != nil || tree == nil || len(tree.Children) == 0 {
+		return nil
+	}
+	type attrReq struct {
+		id     x.Window
+		cookie x.GetWindowAttributesCookie
+	}
+	reqs := make([]attrReq, 0, len(tree.Children))
+	for _, cid := range tree.Children {
+		if cid == 0 || cid == b.marker || uint32(cid) == w.ID {
+			continue
+		}
+		reqs = append(reqs, attrReq{id: cid, cookie: x.GetWindowAttributes(b.c, cid)})
+	}
+	mask := b.setup.ResourceIdMask
+	var out []xPopup
+	for _, req := range reqs {
+		a, err := req.cookie.Reply()
+		if err != nil || a == nil || !a.OverrideRedirect || a.MapState != x.MapStateViewable || a.Class != x.WindowClassInputOutput {
+			continue
+		}
+		owned := sameX11Client(uint32(req.id), w.ID, mask)
+		if !owned {
+			if tf := b.prop(req.id, x.AtomWmTransientFor); len(tf) >= 4 && xgb.Get32(tf) == w.ID {
+				owned = true
+			}
+		}
+		if !owned && w.PID > 0 {
+			if pid := b.prop(req.id, b.pid); len(pid) == 4 && int32(xgb.Get32(pid)) == w.PID {
+				owned = true
+			}
+		}
+		if !owned {
+			continue
+		}
+		g, err := x.GetGeometry(b.c, x.Drawable(req.id)).Reply()
+		if err != nil || g == nil || g.Width <= 1 || g.Height <= 1 {
+			continue
+		}
+		out = append(out, xPopup{
+			id:     req.id,
+			x:      int(g.X),
+			y:      int(g.Y),
+			w:      int(g.Width),
+			h:      int(g.Height),
+			visual: a.Visual,
+		})
+	}
+	return out
+}
+
 func (b *xDesktop) Capture(ctx context.Context, d Display) (image.Image, error) {
 	return b.captureRegion(ctx, x.Drawable(b.root), int16(d.OriginX), int16(d.OriginY), d.PixelW, d.PixelH, b.screen.RootVisual)
 }
 
-func (b *xDesktop) CaptureWindow(ctx context.Context, w Window) (image.Image, error) {
-	if w.Offscreen {
-		return nil, fmt.Errorf("window %d is unmapped; restore it before capture", w.ID)
-	}
-	id := x.Window(w.ID)
-	a, err := x.GetWindowAttributes(b.c, id).Reply()
-	if err != nil {
-		return nil, err
-	}
+func (b *xDesktop) captureWindowPixmap(ctx context.Context, id x.Window, width, height int, visual x.Visualid, checkCovered bool) (*image.RGBA, error) {
 	drawable := x.Drawable(id)
 	if b.composite {
 		pix, err := x.NewPixmapId(b.c)
@@ -273,21 +355,58 @@ func (b *xDesktop) CaptureWindow(ctx context.Context, w Window) (image.Image, er
 			drawable = x.Drawable(pix)
 		}
 	}
-	if drawable == x.Drawable(id) {
+	if checkCovered && drawable == x.Drawable(id) {
+		w, werr := b.window(id)
 		wins, err := b.Windows()
-		if err != nil {
-			return nil, err
-		}
-		for _, other := range wins {
-			if other.ID == w.ID {
-				break
-			}
-			if other.OriginX < w.OriginX+w.LogicalW && other.OriginX+other.LogicalW > w.OriginX && other.OriginY < w.OriginY+w.LogicalH && other.OriginY+other.LogicalH > w.OriginY {
-				return nil, fmt.Errorf("window %d is covered and has no XComposite pixmap", w.ID)
+		if werr == nil && err == nil {
+			for _, other := range wins {
+				if other.ID == uint32(id) {
+					break
+				}
+				if other.OriginX < w.OriginX+w.LogicalW && other.OriginX+other.LogicalW > w.OriginX && other.OriginY < w.OriginY+w.LogicalH && other.OriginY+other.LogicalH > w.OriginY {
+					return nil, fmt.Errorf("window %d is covered and has no XComposite pixmap", id)
+				}
 			}
 		}
 	}
-	return b.capture(ctx, drawable, int(w.LogicalW), int(w.LogicalH), a.Visual)
+	img, err := b.capture(ctx, drawable, width, height, visual)
+	if err != nil {
+		return nil, err
+	}
+	rgba, ok := img.(*image.RGBA)
+	if !ok {
+		rgba = image.NewRGBA(img.Bounds())
+		draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)
+	}
+	return rgba, nil
+}
+
+func (b *xDesktop) CaptureWindow(ctx context.Context, w Window) (image.Image, error) {
+	if w.Offscreen {
+		return nil, fmt.Errorf("window %d is unmapped; restore it before capture", w.ID)
+	}
+	id := x.Window(w.ID)
+	a, err := x.GetWindowAttributes(b.c, id).Reply()
+	if err != nil {
+		return nil, err
+	}
+	rgba, err := b.captureWindowPixmap(ctx, id, int(w.LogicalW), int(w.LogicalH), a.Visual, true)
+	if err != nil {
+		return nil, err
+	}
+	// Overlay any viewable override-redirect popups (context menus, dropdowns) owned
+	// by the bound client so single-window screenshots see menu reactions and labels.
+	wx, wy := int(math.Round(w.OriginX)), int(math.Round(w.OriginY))
+	winRect := image.Rect(wx, wy, wx+rgba.Bounds().Dx(), wy+rgba.Bounds().Dy())
+	for _, p := range b.clientPopups(w) {
+		if image.Rect(p.x, p.y, p.x+p.w, p.y+p.h).Intersect(winRect).Empty() {
+			continue
+		}
+		if pImg, err := b.captureWindowPixmap(ctx, p.id, p.w, p.h, p.visual, false); err == nil && pImg != nil {
+			compositePopupImage(rgba, wx, wy, pImg, p.x, p.y)
+		}
+	}
+	return rgba, nil
 }
 
 func (b *xDesktop) capture(ctx context.Context, src x.Drawable, width, height int, visual x.Visualid) (image.Image, error) {

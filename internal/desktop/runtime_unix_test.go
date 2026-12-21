@@ -59,7 +59,7 @@ func TestTakenOverNotStoppedWhileUpdating(t *testing.T) {
 		st := answers[min(n, len(answers)-1)]
 		n++
 		return st, nil
-	}, nil, 5*time.Millisecond, 50*time.Millisecond)
+	}, nil, nil, 5*time.Millisecond, 50*time.Millisecond)
 	select {
 	case <-ended:
 		t.Fatal("the server taken over was stopped while its update went on")
@@ -67,6 +67,38 @@ func TestTakenOverNotStoppedWhileUpdating(t *testing.T) {
 	}
 	if n != len(answers) {
 		t.Fatalf("asked %d times, not till it said this version (%d)", n, len(answers))
+	}
+}
+
+// When the taken-over server stays on an older version past hold without handover, checkVersion
+// invokes beforeKill (prepareLocalRestart) before terminating the old server process.
+func TestTakenOverCallsBeforeKill(t *testing.T) {
+	pid, ended := sleeper(t)
+	c := adopted(t, pid)
+	old := version.Version + "-before"
+	called := false
+	wasAlive := false
+	c.checkVersion(
+		func() (api.UpdateState, error) { return api.UpdateState{Current: old, Phase: "idle"}, nil },
+		nil,
+		func() {
+			called = true
+			select {
+			case <-ended:
+			default:
+				wasAlive = true
+			}
+		},
+		5*time.Millisecond,
+		20*time.Millisecond,
+	)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server taken over was not stopped after hold")
+	}
+	if !called || !wasAlive {
+		t.Fatalf("beforeKill called=%v whileAlive=%v, want true/true", called, wasAlive)
 	}
 }
 

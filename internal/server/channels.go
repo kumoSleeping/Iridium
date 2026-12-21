@@ -202,6 +202,11 @@ func (s *Server) inChannel(c caller, ch string) error {
 		return errLoginNeeded
 	case c.Host():
 		return nil
+	case !c.Host() && !c.Web() && s.isBotApp(c.App):
+		if s.named(c, ch) && s.botOwnerAllowsChannel(c, ch, func() (int64, bool) { return s.guildOf(ch) }) {
+			return nil
+		}
+		return errNotMember
 	case s.has(ch, c.App, c.Login):
 		return nil
 	case c.Web() && !c.byAgent() && !s.hasAll(c) && s.entersHere(c, ch):
@@ -287,7 +292,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 		out.Members = append(out.Members, am)
 	}
 	out.Archived = s.archivedOf(ch)
-	if out.Apps, out.Logins, err = s.peopleOf(ch); err != nil {
+	if out.Apps, out.Logins, out.Bots, err = s.peopleOf(ch); err != nil {
 		return api.ChannelMembers{}, err
 	}
 	if !c.byAgent() && s.nonGuestAt(c, ch) {
@@ -298,21 +303,69 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	return out, nil
 }
 
-// peopleOf are the apps and logins among channel ch's people (api.ChannelMembers' Apps, Logins),
-// named and faced as the apps' list has them (publicApps): an app with a login of the people, or
-// all of whose logins are; no computer.
-func (s *Server) peopleOf(ch string) ([]api.ChannelApp, []api.ChannelLogin, error) {
-	apps, logins := []api.ChannelApp{}, []api.ChannelLogin{}
+// botExplicitlyIn reports whether Bot app (or login) is explicitly named in ch's people list,
+// ignoring Everyone ("*").
+func (s *Server) botExplicitlyIn(ch, app, login string) bool {
+	if s.ch == nil {
+		return false
+	}
+	for _, m := range s.ch.People(ch) {
+		if m == s.appMember(app) || (login != "" && m == s.loginID(app, login)) {
+			return true
+		}
+	}
+	return false
+}
+
+// botJoinedChannels returns caller-visible channels where Bot appID is explicitly joined.
+func (s *Server) botJoinedChannels(c caller, appID string) []api.BotChannel {
+	if s.ch == nil {
+		return nil
+	}
+	var out []api.BotChannel
+	for _, ch := range s.ch.Channels() {
+		if !s.botExplicitlyIn(ch.ID, appID, "") {
+			// Check whether any approved login of appID is named explicitly.
+			named := false
+			for _, m := range s.ch.People(ch.ID) {
+				if node, app, _, ok := ident.BotLogin(m); ok && node == s.self && app == appID {
+					named = true
+					break
+				}
+			}
+			if !named {
+				continue
+			}
+		}
+		if st, err := s.ss.State(ch.ID); err == nil && s.seenBy(c, st.Session) {
+			var avatar string
+			if _, v, ok := s.channelFace(ch.ID); ok {
+				avatar = "/v1/internal/channels/" + ch.ID + "/avatar?of=channel&v=" + v
+			}
+			out = append(out, api.BotChannel{ID: ch.ID, Name: s.channelName(ch.ID), Avatar: avatar})
+		}
+	}
+	return out
+}
+
+// peopleOf are the apps, logins and Bots among channel ch's people (api.ChannelMembers' Apps,
+// Logins, Bots), named and faced as the apps' list has them (publicApps): an app with a login of
+// the people, or all of whose logins are; no computer. Local Bots never match Everyone ("*") or
+// shared-group wildcards; cross-Link Bots ("bot:") appear in Bots, not Logins.
+func (s *Server) peopleOf(ch string) ([]api.ChannelApp, []api.ChannelLogin, []api.ChannelBot, error) {
+	apps, logins, bots := []api.ChannelApp{}, []api.ChannelLogin{}, []api.ChannelBot{}
 	all, err := s.allApps()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	all = publicApps(all, s.self)
 	g, hasGuild := s.guildOf(ch)
+	seenBot := map[string]bool{}
 	for _, a := range all.Apps {
 		if a.Host || a.Computer != nil || a.Type == api.TypeComputer {
 			continue
 		}
+		isBot := !a.Web && a.Type != linkAppType && s.isBotApp(a.ID)
 		// Links sharing this channel's folder group enter it (perms.go enters), even when not
 		// listed explicitly in the channel's people table.
 		shared := false
@@ -321,9 +374,35 @@ func (s *Server) peopleOf(ch string) ([]api.ChannelApp, []api.ChannelLogin, erro
 				shared = true
 			}
 		}
-		whole, n := s.has(ch, a.ID, "") || shared, len(logins)
+		whole, n := (isBot && s.botExplicitlyIn(ch, a.ID, "")) || (!isBot && (s.has(ch, a.ID, "") || shared)), len(logins)
 		for _, l := range all.Logins {
-			if l.App == a.ID && (shared || s.has(ch, a.ID, l.ID)) {
+			if l.App != a.ID {
+				continue
+			}
+			if a.Type == linkAppType && strings.HasPrefix(l.ID, ident.BotLinkPrefix) {
+				if s.botExplicitlyIn(ch, a.ID, l.ID) {
+					member := s.loginID(a.ID, l.ID)
+					seenBot[member] = true
+					bots = append(bots, api.ChannelBot{
+						App: a.ID, ID: l.ID, Name: l.Name, Avatar: l.Avatar,
+						Member: member, Node: a.ID, Online: a.Online, CreatedAt: l.CreatedAt,
+					})
+				}
+				continue
+			}
+			if isBot {
+				if s.botExplicitlyIn(ch, a.ID, l.ID) {
+					member := s.loginID(a.ID, l.ID)
+					seenBot[member] = true
+					bots = append(bots, api.ChannelBot{
+						App: a.ID, ID: l.ID, Name: l.Name, Avatar: l.Avatar,
+						Member: member, Online: a.Online, CreatedAt: a.CreatedAt,
+					})
+					logins = append(logins, api.ChannelLogin{App: a.ID, ID: l.ID, Name: l.Name, Avatar: l.Avatar, Member: member})
+				}
+				continue
+			}
+			if shared || s.has(ch, a.ID, l.ID) {
 				// Under a Link app, logins also include shared agent kinds and peer agent sessions;
 				// keep only peer people so Wake/Approve sub-lists target real Link users.
 				if a.Type == linkAppType && (strings.HasPrefix(l.ID, "agent:") || strings.HasPrefix(l.ID, "script:") || api.Agent(l.ID).Known()) {
@@ -332,11 +411,32 @@ func (s *Server) peopleOf(ch string) ([]api.ChannelApp, []api.ChannelLogin, erro
 				logins = append(logins, api.ChannelLogin{App: a.ID, ID: l.ID, Name: l.Name, Avatar: l.Avatar, Member: s.loginID(a.ID, l.ID)})
 			}
 		}
+		if a.Type == linkAppType {
+			for _, p := range s.ch.People(ch) {
+				if seenBot[p] {
+					continue
+				}
+				node, login, ok := ident.Login(p)
+				if ok && node == a.ID && strings.HasPrefix(login, ident.BotLinkPrefix) {
+					seenBot[p] = true
+					bots = append(bots, api.ChannelBot{
+						App: a.ID, ID: login, Name: strings.TrimPrefix(login, ident.BotLinkPrefix),
+						Member: p, Node: a.ID, Online: a.Online,
+					})
+				}
+			}
+		}
 		if whole || len(logins) > n {
 			apps = append(apps, api.ChannelApp{ID: a.ID, Name: a.Name, Type: a.Type, Avatar: a.Avatar, Web: a.Web, Member: s.appMember(a.ID), Whole: whole})
 		}
 	}
-	return apps, logins, nil
+	slices.SortFunc(bots, func(a, b api.ChannelBot) int {
+		if a.CreatedAt != b.CreatedAt {
+			return cmp.Compare(b.CreatedAt, a.CreatedAt)
+		}
+		return cmp.Compare(a.Member, b.Member)
+	})
+	return apps, logins, bots, nil
 }
 
 func (s *Server) membersGet(w http.ResponseWriter, r *http.Request) {
@@ -2389,18 +2489,17 @@ func (s *Server) sendChannel(ctx context.Context, c caller, from, ch string, req
 		u.Name = tag
 	}
 	origin := s.originFor(c, c.session)
-	wakeCaller := c
 	var endBotCall func()
 	if botOrigin, hasBotHolder := s.resolveBotOrigin(c, ch, req.Quote); hasBotHolder {
-		origin = botOrigin
-		wakeCaller = caller{Identity: botOrigin}
+		// Track the triggering holder for Settings › Bot's RunPill while keeping the turn's
+		// origin as the Bot itself so a Bot never escalates into its creator's admin/bash rights.
 		endBotCall = s.beginBotCall(c.App, ch, botOrigin)
 		defer endBotCall()
 	}
 	return s.relay.Post(ctx, relay.Post{Channel: ch, Text: req.Text, Given: text, Images: images, Files: s.files.Refs(ch, req.Attachments),
 		ID: req.ID, Quote: req.Quote, From: from, User: u, Member: s.readerOf(c), Session: c.session, By: c.ID(),
 		Origin: origin, Device: s.deviceOfCaller(c), May: func(t string) error {
-			err := s.wakeCheck(wakeCaller, ch, t)
+			err := s.wakeCheck(c, ch, t)
 			if err == nil && endBotCall != nil {
 				s.noteBotWokenSession(c.App, ch, t)
 			}

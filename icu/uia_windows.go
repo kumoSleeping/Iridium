@@ -3,6 +3,7 @@
 package icu
 
 import (
+	"math"
 	"sync"
 	"syscall"
 	"unicode/utf16"
@@ -35,6 +36,8 @@ var (
 	iidUIAValue = windows.GUID{Data1: 0xa94cd8b1, Data2: 0x0844, Data3: 0x4cd6, Data4: [8]byte{0x9d, 0x2d, 0x64, 0x05, 0x37, 0xab, 0x39, 0xe9}}
 	// IID_IUIAutomationScrollPattern {88f4d42a-e881-459d-a77c-73bbbb7e02dc}
 	iidUIAScroll = windows.GUID{Data1: 0x88f4d42a, Data2: 0xe881, Data3: 0x459d, Data4: [8]byte{0xa7, 0x7c, 0x73, 0xbb, 0xbb, 0x7e, 0x02, 0xdc}}
+	// IID_IUIAutomationScrollItemPattern {b488300f-d015-4f19-9c29-bb595e3645ef}
+	iidUIAScrollItem = windows.GUID{Data1: 0xb488300f, Data2: 0xd015, Data3: 0x4f19, Data4: [8]byte{0x9c, 0x29, 0xbb, 0x59, 0x5e, 0x36, 0x45, 0xef}}
 )
 
 const (
@@ -42,19 +45,24 @@ const (
 	wmGetObject        = 0x003D
 	smtoAbortIfHung    = 0x0002
 
+	uiaAddRef = 1
+
 	// IUIAutomation vtable slots.
+	uiaElementFromHandle    = 6
 	uiaElementFromPoint     = 7
 	uiaGetControlViewWalker = 14
 
 	// IUIAutomationTreeWalker vtable slots.
-	walkerGetParent = 3
+	walkerGetParent      = 3
+	walkerGetFirstChild  = 4
+	walkerGetNextSibling = 5
 
 	// IUIAutomationElement vtable slots.
-	uiaElGetCurrentPatternAs  = 14
-	uiaElCurrentProcessID     = 20
-	uiaElCurrentControlType   = 21
-	uiaElCurrentNativeHWND    = 36
-	uiaElCurrentBoundingRect  = 43
+	uiaElGetCurrentPatternAs = 14
+	uiaElCurrentProcessID    = 20
+	uiaElCurrentControlType  = 21
+	uiaElCurrentNativeHWND   = 36
+	uiaElCurrentBoundingRect = 43
 
 	// Pattern IDs.
 	uiaPatternInvoke         = 10000
@@ -63,18 +71,20 @@ const (
 	uiaPatternExpandCollapse = 10005
 	uiaPatternSelectionItem  = 10010
 	uiaPatternToggle         = 10015
+	uiaPatternScrollItem     = 10017
 
 	// Pattern vtable slots (IUnknown occupies 0..2).
-	uiaInvokeCall            = 3
-	uiaToggleCall            = 3
-	uiaSelectionItemSelect   = 3
-	uiaExpandCall            = 3
-	uiaCollapseCall          = 4
-	uiaExpandCollapseState   = 5
-	uiaValueSetValue         = 3
-	uiaValueGetCurrentValue  = 4
-	uiaValueGetIsReadOnly    = 5
-	uiaScrollCall            = 3
+	uiaInvokeCall           = 3
+	uiaToggleCall           = 3
+	uiaSelectionItemSelect  = 3
+	uiaExpandCall           = 3
+	uiaCollapseCall         = 4
+	uiaExpandCollapseState  = 5
+	uiaValueSetValue        = 3
+	uiaValueGetCurrentValue = 4
+	uiaValueGetIsReadOnly   = 5
+	uiaScrollCall           = 3
+	uiaScrollItemIntoView   = 3
 
 	// ScrollAmount enum values.
 	uiaScrollLargeDecrement = 0
@@ -92,10 +102,12 @@ const (
 	uiaCtrlListItem    = 50007
 	uiaCtrlMenuItem    = 50011
 	uiaCtrlRadioButton = 50013
-	uiaCtrlSplitButton = 50031
 	uiaCtrlTabItem     = 50019
 	uiaCtrlTreeItem    = 50024
+	uiaCtrlCustom      = 50025
+	uiaCtrlGroup       = 50026
 	uiaCtrlDocument    = 50030
+	uiaCtrlSplitButton = 50031
 	uiaCtrlWindow      = 50032
 	uiaCtrlPane        = 50033
 )
@@ -117,6 +129,9 @@ func releaseUIA(o uiaObj) {
 var uiaWoken sync.Map
 
 func wakeUIATree(h windows.HWND) {
+	if h == 0 {
+		return
+	}
 	if _, loaded := uiaWoken.LoadOrStore(h, true); loaded {
 		return
 	}
@@ -125,22 +140,10 @@ func wakeUIATree(h windows.HWND) {
 }
 
 // isModernWindow reports whether the window class belongs to Chromium, Electron,
-// Edge, UWP/WinUI, or WPF, where Win32 PostMessage(WM_CHAR/WM_LBUTTONDOWN) is
-// commonly ignored and UIA3 patterns are preferred.
+// Edge, UWP/WinUI, WPF, Gecko, or Qt, where Win32 PostMessage(WM_CHAR/WM_LBUTTONDOWN)
+// is commonly ignored and UIA3 patterns are preferred.
 func isModernWindow(h windows.HWND) bool {
-	var buf [128]uint16
-	n, _, _ := procGetClassNameW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	if n == 0 {
-		return false
-	}
-	cls := windows.UTF16ToString(buf[:n])
-	switch cls {
-	case "Chrome_WidgetWin_0", "Chrome_WidgetWin_1", "Chrome_RenderWidgetHostHWND",
-		"ApplicationFrameWindow", "Windows.UI.Core.CoreWindow", "WinUIDesktopWin32WindowClass",
-		"MozillaWindowClass":
-		return true
-	}
-	return len(cls) >= 6 && cls[:6] == "HwndWr" // WPF HwndWrapper[...]
+	return isModernWindowClass(winClassName(h))
 }
 
 func packPoint(x, y int32) uintptr {
@@ -148,7 +151,9 @@ func packPoint(x, y int32) uintptr {
 }
 
 // uiaElementAt locates the deepest UIA element at screen point pt that belongs
-// to in.hwnd (verified by PID and native HWND ancestor check).
+// to in.hwnd (or an owned popup/context menu). When in.hwnd is covered by another
+// window so global ElementFromPoint hits the covering app, it falls back to
+// ElementFromHandle on the target HWND and performs a bounded subtree geometry walk.
 func (in *winInput) uiaElementAt(pt FloatPoint) (auto, walker, el uiaObj, cleanup func()) {
 	cleanup = func() {}
 	wakeUIATree(in.hwnd)
@@ -169,24 +174,39 @@ func (in *winInput) uiaElementAt(pt FloatPoint) (auto, walker, el uiaObj, cleanu
 		releaseUIA(a)
 		return nil, nil, nil, cleanup
 	}
+
 	var found uiaObj
-	if callUIA(a, uiaElementFromPoint, packPoint(int32(pt.X+0.5), int32(pt.Y+0.5)), uintptr(unsafe.Pointer(&found))) != 0 || found == nil {
-		releaseUIA(w)
-		releaseUIA(a)
-		return nil, nil, nil, cleanup
+	if callUIA(a, uiaElementFromPoint, packPoint(int32(pt.X+0.5), int32(pt.Y+0.5)), uintptr(unsafe.Pointer(&found))) == 0 && found != nil {
+		var pid int32
+		if callUIA(found, uiaElCurrentProcessID, uintptr(unsafe.Pointer(&pid))) != 0 || pid != in.window.PID || !in.uiaOwnedByBound(w, found) {
+			releaseUIA(found)
+			found = nil
+		}
 	}
 
-	// Verify ownership: PID must match the bound window, and any native HWND
-	// encountered on the ancestor chain must belong to in.hwnd.
-	var pid int32
-	if callUIA(found, uiaElCurrentProcessID, uintptr(unsafe.Pointer(&pid))) != 0 || pid != in.window.PID {
-		releaseUIA(found)
-		releaseUIA(w)
-		releaseUIA(a)
-		return nil, nil, nil, cleanup
+	// Fallback for occluded windows: ElementFromPoint performs a global Z-order hit-test
+	// and hits whichever window covers in.hwnd. Walk the target HWND's own UIA subtree.
+	if found == nil {
+		targetH := in.hwnd
+		if ch, _, _, cerr := in.childAt(pt); cerr == nil && ch != 0 {
+			targetH = ch
+		}
+		wakeUIATree(targetH)
+		var rootEl uiaObj
+		if callUIA(a, uiaElementFromHandle, uintptr(targetH), uintptr(unsafe.Pointer(&rootEl))) == 0 && rootEl != nil {
+			found = uiaHitTestSubtree(w, rootEl, pt)
+			releaseUIA(rootEl)
+		}
+		if found == nil && targetH != in.hwnd {
+			var topEl uiaObj
+			if callUIA(a, uiaElementFromHandle, uintptr(in.hwnd), uintptr(unsafe.Pointer(&topEl))) == 0 && topEl != nil {
+				found = uiaHitTestSubtree(w, topEl, pt)
+				releaseUIA(topEl)
+			}
+		}
 	}
-	if !in.uiaOwnedByBound(w, found) {
-		releaseUIA(found)
+
+	if found == nil {
 		releaseUIA(w)
 		releaseUIA(a)
 		return nil, nil, nil, cleanup
@@ -200,6 +220,75 @@ func (in *winInput) uiaElementAt(pt FloatPoint) (auto, walker, el uiaObj, cleanu
 	return a, w, found, cleanup
 }
 
+// uiaHitTestSubtree performs a bounded ControlView geometry walk under rootEl,
+// returning a +1 retained reference to the smallest-area deepest element covering pt.
+func uiaHitTestSubtree(walker, rootEl uiaObj, pt FloatPoint) uiaObj {
+	const (
+		maxVisited = 400
+		maxDepth   = 18
+	)
+	visited := 0
+	var (
+		best      uiaObj
+		bestArea  = math.MaxFloat64
+		bestDepth = -1
+	)
+	var walk func(node uiaObj, depth int)
+	walk = func(node uiaObj, depth int) {
+		if node == nil || depth > maxDepth || visited >= maxVisited {
+			return
+		}
+		visited++
+		var r winRect
+		hasBounds := false
+		if callUIA(node, uiaElCurrentBoundingRect, uintptr(unsafe.Pointer(&r))) == 0 && r.w() > 0 && r.h() > 0 {
+			hasBounds = true
+		}
+		contains := hasBounds &&
+			pt.X >= float64(r.Left)-1 && pt.Y >= float64(r.Top)-1 &&
+			pt.X <= float64(r.Right)+1 && pt.Y <= float64(r.Bottom)+1
+		if hasBounds && !contains && node != rootEl {
+			var ct int32
+			_ = callUIA(node, uiaElCurrentControlType, uintptr(unsafe.Pointer(&ct)))
+			if ct != uiaCtrlWindow && ct != uiaCtrlPane && ct != uiaCtrlDocument && ct != uiaCtrlGroup && ct != uiaCtrlCustom {
+				return
+			}
+			if pt.X < float64(r.Left)-4 || pt.Y < float64(r.Top)-4 || pt.X > float64(r.Right)+4 || pt.Y > float64(r.Bottom)+4 {
+				return
+			}
+		}
+		if contains && node != rootEl {
+			area := float64(r.w()) * float64(r.h())
+			if area < bestArea || (area == bestArea && depth >= bestDepth) {
+				if best != nil {
+					releaseUIA(best)
+				}
+				callUIA(node, uiaAddRef)
+				best = node
+				bestArea = area
+				bestDepth = depth
+			}
+		}
+		var child uiaObj
+		if callUIA(walker, walkerGetFirstChild, uintptr(unsafe.Pointer(node)), uintptr(unsafe.Pointer(&child))) != 0 || child == nil {
+			return
+		}
+		for child != nil {
+			if visited < maxVisited {
+				walk(child, depth+1)
+			}
+			var next uiaObj
+			if visited < maxVisited {
+				_ = callUIA(walker, walkerGetNextSibling, uintptr(unsafe.Pointer(child)), uintptr(unsafe.Pointer(&next)))
+			}
+			releaseUIA(child)
+			child = next
+		}
+	}
+	walk(rootEl, 0)
+	return best
+}
+
 func (in *winInput) uiaOwnedByBound(walker, el uiaObj) bool {
 	cur := el
 	var owned []uiaObj
@@ -208,11 +297,10 @@ func (in *winInput) uiaOwnedByBound(walker, el uiaObj) bool {
 			releaseUIA(o)
 		}
 	}()
-	for depth := 0; cur != nil && depth < 12; depth++ {
+	for depth := 0; cur != nil && depth < 24; depth++ {
 		var hwnd uintptr
 		if callUIA(cur, uiaElCurrentNativeHWND, uintptr(unsafe.Pointer(&hwnd))) == 0 && hwnd != 0 {
-			root, _, _ := procGetAncestor.Call(hwnd, gaRoot)
-			return windows.HWND(root) == in.hwnd || windows.HWND(hwnd) == in.hwnd
+			return isBoundOrOwnedPopup(windows.HWND(hwnd), in.hwnd, in.window.PID)
 		}
 		var parent uiaObj
 		if callUIA(walker, walkerGetParent, uintptr(unsafe.Pointer(cur)), uintptr(unsafe.Pointer(&parent))) != 0 || parent == nil {
@@ -267,25 +355,33 @@ func (in *winInput) pressUIA(pt FloatPoint) (method string, ok bool) {
 			}
 		}()
 
+		var elems []uiaObj
+		var nodes []uiaAncestorNode
 		cur := el
-		for depth := 0; cur != nil && depth < 5; depth++ {
+		for depth := 0; cur != nil && depth < uiaMaxAscentDepth; depth++ {
 			var ct int32
 			_ = callUIA(cur, uiaElCurrentControlType, uintptr(unsafe.Pointer(&ct)))
-			if uiaWholeControls[ct] || ct == uiaCtrlEdit {
+			node := uiaAncestorNode{
+				ControlType:   ct,
+				IsWhole:       uiaWholeControls[ct],
+				IsEdit:        ct == uiaCtrlEdit,
+				IsKnownAction: uiaActionControls[ct],
+			}
+			if node.IsWhole || node.IsEdit {
+				elems = append(elems, cur)
+				nodes = append(nodes, node)
 				break
 			}
 			var r winRect
-			if callUIA(cur, uiaElCurrentBoundingRect, uintptr(unsafe.Pointer(&r))) == 0 {
-				w, h := float64(r.w()), float64(r.h())
-				if w > 0 && h > 0 && w*h > limit {
-					break
-				}
+			if callUIA(cur, uiaElCurrentBoundingRect, uintptr(unsafe.Pointer(&r))) == 0 && r.w() > 0 && r.h() > 0 {
+				node.HasBounds = true
+				node.X, node.Y, node.W, node.H = float64(r.Left), float64(r.Top), float64(r.w()), float64(r.h())
 			}
-			if m, fired := tryUIAPressPatterns(cur, uiaActionControls[ct]); fired {
-				method, ok = m, true
-				in.Point(pt, true)
-				in.Point(pt, false)
-				return
+			node.ActionMethod = probeUIAPressPattern(cur, node.IsKnownAction)
+			elems = append(elems, cur)
+			nodes = append(nodes, node)
+			if node.ActionMethod != "" && node.IsKnownAction {
+				break
 			}
 			var parent uiaObj
 			if callUIA(walker, walkerGetParent, uintptr(unsafe.Pointer(cur)), uintptr(unsafe.Pointer(&parent))) != 0 || parent == nil {
@@ -294,11 +390,54 @@ func (in *winInput) pressUIA(pt FloatPoint) (method string, ok bool) {
 			parents = append(parents, parent)
 			cur = parent
 		}
+
+		idx := pickUIAPressIndex(nodes, pt, limit)
+		if idx < 0 || idx >= len(elems) {
+			return
+		}
+		chosen := elems[idx]
+		// Scroll virtualized/off-viewport items into view before invoking, matching macOS AXScrollToVisible.
+		var scrollItem uiaObj
+		if callUIA(chosen, uiaElGetCurrentPatternAs, uiaPatternScrollItem, uintptr(unsafe.Pointer(&iidUIAScrollItem)), uintptr(unsafe.Pointer(&scrollItem))) == 0 && scrollItem != nil {
+			_ = callUIA(scrollItem, uiaScrollItemIntoView)
+			releaseUIA(scrollItem)
+		}
+		if m, fired := fireUIAPressPatterns(chosen, nodes[idx].IsKnownAction); fired {
+			method, ok = m, true
+			in.Point(pt, true)
+			in.Point(pt, false)
+		}
 	})
 	return method, ok
 }
 
-func tryUIAPressPatterns(el uiaObj, isKnownControl bool) (string, bool) {
+func probeUIAPressPattern(el uiaObj, isKnownControl bool) string {
+	var pat uiaObj
+	if callUIA(el, uiaElGetCurrentPatternAs, uiaPatternInvoke, uintptr(unsafe.Pointer(&iidUIAInvoke)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
+		releaseUIA(pat)
+		return "uia_invoke"
+	}
+	pat = nil
+	if callUIA(el, uiaElGetCurrentPatternAs, uiaPatternToggle, uintptr(unsafe.Pointer(&iidUIAToggle)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
+		releaseUIA(pat)
+		return "uia_toggle"
+	}
+	pat = nil
+	if callUIA(el, uiaElGetCurrentPatternAs, uiaPatternSelectionItem, uintptr(unsafe.Pointer(&iidUIASelectionItem)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
+		releaseUIA(pat)
+		return "uia_select"
+	}
+	if isKnownControl {
+		pat = nil
+		if callUIA(el, uiaElGetCurrentPatternAs, uiaPatternExpandCollapse, uintptr(unsafe.Pointer(&iidUIAExpandCollapse)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
+			releaseUIA(pat)
+			return "uia_expand"
+		}
+	}
+	return ""
+}
+
+func fireUIAPressPatterns(el uiaObj, isKnownControl bool) (string, bool) {
 	var pat uiaObj
 	if callUIA(el, uiaElGetCurrentPatternAs, uiaPatternInvoke, uintptr(unsafe.Pointer(&iidUIAInvoke)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
 		defer releaseUIA(pat)
@@ -339,8 +478,8 @@ func tryUIAPressPatterns(el uiaObj, isKnownControl bool) (string, bool) {
 }
 
 // TypeAt writes text via UIA ValuePattern when the bound window is a modern
-// toolkit (Chromium/Electron/UWP/WinUI3/WPF) where PostMessage(WM_CHAR) is
-// ignored. Classic Win32 apps continue using WM_CHAR/WM_PASTE.
+// toolkit (Chromium/Electron/UWP/WinUI3/WPF/Gecko/Qt) where PostMessage(WM_CHAR)
+// is ignored. Classic Win32 apps continue using WM_CHAR/WM_PASTE.
 func (in *winInput) TypeAt(pt FloatPoint, text string, paste bool) (method string, ok bool, err error) {
 	if text == "" || paste || !isModernWindow(in.hwnd) {
 		return "", false, nil
@@ -363,7 +502,7 @@ func (in *winInput) TypeAt(pt FloatPoint, text string, paste bool) (method strin
 		}()
 
 		cur := el
-		for depth := 0; cur != nil && depth < 5; depth++ {
+		for depth := 0; cur != nil && depth < uiaMaxAscentDepth; depth++ {
 			var pat uiaObj
 			if callUIA(cur, uiaElGetCurrentPatternAs, uiaPatternValue, uintptr(unsafe.Pointer(&iidUIAValue)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
 				var ro int32
@@ -443,7 +582,7 @@ func (in *winInput) ScrollNamed(pt FloatPoint, dx, dy int) (method string, ok bo
 		}
 
 		cur := el
-		for depth := 0; cur != nil && depth < 8; depth++ {
+		for depth := 0; cur != nil && depth < uiaMaxAscentDepth; depth++ {
 			var pat uiaObj
 			if callUIA(cur, uiaElGetCurrentPatternAs, uiaPatternScroll, uintptr(unsafe.Pointer(&iidUIAScroll)), uintptr(unsafe.Pointer(&pat))) == 0 && pat != nil {
 				fired := false

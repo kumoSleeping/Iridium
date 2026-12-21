@@ -188,7 +188,11 @@ export function fromServer(list: Session[]): Session[] {
 
 /** The remote node rows the stream brought: settled remote changes dropped, pending ones kept over it. */
 export function fromServerNodeRows(nr: NodeRows): NodeRows {
-  const norm: NodeRows = { guilds: nr.guilds ?? [], channels: nr.channels ?? [] };
+  const norm: NodeRows = {
+    guilds: nr.guilds ?? [],
+    channels: nr.channels ?? [],
+    ...(nr.nodes ? { nodes: nr.nodes } : {}),
+  };
   serverNodes = norm;
   for (const c of changes) if (c.done && settledIn(c)) changes.delete(c);
   return overNodeRows(norm);

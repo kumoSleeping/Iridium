@@ -10,7 +10,7 @@ import { firstScreen, fresh, nodeStateAhead, stateAhead, type Chat, type Draft a
 import { NO_ME, useMe, useWhoList, useWorkspaces } from "../data";
 import { t } from "../i18n";
 import { useList, useSession } from "../store";
-import { isFar } from "../node";
+import { farNode, isFar } from "../node";
 import { drafts, opened } from "../stream";
 import { selfNode } from "../who";
 import { Activity } from "./atwork";
@@ -57,7 +57,11 @@ export function useRecord(id: string, chat: Chat, asGiven = false) {
     const more = () => void (log.loaded || isFar(id) ? log.newer() : firstScreen(id, chat, undefined, true).then(() => (log.loaded ? undefined : log.newer()))).then(() => live && changed(), () => {});
     if (!fresh(log.came)) more();
     const hear = (d: { session: string }) => d.session === id && (log.wrote(d as never), changed());
-    const back = () => (log.dropDrafts(), more());
+    const back = (node?: string) => {
+      if (node && node !== farNode(id)) return;
+      log.dropDrafts();
+      more();
+    };
     drafts.add(hear);
     opened.add(back);
     return () => {

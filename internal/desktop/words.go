@@ -50,6 +50,7 @@ var enWords = map[string]string{
 	"添加服务器…":     "Add server…",
 	"退出":         "Quit",
 	"连接中":        "Connecting",
+	"连接中（应用更新）": "Connecting (updating)",
 	"重试":         "Retry",
 	"已停止":        "Stopped",
 	"启动中":        "Starting",

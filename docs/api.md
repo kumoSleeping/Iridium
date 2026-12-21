@@ -130,7 +130,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `POST /v1/internal/guilds` | `NewGuild{name?, path?}` → `Workspace` | 群名和目录至少填一项。只填群名时，新频道默认用本机 `~/Iridium`。只填目录时，默认用目录名。`path` 仅支持本机现在在的文件夹，写成地点（`/@ir/host@<节点>/<路径>`）；非访客可建，别的 Iridium 或接入电脑上的文件夹均回 403 `outside`。没有这个文件夹 422 `no_such_path`，已有这个文件夹的组 409。清掉这个文件夹“删过组”的标记；未分组里（不是手动放进去的）落在它下面的行归进来。 |
+| `POST /v1/internal/guilds` | `NewGuild{name?, path?}` → `Workspace` | 群名和目录至少填一项。只填群名时，新频道使用本机默认工作目录（初始为 `~/Iridium`）。只填目录时，默认用目录名。`path` 仅支持本机现在在的文件夹，写成地点（`/@ir/host@<节点>/<路径>`）；非访客可建，别的 Iridium 或接入电脑上的文件夹均回 403 `outside`。没有这个文件夹 422 `no_such_path`，已有这个文件夹的组 409。清掉这个文件夹“删过组”的标记；未分组里（不是手动放进去的）落在它下面的行归进来。 |
 | `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, path?, position?}` → `{ok}` | `path` 可绑定或更换目录，传空串只解绑，组内频道保留。`name` 改名。`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
 | `GET /v1/internal/actors?node=<节点>` | → `ActorList` | 严格只读列出已批准的 Bot、频道脚本与定时唤醒（不含令牌与脚本源码）；带 `node` 时转发到对应节点（`Member` 可读，无跨节点写接口） |
 | `GET / PUT / DELETE /v1/internal/guilds/{id}/avatar` | 图片或 JSON 中的 `avatar` | 看得到群组即可读头像，设置和删除头像需要本机使用权。图片格式和大小限制同频道头像。 |
@@ -314,8 +314,8 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET`、`PATCH /v1/internal/members/{who}` | 一个成员的资料卡 |
 | `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡。改工作目录可传 `cwd`，或用 `channel.update` 的 `_data.cwd`。本频道新建且仍沿用原目录的本机 Agent 随之切换。单独改会话目录用 `PATCH /v1/internal/sessions/{id}`。运行中的进程下一轮收到新目录提示，下次启动时切换进程目录。 |
 | `POST /v1/internal/recall` | 跨频道搜消息 |
-| `GET /v1/internal/storage` | 本机存储快照、任务状态、可清理条数和体积。仅有本机使用权的人。 |
-| `POST /v1/internal/storage` | 同上权限。`{action:"scan",agent?,days?,keep?}` 异步统计（默认全部、30 天、保留 3 份），202 后轮询 GET。清理传快照的 `plan` 和 `action`（`thumbs/backups/logs/links/vacuum/repair/purge`），15 分钟内限本人一次。`purge` 另传 `confirm:"DELETE"`，限明确归档且停用、无人持有的本机托管会话；私有存储只删 Iridium 记录。 |
+| `GET /v1/internal/storage` | 本机存储快照、清理任务和 `locations`。后者含生效的 `scratch`、`cache`，默认的 `defaultScratch`、`defaultCache`，以及 `goCache`（空串沿用环境）。限具备本机 Bash 权限的管理员。 |
+| `POST /v1/internal/storage` | 同上权限。`{action:"locations",scratch,cache,goCache}` 同时设置三个目录，均为服务器上的绝对路径或空串（恢复默认），成功后重新扫描才能清理。维护期间返回 409。`{action:"scan",agent?,days?,keep?}` 异步统计（默认全部、30 天、保留 3 份），202 后轮询 GET。清理传快照的 `plan` 和 `action`（`thumbs/backups/logs/links/vacuum/repair/purge`），15 分钟内限本人一次。`purge` 另传 `confirm:"DELETE"`，限明确归档且停用、无人持有的本机托管会话；私有存储只删 Iridium 记录。 |
 | `GET /v1/internal/harness` | 本机 CLI 的安装来源、版本、可用操作、运行数、任务阶段和错误。pi 和 dsh 的 `addons` 列出额度插件，`installed` 表示已登记，`version` 为读到的实际版本，`other` 为另行管理的来源。限 Admin[Bash] 或代其执行的 Agent。 |
 | `POST /v1/internal/harness` | 同上权限。管理 CLI 传 `{agent, action, stopIdle?}`，操作为 `check/install/upgrade/reinstall/uninstall`。操作程序时不可有回合或审批，停空闲进程须明确 `stopIdle:true`。安装额度插件传 `{"agent":"pi","action":"addon-install","addon":"usage"}`，移除用 `addon-remove`。pi 管理用户级 `pi-usage-for-iridium`，`agent` 换成 `dsh` 则管理 `sdk` 配置下的 `dsh-usage-for-iridium`。插件变更在新会话生效，已有会话继续运行。`other` 非空时在原安装位置管理。所有操作返回 202 后轮询 GET，同一 Agent 同时只能执行一项。 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |

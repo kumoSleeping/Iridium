@@ -17,8 +17,11 @@ export const drafts = new Set<(d: DraftEvent) => void>();
 export type SatoriEvent = { type: string; channel?: { id: string }; guild?: { id: string; name?: string }; message?: { id: string; content: string; created_at?: number; updated_at?: number; user?: SatoriUser; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; writing?: boolean; wait?: WaitNote; buttons?: ReplyButton[] } }; user?: { id: string; name?: string; _data?: { node?: string } }; emoji?: { id: string; name?: string }; _data?: { kind?: string } };
 /** Told each Satori event: what was said in the channels this login sees (chat/channel). */
 export const events = new Set<(e: SatoriEvent) => void>();
-/** Told each time the stream opens, which it may have been down: drafts go, new blocks are fetched. */
-export const opened = new Set<() => void>();
+/** Told each time the stream opens (node undefined) or a linked node comes back online (node ID):
+ *  drafts go, new blocks and views are fetched. */
+export const opened = new Set<(node?: string) => void>();
+/** Notifies opened listeners that linked node id transitioned back to online. */
+export const notifyNodeOpened = (node: string) => opened.forEach((f) => f(node));
 
 let ws: WebSocket | null = null;
 let session: string | null = null;

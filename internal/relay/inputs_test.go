@@ -729,14 +729,14 @@ func TestAuthorPlatformInChannelWords(t *testing.T) {
 	linkPerson := ident.PersonOf(farNode, "kumo2")
 	botUser := ident.BotOf(self, "qqbot", "u42")
 
-	seq1 := g.ev.Input("c1", "i1", "local hello", satori.User{ID: localPerson, Name: "kumo"}, "")
+	seq1, _ := g.ev.Input("c1", "i1", "local hello", satori.User{ID: localPerson, Name: "kumo"}, "")
 	_ = seq1
 	g.ev.Input("c1", "i2", "link hello", satori.User{ID: linkPerson, Name: "kumo"}, "")
 	g.ev.Input("c1", "i3", "bot hello", satori.User{ID: botUser, Name: "alice"}, "")
 	g.ev.Said("c1", "b", "agent hello", "", channel.Data{Final: true})
 
 	// Deliver a calling message from the Link speaker so both history and Calling are checked.
-	callSeq := g.ev.Input("c1", "i4", "@a ping from link", satori.User{ID: linkPerson, Name: "kumo"}, "")
+	callSeq, _ := g.ev.Input("c1", "i4", "@a ping from link", satori.User{ID: linkPerson, Name: "kumo"}, "")
 	n := len(g.ss.given("a"))
 	if _, err := g.r.Deliver(context.Background(), Delivery{
 		Channel: "c1", To: "a", Seq: callSeq, Said: "@a ping from link", From: linkPerson,

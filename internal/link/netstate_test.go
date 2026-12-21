@@ -373,3 +373,93 @@ func pickBindableAddr(exclude netip.Addr) netip.Addr {
 	}
 	return netip.Addr{}
 }
+
+func TestCurrentNetsFieldsSortMergeAndPeerVia(t *testing.T) {
+	oldLB := readLoopback
+	t.Cleanup(func() { readLoopback = oldLB })
+	readLoopback = func() []netIface {
+		return []netIface{{
+			Name:  "lo",
+			Addrs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("::1/128")},
+		}}
+	}
+
+	ifaces := []netIface{
+		{
+			Name:  "br0", // sorts alphabetically before wlan0, but has no gateway -> must come after gatewayed nets
+			Addrs: []netip.Prefix{netip.MustParsePrefix("172.16.0.1/16")},
+		},
+		{
+			Name:    "eth0",
+			NetName: "eth0", // same as iface name -> cleared
+			HasGW:   true,
+			GW:      "00:00:5e:00:53:01",
+			Addrs:   []netip.Prefix{netip.MustParsePrefix("10.10.0.2/24")},
+		},
+		{
+			Name:    "wlan0",
+			NetName: "Office",
+			HasGW:   true,
+			GW:      "00:00:5e:00:53:01", // same gateway MAC as eth0 -> merged
+			Addrs:   []netip.Prefix{netip.MustParsePrefix("10.10.0.3/24")},
+		},
+		{
+			Name:  "tun0",
+			HasGW: false,
+			Addrs: []netip.Prefix{netip.MustParsePrefix("100.64.0.9/32")},
+		},
+	}
+
+	snap := buildSnapshot(ifaces, DirectConfig{On: true})
+	if len(snap.current) != 3 {
+		t.Fatalf("len(current) = %d, want 3: %+v", len(snap.current), snap.current)
+	}
+	want0 := api.DirectNet{GW: "00:00:5e:00:53:01", Name: "Office", If: "eth0 wlan0", Addrs: []string{"10.10.0.2/24", "10.10.0.3/24"}}
+	if snap.current[0].GW != want0.GW || snap.current[0].Name != want0.Name || snap.current[0].If != want0.If || !slices.Equal(snap.current[0].Addrs, want0.Addrs) {
+		t.Fatalf("current[0] = %+v, want %+v", snap.current[0], want0)
+	}
+	if snap.current[1].GW != "if:br0" || snap.current[1].If != "br0" || snap.current[1].Name != "" || !slices.Equal(snap.current[1].Addrs, []string{"172.16.0.1/16"}) {
+		t.Fatalf("current[1] = %+v, want if:br0", snap.current[1])
+	}
+	if snap.current[2].GW != "if:tun0" || snap.current[2].If != "tun0" || !slices.Equal(snap.current[2].Addrs, []string{"100.64.0.9/32"}) {
+		t.Fatalf("current[2] = %+v, want if:tun0", snap.current[2])
+	}
+
+	// PeerVia: exact NIC for multi-NIC gateway, loopback via readLoopback, nil on public.
+	m, err := New("", fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	d := m.ensureDirect()
+	d.mu.Lock()
+	d.on = true
+	d.mu.Unlock()
+	d.netMu.Lock()
+	d.snap = snap
+	d.netMu.Unlock()
+
+	attach := func(app string, direct bool, localIP netip.Addr) {
+		here, there := net.Pipe()
+		t.Cleanup(func() { _ = there.Close() })
+		next := m.peerNext()
+		go func() { _ = m.attachPeer(app, "node-"+app, here, false, direct) }()
+		<-next
+		m.peers.mu.Lock()
+		m.peers.conns[app].localIP = localIP
+		m.peers.mu.Unlock()
+	}
+	attach("lan", true, netip.MustParseAddr("10.10.0.2"))
+	attach("lo-peer", true, netip.MustParseAddr("127.0.0.1"))
+	attach("pub", false, netip.MustParseAddr("10.10.0.2"))
+
+	if got := m.PeerVia("lan"); got == nil || got.If != "eth0" || got.Addr != "10.10.0.2/24" {
+		t.Fatalf("PeerVia(lan) = %+v, want eth0 10.10.0.2/24", got)
+	}
+	if got := m.PeerVia("lo-peer"); got == nil || got.If != "lo" || got.Addr != "127.0.0.1/8" {
+		t.Fatalf("PeerVia(lo-peer) = %+v, want lo 127.0.0.1/8", got)
+	}
+	if got := m.PeerVia("pub"); got != nil {
+		t.Fatalf("PeerVia(pub) = %+v, want nil", got)
+	}
+}

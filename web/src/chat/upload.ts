@@ -23,9 +23,32 @@ async function hashInto(h: Sha256, f: File, from: number, to: number, signal?: A
   }
 }
 
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => (clearTimeout(timer), reject(signal?.reason));
+    const timer = setTimeout(() => (signal?.removeEventListener("abort", onAbort), resolve()), ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 /** What the server has, from a 409's body (an offset that was not its own). */
 const received = (e: unknown) => (e instanceof ApiError && e.status === 409 ? (e.body as Partial<Upload> | undefined)?.received : undefined);
+/** Peer node is restarting for an update (503 node_updating): pause and retry without counting failures. */
+const isNodeUpdating = (e: unknown) =>
+  e instanceof ApiError && e.status === 503 && (e.body as { code?: unknown } | undefined)?.code === "node_updating";
+
+/** Repeats call while the peer answers 503 node_updating, pausing 1 s each time without counting failures. */
+async function untilUp<T>(call: () => Promise<T>, signal?: AbortSignal, onRetry?: () => Promise<void>): Promise<T> {
+  while (true) {
+    signal?.throwIfAborted();
+    try {
+      return await call();
+    } catch (e) {
+      if (signal?.aborted || !isNodeUpdating(e)) throw e;
+      await pause(1000, signal);
+      await onRetry?.();
+    }
+  }
+}
 
 /** An upload of f for session given up before it was whole (its file taken off the composer): the
  *  task kept for it is forgotten here and cancelled at the server; it was left at both. */
@@ -45,7 +68,7 @@ export async function upload(session: string, f: File, progress: (sent: number, 
   let at = 0;
   if (id) {
     try {
-      const u = await api.uploadAt(id);
+      const u = await untilUp(() => api.uploadAt(id!), signal);
       if (u.done && u.file) return (keep(key, null), u.file);
       at = u.received;
     } catch (e) {
@@ -54,7 +77,7 @@ export async function upload(session: string, f: File, progress: (sent: number, 
     }
   }
   if (!id) {
-    id = (await api.upload(session, { name: f.name, size: f.size })).id;
+    id = (await untilUp(() => api.upload(session, { name: f.name, size: f.size }), signal)).id;
     keep(key, id);
     at = 0;
   }
@@ -75,10 +98,17 @@ export async function upload(session: string, f: File, progress: (sent: number, 
   };
   while (at < f.size) {
     signal?.throwIfAborted();
-    const end = Math.min(f.size, at + chunk);
     const t0 = performance.now();
     try {
-      const r = await api.uploadChunk(id, at, f.slice(at, end), signal);
+      const r = await untilUp(
+        async () => (at >= f.size ? { received: at } : api.uploadChunk(id, at, f.slice(at, Math.min(f.size, at + chunk)), signal)),
+        signal,
+        async () => {
+          try {
+            await goTo((await api.uploadAt(id)).received);
+          } catch {}
+        },
+      );
       const got = Math.min(r.received, f.size);
       chunk = nextChunk(got - at, performance.now() - t0);
       await goTo(got);
@@ -91,7 +121,7 @@ export async function upload(session: string, f: File, progress: (sent: number, 
         continue;
       }
       if ((e instanceof ApiError && e.status < 500) || ++fails >= 3) throw e;
-      await pause(1000 * fails);
+      await pause(1000 * fails, signal);
       // Where the server is now: the chunk may have landed, or part of it, its answer lost.
       try {
         await goTo((await api.uploadAt(id)).received);
@@ -100,7 +130,7 @@ export async function upload(session: string, f: File, progress: (sent: number, 
     }
   }
   try {
-    const done = await api.uploadDone(id, h.hex());
+    const done = await untilUp(() => api.uploadDone(id, h.hex()), signal);
     keep(key, null);
     return done.file!;
   } catch (e) {

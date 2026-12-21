@@ -107,6 +107,7 @@ func TestSatori(t *testing.T) {
 	t.Parallel()
 	l := startWith(t, func(_ *Server, _ config.Config, _ string) {})
 	app := l.newApp("bridge")
+	l.setBotOwner(app.App.ID)
 
 	// A login the first time: login_pending, as anywhere; allowed, it speaks.
 	if code, e := l.satoriCall(app, "alice", "login.get", nil, nil); code != 403 || e.Code != "login_pending" {

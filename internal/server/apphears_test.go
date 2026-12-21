@@ -93,6 +93,7 @@ func TestAppTurnLaunch(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
 	bot := l.newApp("bot")
+	l.setBotOwner(bot.App.ID)
 	l.nameIn(room, bot.App.ID)
 	if code, _ := l.send(bot.Token, room, api.Send{Text: "@" + nick + " hi"}); code != 200 {
 		t.Fatalf("the app wakes the agent: %d", code)

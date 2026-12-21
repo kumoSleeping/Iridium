@@ -121,6 +121,9 @@ func TestLinkDirectEndToEnd(t *testing.T) {
 
 	// Default off: connected over public path and zero direct port persisted.
 	v := waitLink("public connected", func(v serverlink.View) bool { return v.Connected && v.Path == "public" })
+	if v.Via != nil {
+		t.Fatalf("expected Via nil on public path, got %+v", v.Via)
+	}
 	if a.s.links.DirectPort() != 0 || b.s.links.DirectPort() != 0 {
 		t.Fatalf("expected direct disabled by default, ports a=%d b=%d", a.s.links.DirectPort(), b.s.links.DirectPort())
 	}
@@ -155,15 +158,60 @@ func TestLinkDirectEndToEnd(t *testing.T) {
 			break
 		}
 	}
+	if v.Via == nil || (v.Via.Addr != "127.0.0.1/8" && v.Via.Addr != "::1/128") || v.Via.If == "" {
+		t.Fatalf("expected A's ServerLink.Via loopback with iface, got %+v", v.Via)
+	}
 	if peerApp == nil || !peerApp.Online || peerApp.Path != "direct" {
 		t.Fatalf("expected B's App row online over direct, got %+v", peerApp)
 	}
-	t.Logf("upgraded: A.path=%s A.lat=%dms B.path=%s B.lat=%dms", v.Path, v.Latency, peerApp.Path, peerApp.Latency)
+	if peerApp.Via == nil || (peerApp.Via.Addr != "127.0.0.1/8" && peerApp.Via.Addr != "::1/128") || peerApp.Via.If == "" {
+		t.Fatalf("expected B's App.Via loopback with iface, got %+v", peerApp.Via)
+	}
+	// Verify adminBash gating on /apps, /serverlinks, and /settings.
+	// Note: store.ChangeAccess promotes host Admin to Bash=true (internal/store/access.go), so
+	// worker (Member: Admin=false, Bash=true) is the highest non-adminBash tier.
+	var adminLinks []serverlink.View
+	a.want(200, "socket", "GET", "/v1/internal/serverlinks", nil, &adminLinks)
+	if len(adminLinks) == 0 || adminLinks[0].Via == nil || (adminLinks[0].Via.Addr != "127.0.0.1/8" && adminLinks[0].Via.Addr != "::1/128") {
+		t.Fatalf("admin GET /serverlinks missing Via: %+v", adminLinks)
+	}
+	worker := a.addGuest("worker")
+	if err := a.s.setHostAccess(worker, store.Access{Harness: []string{"claude"}, All: true}); err != nil {
+		t.Fatal(err)
+	}
+	var workerSt api.Settings
+	if code := a.asLogin(a.s.webToken, worker, "GET", "/v1/internal/settings", nil, &workerSt); code != 200 {
+		t.Fatalf("worker GET settings: %d", code)
+	}
+	if len(workerSt.LinkDirect.Current) != 0 {
+		t.Fatalf("worker saw linkDirect.current: %+v", workerSt.LinkDirect.Current)
+	}
+	var workerApps api.Apps
+	if code := a.asLogin(a.s.webToken, worker, "GET", "/v1/internal/apps", nil, &workerApps); code != 200 {
+		t.Fatalf("worker GET apps: %d", code)
+	}
+	for _, ln := range workerApps.Links {
+		if ln.Via != nil {
+			t.Fatalf("worker saw Links.Via: %+v", ln.Via)
+		}
+	}
+	for _, ap := range workerApps.Apps {
+		if ap.Via != nil {
+			t.Fatalf("worker saw Apps.Via: %+v", ap.Via)
+		}
+	}
+	if code := a.asLogin(a.s.webToken, worker, "GET", "/v1/internal/serverlinks", nil, nil); code != 403 {
+		t.Fatalf("worker GET serverlinks: %d, want 403", code)
+	}
+	t.Logf("upgraded: A.path=%s A.lat=%dms A.via=%+v B.path=%s B.lat=%dms B.via=%+v", v.Path, v.Latency, *v.Via, peerApp.Path, peerApp.Latency, *peerApp.Via)
 
 	// Disable on both: listeners stop and connection falls back to public.
 	a.want(200, "socket", "PUT", "/v1/internal/settings", api.SettingsPatch{LinkDirect: &api.LinkDirectPatch{On: &off}}, &stA)
 	b.want(200, "socket", "PUT", "/v1/internal/settings", api.SettingsPatch{LinkDirect: &api.LinkDirectPatch{On: &off}}, &stB)
 	v = waitLink("fallback to public", func(v serverlink.View) bool { return v.Connected && v.Path == "public" })
+	if v.Via != nil {
+		t.Fatalf("expected Via nil after fallback to public, got %+v", v.Via)
+	}
 	t.Logf("fell back: A.path=%s A.lat=%dms", v.Path, v.Latency)
 }
 

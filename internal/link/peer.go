@@ -147,8 +147,9 @@ type peers struct {
 	conns map[string]*peerConn
 	// next is closed as a connection comes up (and made anew): what waits to dial that Iridium
 	// again dials at once (dial, driveSessions).
-	next   chan struct{}
-	direct *directManager
+	next     chan struct{}
+	direct   *directManager
+	updating map[string]*updatingEntry
 }
 
 // peerNext is closed as the next connection comes up.
@@ -314,6 +315,7 @@ func (m *Manager) attachPeer(app, dialer string, c net.Conn, client, direct bool
 		}
 		drain = was != nil && !was.s.IsClosed() && !probeFailed && ((direct && !was.direct) || (direct == was.direct && was.dialer != dialer))
 		m.peers.conns[app] = pc
+		m.clearUpdatingLocked(app)
 		next = m.peers.next
 		m.peers.next = make(chan struct{})
 		m.peers.mu.Unlock()
@@ -496,11 +498,18 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 			_ = m.AttachPeer(l.App, m.local.Node(), websocket.NetConn(ctx, ws, websocket.MessageBinary), true)
 			continue
 		case handoff.Starting(resp):
+			if l.App != "" {
+				m.MarkUpdating(l.App)
+			}
 			wait = time.Second
 		case resp != nil && resp.StatusCode == http.StatusNotFound:
 			wait = time.Minute // an older Iridium: offline until it upgrades
 		default:
-			wait = min(wait*2, BackoffMax)
+			if l.App != "" && m.PeerUpdating(l.App) {
+				wait = time.Second
+			} else {
+				wait = min(wait*2, BackoffMax)
+			}
 		}
 		if ctx.Err() == nil && err.Error() != said {
 			said = err.Error()
@@ -560,11 +569,18 @@ func (m *Manager) closePeers() {
 	for _, pc := range m.peers.conns {
 		cs = append(cs, pc)
 	}
+	for app, e := range m.peers.updating {
+		if e != nil && e.timer != nil {
+			e.timer.Stop()
+		}
+		delete(m.peers.updating, app)
+	}
 	m.peers.mu.Unlock()
 	if d != nil {
 		d.stop()
 	}
 	for _, pc := range cs {
+		_ = pc.s.GoAway()
 		pc.s.Close()
 	}
 }

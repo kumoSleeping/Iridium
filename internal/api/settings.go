@@ -29,7 +29,11 @@ type Settings struct {
 type DirectNet struct {
 	GW   string `json:"gw"`
 	Name string `json:"name,omitempty"`
-	Auto bool   `json:"auto,omitempty"` // true on Windows Private / Domain networks
+	// If is the interface name for display; when multiple NICs share one gateway MAC it may contain
+	// space-separated interface names.
+	If    string   `json:"if,omitempty"`
+	Addrs []string `json:"addrs,omitempty"`
+	Auto  bool     `json:"auto,omitempty"` // true on Windows Private / Domain networks
 }
 
 // LinkDirectSettings is the direct-link section of Settings.

@@ -450,3 +450,50 @@ func TestResumedMentionWithStatusTagDoesNotDoubleWake(t *testing.T) {
 		t.Fatalf("resumed replay with status tag woke b: %+v", got)
 	}
 }
+
+// Re-posting the same input ID returns the original message without waking the agent again,
+// running BeforeWake, or deleting the original message if routing on the retry would fail.
+func TestPostDuplicateInput(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 1, "a")
+	const inputID = "11111111-1111-1111-1111-111111111111"
+
+	p := person("c1", "@a look")
+	p.ID = inputID
+	first, err := g.r.Post(context.Background(), p)
+	if err != nil || first.Seq != 2 || !first.Said {
+		t.Fatalf("first post: %+v %v", first, err)
+	}
+	if len(g.ss.given("a")) != 1 {
+		t.Fatalf("first post woke a %d times, want 1", len(g.ss.given("a")))
+	}
+	g.wait("heard once", func() bool {
+		g.h.mu.Lock()
+		defer g.h.mu.Unlock()
+		return len(g.h.heard) == 1
+	})
+
+	// Retry with the same input ID, with BeforeWake and a failing May so any code running past
+	// the !isNew early return would either fire BeforeWake or Unsay the original message.
+	beforeWakeRan := false
+	dup := person("c1", "@a look")
+	dup.ID = inputID
+	dup.BeforeWake = func() { beforeWakeRan = true }
+	dup.May = func(string) error { return errors.New("route must not run on duplicate") }
+	second, err := g.r.Post(context.Background(), dup)
+	if err != nil || second.Seq != first.Seq || !second.Said || second.Input != inputID {
+		t.Fatalf("duplicate post: %+v %v", second, err)
+	}
+	if beforeWakeRan {
+		t.Fatal("BeforeWake ran on duplicate input")
+	}
+	if len(g.ss.given("a")) != 1 {
+		t.Fatalf("duplicate post woke a %d times, want 1", len(g.ss.given("a")))
+	}
+	if m, ok := g.log.Get("c1", first.Seq); !ok || m.Text != "@a look" {
+		t.Fatalf("original message missing or altered: ok=%v %+v", ok, m)
+	}
+	if ms, _ := g.log.List("c1", 0, -1, 10); len(ms) != 2 {
+		t.Fatalf("message count = %d, want 2", len(ms))
+	}
+}

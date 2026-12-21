@@ -303,7 +303,7 @@ describe("far channel + invite tabs", () => {
   const HOST_APP = { id: "local", name: "Iridium", host: true, online: true, computer: { os: "linux", arch: "amd64", hostname: "home", agents: [] }, usedToday: 0 } as unknown as App;
   const FAR_APPS = [
     { id: "otae", name: "ir_web", web: true, online: true, usedToday: 0 },
-    { id: "koishi", name: "Koishi", type: "satori", online: true, usedToday: 0 },
+    { id: "koishi", name: "Scout", type: "satori", online: true, owner: { id: "o1", name: "kumo" }, createdAt: 100, usedToday: 0 },
     { id: "starfx", name: "starfx", type: "iridium", online: true, far: true, shares: ["claude"], usedToday: 0 },
   ] as App[];
   const FAR_LOGINS = [
@@ -382,8 +382,8 @@ describe("far channel + invite tabs", () => {
     qc.setQueryData(["roles", "at", "otae"], []);
     const setPeopleSpy = vi
       .spyOn(api, "setPeople")
-      .mockResolvedValueOnce({ channel: FAR, joined: true, members: [{ member: "otae/*" }, { member: "starfx/*" }], apps: [], logins: [] })
-      .mockResolvedValueOnce({ channel: FAR, joined: true, members: [{ member: "*" }], apps: [], logins: [] });
+      .mockResolvedValueOnce({ channel: FAR, joined: true, members: [{ member: "*" }, { member: "otae/koishi/bot1" }], apps: [], logins: [], bots: [{ app: "koishi", id: "bot1", name: "Scout", member: "otae/koishi/bot1", node: "otae", online: true, createdAt: 100 }] })
+      .mockResolvedValueOnce({ channel: FAR, joined: true, members: [{ member: "*" }], apps: [], logins: [], bots: [] });
 
     const host = document.createElement("div");
     document.body.append(host);
@@ -406,32 +406,20 @@ describe("far channel + invite tabs", () => {
         </QueryClientProvider>,
       ),
     );
-    const koishi = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Koishi"));
-    expect(koishi).toBeTruthy();
-    await act(async () => {
-      koishi!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
-      koishi!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
-      koishi!.click();
-    });
-    await act(async () => new Promise((r) => setTimeout(r, 40)));
-    const everyoneItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === t("channel.everyone"));
-    expect(everyoneItem).toBeTruthy();
-    await act(async () => everyoneItem!.click());
+    const scout = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("Scout"));
+    expect(scout).toBeTruthy();
+    // Flat direct toggle: clicking adds otae/koishi/bot1 while keeping "*".
+    await act(async () => scout!.click());
     expect(setPeopleSpy).toHaveBeenCalledTimes(1);
-    const [ch, next] = setPeopleSpy.mock.calls[0]!;
-    expect(ch).toBe(FAR);
-    // Turning off otae/koishi/* from "*" keeps otae/*, starfx/*, and caller home/o1; excludes otae/koishi/*.
-    expect(next).toContain("otae/*");
-    expect(next).toContain("starfx/*");
-    expect(next).not.toContain("otae/koishi/*");
-    expect(next).not.toContain("home/koishi/*");
-    // Wait for setPeople's response to update cached farPeople, then toggle back on: "*" must be preserved from ms.members.
+    expect(setPeopleSpy.mock.calls[0]![0]).toBe(FAR);
+    expect(setPeopleSpy.mock.calls[0]![1]).toEqual(["*", "otae/koishi/bot1"]);
     await act(async () => new Promise((r) => setTimeout(r, 10)));
-    expect(farPeopleOf(qc.getQueryData<ChannelMembers>(["members", FAR]))).toEqual(["otae/*", "starfx/*"]);
-    await act(async () => everyoneItem!.click());
+    expect(farPeopleOf(qc.getQueryData<ChannelMembers>(["members", FAR]))).toEqual(["*", "otae/koishi/bot1"]);
+    // Clicking again removes otae/koishi/bot1 while keeping "*".
+    await act(async () => scout!.click());
     await act(async () => new Promise((r) => setTimeout(r, 10)));
     expect(setPeopleSpy).toHaveBeenCalledTimes(2);
-    expect(farPeopleOf(qc.getQueryData<ChannelMembers>(["members", FAR]))).toEqual(["*"]);
+    expect(setPeopleSpy.mock.calls[1]![1]).toEqual(["*"]);
     qc.clear();
   });
 });

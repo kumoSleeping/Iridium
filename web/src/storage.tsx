@@ -22,7 +22,22 @@ type QueueItem = {
   samples?: string[];
 };
 type Action = "scan" | "apply" | "vacuum" | "repair" | "purge";
+type Locations = {
+  scratch: string;
+  cache: string;
+  goCache: string;
+  defaultScratch: string;
+  defaultCache: string;
+};
+type Paths = Pick<Locations, "scratch" | "cache" | "goCache">;
+const locationFields = [
+  ["scratch", "space.scratch", "defaultScratch"],
+  ["cache", "space.thumbsPath", "defaultCache"],
+  ["goCache", "space.goCache", null],
+] as const;
+
 type Report = {
+  locations?: Locations;
   plan?: string;
   agent: Agent | "";
   days: number;
@@ -136,6 +151,28 @@ export function StorageRows({ Block }: { Block: ComponentType<{ title?: ReactNod
     }
   };
 
+  const locations = d?.locations;
+  const [draft, setDraft] = useState<Partial<Paths>>({});
+  const dirty = !!locations && locationFields.some(([name]) => draft[name] !== undefined && draft[name] !== locations[name]);
+  const savePaths = async () => {
+    if (!locations || !dirty || busy) return;
+    setPending(true);
+    try {
+      const { scratch, cache, goCache } = { ...locations, ...draft };
+      const updated = await write<Report>("POST", path, {
+        action: "locations", scratch: scratch.trim(), cache: cache.trim(), goCache: goCache.trim(),
+      });
+      await qc.cancelQueries({ queryKey: storageQ.queryKey });
+      qc.setQueryData(storageQ.queryKey, updated);
+      setDraft({});
+      toast(t("manage.saved"));
+    } catch (e) {
+      toast(t("err.config"), { error: true, description: errText(e) });
+    } finally {
+      setPending(false);
+    }
+  };
+
   const queue = d?.queue ?? [];
   const safeItems = queue.filter((it) => it.tier === "safe");
   const cautionItems = queue.filter((it) => it.tier === "caution");
@@ -201,6 +238,42 @@ export function StorageRows({ Block }: { Block: ComponentType<{ title?: ReactNod
   };
 
   return <>
+    {(!d || d.locations) && <Block title={t("space.locations")}>
+      <form onSubmit={(e) => { e.preventDefault(); void savePaths(); }}>
+        {locationFields.map(([name, label, fallback]) => {
+          const value = draft[name] ?? locations?.[name] ?? "";
+          const defaultPath = fallback ? locations?.[fallback] ?? "" : "";
+          return (
+            <div key={name} className="flex min-w-0 flex-col gap-1.5 px-2.5 py-1.5 sm:flex-row sm:items-center sm:gap-3">
+              <label htmlFor={"storage-" + name} className="shrink-0 text-sm">{t(label)}</label>
+              <div className="flex min-w-0 flex-1 items-center gap-1 sm:justify-end">
+                <input
+                  id={"storage-" + name}
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  disabled={busy || !locations}
+                  value={value}
+                  placeholder={fallback ? defaultPath : t("space.environment")}
+                  onChange={(e) => setDraft({ ...draft, [name]: e.target.value })}
+                  className="g-field h-9 min-w-0 flex-1 rounded-md px-2.5 font-mono text-xs text-ink placeholder:text-ink-3 sm:max-w-lg"
+                />
+                <button type="button" className={key} disabled={busy || !value || value === defaultPath}
+                  aria-label={t("space.restorePath", { field: t(label) })}
+                  onClick={() => setDraft({ ...draft, [name]: "" })}>{t("space.defaultPath")}</button>
+              </div>
+            </div>
+          );
+        })}
+        <p className={note}>{t("space.pathScope")}</p>
+        {dirty && <div className="flex justify-end gap-2 px-2.5 py-1">
+          <button type="button" className={key} disabled={pending} onClick={() => setDraft({})}>{t("space.cancel")}</button>
+          <button type="submit" disabled={busy} className="g-press min-h-8 rounded-md bg-ink px-3 text-sm text-on-ink disabled:opacity-50 pointer-coarse:min-h-10">
+            {t("manage.save")}
+          </button>
+        </div>}
+      </form>
+    </Block>}
     <Block title={t("space.filters")}>
       <Field label="Agent">
         <select className="max-w-full bg-transparent" value={agent} disabled={busy} onChange={(e) => choose(e.target.value as Agent | "")}>

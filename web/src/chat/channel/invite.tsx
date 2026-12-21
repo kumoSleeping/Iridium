@@ -105,7 +105,7 @@ export const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ mes
 /** Adds an agent to channel id and keeps the members it answers with; it says hello as it
  *  joins (greet; kumo, 2026-11-16). as: as a role (what
  *  roleStart gives; busy is then "role:<id>"). m: Iridium's computer, for a channel whose folder
- *  is at another: in Iridium's scratch folder, ~/Iridium, the server's default (kumo, 2026-12-03;
+ *  is at another: in Iridium's configured scratch folder (kumo, 2026-12-03;
  *  busy: "/<agent>"); nothing said for it: the old "machine" field went with 0.3, and a body that
  *  has it is refused (400). wake: what wakes it beside its @ (Wake; none given, only its @). attach:
  *  the key it starts with pressed (a button's id, pick.tsx). */
@@ -167,7 +167,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
 export type AddTab = { id: string; face: ReactNode; name: string; body: ReactNode };
 
 /** One tab per node. Show its roles above the available harnesses. */
-export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; tabs?: AddTab[] }) {
+export function AddAgents({ id, wake, setWake, done, tabs = [], footer }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; tabs?: AddTab[]; footer?: ReactNode }) {
   useLang();
   const row = useList()?.find((x) => x.id === id);
   const own = (useSession(id) ?? row)?.computer ?? "";
@@ -263,6 +263,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
           </div>
         )}
       </Tall>
+      {footer}
     </>
   );
 }
@@ -465,10 +466,11 @@ export function AgentLocationRow({ channel, app, done }: { channel: string; app?
     ? (addingAt(channel)?.node === app.id ? addingAt(channel)!.cwd : "")
     : farChannel
       ? (session?.cwd ?? "")
-      : (session && !session.computer && !session.node && session.cwd) || "~/Iridium";
+      : (session && !session.computer && !session.node && session.cwd) || "";
   const rawDir = override?.display ?? defaultDir;
-  const locationText = rawDir ? `${hostName}:${tilde(rawDir)}` : hostName;
-  const fullLocation = rawDir ? `${hostName}:${rawDir}` : hostName;
+  const fallback = app || farChannel ? hostName : `${hostName} ${t("space.defaultFolder")}`;
+  const locationText = rawDir ? `${hostName}:${tilde(rawDir)}` : fallback;
+  const fullLocation = rawDir ? `${hostName}:${rawDir}` : fallback;
   const canPick =
     allGroups &&
     !!filesHandle &&

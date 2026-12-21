@@ -2,11 +2,13 @@
 // head of an agent's work line (work.tsx): a computer's face, its name and its link's lamp; a
 // folder here its mark and its name.
 import { Folder } from "lucide-react";
+import type { NodeRows } from "../api/types.gen";
 import { useApps, useMachines } from "../data";
 import { t } from "../i18n";
 import { LINK_COLOR, MachineFace, shownPath, useLink, type Machine } from "../machines";
 import { nodeIn, type NodeInfo } from "../node";
-import { useListRow } from "../store";
+import { nodeStateText } from "../nodebadge";
+import { useCarried, useListRow } from "../store";
 import { cn, PeerFace, tilde } from "../ui";
 import { awayOf, folderName, type AwayPlace } from "./awayof";
 import { usePx } from "./size";
@@ -53,21 +55,32 @@ export function Where({ place, short }: { place?: AwayPlace; short?: boolean }) 
   const px = usePx("chat");
   const ms = useMachines();
   const apps = useApps().data?.apps;
+  const rows = useCarried<NodeRows>("noderows");
   if (!place) return null;
   if (place.node) {
     const listed = apps?.some((a) => a.id === place.node);
-    const info = listed ? nodeIn(place.node, apps) : (lastNode.get(place.node) ?? nodeIn(place.node, apps));
+    const info = listed ? nodeIn(place.node, apps, rows) : (lastNode.get(place.node) ?? nodeIn(place.node, apps, rows));
     if (listed) lastNode.set(place.node, info);
     const label = place.machine ? `${info.name}/${place.machine}` : info.name;
     const title = place.path ? `${label}:${place.path}` : label;
+    const state = !info.online ? nodeStateText(info) : undefined;
     return (
       <span data-away-node={place.node} className={cn("mr-1 flex items-center gap-1.5", short ? "shrink-0" : "min-w-0 shrink")} title={title}>
         <span className={cn("inline-grid shrink-0", !info.online && "opacity-50 grayscale")}>
           <PeerFace src={info.face} size={px(16)} id={info.id} name={info.name} />
         </span>
         <span className={cn("shrink-0 truncate font-medium text-ink-2", short ? "max-w-40" : "max-w-[55%]")}>{label}</span>
-        <span role="img" aria-label={!info.online ? t("status.offline") : undefined} className="size-1.5 shrink-0 rounded-full" style={{ background: info.online ? LINK_COLOR.on : LINK_COLOR.away }} />
-        {!info.online && <span className="shrink-0 whitespace-nowrap text-err">{t("status.offline")}</span>}
+        <span
+          role="img"
+          aria-label={state}
+          className="size-1.5 shrink-0 rounded-full"
+          style={{ background: LINK_COLOR[info.online ? "on" : info.updating ? "updating" : "away"] }}
+        />
+        {state && (
+          <span className={cn("shrink-0 whitespace-nowrap", info.updating ? "text-ink-3" : "text-err")}>
+            {state}
+          </span>
+        )}
         {!short && place.path && <span className="min-w-0 truncate">{tilde(place.path)}</span>}
       </span>
     );

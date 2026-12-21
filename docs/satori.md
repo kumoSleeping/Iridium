@@ -161,7 +161,7 @@ Bot 用原有 `/v1/events` 收获准频道的消息，用 `message.get` 读原�
 
 别的应用的登录，用户 ID 是 `<应用 ID>/<登录 ID>`（kumo #270，2026-12-02：几个 bot 的登录都叫 `bot`，看起来是同一个）：消息作者、`<at id>`、表情、卡片里都是这个；只有它自己的应用收到的是它自己的登录 ID（同 `self_id`）。应用只有一个登录时，人看到的（作者、@ 列表、成员菜单、表情）是应用的名字和头像，`@应用名` 点的就是它；改名后都跟着变。收到的 `<at id="登录ID"/>` 照旧认。网页的登录、主机不变。
 
-bot 的名字和头像由 Iridium 定（kumo，2026-12-02，同 Discord、QQ）：应用只有一个登录时，`login.user` 的 `name` 是应用的名字，否则是登录的名字；`avatar` 是登录的头像，没有就用应用的（`data:` URL，只在 READY、`login.get`、`login-*` 事件里带，平常事件里不带）；`is_bot` 为真。应用改名、换头像或登录换头像时发 `login-updated`。
+bot 的名字和头像由 Iridium 定（kumo，2026-12-02，同 Discord、QQ）：应用只有一个登录时，`login.user` 的 `name` 是应用的名字，否则是登录的名字；`avatar` 是登录的头像，没有就用应用的（`data:` URL，只在 READY、`login.get`、`login-*` 事件里带，平常事件里不带）；`is_bot` 为真。2026-12-20 起单登录 Bot 的应用头像与默认登录头像合一为单一数据源：创建者或管理员可调 `PUT /v1/internal/apps/{id}/profile`（或 `.../logins/{login}/avatar`）修改，自动清除旧登录覆盖头像并发出 `login-updated`；`UserOf` 对本机 Bot 与跨 Link `bot:` 登录统一返回 `is_bot: true` 及头像。多连接共用一个 Token，任一连接在线即 `online: true`。
 
 Koishi（`adapter-satori`）、NoneBot（`nonebot-adapter-satori`）、satori-python 这类客户端把登录当作 bot 自己：会话是频道，agent（`claude`…）和人是频道里的用户，bot 用 `message.create` 回话，前端显示为 `应用·登录`。bot 先要被放进频道的人里（非访客在成员里点名它或它的应用）才能在那里读和说话；它不能自己建频道，也叫不起频道里没有的 agent。
 

@@ -25,6 +25,83 @@ func (d *followupDriver) Send(_ context.Context, m agent.Message) error {
 	return nil
 }
 
+type steeringDriver struct {
+	*followupDriver
+	accepted  bool
+	uncertain error
+	attempts  []string
+}
+
+func (d *steeringDriver) TrySteer(_ context.Context, msg agent.Message) (bool, error) {
+	d.attempts = append(d.attempts, msg.ID)
+	return d.accepted, d.uncertain
+}
+
+func TestOpenCodeLiveFollowups(t *testing.T) {
+	for _, link := range []string{"", "linked"} {
+		r := newRig(t, nil)
+		id := NewInputID()
+		h := r.m.newHosted(meta{ID: id, Agent: api.AgentOpenCode, Cwd: r.cwd})
+		d := &steeringDriver{followupDriver: &followupDriver{Driver: h.drv, sent: make(chan string, 4)}, accepted: true}
+		h.drv = d
+		h.live, h.turn = true, agent.Running
+		h.ready = make(chan struct{})
+		close(h.ready)
+		r.m.mu.Lock()
+		r.m.hosted[id] = h
+		r.m.mu.Unlock()
+		h.show()
+		first, second := NewInputID(), NewInputID()
+		for _, key := range []string{first, first, second} {
+			d.accepted = key == first
+			_, queued, err := r.m.SendAs(t.Context(), id, key, "follow up", Call{Channel: "ch", Ir: link}, true)
+			if err != nil || queued != (key == second) {
+				t.Fatalf("queued=%v err=%v", queued, err)
+			}
+		}
+		if len(d.sent) != 0 || len(d.attempts) != 2 || d.attempts[0] != first || d.attempts[1] != second {
+			t.Fatal(d.attempts)
+		}
+		if q, err := r.store.Queued(id); err != nil || len(q) != 1 || q[0].ID != second {
+			t.Fatal(q, err)
+		}
+		d.accepted = true
+		// A declined or intentionally queued task must not block a newer live correction.
+		correction := NewInputID()
+		for range 2 {
+			_, queued, err := r.m.SendAs(t.Context(), id, correction, "correction", Call{Channel: "ch", Ir: link}, true)
+			if err != nil || queued {
+				t.Fatalf("correction queued=%v err=%v", queued, err)
+			}
+		}
+		if len(d.attempts) != 3 || d.attempts[2] != correction {
+			t.Fatal(d.attempts)
+		}
+		if q, err := r.store.Queued(id); err != nil || len(q) != 1 || q[0].ID != second {
+			t.Fatal(q, err)
+		}
+		if err := r.m.Steer(t.Context(), id, second); err != nil {
+			t.Fatal(err)
+		}
+		if q, err := r.store.Queued(id); err != nil || len(q) != 0 {
+			t.Fatal(q, err)
+		}
+		d.accepted = false
+		d.uncertain = context.DeadlineExceeded
+		late := NewInputID()
+		_, queued, err := r.m.SendAs(t.Context(), id, late, "late", Call{Channel: "ch", Ir: link}, true)
+		if err != nil || !queued {
+			t.Fatal(queued, err)
+		}
+		if q, err := r.store.Queued(id); err != nil || len(q) != 1 || q[0].ID != late || q[0].State != "paused" {
+			t.Fatal(q, err)
+		}
+		if err := r.m.Steer(t.Context(), id, late); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Steer uncertain err = %v, want %v", err, context.DeadlineExceeded)
+		}
+	}
+}
+
 func TestAgentFollowups(t *testing.T) {
 	for _, a := range []api.Agent{api.AgentClaude, api.AgentCodex, api.AgentPi, api.AgentDsh, api.AgentAgy, api.AgentOpenCode} {
 		for _, link := range []string{"", "linked"} {

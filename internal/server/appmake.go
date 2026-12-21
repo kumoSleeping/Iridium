@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"net"
@@ -26,6 +27,49 @@ import (
 func (s *Server) appMakeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/apps", s.makeApp)
 	mux.HandleFunc("POST /v1/internal/apps/{id}/token", s.renewAppToken)
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/color", s.setAppColor)
+}
+
+const appColorPrefix = "app-color:"
+
+// appColor is Bot id's colour ("" none).
+func (s *Server) appColor(id string) api.Color { return api.Color(s.st.Kept(appColorPrefix + id)) }
+
+func (s *Server) keepAppColor(id string, c api.Color) error {
+	if c == "" {
+		return s.st.ForgetKept(appColorPrefix + id)
+	}
+	return s.st.Keep(appColorPrefix+id, string(c))
+}
+
+// setAppColor is PUT /v1/internal/apps/{id}/color {color}: a Bot's colour, as its profile is
+// changed (who manages, its owner).
+func (s *Server) setAppColor(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	id := r.PathValue("id")
+	if c.byAgent() || c.script != "" || (!s.manager(c) && !s.ownBot(c, id)) {
+		s.forbid(w, r, errManageApps)
+		return
+	}
+	var req api.AppColor
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if !req.Color.Normalize() {
+		s.error(w, r, errColor)
+		return
+	}
+	info, ok := s.appRef(id)
+	if !ok || !s.appMayManageLogins(info) {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
+		return
+	}
+	if err := s.keepAppColor(info.ID, req.Color); err != nil {
+		s.error(w, r, err)
+		return
+	}
+	s.terminalsChanged()
+	reply(w, http.StatusOK, s.appOf(info))
 }
 
 // madeBy: who may make or renew at once (a host admin in person, the host), or ask for it
@@ -66,6 +110,22 @@ func (s *Server) makeApp(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if !req.Color.Normalize() {
+		s.error(w, r, errColor)
+		return
+	}
+	// A decor card: its agentName, colour and picture, where the request says none.
+	var face []byte
+	if req.Decor != "" {
+		d, err := s.decorBy(req.Decor)
+		if err != nil {
+			s.error(w, r, err)
+			return
+		}
+		req.Name = cmp.Or(strings.TrimSpace(req.Name), d.AgentName)
+		req.Color = cmp.Or(req.Color, api.Color(d.Color))
+		face, _, _, _ = s.st.Avatar(store.RoleProfileKey(d.ID))
+	}
 	if agent {
 		if _, err := s.gate().CheckName(req.Name, ""); err != nil {
 			s.appNameDone(w, r, err)
@@ -80,6 +140,19 @@ func (s *Server) makeApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logf("server: %s made the app %s by hand", c.Name, info.Name)
+	if req.Color != "" {
+		if err := s.keepAppColor(info.ID, req.Color); err != nil {
+			s.logf("server: %s's colour: %v", info.Name, err)
+		}
+	}
+	if face != nil {
+		if made, err := s.gate().UpdateProfile(info.ID, gate.Profile{Avatar: face}); err == nil {
+			info = made
+			s.botChanged(info.ID)
+		} else {
+			s.logf("server: %s's picture from its decor card: %v", info.Name, err)
+		}
+	}
 	app := s.appOf(info)
 	if info.Owner != "" {
 		if o, ok := s.gate().Endpoint(info.Owner); ok && o.Kind == gate.KindPanel {
@@ -311,8 +384,39 @@ func (s *Server) botFace(app, login string) string {
 	return u
 }
 
-// App-wide changes also tell linked peers to refresh the server face.
-func (s *Server) botChanged(id string) { s.tellLogins(id, "") }
+// singleBotLogin returns the sole approved login ID of Bot app, if it has exactly one.
+func (s *Server) singleBotLogin(app string) (string, bool) {
+	if !s.isBotApp(app) || s.st == nil {
+		return "", false
+	}
+	ls, err := s.st.Logins()
+	if err != nil {
+		return "", false
+	}
+	found := ""
+	for _, l := range ls {
+		if l.App == app && !l.ApprovedAt.IsZero() {
+			if found != "" {
+				return "", false
+			}
+			found = l.ID
+		}
+	}
+	return found, found != ""
+}
+
+// App-wide changes also tell linked peers to refresh the server face. For a single-login Bot,
+// clear any divergent login avatar override so the app profile avatar stays the single source of truth.
+func (s *Server) botChanged(id string) {
+	if login, ok := s.singleBotLogin(id); ok {
+		key := s.loginAvatarKey(id, login)
+		if _, _, exists, err := s.st.Avatar(key); err == nil && exists {
+			_ = s.st.DeleteAvatar(key)
+			s.botFaces.Delete(botFaceKey{id, login})
+		}
+	}
+	s.tellLogins(id, "")
+}
 
 func (s *Server) tellLogins(id, only string) {
 	info, ok := s.gate().Endpoint(id)
