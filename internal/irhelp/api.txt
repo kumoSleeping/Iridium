@@ -244,6 +244,7 @@ GET internal/link/access - -> LinkAccess grants for this peer (Link TOKEN only)
 ! GET internal/link/github?login&token - -> GitHubPeer  single-hop lookup of one local login's GitHub binding (token=1 includes the token) for a linked peer where that login is bound or active; Link TOKEN only; 204 none bound
 POST internal/link/binds {op, from, to, name?, tier?, changes?, nameNode?, faceNode?} -> {}  a linked Iridium tells this one of a pair of its login from and this one's login to (docs/link.md "账号绑定"): ask, yes, no, drop, looks, at, read, places (its computers came or went: read them again); another Iridium's own only
 POST internal/link/asks {op, from, name?, harness?, groups?, all?, groupList?, admin?, note?, allowed?} -> {ok}  cross-node Link permission request or reverse Link offer signal; another Iridium's own only
+! POST internal/link/direct {v, ask?, id?, addrs?, cert?, key?, ttl?} -> 204  a linked Iridium offers its direct-connection addresses, or asks for an offer (docs/link.md "连接"); on the peer connection only; 409 direct_off when direct is off here
 POST internal/nodes/{node}/ask-access {harness?, groups?, admin?, note?} -> LinkAccessAsk  request Link permissions (Member or Harness) from a linked Iridium; person only
 DELETE internal/nodes/{node}/ask-access - -> {ok}  withdraw a pending Link permission request to {node}; person only
 POST internal/nodes/{node}/offer-link {harness?, all?, groups?} -> LinkOfferAsk  offer an outbound Link share over an existing inbound-only connection to {node}; admin only
