@@ -112,6 +112,7 @@ export function HomeRoot({ initialMode }: { initialMode?: HomeMode } = {}) {
     });
   };
 
+  if (mode !== "console" && focusServer) setFocusServer("");
   if (mode === "prefs") {
     return (
       <PrefsPage

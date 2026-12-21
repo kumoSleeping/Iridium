@@ -174,7 +174,8 @@ describe("local #console + #prefs & web Settings desktop injection removal", () 
     expect(calls).toContain('ir:set:{"url":"https://beta.example","all":true}');
 
     // Clicking the peer chevron trigger closes the open popover instead of reopening it.
-    const peerChevron = host.querySelector<HTMLButtonElement>('button[aria-label="服务器详情"]')!;
+    const peerButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="服务器详情"]')!;
+    const peerChevron = peerButton();
     expect(peerChevron).toBeTruthy();
     expect(peerChevron.getAttribute("aria-expanded")).toBe("true");
     await act(async () => {
@@ -183,12 +184,20 @@ describe("local #console + #prefs & web Settings desktop injection removal", () 
     });
     expect(peerChevron.getAttribute("aria-expanded")).toBe("false");
 
+    // A consumed focus request must not reopen the dismissed detail when the console remounts.
+    const prefs = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("应用偏好"))!;
+    await act(async () => prefs.click());
+    const back = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("本机控制台"))!;
+    await act(async () => back.click());
+    const returnedPeer = peerButton();
+    expect(returnedPeer.getAttribute("aria-expanded")).toBe("false");
+
     // Reopen peer detail, then verify two-step server removal
     await act(async () => {
-      peerChevron.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-      peerChevron.click();
+      returnedPeer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      returnedPeer.click();
     });
-    expect(peerChevron.getAttribute("aria-expanded")).toBe("true");
+    expect(returnedPeer.getAttribute("aria-expanded")).toBe("true");
     const rmBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("移除服务器"),
     )!;
