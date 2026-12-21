@@ -2127,37 +2127,21 @@ let saidNow: ReturnType<typeof useSaidLine> = () => undefined;
 
 /** Only the preview needs to redraw as the agent writes, independently of the row's face,
  *  menu, and position. A channel with no messages shows its agents' names. */
-function SessionPreview({ s, one, members }: { s: Session; one?: StackMember; members: ReturnType<typeof useListed> }) {
+function SessionPreview({ s, one }: { s: Session; one?: StackMember }) {
   const last = useLastSaid(s);
   const text = last?.text.trim() ?? "";
   if (last?.role === "user" && text) return saidNow(last, s);
   const agents = s.agents;
-  const colorAt = (i: number) => (members?.[i] ? members[i].color || undefined : agents?.[i]?.color || undefined);
   if (!last || !text) {
-    const names = isMulti(s) && agents?.flatMap((a, i) => (a.nick ? [{ nick: a.nick, color: colorAt(i), key: a.session || String(i) }] : []));
+    const names = isMulti(s) && agents?.map((a) => a.nick).filter(Boolean);
     if (!names || !names.length) return one ? agentName(one.agent) : s.channel ? "" : agentName(s.agent);
-    return names.map((m, i) => (
-      <Fragment key={m.key}>
-        {i > 0 && " · "}
-        <Marked color={m.color} inline className={m.color ? "text-ink-2" : undefined}>
-          {m.nick}
-        </Marked>
-      </Fragment>
-    ));
+    return names.join(" · ");
   }
 
-  // The local member's current colour wins, including a tag that was just cleared.
   const index = agents?.findIndex((a) => (last.session ? a.session === last.session : !!last.nick && a.nick === last.nick)) ?? -1;
   const i = index < 0 && agents?.length === 1 ? 0 : index;
-  const color = colorAt(i) ?? (members?.[i] ? undefined : last.color || undefined);
-  return (
-    <>
-      <Marked color={color} inline className={color ? "text-ink-2" : undefined}>
-        {last.nick || agents?.[i]?.nick || agentName(one?.agent ?? s.agent)}
-      </Marked>
-      {`: ${text}`}
-    </>
-  );
+  const speaker = last.nick || agents?.[i]?.nick || agentName(one?.agent ?? s.agent);
+  return `${speaker}: ${text}`;
 }
 
 /** A session's face in the list (the user, 2026-11-13): its channel's picture, round, else (one of
@@ -2237,7 +2221,7 @@ export const SessionRow = memo(function SessionRow({ s, group: wsGroup, where, d
       {ago(whenAt, now, true)}
     </span>
   );
-  const line = <SessionPreview s={s} one={one} members={allMembers} />;
+  const line = <SessionPreview s={s} one={one} />;
   const [menuAt, setMenuAt] = useMenuAt();
   // Its menu made as it is first opened (ui.tsx useEver), not shut with every row of the list.
   const menuEver = useEver(menuAt !== null);
