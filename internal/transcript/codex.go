@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -409,7 +410,7 @@ func codexImagePath(path string) string {
 type codexViews struct {
 	end       int64
 	open      map[string]string      // calls without their output: the cell each waits for ("" none)
-	running   map[string]bool        // cells going on after their call's output
+	running   map[string][]codexRead // running cells, including those with no views yet
 	last      string
 	pending   []codexRead
 	viewCalls map[string]string      // open/seen direct view_image call_id -> normalized path
@@ -446,7 +447,7 @@ func (c *codexViews) read(r io.ReaderAt, size int64) error {
 	if c.shots == nil {
 		c.shots = map[int64]codexShot{}
 		c.open = map[string]string{}
-		c.running = map[string]bool{}
+		c.running = map[string][]codexRead{}
 		c.viewCalls = map[string]string{}
 		c.byCall = map[string][]codexRead{}
 		c.outByCall = map[string]codexShot{}
@@ -476,6 +477,9 @@ func (c *codexViews) read(r io.ReaderAt, size int64) error {
 func (c *codexViews) step(l codexStepLine, at int64, n int) {
 	switch l.kind {
 	case codexLost:
+		for cell := range c.running {
+			c.running[cell] = nil
+		}
 		c.pending = nil
 		c.lost = true
 	case codexEnd:
@@ -504,6 +508,13 @@ func (c *codexViews) step(l codexStepLine, at int64, n int) {
 			}
 			return
 		}
+		// A view can finish between a script yielding and the next wait.
+		if !c.lost && len(c.open) == 0 && len(c.running) == 1 {
+			for cell := range c.running {
+				c.running[cell] = append(c.running[cell], v)
+			}
+			return
+		}
 		waits, open := c.open[c.last]
 		if c.lost || !open || len(c.open) != 1 {
 			c.pending, c.last = nil, ""
@@ -511,7 +522,8 @@ func (c *codexViews) step(l codexStepLine, at int64, n int) {
 		}
 		// With another cell running, only a checksum or MCP prefix
 		// can identify this view in the foreground call's output.
-		alone := waits == "" && len(c.running) == 0 || waits != "" && len(c.running) == 1 && c.running[waits]
+		_, running := c.running[waits]
+		alone := waits == "" && len(c.running) == 0 || running && len(c.running) == 1
 		v.verify = !alone
 		c.pending = append(c.pending, v)
 	case codexOutput:
@@ -524,18 +536,23 @@ func (c *codexViews) step(l codexStepLine, at int64, n int) {
 		} else if _, isView := c.viewCalls[l.call]; isView {
 			c.outByCall[l.call] = codexShot{at: at, n: n}
 		}
-		if l.call == c.last && len(c.pending) > 0 {
-			for _, v := range c.pending {
-				c.shots[v.off] = codexShot{at: at, n: n, views: c.pending}
-			}
-			c.pending = nil
+		waits := c.open[l.call]
+		delete(c.open, l.call)
+		var views []codexRead
+		if l.call == c.last {
+			views, c.pending = c.pending, nil
 		}
-		if waits := c.open[l.call]; waits != "" && l.yielded == "" {
+		if l.yielded != "" {
+			// A script can yield again before showing any of its pictures.
+			c.running[l.yielded] = append(c.running[l.yielded], views...)
+			return
+		}
+		if waits != "" {
+			views = append(c.running[waits], views...)
 			delete(c.running, waits)
 		}
-		delete(c.open, l.call)
-		if l.yielded != "" {
-			c.running[l.yielded] = true
+		for _, v := range views {
+			c.shots[v.off] = codexShot{at: at, n: n, views: views}
 		}
 	}
 }
@@ -586,14 +603,13 @@ func (f *File) codexWhere(r io.ReaderAt, e entry) (codexShot, error) {
 	if ok {
 		return s, nil
 	}
-	for _, v := range c.pending {
-		if v.off == e.off {
-			return codexShot{}, ErrNotYet
-		}
+	same := func(v codexRead) bool { return v.off == e.off }
+	if slices.ContainsFunc(c.pending, same) {
+		return codexShot{}, ErrNotYet
 	}
-	for _, vs := range c.byCall {
-		for _, v := range vs {
-			if v.off == e.off {
+	for _, groups := range []map[string][]codexRead{c.byCall, c.running} {
+		for _, views := range groups {
+			if slices.ContainsFunc(views, same) {
 				return codexShot{}, ErrNotYet
 			}
 		}
@@ -604,7 +620,7 @@ func (f *File) codexWhere(r io.ReaderAt, e entry) (codexShot, error) {
 // Match uploads by SHA-256 and shortened MCP pictures by their surviving
 // base64. Only ordinary unverified views can fall back to positional order.
 func (c *codexViews) match(r io.ReaderAt, s codexShot, uploadSum func(string, int64) string) error {
-	ambiguousCell := s.views[0].verify
+	ambiguousCell := slices.ContainsFunc(s.views, func(v codexRead) bool { return v.verify })
 	bySum := make(map[string][]int64)
 	var prefixes, leftViews []codexRead
 	for _, v := range s.views {

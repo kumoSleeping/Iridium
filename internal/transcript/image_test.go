@@ -227,6 +227,11 @@ func TestCodexMCPImages(t *testing.T) {
 		// The cut removed the end of the data string and part of the next key.
 		string(raw(cxCall("broken"))), wrapped("8", `{"type":"image","data":"`+base64.StdEncoding.EncodeToString(a)[:40]+`…100 chars truncated…imeType":"image/png"}`),
 		string(raw(cxOut(t, "broken", a, b))),
+		// The read finished in the background before the model called wait.
+		string(raw(cxCall("bg"))),
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"bg","output":"Script running with cell ID 167\n"}}`,
+		wrapped("9", imageBlock(a, 40)), string(raw(cxWait("resume", "167"))),
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"resume","output":[{"type":"input_image","image_url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(a) + `"}]}}`,
 	}, "\n")
 	if err := os.WriteFile(path, []byte(log+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -237,7 +242,7 @@ func TestCodexMCPImages(t *testing.T) {
 		pic     []byte
 		caption string
 	}{
-		{large, ""}, {a, ""}, {small, ""}, {a, ""}, {b, ""}, {a, "shown"}, {nil, "omitted"}, {a, ""},
+		{large, ""}, {a, ""}, {small, ""}, {a, ""}, {b, ""}, {a, "shown"}, {nil, "omitted"}, {a, ""}, {a, ""},
 	}
 	if err != nil || len(page.Blocks) != len(want) {
 		t.Fatalf("MCP reads: %d blocks, %v", len(page.Blocks), err)
@@ -277,9 +282,11 @@ func TestCodexImageFromScriptOutput(t *testing.T) {
 	}
 
 	// Not told: neither on the page, nor by Image.
+	yielded := cxSaid("c1", "Script running with cell ID 7\nWall time 1.0 seconds\nOutput:\n")
 	none := map[string][]map[string]any{
-		"viewed, not shown": {cxCall("c1"), cxView("a.png"), cxView("b.png"), cxOut(t, "c1", a)},
-		"shown, not viewed": {cxCall("c1"), cxView("a.png"), cxOut(t, "c1", a, b)},
+		"no wait before turn end": {cxCall("c1"), yielded, cxView("a.png"), cxEvent(map[string]any{"type": "task_complete"})},
+		"viewed, not shown":       {cxCall("c1"), cxView("a.png"), cxView("b.png"), cxOut(t, "c1", a)},
+		"shown, not viewed":       {cxCall("c1"), cxView("a.png"), cxOut(t, "c1", a, b)},
 		// Another call ran at once: whose the view was is unclear (the review, 2026-11-09).
 		"two calls open":    {cxCall("c1"), cxCall("c2"), cxView("a.png"), cxOut(t, "c2", b), cxOut(t, "c1", a)},
 		"a call in between": {cxCall("c1"), cxView("a.png"), cxCall("c2"), cxOut(t, "c1", a)},
@@ -306,10 +313,11 @@ func TestCodexImageFromScriptOutput(t *testing.T) {
 	}
 
 	// A wait takes up the script that went on: the view is its, the wait's output shows it.
-	yielded := cxSaid("c1", "Script running with cell ID 7\nWall time 1.0 seconds\nOutput:\n")
 	told := map[string][]map[string]any{
-		"taken up by wait": {cxCall("c1"), yielded, cxWait("w1", "7"), cxView("a.png"), cxOut(t, "w1", a)},
-		"one ended before": {cxCall("c1"), yielded, cxWait("w1", "7"), cxOut(t, "w1"), cxCall("c2"), cxView("a.png"), cxOut(t, "c2", a)},
+		"view before yield": {cxCall("c1"), cxView("a.png"), yielded, cxWait("w1", "7"), cxOut(t, "w1", a)},
+		"wait yields again": {cxCall("c1"), yielded, cxView("a.png"), cxWait("w1", "7"), cxSaid("w1", "Script running with cell ID 7\n"), cxWait("w2", "7"), cxOut(t, "w2", a)},
+		"taken up by wait":  {cxCall("c1"), yielded, cxWait("w1", "7"), cxView("a.png"), cxOut(t, "w1", a)},
+		"one ended before":  {cxCall("c1"), yielded, cxWait("w1", "7"), cxOut(t, "w1"), cxCall("c2"), cxView("a.png"), cxOut(t, "c2", a)},
 	}
 	for name, ls := range told {
 		f, v := codexRollout(t, ls...)
