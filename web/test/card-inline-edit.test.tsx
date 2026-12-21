@@ -53,6 +53,7 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
   setCarried("list", undefined);
+  setCarried("faces", undefined);
   queryClient.clear();
   speakAs("", "");
 });
@@ -102,6 +103,38 @@ test("ChannelCard edits name and avatar inline without 编辑资料 button and s
   await draw(<ChannelCard id="ch1" agent={"" as never} />);
   expect(host.querySelector(`button[aria-label="${t("profile.avatarChange")}"]`)).toBeNull();
   expect(host.querySelector(`button[aria-label="${t("menu.rename")}"]`)).toBeNull();
+});
+
+test("ChannelCard falls back to the sole agent avatar even when agent prop is set", async () => {
+  const chProfile: Profile = { id: "ch-sole", kind: "channel", name: "PR 合并审查" };
+  vi.spyOn(api, "channelProfile").mockResolvedValue(chProfile as never);
+  queryClient.setQueryData(["members", "ch-sole"], {
+    channel: "ch-sole",
+    joined: true,
+    members: [{ member: "home/agent:s-agy", session: "s-agy", agent: "agy", nick: "Hiroki", name: "Antigravity" }],
+  });
+  setCarried("faces", { "c:ch-sole": "", "s-agy": "v1" });
+
+  await draw(<ChannelCard id="ch-sole" agent={"agy" as never} />);
+  await act(async () => await Promise.resolve());
+  const avatarSlot = host.querySelector(".size-14")!;
+  const srcs = [...avatarSlot.querySelectorAll("img")].map((el) => el.getAttribute("src") ?? "");
+  expect(srcs.some((s) => s.includes("/v1/internal/channels/s-agy/avatar?v=v1"))).toBe(true);
+});
+
+test("ChannelCard does not render duplicate avatar images for non-channel sessions", async () => {
+  const row = { id: "s-direct", agent: "agy", cwd: "/w", status: "idle", hosted: true, live: true, updatedAt: 1, channel: false, agents: [{ session: "s-direct", agent: "agy" }] };
+  setCarried("list", [row as never]);
+  setCarried("faces", { "s-direct": "v1" });
+
+  await draw(<ChannelCard id="s-direct" agent={"agy" as never} session={row as never} />);
+  await act(async () => await Promise.resolve());
+  const imgs = [...host.querySelectorAll("img")].map((el) => el.getAttribute("src") ?? "");
+  // One in FaceGlow, one in the foreground avatar, and one in the agent list chip (no nested fallback Face).
+  expect(imgs.filter((s) => s.includes("/v1/internal/channels/s-direct/avatar?v=v1"))).toHaveLength(3);
+  const avatarSlot = host.querySelector(".size-14")!;
+  const slotSrcs = [...avatarSlot.querySelectorAll("img")].map((el) => el.getAttribute("src") ?? "");
+  expect(slotSrcs.filter((s) => s.includes("/v1/internal/channels/s-direct/avatar?v=v1"))).toHaveLength(1);
 });
 
 test("PersonCard allows inline editing only on the current user's own card", async () => {

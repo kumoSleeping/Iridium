@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/ident"
-	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -214,7 +214,7 @@ func (r *Relay) handle(n session.Notice) {
 		// Its reply as the turn's end gives it, where it was not heard said (an agent that tells
 		// its last words only so). The words it said last are never said again over a message
 		// it was writing after them: that one is as far as it got (rest).
-		if st := r.turnOf(n.Session, n.Turn, origin); n.Text != "" && !channel.Same(n.Text, held.m.Text) && !channel.Same(n.Text, st.last) && !st.said[sha256.Sum256([]byte(n.Text))] {
+		if st := r.turnOf(n.Session, n.Turn, origin); n.Text != "" && !channel.Same(n.Text, held.m.Text) && !channel.Same(n.Text, st.last) && !st.said[sha256.Sum256([]byte(strings.TrimSpace(n.Text)))] {
 			r.say(n.Session, st, n.Text, origin)
 		}
 		r.flush(n.Session, "reply", origin)
@@ -370,32 +370,12 @@ func formatAskInput(in any) string {
 }
 
 // flush tells what session's agent said last, as kind (reply: the last of its turn): whole to
-// all, and where it was called, given on to whom it wakes (routeSaid).
+// all, and where it was called, reported to people and scripts. Agent mentions were routed by say.
 func (r *Relay) flush(session, kind, origin string) {
 	r.mu.Lock()
 	h, ok := r.held[session]
-	st := r.live[session]
 	delete(r.held, session)
 	r.mu.Unlock()
-	var woken map[string]bool
-	if kind == "reply" && st != nil {
-		if _, stopped := r.stoppedBy.Load(session); stopped {
-			st.mentions = nil
-		}
-	}
-	if kind == "reply" && st != nil && len(st.mentions) > 0 {
-		// The final handoff wins. For recipients named only in progress,
-		// deliver their last mention even when the turn ends at a tool.
-		woken = make(map[string]bool)
-		defer func() {
-			for _, seq := range slices.Backward(st.mentions) {
-				if earlier, ok := r.log.Get(st.ch, seq); ok {
-					r.passOn(earlier, session, woken)
-				}
-			}
-			st.mentions = nil
-		}()
-	}
 	m := h.m
 	if !ok || m.Seq == 0 {
 		return
@@ -409,10 +389,5 @@ func (r *Relay) flush(session, kind, origin string) {
 	r.out.Whole(m, kind, origin)
 	if m.Kind == channel.KindSaid && !m.D.Sent {
 		r.routeSaid(m)
-		if kind == "reply" || st == nil {
-			r.passOn(m, session, woken)
-		} else if len(satori.Ats(m.Text)) > 0 || m.D.Wait != nil {
-			st.mentions = append(st.mentions, m.Seq)
-		}
 	}
 }

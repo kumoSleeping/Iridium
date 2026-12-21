@@ -379,7 +379,7 @@ func (r *Relay) GoOn(ch string, seq int64, by string, who satori.User) error {
 	}
 	r.Chain.Person(ch, by)
 	r.out.Happened(ch, who, fmt.Sprintf("%s 已继续 #%d", who.Name, m.Seq), by, &channel.Event{Type: "resumed", Seq: m.Seq})
-	r.passOn(m, sender, nil)
+	r.passOn(m, sender)
 	return nil
 }
 
@@ -521,7 +521,7 @@ func (r *Relay) handoffResult(ch string, seq int64, sender, origin string, note 
 
 // passOn gives what agent sender said (m) to the agents it wakes in its channel of several; past
 // the limit, to nobody, and the channel says it is paused.
-func (r *Relay) passOn(m channel.Message, sender string, woken map[string]bool) {
+func (r *Relay) passOn(m channel.Message, sender string) {
 	list, by := r.Agents(m.Channel)
 	lk := r.Chain.Of(m.Channel, sender)
 	if len(list) < 2 {
@@ -530,16 +530,7 @@ func (r *Relay) passOn(m channel.Message, sender string, woken map[string]bool) 
 	}
 	who := deliver.From{Member: m.Author, Session: sender}
 	waitAgents := r.waitAgentSessions(m, sender, list)
-	wake, named, _, limit := r.wakes(m.Text, who, lk, list, waitAgents)
-	if woken != nil {
-		wake = slices.DeleteFunc(wake, func(id string) bool { return woken[id] })
-		if limit != 0 && !slices.ContainsFunc(named, func(id string) bool { return !woken[id] }) {
-			return
-		}
-		for _, id := range named {
-			woken[id] = true
-		}
-	}
+	wake, _, _, limit := r.wakes(m.Text, who, lk, list, waitAgents)
 	if limit != 0 {
 		r.Stopped(m.Channel, m.Seq, limit, lk.Origin)
 		r.handoffResult(m.Channel, m.Seq, sender, lk.Origin, m.D.Wait, nil, nil)
@@ -566,11 +557,12 @@ func (r *Relay) passOn(m channel.Message, sender string, woken map[string]bool) 
 	if m.D.Wait != nil {
 		texts = handTexts(list, m.Author, m.Text+"\n"+m.D.Wait.Text, waitAgents)
 	}
+	next := r.Chain.Reach(who, lk)
 	go func() {
 		var failed []string
 		for _, t := range wake {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			_, err := r.Deliver(ctx, Delivery{Channel: m.Channel, To: t, Seq: m.Seq, Said: saidText + r.host.OnText(texts[t]), From: from, Link: r.Chain.Reach(who, lk), Origin: &o})
+			_, err := r.Deliver(ctx, Delivery{Channel: m.Channel, To: t, Seq: m.Seq, Said: saidText + r.host.OnText(texts[t]), From: from, Link: next, Origin: &o})
 			cancel()
 			if err != nil {
 				r.logf("relay: channel %s: message %d to %s: %v", m.Channel, m.Seq, t, err)

@@ -189,7 +189,7 @@ export function ChannelCard({
     ? fromMembers
     : (row?.agents ?? []).filter((a) => a.agent).map((a) => ({ id: a.session, agent: a.agent!, ...(far || a.avatar ? { src: a.avatar ?? "" } : {}) }));
   const several = faceGroup.length > 1;
-  const sole = !agent && faceGroup.length === 1 ? faceGroup[0] : undefined;
+  const sole = isChannel && faceGroup.length === 1 ? faceGroup[0] : undefined;
   const displayName = p?.name || (row ? titleOf(row) : "");
   const hasAvatar = Boolean(p?.avatar);
 
