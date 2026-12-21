@@ -89,7 +89,7 @@ func (pc *peerConn) decStream() {
 	}
 }
 
-func (pc *peerConn) drain() {
+func (pc *peerConn) drain(stop <-chan struct{}) {
 	_ = pc.s.GoAway()
 	pc.mu.Lock()
 	if pc.draining {
@@ -105,6 +105,8 @@ func (pc *peerConn) drain() {
 		case <-pc.drained:
 			timer.Stop()
 		case <-pc.s.CloseChan():
+			timer.Stop()
+		case <-stop:
 			timer.Stop()
 		case <-timer.C:
 		}
@@ -319,7 +321,7 @@ func (m *Manager) attachPeer(app, dialer string, c net.Conn, client, direct bool
 	}
 	if was != nil {
 		if drain {
-			go was.drain()
+			go was.drain(pc.s.CloseChan())
 		} else {
 			was.s.Close()
 		}

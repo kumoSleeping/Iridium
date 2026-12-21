@@ -1,6 +1,7 @@
 package link
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -321,5 +322,76 @@ func TestPeerPathPriorityAndDrain(t *testing.T) {
 	waitCh(next, "public did not take over dead direct")
 	if up, path, _, _ := m.PeerInfo("peer"); !up || path != "public" {
 		t.Fatalf("got up=%v path=%q, want true/public", up, path)
+	}
+}
+
+// Closing the replacement session while the old session is still draining an in-flight stream
+// stops the drain immediately instead of waiting out peerDrainWait (keeping drivePeer from stalling).
+func TestPeerDrainStopsWhenReplacementCloses(t *testing.T) {
+	oldDrain := peerDrainWait
+	peerDrainWait = 10 * time.Second
+	t.Cleanup(func() { peerDrainWait = oldDrain })
+
+	m, err := New("", fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach := func(dialer string, direct bool) (*yamux.Session, <-chan struct{}, <-chan struct{}) {
+		here, there := net.Pipe()
+		other, err := yamux.Client(there, yamuxConfig(t.Logf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := m.peerNext()
+		done := make(chan struct{})
+		go func() {
+			_ = m.attachPeer("peer", dialer, here, false, direct)
+			close(done)
+		}()
+		return other, next, done
+	}
+
+	pub, nextPub, pubDone := attach("aaaa", false)
+	defer pub.Close()
+	select {
+	case <-nextPub:
+	case <-time.After(5 * time.Second):
+		t.Fatal("public not attached")
+	}
+
+	streamOpened := make(chan struct{})
+	releaseStream := make(chan struct{})
+	defer close(releaseStream)
+	go func() {
+		c, err := pub.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		close(streamOpened)
+		<-releaseStream
+	}()
+	st, err := m.PeerDial(context.Background(), "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	select {
+	case <-streamOpened:
+	case <-time.After(5 * time.Second):
+		t.Fatal("in-flight stream did not open")
+	}
+
+	dir, nextDir, _ := attach("bbbb", true)
+	select {
+	case <-nextDir:
+	case <-time.After(5 * time.Second):
+		t.Fatal("direct not attached")
+	}
+	_ = dir.Close()
+	select {
+	case <-pubDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("draining public session did not close promptly after replacement closed")
 	}
 }
