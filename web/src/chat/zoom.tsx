@@ -13,7 +13,8 @@
 // Among others (gallery.tsx), a swipe across it at fit (a finger, a pen) steps to the one before or after, and its
 // thumbnail stands where it will be till it has come.
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { cn, Spinner } from "../ui";
+import { cn, own, Spinner } from "../ui";
+import { Copyable } from "./copyable";
 import { bound, maxScale, ORIGIN, zoomAt, type Pt } from "./zoom-lib";
 
 type Pointer = { x: number; y: number };
@@ -146,6 +147,7 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
   }, [set, zoomTo]);
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!own(e)) return; // The image menu lives in a portal outside the stage.
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as Element).closest("button, a")) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -251,22 +253,24 @@ export function Viewer({ src, name, close, corner, under, size, step, foot }: { 
       className={cn("absolute inset-0 grid touch-none place-items-center overflow-hidden select-none", zoomed && (live ? "cursor-grabbing" : "cursor-grab"))}
     >
       {k > 0 && <img src={under} alt="" aria-hidden draggable={false} style={{ width: size!.w * k, height: size!.h * k }} className="pointer-events-none block object-contain shadow-(--shadow-float) [grid-area:1/1]" />}
-      <img
-        ref={img}
-        src={src}
-        alt={name}
-        draggable={false}
-        onError={() => setFailed(true)}
-        onLoad={() => (measure(), setLoaded(true))}
-        style={k > 0 ? { width: size!.w * k, height: size!.h * k } : { ...laid, transform: transform || undefined }}
-        className={cn(
-          "block max-h-[calc(100dvh-96px)] [grid-area:1/1] max-w-[calc(100vw-64px)] object-contain shadow-(--shadow-float) sm:max-h-[calc(100dvh-128px)] sm:max-w-[calc(100vw-128px)]",
-          k > 0 && "opacity-0",
-          moving && "[will-change:transform]",
-          // Eased only toward a scale asked; the one laid out takes its place at once.
-          !live && scale !== drawn && "transition-transform duration-150 ease-out",
-        )}
-      />
+      <Copyable copy={{ image: src }} touch={false} className="contents">
+        <img
+          ref={img}
+          src={src}
+          alt={name}
+          draggable={false}
+          onError={() => setFailed(true)}
+          onLoad={() => (measure(), setLoaded(true))}
+          style={k > 0 ? { width: size!.w * k, height: size!.h * k } : { ...laid, transform: transform || undefined }}
+          className={cn(
+            "block max-h-[calc(100dvh-96px)] [grid-area:1/1] max-w-[calc(100vw-64px)] object-contain shadow-(--shadow-float) sm:max-h-[calc(100dvh-128px)] sm:max-w-[calc(100vw-128px)]",
+            k > 0 && "opacity-0",
+            moving && "[will-change:transform]",
+            // Eased only toward a scale asked; the one laid out takes its place at once.
+            !live && scale !== drawn && "transition-transform duration-150 ease-out",
+          )}
+        />
+      </Copyable>
       {!loaded && !failed && <Spinner className="absolute inset-0" />}
       {corner && <div className="absolute top-[max(16px,calc(env(safe-area-inset-top)+8px))] right-4 z-10 flex gap-1.5">{corner}</div>}
       {!zoomed && foot}

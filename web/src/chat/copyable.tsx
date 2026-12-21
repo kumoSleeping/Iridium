@@ -62,7 +62,7 @@ function scrollsAcross(el: EventTarget, within: Element): boolean {
 /** children with 复制 (copy) in a menu of their own, and 引用 (quote) first given quote; with
  *  nothing to copy, children alone. who: a message's speaker's name (data-said: its words may be
  *  picked, 选择文字, and copied under it with others'). */
-export function Copyable({ copy, children, className, quote, edit, act, who }: { copy?: string | { image: string }; children: ReactNode; className?: string; quote?: () => void; edit?: () => void; act?: Act; who?: string }) {
+export function Copyable({ copy, children, className, quote, edit, act, who, touch = true }: { copy?: string | { image: string }; children: ReactNode; className?: string; quote?: () => void; edit?: () => void; act?: Act; who?: string; touch?: boolean }) {
   const [at, setAt] = useState<MenuPoint | null>(null);
   const down = useRef<MenuPoint>({ x: 0, y: 0 });
   // Words chosen before the right button went down: WebKit (Safari, the desktop app on a Mac)
@@ -173,10 +173,11 @@ export function Copyable({ copy, children, className, quote, edit, act, who }: {
           pointer.current = e.pointerType || "mouse";
           if (e.button === 2 || e.ctrlKey) chose.current = !!getSelection()?.toString();
           // Words being picked: a long press is the system's (its own handles).
-          if (!pickingText()) lp.onPointerDown(e);
+          if (touch && !pickingText()) lp.onPointerDown(e);
           if (swipes && e.pointerType === "touch" && !pickingText() && !scrollsAcross(e.target, e.currentTarget)) swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, way: null, dx: 0 };
         }}
         onContextMenu={(e) => {
+          if (!touch && pointer.current === "touch") return;
           lp.onContextMenu(e);
           // Picking: no menu, a press is all it takes.
           if (picking) return void e.preventDefault();
