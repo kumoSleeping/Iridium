@@ -36,7 +36,7 @@ export function useCard(who: string) {
 
 /** A key of the card. tone: its colour (a removal asked again, red). ahead: what the page it turns
  *  the card into draws, fetched as the card opens and as the key is pointed at (prefetch.ts). */
-export type CardKey = { icon: ReactNode; label: string; run: () => void; disabled?: boolean; tone?: string; key?: string; ahead?: () => void; solid?: boolean };
+export type CardKey = { icon: ReactNode; label: string; content?: ReactNode; ariaLabel?: string; run: () => void; disabled?: boolean; tone?: string; key?: string; ahead?: () => void; solid?: boolean };
 
 /** Inline face editor on a card: clicking the foreground face changes it while keeping FaceGlow static. */
 export type FaceEdit = { label: string; onClick: () => void; extra?: ReactNode };
@@ -226,6 +226,7 @@ function Keys({ keys }: { keys: CardKey[] }) {
         <button
           key={k.key ?? k.label}
           type="button"
+          aria-label={k.ariaLabel}
           disabled={k.disabled}
           onClick={k.run}
           {...(k.ahead ? ahead(k.ahead) : {})}
@@ -235,7 +236,7 @@ function Keys({ keys }: { keys: CardKey[] }) {
           )}
         >
           <span className={cn("shrink-0", k.solid ? "text-paper" : (k.tone ?? "text-ink-3 group-hover/key:text-ink-2"))}>{k.icon}</span>
-          <span className={cn("truncate", keys.length > 3 && "sr-only")}>{k.label}</span>
+          <span className={cn("truncate", keys.length > 3 && "sr-only")}>{k.content ?? k.label}</span>
         </button>
       ))}
     </div>

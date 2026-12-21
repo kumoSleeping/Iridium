@@ -476,7 +476,7 @@
    the higher the level. A soft light from above over the liquid, no sweeping shine. Not while a
    still screenshot is taken: the popup is portaled out of [data-still], so asked from the root. --- */
 .effort-body {
-  clip-path: inset(0 calc((1 - var(--front, var(--frac))) * (100% - 24px)) 0 0 round 999px);
+  clip-path: inset(0 calc((1 - var(--front, var(--frac))) * (100% - var(--eh, 24px))) 0 0 round 999px);
 }
 .effort-body::after {
   content: "";
@@ -488,7 +488,7 @@
 .effort-blob {
   position: absolute;
   top: 50%;
-  left: calc(12px + (100% - 24px) * var(--b, var(--frac)));
+  left: calc(var(--er, 12px) + (100% - var(--eh, 24px)) * var(--b, var(--frac)));
   width: var(--s);
   height: var(--s);
   translate: -50% -50%;
@@ -506,9 +506,9 @@
 .effort-frost {
   position: absolute;
   top: 50%;
-  left: calc(12px + (100% - 24px) * var(--knob, var(--frac)));
-  width: 26px;
-  height: 26px;
+  left: calc(var(--er, 12px) + (100% - var(--eh, 24px)) * var(--knob, var(--frac)));
+  width: calc(var(--eh, 24px) + 2px);
+  height: calc(var(--eh, 24px) + 2px);
   translate: -50% -50%;
   border-radius: 50%;
   -webkit-backdrop-filter: blur(4px) saturate(1.2);

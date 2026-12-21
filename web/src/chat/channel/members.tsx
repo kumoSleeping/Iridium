@@ -21,17 +21,17 @@ import { asDataURL } from "../../facepick";
 import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
 import { Crop } from "../../profile";
-import { getCarried, setCarried, useList, useListRow, useSession, useRowField, useCarriedPick } from "../../store";
+import { getCarried, setCarried, useContextState, useList, useListRow, useSession, useRowField, useCarriedPick } from "../../store";
 import { errText, toast } from "../../toast";
 import { useHostAccess } from "../../data";
 import { Marked, sessionTags, TagDots, useAgentColor, type Tags } from "../../colors";
 import { sameRole, saveAsRole, useRoles } from "../../roles";
 import { agentName, cn, Lamp, lampOf, PopSurface, sessionStatusText, Switch, Tip, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
-import { MODEL_POPUP, modelView, QuotaDetail, QuotaSummary, SessionModels, SessionQuotaRow, useModelMenu, useMode, useSessionQuota } from "../meters";
+import { EffortFoot, formatTokens, MODEL_POPUP, modelView, QuotaDetail, QuotaSummary, Ring, SessionModels, SessionQuotaRow, useModelMenu, useMode, useSessionQuota } from "../meters";
 import { Frame } from "./edit";
 import { badgeSize, isFar } from "../../node";
-import { prefetchChoices } from "../choices";
+import { HERE, prefetchChoices, type At as ChoicesAt } from "../choices";
 import { NodeBadge, NodeLine, useNode } from "../../nodebadge";
 import { AgentPic, Face } from "./face";
 import { useFacePop } from "../facepop";
@@ -133,10 +133,10 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
   const seen = useAhead(
     () => {
       cardAhead(qc, a.member);
-      if (rec) {
-        void nodeStateAhead(rec);
-        const node = who(a.member).node;
-        if (a.agent && can.model) prefetchChoices(qc, [a.agent], isFar(channel) ? { channel } : { node, login: a.agent });
+      if (rec) void nodeStateAhead(rec);
+      if (a.agent && can.model) {
+        const at = rec ? (isFar(channel) ? { channel } : { node: who(a.member).node, login: a.agent }) : isFar(channel) ? { channel } : HERE;
+        prefetchChoices(qc, [a.agent], at);
       }
       if (may && full && can.edit) prefetchEdit(qc, channel, rec ?? a.session, true);
       if (full && (rec ?? a.session)) {
@@ -186,9 +186,22 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
 }
 
 
+/** Compact thinking-effort slider + attached Workflow/UltraCode key inside AgentCard, sharing
+ *  useModelMenu and EffortFoot with the composer and member model menus (kumo, 2026-12-21). */
+function AgentCardEffort({ s, at }: { s: LiveSession; at?: ChoicesAt }) {
+  const m = useModelMenu(s, at);
+  if (m.levels.length <= 1 && !m.feat) return null;
+  return (
+    <div data-card-effort="" className="mt-1 border-t border-(--edge) pt-1.5 pb-0.5">
+      <EffortFoot levels={m.levels} level={m.level} setEffort={m.setEffort} featKey={m.featKey} featTag={m.featTag} name={m.name} compact />
+    </div>
+  );
+}
+
 /** An agent's card (the user, 2026-11-13, as QQ's; the one card, profilecard.tsx): its
- *  background, its face, nick, what it runs as, its state, its compact quota row (kumo, 2026-12-19);
- *  its context stays after its model's name and on its member row.
+ *  background, its face, nick, what it runs as, its state, its compact quota row (kumo, 2026-12-19),
+ *  its compact thinking-effort slider / Workflow toggle (kumo, 2026-12-21), and its real context
+ *  ring with used/max tokens on the bottom record key.
  *  Editable agents support inline avatar, name and working directory editing directly on
  *  the card (same pattern as GroupCard; no 编辑资料 button or menu item). Keys: 提及 and 上下文. */
 export function AgentCard({ channel, a, can = canOf(a), call, record, may, done }: { channel: string; a: AgentRow; can?: Can; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; done: () => void }) {
@@ -197,9 +210,11 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
   // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
   // its card keeps 提及.
   const full = useHostAccess();
-  const rec = nodeRec(a) ?? a.session;
+  const far = nodeRec(a);
+  const rec = far ?? a.session;
   const cardSession = useSession(rec);
   const cardRow = useListRow(localSession(a));
+  const cardLive = cardSession ?? (cardRow && ghostOf(cardRow));
   const cardAt: UsageAt = cardSession?.node || a.node ? { session: rec } : {};
   const cardUsing = cardSession ? [cardSession.model, cardSession.pick, modelView(cardSession).name] : [];
   const editable = may && full && can.edit && !!rec;
@@ -241,13 +256,36 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
       setSavingAvatar(false);
     }
   };
+  const ctx = useContextState(rec) ?? cardSession?.context;
+  const compacting = cardSession?.status === "compacting";
+  const ctxTotal = ctx?.max ?? 0;
+  const hasCtx = !!ctx && ctxTotal > 0;
+  const ctxPct = hasCtx ? Math.min(100, Math.round((ctx.used / ctxTotal) * 100)) : 0;
+  const ctxUsed = hasCtx ? formatTokens(ctx.used) : "";
+  const ctxMax = hasCtx ? formatTokens(ctxTotal) : "";
   const keys: CardKey[] = [];
   // No 发消息 (kumo, 2026-12-05: no private chat with an agent either).
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(callOf(a))) });
   // Its record, what it was given and did, in a window over the page (recordopen.ts): every
   // agent's, a member's of a channel of several too (docs/route.md).
-  // A node's agent's by its id there (recordID), read through its node.
-  if (record && full && can.record) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(rec, a.nick)), ahead: () => void recordAhead(rec) });
+  // Uses the real context ring + used/max tokens (no extra "上下文" text once usage is known;
+  // falls back to empty ring + 上下文 before the first turn; kumo, 2026-12-21).
+  if (record && full && can.record) {
+    keys.push({
+      key: "record",
+      icon: <Ring pct={ctxPct} size={15} compacting={compacting} />,
+      label: t("channel.session"),
+      ariaLabel: hasCtx ? `${t("channel.session")} · ${ctxUsed}/${ctxMax}` : t("channel.session"),
+      content: hasCtx ? (
+        <span data-card-ctx-usage="" className={cn("tabular-nums", ctxPct >= 90 && "text-need")}>
+          {ctxUsed}
+          <span className={ctxPct >= 90 ? "opacity-70" : "text-ink-3"}>/{ctxMax}</span>
+        </span>
+      ) : undefined,
+      run: () => (done(), record(rec, a.nick)),
+      ahead: () => void recordAhead(rec),
+    });
+  }
   // Its kind's name; a node's agent's may not be said (none: its id).
   const kind = a.agent ? agentName(a.agent) : undefined;
   const here = localSession(a) !== undefined;
@@ -368,6 +406,7 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
                   onUsage={done}
                 />
               )}
+              {may && full && can.model && cardLive && <AgentCardEffort s={cardLive} at={far && (isFar(channel) || !full) ? { channel } : undefined} />}
               {me && (
                 <div data-card-wake="" className="flex min-h-8 items-center gap-2 py-1 text-xs">
                   <span className={cn("inline-flex min-w-0 flex-1 items-center gap-1 text-ink-2 transition-opacity duration-(--dur-1)", !wakesMe && "opacity-45")}>

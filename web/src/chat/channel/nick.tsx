@@ -16,7 +16,9 @@ import { useHostAccess } from "../../data";
 import { sessionQuotaQ } from "../../chats";
 import { getCarried } from "../../store";
 import type { SessionState as LiveSession } from "../../api/types.gen";
-import { agentID, localSession, recordOf, who } from "../../who";
+import { agentID, canOf, localSession, recordOf, who } from "../../who";
+import { HERE, prefetchChoices } from "../choices";
+import { isFar } from "../../node";
 import { InQuote } from "../inquote";
 import { Worded } from "../mention";
 import { fromSatori } from "../refs";
@@ -129,6 +131,10 @@ function MemberLink({ m, at }: { m: AgentRow; at?: boolean }) {
       if (sid) {
         const st = getCarried<LiveSession>(`session:${sid}`);
         void qc.prefetchQuery(sessionQuotaQ(sid, st?.model));
+      }
+      if (m.agent && canOf(m).model) {
+        const far = localSession(m) === undefined;
+        prefetchChoices(qc, [m.agent], far ? (ch.channel && isFar(ch.channel) ? { channel: ch.channel } : { node: who(m.member).node, login: m.agent }) : ch.channel && isFar(ch.channel) ? { channel: ch.channel } : HERE);
       }
     }
   };

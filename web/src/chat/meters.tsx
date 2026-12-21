@@ -28,7 +28,8 @@ import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage, type UsageAt } from "../route";
 import { currentWindows, providerName, quotaAccountKey, quotaFor, quotaKey, quotaRead, refreshQuota, shortWindowTag, useQuota, useReading, windowFor, windowName } from "../quota";
 
-const k = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+export const formatTokens = (n: number) => (n >= 100_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+const k = formatTokens;
 
 type CtxKind = "free" | "reserve" | "mcp" | "memory" | "agents" | "skills" | "tools" | "system" | "messages" | "other";
 /** What a category is, by the names Claude gives. */
@@ -1305,16 +1306,16 @@ export function ModelList({ keepOpen, bounded, switching, presets, models, value
   );
 }
 
-/** The effort under a model list (ModelList's foot), and a role's own line of it (roleboard.tsx):
- *  the model's own levels on the slider, drawn anew for another model; UltraCode a switch at the
- *  track's right, not a row of its own (the user, 2026-11-06). A model with one level or none:
- *  the key alone, by its name. bare, page, loose: EffortSlider's. */
-export function EffortFoot({ levels, level, setEffort, featKey, featTag, name, bare, page, loose }: { levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; name?: string; bare?: boolean; page?: boolean; loose?: boolean }) {
+/** The effort under a model list (ModelList's foot), a role's own line of it (roleboard.tsx),
+ *  and an agent card's compact control row (members.tsx): the model's own levels on the slider,
+ *  drawn anew for another model; UltraCode/Workflow a switch at the track's right, not a row of
+ *  its own (the user, 2026-11-06). A model with one level or none: the key alone, by its name. */
+export function EffortFoot({ levels, level, setEffort, featKey, featTag, name, bare, page, loose, compact }: { levels: string[]; level: string; setEffort: (e: string) => Promise<boolean>; featKey?: ReactNode; featTag?: ReactNode; name?: string; bare?: boolean; page?: boolean; loose?: boolean; compact?: boolean }) {
   return levels.length > 1 ? (
-    <EffortSlider key={levels.join(" ")} levels={levels} value={level || undefined} set={setEffort} aside={featKey} tag={featTag} bare={bare} page={page} loose={loose} />
+    <EffortSlider key={levels.join(" ")} levels={levels} value={level || undefined} set={setEffort} aside={featKey} tag={featTag} bare={bare} page={page} loose={loose} compact={compact} />
   ) : (
-    <div className={cn("flex items-center justify-between gap-3 px-2.5", page ? "h-12" : "h-10")}>
-      <span className={page ? "text-[15px]" : "text-xs text-ink-3"}>{name}</span>
+    <div className={cn("flex items-center justify-between gap-3", compact ? "min-h-8 px-0 py-1" : cn("px-2.5", page ? "h-12" : "h-10"))}>
+      {featTag || <span className={page ? "text-[15px]" : "text-xs text-ink-3"}>{name}</span>}
       {featKey}
     </div>
   );
