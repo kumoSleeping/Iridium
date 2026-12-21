@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,198 @@ func githubMember(c caller) string {
 	return c.ID()
 }
 
+const peerActTTL = 2 * time.Hour
+
+func (s *Server) recordPeerAct(peer, here string) {
+	if s == nil || peer == "" || !ident.IsPerson(here) {
+		return
+	}
+	s.peerActs.Store(peer+"\x00"+here, time.Now().Add(peerActTTL))
+}
+
+func (s *Server) forgetPeerActsOfPeer(peers ...string) {
+	if s == nil || len(peers) == 0 {
+		return
+	}
+	s.peerActs.Range(func(k, _ any) bool {
+		key, ok := k.(string)
+		if !ok {
+			return true
+		}
+		p, _, ok := strings.Cut(key, "\x00")
+		if ok && p != "" && slices.Contains(peers, p) {
+			s.peerActs.Delete(k)
+		}
+		return true
+	})
+}
+
+func (s *Server) forgetPeerActsWhere(peer, who string) {
+	if s == nil {
+		return
+	}
+	s.peerActs.Range(func(k, _ any) bool {
+		key, ok := k.(string)
+		if !ok {
+			return true
+		}
+		p, here, ok := strings.Cut(key, "\x00")
+		if !ok {
+			return true
+		}
+		if (peer == "" || p == peer) && (who == "" || ident.Matches(who, here)) {
+			s.peerActs.Delete(k)
+		}
+		return true
+	})
+}
+
+func (s *Server) enforcePeerActs(change accessChange) {
+	if s == nil {
+		return
+	}
+	if peer, isLink := strings.CutPrefix(change.machine, "link:"); isLink && peer != "" {
+		if change.who != "" {
+			s.forgetPeerActsWhere(peer, change.who)
+			return
+		}
+		if s.links == nil {
+			s.forgetPeerActsOfPeer(peer)
+			return
+		}
+		lid, linked := s.links.Of(peer)
+		if !linked {
+			s.forgetPeerActsOfPeer(peer)
+			return
+		}
+		if l, ok := s.links.Get(lid); !ok || !l.On {
+			s.forgetPeerActsOfPeer(peer)
+			return
+		}
+		s.peerActs.Range(func(k, _ any) bool {
+			key, ok := k.(string)
+			if !ok {
+				return true
+			}
+			p, here, ok := strings.Cut(key, "\x00")
+			if !ok || p != peer {
+				return true
+			}
+			_, login, isPerson := ident.Login(here)
+			if !isPerson || s.readsShared(caller{Identity: s.webWho(login, "")}, peer) != nil {
+				s.peerActs.Delete(k)
+			}
+			return true
+		})
+		return
+	}
+	if change.machine != store.Host {
+		return
+	}
+	s.peerActs.Range(func(k, _ any) bool {
+		key, ok := k.(string)
+		if !ok {
+			return true
+		}
+		peer, here, ok := strings.Cut(key, "\x00")
+		if !ok {
+			return true
+		}
+		if change.who != "" && change.who != ident.People(s.self) && !ident.Matches(change.who, here) {
+			return true
+		}
+		_, login, isPerson := ident.Login(here)
+		if !isPerson {
+			s.peerActs.Delete(k)
+			return true
+		}
+		_, exists := s.gate().Endpoint(login)
+		c := caller{Identity: s.webWho(login, "")}
+		if !exists || (change.who != "" && !s.hasAll(c)) || s.readsShared(c, peer) != nil {
+			s.peerActs.Delete(k)
+		}
+		return true
+	})
+}
+
+func (s *Server) sessionHasLiveTurn(sid string) bool {
+	if s == nil || sid == "" {
+		return false
+	}
+	s.turns.mu.Lock()
+	live := s.turns.turn[sid] != nil
+	s.turns.mu.Unlock()
+	if live {
+		return true
+	}
+	if _, ok := s.keptOriginOf(originKey(sid)); ok {
+		in, known := s.inTurn(sid)
+		return in || !known
+	}
+	return false
+}
+
+func (s *Server) peerHasLiveTurnFor(peer, here string) bool {
+	if s == nil || peer == "" || !ident.IsPerson(here) {
+		return false
+	}
+	var candidates []string
+	seen := map[string]bool{}
+	addCandidate := func(sid string) {
+		if sid != "" && !seen[sid] {
+			seen[sid] = true
+			candidates = append(candidates, sid)
+		}
+	}
+
+	s.mayState.mu.Lock()
+	for k, e := range s.mayState.farTurns {
+		if k.app != peer || !e.holdersSet {
+			continue
+		}
+		for who := range strings.FieldsSeq(e.holders) {
+			if who == here || s.samePerson(who, here) {
+				s.mayState.mu.Unlock()
+				return true
+			}
+		}
+	}
+	for sid, peers := range s.mayState.farSent {
+		if _, ok := peers[peer]; ok {
+			addCandidate(sid)
+		}
+	}
+	s.mayState.mu.Unlock()
+
+	if s.far != nil {
+		s.turns.mu.Lock()
+		for sid := range s.turns.turn {
+			if s.far.Far(sid) == peer {
+				addCandidate(sid)
+			}
+		}
+		s.turns.mu.Unlock()
+	}
+
+	for _, sid := range candidates {
+		if !s.sessionHasLiveTurn(sid) {
+			continue
+		}
+		hs, allRev := s.holders(caller{agent: true, session: sid})
+		if allRev {
+			continue
+		}
+		for _, h := range hs {
+			id, _ := s.turnIdentity(h)
+			hid := id.ID()
+			if hid == here || s.samePerson(hid, here) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // notePeerAct records that a local human login sent a write to peer over Link, allowing peer to
 // make a single-hop lookup of that login's GitHub binding while serving a turn they joined.
 func (s *Server) notePeerAct(peer string, c caller, as serverlink.Login) {
@@ -77,7 +270,7 @@ func (s *Server) notePeerAct(peer string, c caller, as serverlink.Login) {
 		here = s.personID(as.ID)
 	}
 	if ident.IsPerson(here) {
-		s.peerActs.Store(peer+"\x00"+here, struct{}{})
+		s.recordPeerAct(peer, here)
 	}
 }
 
@@ -88,8 +281,20 @@ func (s *Server) mayPeerReadGitHub(peer, here string) bool {
 	if b, ok := s.bindRow(here, peer); ok && b.State == store.BindBound {
 		return true
 	}
-	_, ok := s.peerActs.Load(peer + "\x00" + here)
-	return ok
+	if s.peerHasLiveTurnFor(peer, here) {
+		return true
+	}
+	key := peer + "\x00" + here
+	v, ok := s.peerActs.Load(key)
+	if !ok {
+		return false
+	}
+	exp, ok := v.(time.Time)
+	if !ok || !time.Now().Before(exp) {
+		s.peerActs.Delete(key)
+		return false
+	}
+	return true
 }
 
 // lookupGitHubForPeer answers a single-hop GitHub lookup from peer for one local login (never

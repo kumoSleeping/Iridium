@@ -187,12 +187,12 @@ func TestUnansweredFarDeliveryPreservesOriginAndMessage(t *testing.T) {
 	far, nick := ms.Members[i].Session, ms.Members[i].Shown
 
 	// Before any turn on far, unrecorded input falls back via selfBegun to farSelf (rm.App);
-	// SaidOrigin falls back via selfBegun, then gate.HostIdentity.
+	// SaidOrigin falls back via selfBegun, then noOne (never HostIdentity).
 	if o, ok := b.s.beginOrigin(session.Notice{Session: far, Kind: session.NoticeTurnStart, Input: "unrecorded-input"}); !ok || o.App != rm.App {
 		t.Fatalf("beginOrigin(unrecorded before turn) = %+v %v, want app %q", o, ok, rm.App)
 	}
-	if o, ok := (relayHost{b.s}).SaidOrigin("no-such-session"); !ok || !o.Host() {
-		t.Fatalf("SaidOrigin(unknown) = %+v %v, want HostIdentity", o, ok)
+	if o, ok := (relayHost{b.s}).SaidOrigin("no-such-session"); !ok || o.Host() || o.Login != unknownOrigin {
+		t.Fatalf("SaidOrigin(unknown) = %+v %v, want non-host unknownOrigin", o, ok)
 	}
 	if o, ok := (relayHost{b.s}).SaidOrigin(localSID); !ok || o.Login != b.s.meID() {
 		t.Fatalf("SaidOrigin(localSID) = %+v %v, want %q", o, ok, b.s.meID())

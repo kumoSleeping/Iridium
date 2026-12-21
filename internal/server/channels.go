@@ -2545,12 +2545,27 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	switch err := s.relay.GoOn(ch, req.Seq, c.ID(), s.actorOf(c)); {
+	origin := s.originFor(c, "")
+	var endBotCall func()
+	if botOrigin, hasBotHolder := s.resolveBotOrigin(c, ch, req.Seq); hasBotHolder {
+		endBotCall = s.beginBotCall(c.App, ch, botOrigin)
+		defer endBotCall()
+	}
+	switch err := s.relay.GoOn(ch, req.Seq, c.ID(), s.actorOf(c), origin, func(t string) error {
+		err := s.wakeCheck(c, ch, t)
+		if err == nil && endBotCall != nil {
+			s.noteBotWokenSession(c.App, ch, t)
+		}
+		return err
+	}); {
 	case errors.Is(err, relay.ErrNotAgents):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_message", err.Error())
 		return
 	case errors.Is(err, relay.ErrGoneOn):
 		refuse(w, http.StatusConflict, "conflict", err.Error())
+		return
+	case err != nil:
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"ok": true})

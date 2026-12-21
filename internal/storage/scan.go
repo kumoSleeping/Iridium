@@ -136,6 +136,30 @@ func ScanWithRefs(ctx context.Context, state, thumbsDir, home, claude string, en
 			inv.Database += st.Size()
 		}
 	}
+	vizLinks := map[string]bool{}
+	vizComplete := true
+	if vds, err := os.ReadDir(filepath.Join(state, "links", "visualizations")); err == nil {
+		for _, vd := range vds {
+			if ctx.Err() != nil {
+				return inv
+			}
+			if !vd.Type().IsRegular() {
+				continue
+			}
+			b, rerr := os.ReadFile(filepath.Join(state, "links", "visualizations", vd.Name()))
+			if rerr != nil {
+				inv.Incomplete = true
+				vizComplete = false
+				break
+			}
+			if id := strings.TrimSpace(string(b)); orphan.MatchString(id) {
+				vizLinks[id] = true
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		inv.Incomplete = true
+		vizComplete = false
+	}
 	for _, spec := range []struct {
 		kind, dir string
 		names     *regexp.Regexp
@@ -181,7 +205,7 @@ func ScanWithRefs(ctx context.Context, state, thumbsDir, home, claude string, en
 					}
 					continue
 				}
-				if referencedLinks != nil && !referencedLinks[d.Name()] {
+				if referencedLinks != nil && vizComplete && !referencedLinks[d.Name()] && !vizLinks[d.Name()] {
 					x, err := Inspect(ctx, filepath.Join(spec.dir, d.Name()), true)
 					if err != nil || time.Since(x.Info.ModTime()) < spec.age {
 						continue
@@ -282,23 +306,74 @@ func humanBytes(n int64) string {
 	}
 }
 
-func (inv Inventory) Clean(ctx context.Context, kind string, unlinked func(string) bool) error {
-	targets := inv.files[kind]
-	if kind == "unreferenced_links" {
-		targets = append(slices.Clone(targets), inv.files["unreferenced_links_meta"]...)
+// LinkIDs returns the attachment link IDs queued under kind ("links" or "unreferenced_links").
+func (inv Inventory) LinkIDs(kind string) []string {
+	list := inv.files[kind]
+	if len(list) == 0 {
+		return nil
 	}
-	for _, x := range targets {
+	out := make([]string, 0, len(list))
+	for _, x := range list {
+		if id := filepath.Base(x.Path); orphan.MatchString(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (inv Inventory) Clean(ctx context.Context, kind string, unlinked func(string) bool) error {
+	if kind == "unreferenced_links" {
+		metaByID := make(map[string]Entry, len(inv.files["unreferenced_links_meta"]))
+		for _, mx := range inv.files["unreferenced_links_meta"] {
+			id := strings.TrimSuffix(filepath.Base(mx.Path), ".json")
+			metaByID[id] = mx
+		}
+		for _, x := range inv.files["unreferenced_links"] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			id := filepath.Base(x.Path)
+			mx, hasMeta := metaByID[id]
+			// Skip any entry modified since scan rather than aborting the batch or leaving half-deleted links.
+			if !x.Current(ctx) || (hasMeta && !mx.Current(ctx)) {
+				continue
+			}
+			root, err := os.OpenRoot(filepath.Dir(x.Path))
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return err
+			}
+			if hasMeta {
+				if rerr := root.Remove(filepath.Base(mx.Path)); rerr != nil && !os.IsNotExist(rerr) {
+					root.Close()
+					return rerr
+				}
+			}
+			err = root.RemoveAll(id)
+			root.Close()
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, x := range inv.files[kind] {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if !x.Current(ctx) {
-			return fmt.Errorf("%s changed; rescan required", kind)
+			continue
 		}
-		if kind == "links" && !unlinked(filepath.Base(x.Path)) {
-			return errors.New("attachment in use")
+		if kind == "links" && unlinked != nil && !unlinked(filepath.Base(x.Path)) {
+			continue
 		}
 		root, err := os.OpenRoot(filepath.Dir(x.Path))
 		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
 			return err
 		}
 		name := filepath.Base(x.Path)
@@ -308,7 +383,7 @@ func (inv Inventory) Clean(ctx context.Context, kind string, unlinked func(strin
 			err = root.Remove(name)
 		}
 		root.Close()
-		if err != nil {
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}

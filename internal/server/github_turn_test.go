@@ -221,7 +221,7 @@ func TestGitHubTurnHoldersAndCrossNode(t *testing.T) {
 	}
 
 	b.s.noteOrigin(caller{Identity: gate.Identity{App: a.s.self, Node: true, Login: aUnbound, Name: "unbound"}}, bSID, "")
-	a.s.peerActs.Store(b.s.self+"\x00"+a.s.personID(aUnbound), struct{}{})
+	a.s.recordPeerAct(b.s.self, a.s.personID(aUnbound))
 	if b.want(200, "agent-in:"+bSID, "GET", "/v1/internal/github/token", nil, &tok); tok.Token != "tok-a-unbound" {
 		t.Fatalf("peerActs lookup = %+v, want tok-a-unbound", tok)
 	}

@@ -210,7 +210,11 @@ func (s *Server) runSpace(c caller, row spaceReport) {
 	default:
 		clean := func() error { return row.Clean(ctx, row.Running, s.files.Unlinked) }
 		if row.Running == "links" {
-			err = s.files.CleanOrphans(clean)
+			err = s.files.CleanOrphans(func() error {
+				cerr := clean()
+				s.files.ForgetLinks(row.LinkIDs("links")...)
+				return cerr
+			})
 		} else {
 			err = clean()
 		}
@@ -283,10 +287,14 @@ func (s *Server) applyOneQueueItem(ctx context.Context, row spaceReport, id stri
 		return err
 	case queueLinksUnreferenced:
 		return s.files.CleanOrphans(func() error {
-			if err := row.Clean(ctx, "links", s.files.Unlinked); err != nil {
-				return err
+			err1 := row.Clean(ctx, "links", s.files.Unlinked)
+			s.files.ForgetLinks(row.LinkIDs("links")...)
+			if err1 != nil {
+				return err1
 			}
-			return row.Clean(ctx, "unreferenced_links", s.files.Unlinked)
+			err2 := row.Clean(ctx, "unreferenced_links", s.files.Unlinked)
+			s.files.ForgetLinks(row.LinkIDs("unreferenced_links")...)
+			return err2
 		})
 	case queueInjectionsDB:
 		_, err := s.st.CleanArchivedInjections(ctx, row.beforeMs)
@@ -301,12 +309,64 @@ func (s *Server) applyOneQueueItem(ctx context.Context, row spaceReport, id stri
 	}
 }
 
+func (s *Server) protectedLinkSessionChecker() (func(string) bool, error) {
+	vis, err := s.st.Visibility()
+	if err != nil {
+		return nil, err
+	}
+	agentSessions := make(map[string]bool, len(vis))
+	for k := range vis {
+		if k[0] != "" && k[1] != "" {
+			agentSessions[k[1]] = true
+		}
+	}
+	return func(sid string) bool {
+		if sid == "" {
+			return false
+		}
+		if s.ch != nil {
+			if _, isCh := s.ch.Channel(sid); isCh {
+				return false
+			}
+		}
+		if agentSessions[sid] {
+			return true
+		}
+		if s.ss != nil {
+			if _, err := s.ss.State(sid); err == nil {
+				return true
+			}
+		}
+		return false
+	}, nil
+}
+
 func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) error {
 	home, err := s.hostHome()
 	if err != nil {
 		return err
 	}
 	refLinks, refErr := s.st.ReferencedLinkIDs(ctx)
+	keepSession, visErr := s.protectedLinkSessionChecker()
+	var protErr error
+	if visErr != nil {
+		protErr = visErr
+	} else {
+		var protLinks map[string]bool
+		protLinks, protErr = s.files.ProtectedLinkIDs(keepSession)
+		if protErr == nil {
+			if refLinks == nil {
+				refLinks = map[string]bool{}
+			}
+			for id := range protLinks {
+				refLinks[id] = true
+			}
+		}
+	}
+	if refErr != nil || protErr != nil {
+		// Fail closed: never queue unreferenced_links if reference gathering was incomplete.
+		refLinks = nil
+	}
 	row.Inventory = storage.ScanWithRefs(ctx, s.cfg.StatePath(), s.thumbsDir(), home, s.cfg.ClaudeDir(), s.m.ShellEnv(), row.Keep, s.files.Unlinked, refLinks)
 	ids, protected, err := s.residuals(ctx, c)
 	if err != nil {
@@ -325,7 +385,7 @@ func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) erro
 		row.dbScan = dbScan
 	}
 	row.Queue, row.TotalReclaimable = buildCleanupQueue(row.Inventory, row.ArchiveSpace, row.dbScan, row.DatabaseFreelist)
-	return errors.Join(err, refErr, statsErr, scanErr, ctx.Err())
+	return errors.Join(err, refErr, protErr, statsErr, scanErr, ctx.Err())
 }
 
 func buildCleanupQueue(inv storage.Inventory, arch session.ArchiveSpace, db store.MaintenanceScan, freelist int64) ([]CleanupQueueItem, int64) {

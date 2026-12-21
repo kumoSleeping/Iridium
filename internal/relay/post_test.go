@@ -12,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -495,5 +496,72 @@ func TestPostDuplicateInput(t *testing.T) {
 	}
 	if ms, _ := g.log.List("c1", 0, -1, 10); len(ms) != 2 {
 		t.Fatalf("message count = %d, want 2", len(ms))
+	}
+}
+
+func TestGoOnUsesCallerOriginEnforcesMayAndRejectsUnpaused(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 1, "a", "b")
+	g.withFacts("a", "b")
+
+	// Normal unpaused agent message cannot be resumed via GoOn.
+	unpaused, err := g.log.Begin("c1", "a", `Hello <at name="b"/>`, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.log.Final(unpaused)
+	guestOrigin := gate.Identity{App: testNode, Login: "guest", Name: "Guest", Limited: true}
+	guestUser := satori.User{ID: testNode + "/guest", Name: "Guest"}
+	if err := g.r.GoOn("c1", unpaused.Seq, guestOrigin.ID(), guestUser, guestOrigin, nil); !errors.Is(err, ErrNotAgents) {
+		t.Fatalf("GoOn on unpaused message = %v, want ErrNotAgents", err)
+	}
+
+	// Hit hop limit so collaboration pauses on a new agent message.
+	g.called("a", "t1", "c1", 1)
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart})
+	limit := Link{Hop: deliver.MaxHops, Epoch: g.r.Chain.Of("c1", "a").Epoch}
+	g.r.Chain.pass("c1", "a", limit)
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: `Hand off to <at name="b"/>`})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnEnd})
+
+	ms, _ := g.log.List("c1", 0, -1, 30)
+	var pausedSeq int64
+	for _, m := range ms {
+		if m.D.Event != nil && m.D.Event.Type == "stopped" {
+			pausedSeq = m.D.Event.Seq
+		}
+	}
+	if pausedSeq == 0 {
+		t.Fatal("expected stopped event")
+	}
+
+	// Denied wake check rejects GoOn without consuming the one-shot resume token.
+	errDenied := errors.New("guest cannot wake b")
+	if err := g.r.GoOn("c1", pausedSeq, guestOrigin.ID(), guestUser, guestOrigin, func(target string) error {
+		if target == "b" {
+			return errDenied
+		}
+		return nil
+	}); !errors.Is(err, errDenied) {
+		t.Fatalf("GoOn when may denies target = %v, want %v", err, errDenied)
+	}
+	if len(g.ss.given("b")) != 0 {
+		t.Fatalf("denied GoOn still delivered to b: %+v", g.ss.given("b"))
+	}
+
+	// Allowed GoOn delivers to b under the resuming caller's own guestOrigin (never HostIdentity or sender's Master).
+	if err := g.r.GoOn("c1", pausedSeq, guestOrigin.ID(), guestUser, guestOrigin, func(string) error { return nil }); err != nil {
+		t.Fatalf("allowed GoOn: %v", err)
+	}
+	g.wait("b woken by GoOn", func() bool { return len(g.ss.given("b")) == 1 })
+	inID := g.ss.given("b")[0].input
+	g.h.mu.Lock()
+	noted := g.h.noted[inID]
+	g.h.mu.Unlock()
+	if noted.Host() || noted.Login != "guest" || !noted.Limited {
+		t.Fatalf("resumed turn recorded origin = %+v, want restricted guest", noted)
+	}
+	if err := g.r.GoOn("c1", pausedSeq, guestOrigin.ID(), guestUser, guestOrigin, nil); !errors.Is(err, ErrGoneOn) {
+		t.Fatalf("second GoOn = %v, want ErrGoneOn", err)
 	}
 }

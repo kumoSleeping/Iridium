@@ -59,7 +59,7 @@ type Server struct {
 
 	linkFeed       *hub.Hub
 	receivedAccess sync.Map   // app ID to api.LinkAccess
-	peerActs       sync.Map   // "<peer>\x00<self>/<login>" recorded when a local person writes to peer
+	peerActs       sync.Map   // "<peer>\x00<self>/<login>" -> time.Time expiry when a local person writes to peer
 	accessMu       sync.Mutex // serialize roster authorization and writes on this node
 	drops          bindDrops  // the pairs ended here, told to the other nodes (binds.go)
 	botWork        botWorkState
@@ -1102,6 +1102,19 @@ func (s *Server) revokeTurnPerm(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	keys, remoteKeys, actor := s.prepareTurnRevoke(id, c)
+	if len(keys) > 0 && c.Web() {
+		here := s.personID(c.Login)
+		if s.far != nil {
+			if app := s.far.Far(id); app != "" {
+				s.forgetPeerActsWhere(app, here)
+			}
+		}
+		s.mayState.mu.Lock()
+		for peer := range s.mayState.farSent[id] {
+			s.forgetPeerActsWhere(peer, here)
+		}
+		s.mayState.mu.Unlock()
+	}
 	if len(keys) > 0 && s.far != nil {
 		if app := s.far.Far(id); app != "" {
 			if err := s.far.Remote(app).RevokeTurn(r.Context(), id, remoteKeys); err != nil {

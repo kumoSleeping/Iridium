@@ -147,3 +147,61 @@ func TestLinkFrom(t *testing.T) {
 		t.Fatalf("too large: %v", err)
 	}
 }
+
+func TestProtectedLinkIDsAndForgetLinksCacheEviction(t *testing.T) {
+	r := newRig(t)
+	directSrc := r.file("direct.png", "direct-1to1")
+	chanSrc := r.file("chan.png", "orphan-channel-upload")
+
+	directLink, err := r.s.Link("direct-sess", directSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chanLink, err := r.s.Link("chan-1", chanSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directID := strings.TrimPrefix(directLink.Link, "ir:")
+	chanID := strings.TrimPrefix(chanLink.Link, "ir:")
+
+	if err := r.s.keepVisualization("codex-sess", "/tmp/viz.html", "vvvvvvvvvv"); err != nil {
+		t.Fatal(err)
+	}
+
+	prot, err := r.s.ProtectedLinkIDs(func(sid string) bool {
+		return sid == "direct-sess"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !prot[directID] || !prot["vvvvvvvvvv"] {
+		t.Fatalf("expected direct session link %s and visualization vvvvvvvvvv protected, got %v", directID, prot)
+	}
+	if prot[chanID] {
+		t.Fatalf("channel upload %s should not be marked session-protected, got %v", chanID, prot)
+	}
+
+	// Simulate GC deleting chanID from disk and calling ForgetLinks: cache must evict chanID so
+	// Linked returns ErrNoRef and re-linking chanSrc copies the file fresh without ENOENT.
+	if err := os.Remove(filepath.Join(r.state, "links", chanID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(r.state, "links", chanID)); err != nil {
+		t.Fatal(err)
+	}
+	r.s.ForgetLinks(chanID)
+	if _, err := r.s.Linked(chanID); !errors.Is(err, ErrNoRef) {
+		t.Fatalf("Linked after ForgetLinks = %v, want ErrNoRef", err)
+	}
+	relinked, err := r.s.Link("chan-1", chanSrc)
+	if err != nil {
+		t.Fatalf("re-Link after ForgetLinks: %v", err)
+	}
+	p, err := r.s.Linked(strings.TrimPrefix(relinked.Link, "ir:"))
+	if err != nil {
+		t.Fatalf("Linked on relinked copy: %v", err)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "orphan-channel-upload" {
+		t.Fatalf("relinked payload = %q, %v", b, err)
+	}
+}

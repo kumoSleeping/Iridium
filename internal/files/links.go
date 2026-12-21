@@ -70,10 +70,117 @@ func (s *Service) CleanOrphans(clean func() error) error {
 	return clean()
 }
 
+// ForgetLinks evicts deleted or cleaned link IDs from the in-memory link and visualization caches
+// so subsequent lookups or re-attachments never serve stale Copied metadata pointing to ENOENT.
+func (s *Service) ForgetLinks(ids ...string) {
+	if s == nil || len(ids) == 0 {
+		return
+	}
+	drop := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			drop[id] = true
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	s.mu.Lock()
+	for id := range drop {
+		delete(s.links, id)
+	}
+	for k, v := range s.seenViz {
+		if drop[v.id] {
+			delete(s.seenViz, k)
+		}
+	}
+	s.mu.Unlock()
+}
+
+// ProtectedLinkIDs returns link IDs that must not be garbage-collected as unreferenced:
+// 1) any in-flight visualization snapshot,
+// 2) every link ID referenced by links/visualizations/* (Codex visualizations), and
+// 3) every session-owned link (links/<id>.json with Session != "") whose session keepSession
+//    reports as still existing (protecting 1:1 direct session attachments in native transcripts).
+func (s *Service) ProtectedLinkIDs(keepSession func(session string) bool) (map[string]bool, error) {
+	out := map[string]bool{}
+	if s == nil {
+		return out, nil
+	}
+	s.mu.Lock()
+	for id := range s.snapshots {
+		out[id] = true
+	}
+	s.mu.Unlock()
+
+	vizDir := filepath.Join(s.linkDir(), "visualizations")
+	if vds, err := os.ReadDir(vizDir); err == nil {
+		for _, vd := range vds {
+			if !vd.Type().IsRegular() {
+				continue
+			}
+			b, rerr := os.ReadFile(filepath.Join(vizDir, vd.Name()))
+			if rerr != nil {
+				return nil, rerr
+			}
+			if id := strings.TrimSpace(string(b)); linkID.MatchString(id) {
+				out[id] = true
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	if keepSession == nil {
+		return out, nil
+	}
+	ds, err := os.ReadDir(s.linkDir())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return nil, err
+	}
+	for _, d := range ds {
+		name := d.Name()
+		if !d.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if !linkID.MatchString(id) {
+			continue
+		}
+		b, rerr := os.ReadFile(filepath.Join(s.linkDir(), name))
+		if rerr != nil {
+			if os.IsNotExist(rerr) {
+				continue
+			}
+			return nil, rerr
+		}
+		var l link
+		if json.Unmarshal(b, &l) != nil {
+			// Malformed metadata: fail closed by protecting it.
+			out[id] = true
+			continue
+		}
+		if l.Session != "" && keepSession(l.Session) {
+			out[id] = true
+			if linkID.MatchString(l.ID) {
+				out[l.ID] = true
+			}
+		}
+	}
+	return out, nil
+}
+
 // given is where link l's file is read: its copy, or the file attached if it has not changed.
 func (s *Service) given(l link) (string, error) {
 	if l.Copied {
-		return filepath.Join(s.linkDir(), l.ID, l.Name), nil
+		p := filepath.Join(s.linkDir(), l.ID, l.Name)
+		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+			return "", ErrChanged
+		}
+		return p, nil
 	}
 	if err := s.asAttached(l); err != nil {
 		return "", err

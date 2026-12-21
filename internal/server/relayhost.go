@@ -92,7 +92,7 @@ func (h relayHost) SaidOrigin(id string) (gate.Identity, bool) {
 	if o, ok := h.s.selfBegun(id); ok {
 		return o, true
 	}
-	return gate.HostIdentity, true
+	return h.s.noOne(), true
 }
 func (h relayHost) OriginOfInput(id, input, turn string) (gate.Identity, bool) {
 	if turn != "" {

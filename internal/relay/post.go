@@ -348,41 +348,144 @@ func (r *Relay) IsCommand(id, text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "/") && (session.IsClear(text) || r.ss.IsCommand(id, text))
 }
 
-// goOns are the messages a person went on with (GoOn), by channel and number: once each.
+// goOns are the messages paused at the hop/idle limit (stopped) and those a person went on with
+// (done), by "<channel> <seq>": once each.
 type goOns struct {
-	mu   sync.Mutex
-	done map[string]bool
+	mu      sync.Mutex
+	stopped map[string]bool
+	done    map[string]bool
 }
 
-// ErrNotAgents: what a person went on with is no agent's words of the channel.
-var ErrNotAgents = errors.New("seq: an agent's message of the channel")
+func (r *Relay) noteStopped(ch string, seq int64) {
+	if ch == "" || seq <= 0 {
+		return
+	}
+	key := fmt.Sprintf("%s %d", ch, seq)
+	r.goneOn.mu.Lock()
+	if r.goneOn.stopped == nil {
+		r.goneOn.stopped = map[string]bool{}
+	}
+	r.goneOn.stopped[key] = true
+	r.goneOn.mu.Unlock()
+}
+
+// pausedState reports whether message seq of channel ch was paused by Stopped and whether it has
+// already been resumed by GoOn, consulting the channel log across daemon restarts when needed.
+func (r *Relay) pausedState(ch string, seq int64) (stopped, resumed bool) {
+	key := fmt.Sprintf("%s %d", ch, seq)
+	r.goneOn.mu.Lock()
+	stopped = r.goneOn.stopped[key]
+	resumed = r.goneOn.done[key]
+	r.goneOn.mu.Unlock()
+	if stopped && resumed {
+		return true, true
+	}
+	const page = 500
+	for cursor := seq; ; {
+		msgs, err := r.log.List(ch, 0, cursor, page)
+		if err != nil || len(msgs) == 0 {
+			break
+		}
+		for _, msg := range msgs {
+			if msg.Seq > cursor {
+				cursor = msg.Seq
+			}
+			if msg.D.Event == nil || msg.D.Event.Seq != seq {
+				continue
+			}
+			switch msg.D.Event.Type {
+			case "stopped":
+				stopped = true
+			case "resumed":
+				resumed = true
+			}
+		}
+		if (stopped && resumed) || len(msgs) < page {
+			break
+		}
+	}
+	if stopped || resumed {
+		r.goneOn.mu.Lock()
+		if stopped {
+			if r.goneOn.stopped == nil {
+				r.goneOn.stopped = map[string]bool{}
+			}
+			r.goneOn.stopped[key] = true
+		}
+		if resumed {
+			if r.goneOn.done == nil {
+				r.goneOn.done = map[string]bool{}
+			}
+			r.goneOn.done[key] = true
+		}
+		r.goneOn.mu.Unlock()
+	}
+	return stopped, resumed
+}
+
+// ErrNotAgents: what a person went on with is no paused agent message of the channel.
+var ErrNotAgents = errors.New("seq: an agent's paused message of the channel")
 
 // ErrGoneOn: what a person went on with was gone on with already.
 var ErrGoneOn = errors.New("already gone on with")
 
-// GoOn: a person (by, as a chain's origin; who, as a member) goes on where agents passing message seq of channel ch on
-// were paused (继续; kumo, 2026-11-26): the run begins anew as their speaking begins it, and the
-// message paused is passed on as it was to be. Once for each message.
-func (r *Relay) GoOn(ch string, seq int64, by string, who satori.User) error {
+// GoOn: a person (by, as a chain's origin; who, as a member; origin, whose the resumed turns are;
+// may, which agents they may wake) goes on where agents passing message seq of channel ch on were
+// paused (继续; kumo, 2026-11-26): the run begins anew as their speaking begins it, and the
+// message paused is passed on under the caller's own permissions. Once for each message.
+func (r *Relay) GoOn(ch string, seq int64, by string, who satori.User, origin gate.Identity, may func(agent string) error) error {
 	m, ok := r.log.Get(ch, seq)
 	sender, agent := r.sessionOf(m.Author)
 	if !ok || !agent || m.Kind != channel.KindSaid {
 		return ErrNotAgents
 	}
+	stopped, already := r.pausedState(ch, m.Seq)
+	if !stopped {
+		return ErrNotAgents
+	}
+	if already {
+		return ErrGoneOn
+	}
+	var allowed map[string]bool
+	if may != nil {
+		list, _ := r.Agents(m.Channel)
+		whoFrom := deliver.From{Member: m.Author, Session: sender}
+		waitAgents := r.waitAgentSessions(m, sender, list)
+		routed, named, _, _ := r.wakes(m.Text, whoFrom, Link{Origin: by}, list, waitAgents)
+		allowed = make(map[string]bool, len(routed))
+		var firstDenied error
+		for _, t := range routed {
+			if err := may(t); err != nil {
+				if slices.Contains(named, t) || slices.Contains(waitAgents, t) {
+					return err
+				}
+				if firstDenied == nil {
+					firstDenied = err
+				}
+				continue
+			}
+			allowed[t] = true
+		}
+		if len(routed) > 0 && len(allowed) == 0 && firstDenied != nil {
+			return firstDenied
+		}
+	}
 	key := fmt.Sprintf("%s %d", ch, m.Seq)
 	r.goneOn.mu.Lock()
 	again := r.goneOn.done[key]
-	if r.goneOn.done == nil {
-		r.goneOn.done = map[string]bool{}
+	if !again {
+		if r.goneOn.done == nil {
+			r.goneOn.done = map[string]bool{}
+		}
+		r.goneOn.done[key] = true
 	}
-	r.goneOn.done[key] = true
 	r.goneOn.mu.Unlock()
 	if again {
 		return ErrGoneOn
 	}
 	r.Chain.Person(ch, by)
 	r.out.Happened(ch, who, fmt.Sprintf("%s 已继续 #%d", who.Name, m.Seq), by, &channel.Event{Type: "resumed", Seq: m.Seq})
-	r.passOn(m, sender)
+	r.passOnWith(m, sender, &origin, allowed)
 	return nil
 }
 
@@ -525,6 +628,10 @@ func (r *Relay) handoffResult(ch string, seq int64, sender, origin string, note 
 // passOn gives what agent sender said (m) to the agents it wakes in its channel of several; past
 // the limit, to nobody, and the channel says it is paused.
 func (r *Relay) passOn(m channel.Message, sender string) {
+	r.passOnWith(m, sender, nil, nil)
+}
+
+func (r *Relay) passOnWith(m channel.Message, sender string, overrideOrigin *gate.Identity, allowed map[string]bool) {
 	list, by := r.Agents(m.Channel)
 	lk := r.Chain.Of(m.Channel, sender)
 	if len(list) < 2 {
@@ -539,6 +646,9 @@ func (r *Relay) passOn(m channel.Message, sender string) {
 		r.handoffResult(m.Channel, m.Seq, sender, lk.Origin, m.D.Wait, nil, nil)
 		return
 	}
+	if allowed != nil {
+		wake = slices.DeleteFunc(wake, func(t string) bool { return !allowed[t] })
+	}
 	if len(wake) == 0 {
 		if len(waitAgents) == 0 {
 			r.handoffResult(m.Channel, m.Seq, sender, lk.Origin, m.D.Wait, nil, nil)
@@ -547,10 +657,13 @@ func (r *Relay) passOn(m channel.Message, sender string) {
 	}
 	r.notePassedOn(sender, m.Channel)
 	from := session.From(api.SystemID, "@"+by[sender].Shown())
-	// Its turn goes on for whom the sender's turn it was said in was for.
-	o, ok := r.host.SaidOrigin(sender)
-	if !ok {
-		o = gate.HostIdentity
+	// A resumed handoff runs under the caller who chose Continue; an automatic handoff continues
+	// under the sender turn's recorded origin, never escalating to HostIdentity when unknown.
+	var o gate.Identity
+	if overrideOrigin != nil {
+		o = *overrideOrigin
+	} else if orig, ok := r.host.SaidOrigin(sender); ok {
+		o = orig
 	}
 	saidText := m.Text
 	if strings.TrimSpace(saidText) == "" && m.D.Wait != nil {

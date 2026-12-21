@@ -36,7 +36,7 @@ type MaintenanceScan struct {
 	ArchivedFTSBytes    int64
 }
 
-var msgLinkRef = regexp.MustCompile(`ir:([a-z2-7]{10})|"id":"([a-z2-7]{10})"|/links/([a-z2-7]{10})`)
+var msgLinkRef = regexp.MustCompile(`ir:([a-z2-7]{10})|"(?:id|ref)":"([a-z2-7]{10})"|/(?:links|files(?:/[^/"'\s<>]+)?)/([a-z2-7]{10})`)
 
 // DBStats reads SQLite page_count, page_size, and freelist_count without modifying the database.
 func (s *Store) DBStats(ctx context.Context) (DBStats, error) {
@@ -96,32 +96,80 @@ func (s *Store) ScanMaintenance(ctx context.Context, beforeMs int64) (Maintenanc
 	return out, nil
 }
 
-// ReferencedLinkIDs scans channel_messages for ir:<id> and /links/<id> references so logical
-// orphan attachment copies can be identified safely.
+// ReferencedLinkIDs scans channel_messages, inputs, and profiles for ir:<id>,
+// FileRef ("ref":"<id>"), /links/<id>, and /files/.../<id> references so logical orphan attachment
+// copies can be identified without deleting active references.
 func (s *Store) ReferencedLinkIDs(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT text, data FROM channel_messages`)
-	if err != nil {
+	refs := map[string]bool{}
+	collect := func(src string) {
+		if src == "" {
+			return
+		}
+		for _, m := range msgLinkRef.FindAllStringSubmatch(src, -1) {
+			if id := firstNonEmpty(m[1], m[2], m[3]); id != "" {
+				refs[id] = true
+			}
+		}
+	}
+	scanOne := func(q string) error {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a string
+			if err := rows.Scan(&a); err != nil {
+				return err
+			}
+			collect(a)
+		}
+		return rows.Err()
+	}
+	scanTwo := func(q string) error {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a, b string
+			if err := rows.Scan(&a, &b); err != nil {
+				return err
+			}
+			collect(a)
+			collect(b)
+		}
+		return rows.Err()
+	}
+	scanFour := func(q string) error {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a, b, c, d string
+			if err := rows.Scan(&a, &b, &c, &d); err != nil {
+				return err
+			}
+			collect(a)
+			collect(b)
+			collect(c)
+			collect(d)
+		}
+		return rows.Err()
+	}
+	if err := scanTwo(`SELECT text, data FROM channel_messages`); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	refs := map[string]bool{}
-	for rows.Next() {
-		var text, data string
-		if err := rows.Scan(&text, &data); err != nil {
-			return nil, err
-		}
-		for _, src := range [2]string{text, data} {
-			if src == "" {
-				continue
-			}
-			for _, m := range msgLinkRef.FindAllStringSubmatch(src, -1) {
-				if id := firstNonEmpty(m[1], m[2], m[3]); id != "" {
-					refs[id] = true
-				}
-			}
-		}
+	if err := scanOne(`SELECT text FROM inputs`); err != nil {
+		return nil, err
 	}
-	return refs, rows.Err()
+	if err := scanFour(`SELECT intro, persona, avatar, background FROM profiles`); err != nil {
+		return nil, err
+	}
+	return refs, nil
 }
 
 func firstNonEmpty(vals ...string) string {

@@ -241,6 +241,7 @@ func (s *Server) removeLink(id string) error {
 		}
 	}
 	s.enforce(accessChange{machine: "link:" + l.App})
+	s.forgetPeerActsOfPeer(l.App)
 	s.receivedAccess.Delete(l.App)
 	return s.st.DropAccess("link:" + id)
 }

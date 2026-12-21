@@ -19,9 +19,18 @@ import (
 // worked out (by .../info or an upload's check).
 const sumOnServe = 64 << 20
 
-// sandbox is every served file's Content-Security-Policy: nothing in it runs or loads, so an
+// SandboxCSP is every served file's Content-Security-Policy: nothing in it runs or loads, so an
 // SVG or HTML file cannot act as the page.
-const sandbox = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src 'self'; sandbox"
+const SandboxCSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src 'self'; sandbox"
+
+const sandbox = SandboxCSP
+
+const htmlPreviewRuntime = "https://persistent.oaistatic.com/plugins/visualize/"
+
+// HTMLPreviewCSP runs ?preview=html documents in a unique opaque origin (sandbox allow-scripts
+// without allow-same-origin) so scripts cannot read cookies, storage, or same-origin APIs.
+const HTMLPreviewCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' " + htmlPreviewRuntime +
+	"; style-src 'unsafe-inline' " + htmlPreviewRuntime + "; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 // ServeFile serves the file at path (checked by the caller): Range and If-Range, ETag from its
 // size and modification time, its sha256 in Repr-Digest and X-Sha256 where known, its sniffed
@@ -112,10 +121,8 @@ func ServeHTMLPreview(w http.ResponseWriter, r *http.Request, name, tag string, 
 		sum := sha256.Sum256(b)
 		tag = etag(`"` + base64.RawURLEncoding.EncodeToString(sum[:12]) + `"`)
 	}
-	const runtime = "https://persistent.oaistatic.com/plugins/visualize/"
 	h := w.Header()
-	h.Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' "+runtime+
-		"; style-src 'unsafe-inline' "+runtime+"; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+	h.Set("Content-Security-Policy", HTMLPreviewCSP)
 	h.Set("Referrer-Policy", "no-referrer")
 	// No immutable: a link may name a path whose file keeps changing.
 	h.Set("Cache-Control", "private, no-cache")
@@ -311,4 +318,35 @@ func inline(typ string) bool {
 		return true
 	}
 	return false
+}
+
+// ProxyFileHeaders copies safe metadata headers from a peer node's file response while enforcing
+// local nosniff, disposition, and sandbox Content-Security-Policy rules (never trusting a peer's
+// absent or permissive CSP).
+func ProxyFileHeaders(dst http.Header, r *http.Request, sub string, status int, src http.Header) {
+	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Content-Disposition",
+		"Accept-Ranges", "Last-Modified", "ETag", "Cache-Control", "Retry-After", "Referrer-Policy"} {
+		if v := src.Values(k); len(v) > 0 {
+			dst[k] = v
+		}
+	}
+	dst.Set("X-Content-Type-Options", "nosniff")
+	ct := src.Get("Content-Type")
+	isHTMLPreview := sub == "" && HTMLPreview(r) && (status == http.StatusNotModified || baseType(ct) == "text/html")
+	if isHTMLPreview {
+		dst.Set("Content-Security-Policy", HTMLPreviewCSP)
+		dst.Set("Referrer-Policy", "no-referrer")
+		return
+	}
+	dst.Set("Content-Security-Policy", SandboxCSP)
+	if (status == http.StatusOK || status == http.StatusPartialContent) && sub == "" && (r.URL.Query().Has("download") || !inline(ct)) {
+		disp, params, err := mime.ParseMediaType(src.Get("Content-Disposition"))
+		if err != nil || !strings.EqualFold(disp, "attachment") {
+			name := "download"
+			if params != nil && params["filename"] != "" {
+				name = CleanName(params["filename"])
+			}
+			dst.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		}
+	}
 }

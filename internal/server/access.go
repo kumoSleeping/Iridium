@@ -306,6 +306,8 @@ func (s *Server) terminalsChanged() {
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
 	s.forgetBotFaces(id)
+	s.forgetPeerActsOfPeer(id)
+	s.forgetPeerActsWhere("", s.personID(id))
 	s.enforce(accessChange{machine: store.Host, who: s.personID(id)})
 	s.enforce(accessChange{machine: store.Host, who: ident.BotLogins(s.self, id)})
 	s.notifyBotsOfOwner(id)

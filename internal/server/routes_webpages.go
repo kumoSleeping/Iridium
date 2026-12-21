@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/prochost"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -459,11 +462,15 @@ func (s *Server) upsertWebPage(ctx context.Context, c caller, req api.WebPageUps
 		if err != nil {
 			return store.WebPage{}, http.StatusBadRequest, err.Error(), nil
 		}
-		st, err := os.Stat(hp)
+		checked, err := s.files.CheckPath(hp)
+		if err != nil {
+			return store.WebPage{}, http.StatusForbidden, err.Error(), nil
+		}
+		st, err := os.Stat(checked)
 		if err != nil {
 			return store.WebPage{}, http.StatusUnprocessableEntity, fmt.Sprintf("static path not found: %v", err), nil
 		}
-		resolvedPath = hp
+		resolvedPath = checked
 		entry = strings.TrimSpace(req.Entry)
 		if st.IsDir() {
 			if entry == "" {
@@ -472,12 +479,16 @@ func (s *Server) upsertWebPage(ctx context.Context, c caller, req api.WebPageUps
 			if strings.Contains(entry, "..") || strings.ContainsAny(entry, `/\`) {
 				return store.WebPage{}, http.StatusBadRequest, "entry must be a plain file name", nil
 			}
+			idxCand := filepath.Join(checked, entry)
+			if _, err := s.files.CheckPath(idxCand); err != nil {
+				return store.WebPage{}, http.StatusForbidden, err.Error(), nil
+			}
 		} else {
-			ext := strings.ToLower(filepath.Ext(hp))
+			ext := strings.ToLower(filepath.Ext(checked))
 			if ext != ".html" && ext != ".htm" {
 				return store.WebPage{}, http.StatusBadRequest, "static file must be .html or .htm (or a directory)", nil
 			}
-			entry = filepath.Base(hp)
+			entry = filepath.Base(checked)
 		}
 	case "service":
 		procID = strings.TrimSpace(req.ProcID)
@@ -496,6 +507,9 @@ func (s *Server) upsertWebPage(ctx context.Context, c caller, req api.WebPageUps
 		}
 		if port < 1 || port > 65535 {
 			return store.WebPage{}, http.StatusBadRequest, "service webpage requires port 1..65535 (or a prochost service with port set)", nil
+		}
+		if s.isOwnHTTPPort(nil, port) {
+			return store.WebPage{}, http.StatusForbidden, "cannot proxy to Iridium's own HTTP listen port", nil
 		}
 	default:
 		return store.WebPage{}, http.StatusBadRequest, "kind must be static or service", nil
@@ -580,11 +594,16 @@ func (s *Server) webpagesPatch(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if _, err := os.Stat(hp); err != nil {
+		checked, err := s.files.CheckPath(hp)
+		if err != nil {
+			fail(w, http.StatusForbidden, err.Error())
+			return
+		}
+		if _, err := os.Stat(checked); err != nil {
 			fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("static path not found: %v", err))
 			return
 		}
-		rec.Path = hp
+		rec.Path = checked
 	}
 	if req.Entry != nil {
 		e := strings.TrimSpace(*req.Entry)
@@ -593,6 +612,14 @@ func (s *Server) webpagesPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rec.Entry = e
+	}
+	if rec.Kind == "static" && rec.Path != "" {
+		if st, err := os.Stat(rec.Path); err == nil && st.IsDir() {
+			if _, err := s.files.CheckPath(filepath.Join(rec.Path, cmp.Or(rec.Entry, "index.html"))); err != nil {
+				fail(w, http.StatusForbidden, err.Error())
+				return
+			}
+		}
 	}
 	if req.ProcID != nil {
 		if rec.Kind != "service" {
@@ -611,6 +638,10 @@ func (s *Server) webpagesPatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if e.Port > 0 && req.Port == nil {
+				if s.isOwnHTTPPort(r, e.Port) {
+					fail(w, http.StatusForbidden, "cannot proxy to Iridium's own HTTP listen port")
+					return
+				}
 				rec.Port = e.Port
 			}
 		}
@@ -623,6 +654,10 @@ func (s *Server) webpagesPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		if *req.Port < 1 || *req.Port > 65535 {
 			fail(w, http.StatusBadRequest, "port must be 1..65535")
+			return
+		}
+		if s.isOwnHTTPPort(r, *req.Port) {
+			fail(w, http.StatusForbidden, "cannot proxy to Iridium's own HTTP listen port")
 			return
 		}
 		rec.Port = *req.Port
@@ -672,6 +707,10 @@ func (s *Server) webpagesDelete(w http.ResponseWriter, r *http.Request) {
 // serveWebPageProxy serves /w/{tok}/... for sandboxed interactive web pages (static file/dir or
 // reverse-proxied local service) without exposing Iridium's cookies or /v1/internal APIs.
 func (s *Server) serveWebPageProxy(w http.ResponseWriter, r *http.Request) {
+	if _, ok := validWebPageHost(r.Host); !ok {
+		http.Error(w, "invalid host header", http.StatusBadRequest)
+		return
+	}
 	rest := strings.TrimPrefix(r.URL.Path, "/w/")
 	tok, sub, hasSlash := strings.Cut(rest, "/")
 	if tok == "" {
@@ -697,41 +736,159 @@ func (s *Server) serveWebPageProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prefixURL := webPageOriginPrefix(r, tok)
-	applyWebPageSandboxHeaders(w.Header(), prefixURL, rec.Kind == "service")
+	prefixURL, hostOrigin := webPageOriginPrefix(r, tok)
+	applyWebPageSandboxHeaders(w.Header(), prefixURL, hostOrigin, rec.Kind == "service")
 
 	switch rec.Kind {
 	case "static":
 		s.serveWebPageStatic(w, r, rec, tok, sub)
 	case "service":
-		s.serveWebPageService(w, r, rec, tok, sub, prefixURL)
+		s.serveWebPageService(w, r, rec, tok, sub, prefixURL, hostOrigin)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func webPageOriginPrefix(r *http.Request, tok string) string {
+func (s *Server) isOwnHTTPPort(r *http.Request, port int) bool {
+	if s == nil || port < 1 || port > 65535 {
+		return false
+	}
+	checkAddr := func(addr string) bool {
+		if addr == "" {
+			return false
+		}
+		_, ps, err := net.SplitHostPort(addr)
+		if err != nil {
+			return false
+		}
+		p, err := strconv.Atoi(ps)
+		return err == nil && p == port
+	}
+	if checkAddr(s.listenConfig().Listen) {
+		return true
+	}
+	if f := s.front.Load(); f != nil {
+		if a := f.Addr(); a != nil && checkAddr(a.String()) {
+			return true
+		}
+	}
+	if r != nil {
+		if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && la != nil && checkAddr(la.String()) {
+			return true
+		}
+	}
+	return false
+}
+
+// validWebPageHost validates r.Host as a strict HTTP authority (DNS name, IPv4, or bracketed IPv6
+// with optional numeric port 1..65535), rejecting semicolons, whitespace, control characters, and
+// any CSP token injection syntax. An empty Host returns ("", true).
+func validWebPageHost(raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if len(raw) > 255 {
+		return "", false
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch <= 0x20 || ch >= 0x7f {
+			return "", false
+		}
+		switch ch {
+		case ';', ',', '\'', '"', '/', '\\', '?', '#', '@', '%', '*':
+			return "", false
+		}
+	}
+	validPort := func(ps string) bool {
+		if ps == "" || len(ps) > 5 {
+			return false
+		}
+		for i := 0; i < len(ps); i++ {
+			if ps[i] < '0' || ps[i] > '9' {
+				return false
+			}
+		}
+		n, err := strconv.Atoi(ps)
+		return err == nil && n >= 1 && n <= 65535
+	}
+	var hostPart string
+	if strings.HasPrefix(raw, "[") {
+		if strings.HasSuffix(raw, "]") {
+			hostPart = raw[1 : len(raw)-1]
+		} else {
+			h, ps, err := net.SplitHostPort(raw)
+			if err != nil || !validPort(ps) || raw != "["+h+"]:"+ps {
+				return "", false
+			}
+			hostPart = h
+		}
+		addr, err := netip.ParseAddr(hostPart)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", false
+		}
+		return raw, true
+	}
+	hostPart = raw
+	if strings.Contains(raw, ":") {
+		h, ps, err := net.SplitHostPort(raw)
+		if err != nil || !validPort(ps) || raw != h+":"+ps {
+			return "", false
+		}
+		hostPart = h
+	}
+	if hostPart == "" {
+		return "", false
+	}
+	if addr, err := netip.ParseAddr(hostPart); err == nil {
+		return raw, addr.Is4()
+	}
+	trimmed := strings.TrimSuffix(hostPart, ".")
+	if trimmed == "" {
+		return "", false
+	}
+	for label := range strings.SplitSeq(trimmed, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-') {
+				return "", false
+			}
+		}
+	}
+	return raw, true
+}
+
+func webPageOriginPrefix(r *http.Request, tok string) (prefixURL, hostOrigin string) {
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
-	host := r.Host
-	if host == "" {
-		return "/w/" + tok + "/"
+	host, ok := validWebPageHost(r.Host)
+	if !ok || host == "" {
+		return "'self'", ""
 	}
-	return scheme + "://" + host + "/w/" + tok + "/"
+	hostOrigin = scheme + "://" + host
+	return hostOrigin + "/w/" + tok + "/", hostOrigin
 }
 
-func applyWebPageSandboxHeaders(h http.Header, prefixURL string, allowWS bool) {
+func applyWebPageSandboxHeaders(h http.Header, prefixURL, hostOrigin string, allowWS bool) {
+	if prefixURL == "" {
+		prefixURL = "'self'"
+	}
 	connectSrc := prefixURL + " data: blob:"
 	if allowWS {
-		wsPrefix := prefixURL
-		if strings.HasPrefix(wsPrefix, "https://") {
-			wsPrefix = "wss://" + strings.TrimPrefix(wsPrefix, "https://")
-		} else if strings.HasPrefix(wsPrefix, "http://") {
-			wsPrefix = "ws://" + strings.TrimPrefix(wsPrefix, "http://")
+		if strings.HasPrefix(prefixURL, "https://") {
+			connectSrc += " wss://" + strings.TrimPrefix(prefixURL, "https://")
+		} else if strings.HasPrefix(prefixURL, "http://") {
+			connectSrc += " ws://" + strings.TrimPrefix(prefixURL, "http://")
 		}
-		connectSrc += " " + wsPrefix
+	}
+	frameAncestors := "'self'"
+	if hostOrigin != "" {
+		frameAncestors += " " + hostOrigin
 	}
 	const viz = "https://persistent.oaistatic.com/plugins/visualize/"
 	csp := fmt.Sprintf(
@@ -743,8 +900,8 @@ func applyWebPageSandboxHeaders(h http.Header, prefixURL string, allowWS bool) {
 			"font-src data: %s; "+
 			"media-src data: blob: %s; "+
 			"connect-src %s; "+
-			"frame-ancestors 'self'",
-		prefixURL, viz, prefixURL, viz, prefixURL, prefixURL, prefixURL, connectSrc,
+			"frame-ancestors %s",
+		prefixURL, viz, prefixURL, viz, prefixURL, prefixURL, prefixURL, connectSrc, frameAncestors,
 	)
 	h.Set("Content-Security-Policy", csp)
 	h.Set("Referrer-Policy", "no-referrer")
@@ -757,9 +914,17 @@ func (s *Server) serveWebPageStatic(w http.ResponseWriter, r *http.Request, rec 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if _, err := s.files.CheckPath(rec.Path); err != nil {
+		http.Error(w, "forbidden path", http.StatusForbidden)
+		return
+	}
 	rootReal, err := filepath.EvalSymlinks(rec.Path)
 	if err != nil {
 		http.NotFound(w, r)
+		return
+	}
+	if _, err := s.files.CheckPath(rootReal); err != nil {
+		http.Error(w, "forbidden path", http.StatusForbidden)
 		return
 	}
 	st, err := os.Stat(rootReal)
@@ -793,7 +958,7 @@ func (s *Server) serveWebPageStatic(w http.ResponseWriter, r *http.Request, rec 
 			http.NotFound(w, r)
 			return
 		}
-		if candReal != rootReal && !strings.HasPrefix(candReal, rootReal+string(filepath.Separator)) {
+		if candReal != rootReal && !pathsafe.Within(candReal, rootReal) {
 			http.Error(w, "forbidden path", http.StatusForbidden)
 			return
 		}
@@ -804,14 +969,28 @@ func (s *Server) serveWebPageStatic(w http.ResponseWriter, r *http.Request, rec 
 		}
 		if cst.IsDir() {
 			idx := filepath.Join(candReal, cmp.Or(rec.Entry, "index.html"))
-			if _, err := os.Stat(idx); err != nil {
+			idxReal, err := filepath.EvalSymlinks(idx)
+			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
-			targetFile = idx
+			if idxReal != rootReal && !pathsafe.Within(idxReal, rootReal) {
+				http.Error(w, "forbidden path", http.StatusForbidden)
+				return
+			}
+			ist, err := os.Stat(idxReal)
+			if err != nil || ist.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			targetFile = idxReal
 		} else {
 			targetFile = candReal
 		}
+	}
+	if _, err := s.files.CheckPath(targetFile); err != nil {
+		http.Error(w, "forbidden path", http.StatusForbidden)
+		return
 	}
 
 	ext := strings.ToLower(filepath.Ext(targetFile))
@@ -845,10 +1024,14 @@ func (s *Server) serveWebPageStatic(w http.ResponseWriter, r *http.Request, rec 
 	http.ServeFile(w, r, targetFile)
 }
 
-func (s *Server) serveWebPageService(w http.ResponseWriter, r *http.Request, rec store.WebPage, tok, sub, prefixURL string) {
+func (s *Server) serveWebPageService(w http.ResponseWriter, r *http.Request, rec store.WebPage, tok, sub, prefixURL, hostOrigin string) {
 	port, _ := s.resolveWebPagePort(r.Context(), rec)
 	if port < 1 || port > 65535 {
 		http.Error(w, "service has no active port", http.StatusBadGateway)
+		return
+	}
+	if s.isOwnHTTPPort(r, port) {
+		http.Error(w, "cannot proxy to Iridium's own HTTP listen port", http.StatusForbidden)
 		return
 	}
 	upstream, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
@@ -871,7 +1054,7 @@ func (s *Server) serveWebPageService(w http.ResponseWriter, r *http.Request, rec
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del("Set-Cookie")
-			applyWebPageSandboxHeaders(resp.Header, prefixURL, true)
+			applyWebPageSandboxHeaders(resp.Header, prefixURL, hostOrigin, true)
 			ct := strings.ToLower(resp.Header.Get("Content-Type"))
 			if strings.Contains(ct, "text/html") && resp.Header.Get("Content-Encoding") == "" {
 				body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -887,7 +1070,7 @@ func (s *Server) serveWebPageService(w http.ResponseWriter, r *http.Request, rec
 			return nil
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, err error) {
-			applyWebPageSandboxHeaders(rw.Header(), prefixURL, true)
+			applyWebPageSandboxHeaders(rw.Header(), prefixURL, hostOrigin, true)
 			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 			rw.WriteHeader(http.StatusBadGateway)
 			_, _ = fmt.Fprintf(rw, `<!doctype html><meta charset="utf-8"><body style="margin:0;height:100dvh;display:grid;place-items:center;font-family:system-ui,sans-serif;color:#666;background:transparent"><div style="text-align:center;padding:16px"><div style="font-size:14px;font-weight:600;margin-bottom:6px">服务未响应 (127.0.0.1:%d)</div><div style="font-size:12px;opacity:.8">%s</div></div></body>`, port, err.Error())

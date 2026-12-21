@@ -112,6 +112,7 @@ func errTooFar(limit int) error {
 // Stopped says in channel ch that message seq was not passed on: limit agents in a row had (a
 // negative limit: that many with words alone). A person goes on with 继续 (goOn).
 func (r *Relay) Stopped(ch string, seq int64, limit int, origin string) {
+	r.noteStopped(ch, seq)
 	text, ev := fmt.Sprintf("已连续协作 %d 轮，已暂停 #%d", limit, seq), &channel.Event{Type: "stopped", Seq: seq, Count: limit}
 	if limit < 0 {
 		text, ev.Count, ev.Reason = fmt.Sprintf("已连续 %d 轮只有对话，已暂停 #%d", -limit, seq), -limit, "idle"

@@ -23,6 +23,7 @@ func (s *Server) enforce(change accessChange) {
 		return
 	}
 	s.enforceBotWork(change)
+	s.enforcePeerActs(change)
 	target := change.machine
 	node, link := strings.CutPrefix(target, "link:")
 	if !link {

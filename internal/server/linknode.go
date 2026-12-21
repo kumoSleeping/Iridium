@@ -287,13 +287,7 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 		reply(w, http.StatusOK, f)
 		return true
 	}
-	h := w.Header()
-	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Content-Disposition", "Content-Security-Policy",
-		"Accept-Ranges", "Last-Modified", "ETag", "Cache-Control", "X-Content-Type-Options", "Retry-After"} {
-		if v := resp.Header.Values(k); len(v) > 0 {
-			h[k] = v
-		}
-	}
+	files.ProxyFileHeaders(w.Header(), r, sub, resp.StatusCode, resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	return true
