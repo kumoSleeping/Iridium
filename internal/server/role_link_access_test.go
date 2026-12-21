@@ -23,15 +23,7 @@ func TestRoleLinkChainAndAccess(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Link on provider")
 	}
-	// Provider offers only Claude on this Link (Codex is not shared).
-	offers := []api.ServerLinkOffer{{Agent: api.AgentClaude, Login: "claude"}}
-	provider.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+linkID, api.ServerLinkPatch{Offered: &offers}, nil)
-
-	var claudeRole, codexRole api.Role
-	provider.want(200, "socket", "POST", "/v1/internal/roles", api.NewRole{Name: "SharedClaude", Agent: api.AgentClaude, Persona: "p"}, &claudeRole)
-	provider.want(200, "socket", "POST", "/v1/internal/roles", api.NewRole{Name: "PrivateCodex", Agent: api.AgentCodex, Persona: "p"}, &codexRole)
-
-	// Create a Link user (All: true, Admin: false) and a Link admin (Admin: true, All: true) on viewer.
+	// Create a Link user (All: true, Harness: [claude]) and a Link admin (Admin: true, All: true, Harness: [claude]) on viewer.
 	viewerUser := viewer.addGuest("linkuser")
 	viewerAdmin := viewer.addGuest("linkadmin")
 	if err := viewer.s.setHostAccess(viewerUser, store.Access{All: true}); err != nil {
@@ -40,9 +32,13 @@ func TestRoleLinkChainAndAccess(t *testing.T) {
 	if err := viewer.s.setHostAccess(viewerAdmin, store.Access{All: true}); err != nil {
 		t.Fatal(err)
 	}
+	var claudeRole, codexRole api.Role
+	provider.want(200, "socket", "POST", "/v1/internal/roles", api.NewRole{Name: "SharedClaude", Agent: api.AgentClaude, Persona: "p"}, &claudeRole)
+	provider.want(200, "socket", "POST", "/v1/internal/roles", api.NewRole{Name: "PrivateCodex", Agent: api.AgentCodex, Persona: "p"}, &codexRole)
+
 	linkMachine := "link:" + linkID
-	provider.want(200, "socket", "PUT", grantPath(linkMachine, viewer.s.personID(viewerUser)), api.MachineGrant{All: true}, nil)
-	provider.want(200, "socket", "PUT", grantPath(linkMachine, viewer.s.personID(viewerAdmin)), api.MachineGrant{Admin: true}, nil)
+	provider.want(200, "socket", "PUT", grantPath(linkMachine, viewer.s.personID(viewerUser)), api.MachineGrant{All: true, Harness: []string{"claude"}}, nil)
+	provider.want(200, "socket", "PUT", grantPath(linkMachine, viewer.s.personID(viewerAdmin)), api.MachineGrant{Admin: true, All: true, Harness: []string{"claude"}}, nil)
 
 	qNode := "?node=" + url.QueryEscape(nodeProvider)
 

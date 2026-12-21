@@ -190,7 +190,7 @@ func (s *Server) secretUse(u store.SecretUse) api.SecretUse {
 // turn too (it learns which names there are), those its roster gives it.
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !c.Host() && !c.Web() && !c.commandSocket {
+	if !c.Host() && !c.Web() && !c.socket && !c.commandSocket {
 		s.forbid(w, r, errHostSecrets)
 		return
 	}

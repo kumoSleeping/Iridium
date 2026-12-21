@@ -36,7 +36,7 @@ func TestFileToolLink(t *testing.T) {
 	callerID := b.s.personID(b.s.meID())
 	groups := []int64{gid}
 	// Shared folder groups control visibility only (no files-only disk access).
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+links[0].ID, api.ServerLinkPatch{Groups: &groups}, nil)
+	a.want(200, "socket", "PUT", grantPath(machine, callerID), api.MachineGrant{Guilds: groups}, nil)
 	if code := b.do("agent-in:one", "POST", endpoint, req, nil); code != 403 {
 		t.Fatalf("wrote with shared group only (no Admin): %d, want 403", code)
 	}

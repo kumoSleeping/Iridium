@@ -55,6 +55,14 @@ func linkOffersAgent(l serverlink.Link, agent string) bool {
 	})
 }
 
+func (s *Server) linkUsesAgent(c caller, l serverlink.Link, agent string) bool {
+	if !linkOffersAgent(l, agent) {
+		return false
+	}
+	use, _ := s.agentRights(c, api.Agent(agent))
+	return use
+}
+
 // roleKind normalizes a card kind: "" / "role" -> "" (role card); "decor" -> "decor" (decor card).
 func roleKind(k api.RoleKind) (string, bool) {
 	switch strings.TrimSpace(string(k)) {
@@ -234,7 +242,7 @@ func (s *Server) rolesGet(w http.ResponseWriter, r *http.Request) {
 	filterOffered := linked && q.Get("channel") == ""
 	out := make([]api.Role, 0, len(rs))
 	for _, x := range rs {
-		if filterOffered && x.Agent != "" && !linkOffersAgent(l, x.Agent) {
+		if filterOffered && x.Agent != "" && !s.linkUsesAgent(c, l, x.Agent) {
 			continue
 		}
 		o := s.roleOut(x)
@@ -482,7 +490,7 @@ func (s *Server) rolePost(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "bad_request", "unknown agent")
 		return
 	}
-	if l, _, linked := s.turnLink(c); linked && role.Agent != "" && !linkOffersAgent(l, role.Agent) {
+	if l, _, linked := s.turnLink(c); linked && role.Agent != "" && !s.linkUsesAgent(c, l, role.Agent) {
 		s.forbid(w, r, errRoleNotOffered)
 		return
 	}
@@ -667,7 +675,7 @@ func (s *Server) rolePatch(w http.ResponseWriter, r *http.Request) {
 		s.roleRefFault(w, r, err)
 		return
 	}
-	if l, _, linked := s.turnLink(c); linked && role.Agent != "" && !linkOffersAgent(l, role.Agent) {
+	if l, _, linked := s.turnLink(c); linked && role.Agent != "" && !s.linkUsesAgent(c, l, role.Agent) {
 		s.forbid(w, r, errRoleNotOffered)
 		return
 	}
@@ -700,7 +708,7 @@ func (s *Server) rolePatch(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusBadRequest, "bad_request", "unknown agent")
 			return
 		}
-		if l, _, linked := s.turnLink(c); linked && *p.Agent != "" && !linkOffersAgent(l, string(*p.Agent)) {
+		if l, _, linked := s.turnLink(c); linked && *p.Agent != "" && !s.linkUsesAgent(c, l, string(*p.Agent)) {
 			s.forbid(w, r, errRoleNotOffered)
 			return
 		}
@@ -806,7 +814,7 @@ func (s *Server) roleDelete(w http.ResponseWriter, r *http.Request) {
 		s.roleRefFault(w, r, err)
 		return
 	}
-	if l, _, linked := s.turnLink(c); linked && role.Agent != "" && !linkOffersAgent(l, role.Agent) {
+	if l, _, linked := s.turnLink(c); linked && role.Agent != "" && !s.linkUsesAgent(c, l, role.Agent) {
 		s.forbid(w, r, errRoleNotOffered)
 		return
 	}

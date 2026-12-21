@@ -171,8 +171,6 @@ func TestBindGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	none := false
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lid, api.ServerLinkPatch{All: &none, Groups: &[]int64{shared}}, nil)
 	l, _ := a.s.links.Get(lid)
 	g := a.addGuest("Gina")
 	if err := a.s.setHostAccess(g, store.Access{Guilds: []int64{own}}); err != nil {
@@ -180,7 +178,7 @@ func TestBindGrants(t *testing.T) {
 	}
 	there := b.s.personID("h")
 	remote := gate.Identity{Self: a.s.self, Node: true, App: b.s.self, Login: "h"}
-	if err := a.s.st.ChangeAccess("link:"+lid, there, "", &store.Access{All: true}); err != nil {
+	if err := a.s.st.ChangeAccess("link:"+lid, there, "", &store.Access{Guilds: []int64{shared}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.s.can(a.s.webWho(g, "Gina"), store.Host); got.All || got.Admin || !slices.Equal(got.Guilds, []int64{own}) {
@@ -195,7 +193,7 @@ func TestBindGrants(t *testing.T) {
 		t.Fatalf("bound User[Guild] on the host: %+v", got)
 	}
 	// Admin by the Link is no admin of the host.
-	if err := a.s.st.ChangeAccess("link:"+lid, there, "", &store.Access{Admin: true}); err != nil {
+	if err := a.s.st.ChangeAccess("link:"+lid, there, "", &store.Access{Admin: true, Guilds: []int64{shared}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.s.can(a.s.webWho(g, "Gina"), store.Host); got.All || got.Admin || got.Bash {

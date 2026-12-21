@@ -31,10 +31,14 @@ func TestLinkSharedGroups(t *testing.T) {
 	a.s.st.Assign(inB, gb, true)
 	a.wantSat(200, "socket", "message.create", map[string]any{"channel_id": inA, "content": "words in ga"}, nil)
 	links := a.s.links.List()
-	if len(links) != 1 || len(links[0].Groups) != 0 {
+	if len(links) != 1 {
 		t.Fatalf("A's links: %+v", links)
 	}
 	link := links[0].ID
+	if err := a.s.st.DropAccess("link:" + link); err != nil {
+		t.Fatal(err)
+	}
+	a.s.publishLinkAccess(link)
 	remote := func() []string {
 		t.Helper()
 		var cl satori.List[satori.Channel]
@@ -48,38 +52,40 @@ func TestLinkSharedGroups(t *testing.T) {
 		return out
 	}
 	// Read as the page does, once B has received the new scope. The
-	// provider's PATCH response and the access stream travel independently.
+	// provider's roster update and the access stream travel independently.
 	changes := watchStates(t, b.base, nil, "channels")
 	awaitScope := func(groups ...int64) {
 		t.Helper()
 		deadline := time.After(10 * time.Second)
 		for {
+			if v, ok := b.s.receivedAccess.Load(node); ok && slices.Equal(v.(api.LinkAccess).Groups, groups) {
+				return
+			}
 			select {
 			case _, open := <-changes:
 				if !open {
 					t.Fatal("channel stream ended")
-				}
-				if v, ok := b.s.receivedAccess.Load(node); ok && slices.Equal(v.(api.LinkAccess).Groups, groups) {
-					return
 				}
 			case <-deadline:
 				t.Fatalf("no channel update for new scope %v", groups)
 			}
 		}
 	}
-	// Nothing shared by default: nothing listed, nothing read.
+	awaitScope()
+	// Nothing shared when member has no grant: nothing listed, nothing read.
 	if got := remote(); len(got) != 0 {
-		t.Fatalf("shared by default: %+v", got)
+		t.Fatalf("shared without grant: %+v", got)
 	}
 	b.wantSat(422, "web", "message.list", map[string]any{"channel_id": node + "/" + inA}, nil)
 
-	// A group not there is refused; one there is kept.
-	a.want(400, "socket", "PATCH", "/v1/internal/serverlinks/"+link, api.ServerLinkPatch{Groups: &[]int64{gb + 100}}, nil)
-	a.want(422, "socket", "PATCH", "/v1/internal/serverlinks/nolink", api.ServerLinkPatch{Groups: &[]int64{ga}}, nil)
-	var v api.ServerLink
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link, api.ServerLinkPatch{Groups: &[]int64{ga, ga}}, &v)
-	if !slices.Equal(v.Groups, []int64{ga}) {
-		t.Fatalf("kept: %+v", v.Groups)
+	// A group not there is refused; one there is kept on the member row.
+	meWho := b.s.personID(b.s.meID())
+	a.want(400, "socket", "PUT", grantPath("link:"+link, meWho), api.MachineGrant{Guilds: []int64{gb + 100}}, nil)
+	a.want(422, "socket", "PUT", grantPath("link:nolink", meWho), api.MachineGrant{Guilds: []int64{ga}}, nil)
+	var m api.MachineMember
+	a.want(200, "socket", "PUT", grantPath("link:"+link, meWho), api.MachineGrant{Guilds: []int64{ga, ga}}, &m)
+	if !slices.Equal(m.Guilds, []int64{ga}) {
+		t.Fatalf("kept: %+v", m.Guilds)
 	}
 
 	awaitScope(ga)
@@ -108,9 +114,9 @@ func TestLinkSharedGroups(t *testing.T) {
 	}
 
 	// Taken back: none again.
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link, api.ServerLinkPatch{Groups: &[]int64{}}, &v)
+	a.want(200, "socket", "DELETE", grantPath("link:"+link, meWho), nil, nil)
 	awaitScope()
-	if got := remote(); len(got) != 0 || len(v.Groups) != 0 {
-		t.Fatalf("taken back: %+v %+v", got, v.Groups)
+	if got := remote(); len(got) != 0 {
+		t.Fatalf("taken back: %+v", got)
 	}
 }

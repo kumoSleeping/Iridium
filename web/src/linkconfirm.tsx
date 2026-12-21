@@ -7,11 +7,9 @@ import { useState } from "react";
 import { api, ApiError } from "./api/client";
 import type { LinkConfirmation, LinkScope } from "./api/types.gen";
 import { MainKey, SecondKey } from "./card";
-import { agentsQ, useApps, useMe } from "./data";
-import { LinkGroupPicker, useShownGroups } from "./guest";
+import { useMe } from "./data";
 import { t } from "./i18n";
-import { useOffers, type AgentAbout } from "./offers";
-import { Field, PartLabel, Unfold } from "./rows";
+import { Field } from "./rows";
 import { nameError, toast } from "./toast";
 import { Avatar, IrMark, Switch } from "./ui";
 import { personPattern } from "./who";
@@ -57,21 +55,10 @@ export function LinkConfirmDialog({
 function LinkConfirmBody({ code, request, onClose }: { code: string; request: LinkConfirmation; onClose: () => void }) {
   const qc = useQueryClient();
   const me = useMe().data;
-  const hostAgents = (useApps().data?.apps ?? []).find((x) => x.host)?.computer?.agents;
-  const groupCount = useShownGroups().length;
   const canShareBack = !!request.admin && !!request.back;
   const [shareBack, setShareBack] = useState(canShareBack);
-  const [all, setAll] = useState(() => !!request.back?.all);
-  const [groups, setGroups] = useState<number[]>(() => [...(request.back?.groups ?? [])]);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
-
-  const about: AgentAbout = (a) => {
-    const version = hostAgents?.find((y) => y.agent === a)?.version;
-    return version ? { version } : {};
-  };
-
-  const offers = useOffers(request.back, undefined, about);
 
   const submit = async () => {
     if (busy) return;
@@ -79,17 +66,7 @@ function LinkConfirmBody({ code, request, onClose }: { code: string; request: Li
     setErrMsg("");
     const payload: { code: string; back?: LinkScope | null } = {
       code,
-      ...(canShareBack
-        ? {
-            back: shareBack
-              ? {
-                  all,
-                  groups: all ? [] : groups,
-                  offered: offers.chosen,
-                }
-              : null,
-          }
-        : {}),
+      ...(canShareBack ? { back: shareBack ? {} : null } : {}),
     };
     try {
       await api.confirmLink(payload);
@@ -99,7 +76,6 @@ function LinkConfirmBody({ code, request, onClose }: { code: string; request: Li
       onClose();
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0;
-      if (status === 403) void qc.invalidateQueries({ queryKey: agentsQ.queryKey });
       setErrMsg(status === 422 ? t("link.confirmInvalid") : nameError(e) || t("link.confirmFailed"));
       setBusy(false);
     }
@@ -149,21 +125,6 @@ function LinkConfirmBody({ code, request, onClose }: { code: string; request: Li
               </div>
               <Switch label={t("link.shareBackTo", { name: request.name })} on={shareBack} onChange={setShareBack} />
             </div>
-            <Unfold open={shareBack}>
-              <div className="flex flex-col pt-1.5 pb-1">
-                <PartLabel label={t("link.localAgents")} note={`${offers.count} / ${offers.of}`} />
-                {offers.rows}
-                <PartLabel label={t("link.localGroups")} note={all ? t("link.groupsAll") : `${groups.length} / ${groupCount}`} />
-                <LinkGroupPicker
-                  all={all}
-                  picked={groups}
-                  onChange={(next) => {
-                    setAll(next.all);
-                    setGroups(next.groups);
-                  }}
-                />
-              </div>
-            </Unfold>
           </div>
         ) : (
           request.back && (

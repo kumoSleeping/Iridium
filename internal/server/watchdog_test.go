@@ -111,11 +111,8 @@ func TestLinkCwdAllowsAdminWithoutSharedFolder(t *testing.T) {
 	if !ok {
 		t.Fatal("missing provider link")
 	}
-	// Explicitly share ZERO folder groups on the provider's Link.
-	allFalse := false
-	empty := []int64{}
-	provider.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lid, api.ServerLinkPatch{All: &allFalse, Groups: &empty}, nil)
-	provider.want(200, "socket", "PUT", grantPath("link:"+lid, client.s.personID(client.s.meID())), api.MachineGrant{Admin: true}, nil)
+	// Explicitly grant ZERO folder groups on the provider's Link member row.
+	provider.want(200, "socket", "PUT", grantPath("link:"+lid, client.s.personID(client.s.meID())), map[string]any{"admin": true, "all": false, "guilds": []int64{}, "harness": []string{"*"}}, nil)
 
 	dir := filepath.Join(provider.work, "unshared")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -140,8 +137,7 @@ func TestLinkCwdAllowsAdminWithoutSharedFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lid, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
-	provider.want(200, "socket", "PUT", grantPath("link:"+lid, client.s.personID(client.s.meID())), api.MachineGrant{All: true}, nil)
+	provider.want(200, "socket", "PUT", grantPath("link:"+lid, client.s.personID(client.s.meID())), api.MachineGrant{Guilds: []int64{g}}, nil)
 	code := client.do("web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Node: node, Agent: api.AgentClaude, Cwd: dir}, &raw)
 	if code == 200 {
 		t.Fatalf("non-admin remote agent with explicit cwd unexpectedly succeeded: %s", raw)

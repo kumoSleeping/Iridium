@@ -169,10 +169,6 @@ func syncPeerLinks(ctx context.Context, cfgPath string, c Config, logf func(stri
 		return writeWhole(path, b)
 	}
 	kinds := c.pickedAgents()
-	offers := make([]api.ServerLinkOffer, 0, len(kinds))
-	for _, k := range kinds {
-		offers = append(offers, api.ServerLinkOffer{Agent: api.Agent(k)})
-	}
 
 	// Process revocations before making any network requests to new peers.
 	var pending error
@@ -195,16 +191,12 @@ updates:
 		if old.On == on && !changed {
 			continue
 		}
-		patch := api.ServerLinkPatch{}
 		if old.On != on {
-			patch.On = &on
-		}
-		if changed {
-			patch.Offered = &offers
-		}
-		if err := local("PATCH", "serverlinks/"+url.PathEscape(l.ID), patch, nil); err != nil {
-			pending = err
-			continue
+			patch := api.ServerLinkPatch{On: &on}
+			if err := local("PATCH", "serverlinks/"+url.PathEscape(l.ID), patch, nil); err != nil {
+				pending = err
+				continue
+			}
 		}
 		if changed {
 			// The member row is independent of the offered kinds. Respect a
@@ -261,7 +253,7 @@ updates:
 		}
 		// A desktop switch shares just the selected kinds with the pairing
 		// login. No admin, command line, file or group access is implied.
-		payload := api.NewServerLink{URL: s.URL, Token: reply.Token, Offered: offers, Users: []api.MachineMember{{Who: reply.Owner, Harness: kinds}}}
+		payload := api.NewServerLink{URL: s.URL, Token: reply.Token, Users: []api.MachineMember{{Who: reply.Owner, Harness: kinds}}}
 		var link api.ServerLink
 		if err := local("POST", "serverlinks", payload, &link); err != nil {
 			pending = err

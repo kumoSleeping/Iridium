@@ -51,25 +51,25 @@ type Pair struct {
 	Refusal string `json:"refusal,omitempty"` // B's code, refused
 }
 
-// Link is one server connection as kept: B's address and TOKEN, what is offered there, and how
-// far it has got: SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet, it asks B to
-// pair as As (this Iridium's name there), Pair how that stands.
+// Link is one server connection as kept: B's address and TOKEN, and how far it has got:
+// SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet,
+// it asks B to pair as As (this Iridium's name there), Pair how that stands.
+// Offered is derived automatically from the host's installed Harnesses, never stored per-Link.
 type Link struct {
 	By          *api.PairLogin `json:"by,omitempty"`
 	Requested   *api.LinkScope `json:"requested,omitempty"`
 	ReceiveOnly bool           `json:"receiveOnly,omitempty"`
 
-	On         bool    `json:"on"`
-	All        bool    `json:"all,omitempty"`
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	URL        string  `json:"url"`
-	Token      string  `json:"token"`
-	As         string  `json:"as,omitempty"`
-	Pair       *Pair   `json:"pair,omitempty"`
-	Offered    []Offer `json:"offered"`
-	SN         int64   `json:"sn,omitempty"`
-	App        string  `json:"app,omitempty"`
+	On      bool    `json:"on"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	URL     string  `json:"url"`
+	Token   string  `json:"token"`
+	As      string  `json:"as,omitempty"`
+	Pair    *Pair   `json:"pair,omitempty"`
+	Offered []Offer `json:"-"`
+	SN      int64   `json:"sn,omitempty"`
+	App     string  `json:"app,omitempty"`
 	// BackOwed: B links back, and is still owed its TOKEN here for it; Back: the logins B offers
 	// here in turn (none: linked all the same).
 	BackOwed bool            `json:"backOwed,omitempty"`
@@ -79,15 +79,18 @@ type Link struct {
 	// Named: Name was given as the link was made (what B is called here), not B's host: pairing
 	// keeps it.
 	Named bool `json:"named,omitempty"`
-	// Groups: the folder groups shared with B (docs/link.md "共享"): B may list the channels in
-	// them, read them and speak in them, nothing more; none at first. Held to here (the server's linkPeer).
-	Groups []int64 `json:"groups,omitempty"`
-	// Declined: groups B declined (不接受此共享, kumo #440) while this link shares all of them:
-	// shared no more, the grant as it is (B stays what it is here); an Admin's ticking one again,
-	// or sharing all anew, takes it off. Sharing some, a declined one is taken out of Groups.
+	// Declined: groups B declined (不接受此共享, kumo #440); an Admin clearing Declined re-enables them.
 	Declined []int64 `json:"declined,omitempty"`
 	// Users: optional initial access grants provided by the initiator when creating the Link (#186, #190).
 	Users []api.MachineMember `json:"users,omitempty"`
+}
+
+// LegacyCeiling holds the removed per-Link ceiling fields read once from an older links.json
+// so the 0.3.0-drop-link-ceiling upgrade can compress them into each Link's member rows.
+type LegacyCeiling struct {
+	All     bool
+	Groups  []int64
+	Offered []Offer
 }
 
 // View is a link as a route gives it: never its TOKEN. OfferState, an offer and how its login
@@ -133,21 +136,10 @@ func check(n NewLink, dialsIn bool) (Link, error) {
 	if strings.ContainsFunc(tok, unicode.IsSpace) {
 		return Link{}, bad("token: the TOKEN of this Iridium's app at B, or none (it pairs there)")
 	}
-	offered, err := CheckOffers(n.Offered)
-	if err != nil {
-		return Link{}, err
-	}
 	name := strings.TrimSpace(n.Name)
 	named := name != ""
 	if !named {
 		name = u.Hostname()
-	}
-	groups, err := CheckGroups(n.Groups)
-	if err != nil {
-		return Link{}, err
-	}
-	if n.All {
-		groups = nil
 	}
 	var users []api.MachineMember
 	seenUsers := map[string]bool{}
@@ -159,7 +151,7 @@ func check(n NewLink, dialsIn bool) (Link, error) {
 		seenUsers[u.Who] = true
 		users = append(users, u)
 	}
-	return Link{On: true, All: n.All, ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered, Groups: groups, Users: users}, nil
+	return Link{On: true, ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Users: users}, nil
 }
 
 // peerHost marks a synthetic address used only on the peer transport.
@@ -203,21 +195,63 @@ type file struct {
 }
 
 // load reads the links kept at path; none there, none. It also captures any legacy
-// master fields once for the 0.3.0-drop-link-master upgrade before any save rewrites the file.
-func load(path string) ([]Link, map[string]string, bool, error) {
+// master and ceiling fields once for upgrades before any save rewrites the file.
+func load(path string) ([]Link, map[string]string, bool, map[string]LegacyCeiling, bool, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, false, nil
+		return nil, nil, false, nil, false, nil
 	}
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, nil, false, err
 	}
 	var f file
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, nil, false, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, false, nil, false, fmt.Errorf("%s: %w", path, err)
 	}
 	masters, dirty := readLegacyMasters(b)
-	return f.Links, masters, dirty, nil
+	ceilings, ceilingDirty := readLegacyCeilings(b)
+	return f.Links, masters, dirty, ceilings, ceilingDirty, nil
+}
+
+func readLegacyCeilings(b []byte) (map[string]LegacyCeiling, bool) {
+	var raw struct {
+		Links []struct {
+			ID          string   `json:"id"`
+			ReceiveOnly bool     `json:"receiveOnly"`
+			All         *bool    `json:"all"`
+			Groups      *[]int64 `json:"groups"`
+			Offered     *[]Offer `json:"offered"`
+		} `json:"links"`
+	}
+	if json.Unmarshal(b, &raw) != nil {
+		return nil, false
+	}
+	var ceilings map[string]LegacyCeiling
+	dirty := false
+	for _, l := range raw.Links {
+		if l.All == nil && l.Groups == nil && l.Offered == nil {
+			continue
+		}
+		dirty = true
+		if l.ID == "" || l.ReceiveOnly {
+			continue
+		}
+		var c LegacyCeiling
+		if l.All != nil {
+			c.All = *l.All
+		}
+		if l.Groups != nil {
+			c.Groups = slices.Clone(*l.Groups)
+		}
+		if l.Offered != nil {
+			c.Offered = byKind(*l.Offered)
+		}
+		if ceilings == nil {
+			ceilings = map[string]LegacyCeiling{}
+		}
+		ceilings[l.ID] = c
+	}
+	return ceilings, dirty
 }
 
 func readLegacyMasters(b []byte) (map[string]string, bool) {
@@ -247,22 +281,10 @@ func readLegacyMasters(b []byte) (map[string]string, bool) {
 	return masters, dirty
 }
 
-// UpgradeOffers makes the offers kept before 0.2.114 as Check makes them (byKind) and keeps them
-// so (server upgrade 0.2.121-link-offers; read as they are since): the links changed.
+// UpgradeOffers is retained as a no-op for the historical 0.2.121-link-offers upgrade step
+// now that Offered is derived automatically from installed Harnesses.
 func (m *Manager) UpgradeOffers() (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	n := 0
-	for i, l := range m.links {
-		if o := byKind(l.Offered); !slices.Equal(o, l.Offered) {
-			m.links[i].Offered = o
-			n++
-		}
-	}
-	if n == 0 {
-		return 0, nil
-	}
-	return n, save(m.path, m.links)
+	return 0, nil
 }
 
 // byKind are offers as Check makes them: a role's (no kind of agent) offered no more; each kind's
@@ -307,7 +329,7 @@ func save(path string, ls []Link) error {
 func (l Link) view() View {
 	// Offered is a list where nothing is offered too: never null to a page (v0.2.98: a link with
 	// none drew its page blank).
-	v := View{On: l.On, All: l.All, ID: l.ID, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Groups: append([]int64{}, l.Groups...), Declined: l.Declined}
+	v := View{On: l.On, ID: l.ID, Name: l.Name, URL: l.URL, App: l.App, As: l.As, Offered: []OfferState{}, Declined: l.Declined}
 	if l.Token == "" {
 		v.Pairing = "asking"
 		if p := l.Pair; p != nil {
@@ -324,9 +346,9 @@ func (l Link) view() View {
 	return v
 }
 
-// Shares: l shares folder group g with B.
+// Shares: l shares folder group g with B (on, and not declined by B).
 func (l Link) Shares(g int64) bool {
-	return api.LinkAccess{On: l.On, All: l.All, Groups: l.Groups, Declined: l.Declined}.Shares(g)
+	return l.On && g != 0 && !slices.Contains(l.Declined, g)
 }
 
 // offer is l's offer of login, if any.

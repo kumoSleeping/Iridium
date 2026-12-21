@@ -40,7 +40,6 @@ func pairNamed(t *testing.T, from, to *live, nameOnFrom, asOnTo string) {
 	from.s.linkOrigin = from.base
 	from.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
 		Name: nameOnFrom, URL: to.base, As: asOnTo,
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}},
 	}, nil)
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var ns api.Needs
@@ -114,7 +113,6 @@ func TestThreeHopHubAndAttachedComputer(t *testing.T) {
 	if err := c.s.st.Assign(cCh.ID, gc, true); err != nil {
 		t.Fatal(err)
 	}
-	c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lc, api.ServerLinkPatch{Groups: &[]int64{gc}}, nil)
 
 	// Bind B's kumo to C's owner so aliyunlinux@Winsov8-2 is kumo's bound computer.
 	bindLogins(t, c, c.s.meID(), b, r.kumo)
@@ -487,11 +485,20 @@ func TestUnboundRemoteComputerRoster(t *testing.T) {
 	c.want(200, "socket", "POST", "/v1/internal/computers/aliyunlinux/grant", api.ComputerGrant{Shell: &on}, nil)
 	pairNamed(t, c, b, "Bravo", "Winsov8-2")
 
-	// Save a secret on C and verify remote <node>/<login> is rejected on secret rosters.
+	// Save a secret on C and verify remote <node>/<login> is accepted on secret rosters (#80).
 	c.want(200, "socket", "PUT", "/v1/internal/secrets/API_KEY", api.SetSecret{Value: "v"}, nil)
 	kumoB := b.s.personID(r.kumo)
 	otherB := b.s.personID(r.other)
-	c.want(422, "socket", "PUT", grantPath("secret:API_KEY", kumoB), api.MachineGrant{Bash: true}, nil)
+	c.want(200, "socket", "PUT", grantPath("secret:API_KEY", kumoB), api.MachineGrant{Bash: true}, nil)
+	c.want(200, "socket", "PUT", grantPath("secret:API_KEY", c.s.self+"/*"), api.MachineGrant{Bash: true}, nil)
+	if !c.s.can(gate.Identity{Self: c.s.self, Node: true, App: b.s.self, Login: r.kumo}, "secret:API_KEY").Bash {
+		t.Fatal("explicit remote login should have Bash on secret:API_KEY")
+	}
+	if c.s.can(gate.Identity{Self: c.s.self, Node: true, App: b.s.self, Login: r.other}, "secret:API_KEY").Bash {
+		t.Fatal("unlisted remote login should NOT inherit local wildcard on secret:API_KEY")
+	}
+	// Transferring secret Master to a remote login is still rejected.
+	c.want(422, "socket", "PUT", "/v1/internal/machines/secret:API_KEY/master", api.SetMaster{Who: kumoB}, nil)
 
 	// Enable C's local-everyone wildcard on aliyunlinux: must NOT grant access to unbound remote users.
 	c.want(200, "socket", "PUT", grantPath(pc.id, c.s.self+"/*"), api.MachineGrant{Bash: true}, nil)
@@ -642,7 +649,6 @@ func TestLinkedMemberComputerThroughChannel(t *testing.T) {
 	if err = b.s.st.Assign(r.ch, group, true); err != nil {
 		t.Fatal(err)
 	}
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lb, api.ServerLinkPatch{Groups: &[]int64{group}}, nil)
 	c.want(200, "socket", "PUT", grantPath(pc.id, src), api.MachineGrant{Bash: true}, nil)
 	on := true
 	c.want(200, "socket", "POST", "/v1/internal/computers/Bella/grant", api.ComputerGrant{Shell: &on}, nil)
@@ -766,7 +772,6 @@ func TestBoundRelayKeepsOriginGrant(t *testing.T) {
 	if err = b.s.st.Assign(r.ch, group, true); err != nil {
 		t.Fatal(err)
 	}
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lb, api.ServerLinkPatch{Groups: &[]int64{group}}, nil)
 	c.want(200, "socket", "PUT", grantPath(pc.id, src), api.MachineGrant{Bash: true}, nil)
 	on := true
 	c.want(200, "socket", "POST", "/v1/internal/computers/Bella/grant", api.ComputerGrant{Shell: &on}, nil)
@@ -836,7 +841,6 @@ func TestLinkedHostTurnUnion(t *testing.T) {
 	if err = b.s.st.Assign(ch, group, true); err != nil {
 		t.Fatal(err)
 	}
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lb, api.ServerLinkPatch{Groups: &[]int64{group}}, nil)
 	states := b.watchTurn(sid)
 	b.speakTo(alice, ch, sid, "alice BUSY")
 	wantRunningHolders(t, states, b.s.personID(alice))

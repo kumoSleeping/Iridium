@@ -269,8 +269,8 @@ func (s *Server) checkGrant(a *store.Access, by store.Access, master bool, l *se
 		return fmt.Errorf("%w: %v", session.ErrBadRequest, err)
 	}
 	for _, g := range gs {
-		if !master && !by.Allows(g) || (l != nil && !memberWrite && !l.Shares(g)) {
-			return &access.Denied{What: "giving a folder group", Rule: "a group given is one the giver has and, on a Link, one it shares"}
+		if !master && !by.Allows(g) {
+			return &access.Denied{What: "giving a folder group", Rule: "a group given is one the giver has"}
 		}
 	}
 	if err := s.checkGroups(gs); err != nil {
@@ -345,8 +345,8 @@ func (s *Server) rosterLogin(t roster, who string, wildcard bool) bool {
 		e, ok := s.gate().Endpoint(id)
 		return ok && e.Kind == gate.KindPanel
 	}
-	// Personal computers accept explicit remote <node>/<login> entries without account binding (#295, #300).
-	if wildcard && t.machine != store.Host && !strings.HasPrefix(t.machine, "secret:") && ident.ValidNode(node) && node != s.self {
+	// Personal computers and credentials accept explicit remote <node>/<login> entries without account binding (#295, #300, #80).
+	if wildcard && t.machine != store.Host && ident.ValidNode(node) && node != s.self {
 		return validRemote()
 	}
 	return false

@@ -439,7 +439,7 @@ func pairBothNamed(t *testing.T, a, b *live, linkName, asName string) string {
 	var made serverlink.View
 	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
 		Name: linkName, URL: b.base, As: asName,
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}},
+		Users: []api.MachineMember{{Who: b.s.self + "/*", All: true}},
 	}, &made)
 	deadline := time.Now().Add(10 * time.Second)
 	for {

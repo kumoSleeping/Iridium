@@ -52,15 +52,13 @@ type pairs struct {
 	backs map[string]pairBack
 }
 
-// pairBack is what an allowed Iridium is owed a link back by: its address, what is offered there.
+// pairBack is what an allowed Iridium is owed a link back by: its address and pending state.
 type pairBack struct {
-	who          string
-	receive, all bool
-	pending      *api.LinkScope
-	url          string
-	offered      []api.ServerLinkOffer
-	groups       []int64
-	at           time.Time
+	who     string
+	receive bool
+	pending *api.LinkScope
+	url     string
+	at      time.Time
 }
 
 type pairReq struct {
@@ -350,35 +348,28 @@ func (s *Server) prunePairsLocked(now time.Time) {
 
 // backOffer is the link back that answer a to pairing need nd makes: to the asker's address, or
 // for one that said none, a link with none, which it dials in on (their connection, docs/link.md
-// "连接"; M3), offering what the answer says (nothing: linked all the same, kumo 2026-12-05: two
-// Iridiums paired are linked both ways, whatever each offers). None (false) where the asker is no
-// Iridium.
-func (s *Server) backOffer(nd api.Need, a api.NeedAnswer) (serverlink.Link, bool, error) {
+// "连接"; M3). None (false) where the asker is no Iridium.
+func (s *Server) backOffer(nd api.Need, _ api.NeedAnswer) (serverlink.Link, bool, error) {
 	if nd.Pair == nil || nd.Pair.Type != linkAppType {
 		return serverlink.Link{}, false, nil
 	}
-	l, err := serverlink.CheckBack(serverlink.NewLink{Name: nd.Pair.Name, URL: nd.Pair.Back, Token: "-", Offered: a.Offered, Groups: a.Groups, All: a.All})
-	if err == nil {
-		err = s.checkOffers(l.Offered)
-	}
-	if err == nil {
-		err = s.checkGroups(l.Groups)
-	}
+	l, err := serverlink.CheckBack(serverlink.NewLink{Name: nd.Pair.Name, URL: nd.Pair.Back, Token: "-"})
 	return l, err == nil, err
 }
 
 // pairBacked keeps what an allowed Iridium, app here from now, is owed a link back by, and has
-// its request say the logins: it hands over a TOKEN for them (pairBack).
+// its request say the installed agent logins: it hands over a TOKEN for them (pairBack).
 func (s *Server) pairBacked(nd api.Need, a api.NeedAnswer, app, by string) {
 	l, ok, _ := s.backOffer(nd, a)
 	if !ok {
 		return
 	}
-	b := pairBack{url: l.URL, groups: l.Groups, at: time.Now()}
+	b := pairBack{url: l.URL, receive: l.URL == "" && !a.Back && !a.All, at: time.Now()}
 	var logins []api.PairLogin
-	for _, o := range l.Offered {
-		b.offered = append(b.offered, api.ServerLinkOffer{Login: o.Login, Agent: o.Agent, Cwd: o.Cwd})
-		logins = append(logins, api.PairLogin{ID: o.Login, Name: o.Login})
+	if !b.receive {
+		for _, o := range s.installedOffers() {
+			logins = append(logins, api.PairLogin{ID: o.Login, Name: o.Login})
+		}
 	}
 	ps := s.pairs
 	ps.mu.Lock()
@@ -417,7 +408,7 @@ func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_link_back", "no link back is owed this Iridium (or not any more)")
 		return
 	}
-	l, err := serverlink.CheckBack(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered, Groups: b.groups, All: b.all})
+	l, err := serverlink.CheckBack(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token})
 	if err != nil {
 		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

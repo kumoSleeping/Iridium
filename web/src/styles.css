@@ -1500,11 +1500,6 @@ html[data-slicing="1"] * {
   background-color: color-mix(in oklch, var(--hue, var(--tag-blue)) var(--chip-bg-a), transparent);
   color: color-mix(in oklch, var(--hue, var(--tag-blue)) var(--chip-ink-a), var(--chip-ink-mix));
 }
-@utility g-chip-cap {
-  background-color: var(--cap-bg);
-  color: var(--cap-orange);
-  text-decoration: line-through;
-}
 /* A member's card its bound one's tag pressed points at (members.tsx BindTag): a ring of the
    set's colour, gone in a second. */
 .member-flash {

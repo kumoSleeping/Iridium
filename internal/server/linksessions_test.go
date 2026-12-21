@@ -37,7 +37,7 @@ func pairLink(t *testing.T, a, b *live) *sessions.Remote {
 	t.Helper()
 	var made serverlink.View
 	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east",
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}}}, &made)
+		Users: []api.MachineMember{{Who: b.s.self + "/*", All: true}}}, &made)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var ns api.Needs
@@ -293,6 +293,14 @@ func TestFarMemberRole(t *testing.T) {
 	t.Parallel()
 	b, a := start(t), start(t)
 	_, node := pairBoth(t, a, b)
+	if lid, ok := a.s.links.Of(b.s.self); ok {
+		for _, who := range []string{b.s.self + "/*", b.s.personID("local"), b.s.personID(b.s.meID())} {
+			if err := a.s.st.ChangeAccess("link:"+lid, who, "", &store.Access{Admin: who != b.s.self+"/*", Bash: who != b.s.self+"/*", All: true, Harness: []string{"claude"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.s.publishLinkAccess(lid)
+	}
 	var role, other api.Role
 	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "Sora", Agent: api.AgentClaude, Model: "haiku", Persona: "quiet"}}, &role)
 	a.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "Kai", Agent: api.AgentCodex, Persona: "brisk"}}, &other)
@@ -1034,8 +1042,6 @@ func TestLinkJoinItself(t *testing.T) {
 	var made satori.Channel
 	b.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": atHost(b.work)}}, &made)
 	b.s.st.Assign(made.ID, g, true)
-	link := b.s.links.List()[0]
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link.ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
 	room := url.PathEscape(b.s.self + "/" + made.ID) // as A names it
 
 	home := a.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(a.work), Text: "first"})

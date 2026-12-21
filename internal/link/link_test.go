@@ -34,12 +34,13 @@ func TestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := Check(NewLink{URL: "http://127.0.0.1:1", Token: "ir_TOPSECRETTOKEN", Offered: []OfferState{{Agent: api.AgentClaude}}})
+	l, err := Check(NewLink{URL: "http://127.0.0.1:1", Token: "ir_TOPSECRETTOKEN"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	told := 0
 	m.OnTokens = func() { told++ }
+	m.InstalledOffers = func() []Offer { return []Offer{{Login: "claude", Agent: api.AgentClaude}} }
 	v, err := m.Add(l)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +61,8 @@ func TestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := again.List(); len(got) != 1 || got[0].ID != l.ID || got[0].Offered[0].Login != "claude" {
+	again.InstalledOffers = func() []Offer { return []Offer{{Login: "claude", Agent: api.AgentClaude}} }
+	if got := again.List(); len(got) != 1 || got[0].ID != l.ID || len(got[0].Offered) != 1 || got[0].Offered[0].Login != "claude" {
 		t.Errorf("read back: %+v", got)
 	}
 	if k, ok := again.get(l.ID); !ok || k.Token != "ir_TOPSECRETTOKEN" {
@@ -77,55 +79,46 @@ func TestStore(t *testing.T) {
 	}
 }
 
-// upgradedOffers are the links kept as kept (from before 0.2.114), read as they are, then made over
-// once by UpgradeOffers (server upgrade 0.2.121-link-offers) and kept so.
-func upgradedOffers(t *testing.T, kept string) *Manager {
-	t.Helper()
+// Legacy ceilings kept in links.json are read by DropCeilings for migration and stripped from disk.
+func TestDropCeilings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
-	if err := os.WriteFile(path, []byte(kept), 0o600); err != nil {
+	raw := `{"links": [{"id": "l1", "url": "http://127.0.0.1:1", "all": false, "groups": [4, 7], "offered": [{"login": "Fable", "agent": "claude"}, {"login": "pi", "agent": "pi"}]}, {"id": "l2", "url": "http://127.0.0.1:2", "all": true, "offered": []}]}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m, err := New(path, fakeLocal{}, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var was file
-	if err := json.Unmarshal([]byte(kept), &was); err != nil {
-		t.Fatal(err)
+	seen := map[string]LegacyCeiling{}
+	n, err := m.DropCeilings(func(id string, c LegacyCeiling) error {
+		seen[id] = c
+		return nil
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("first DropCeilings: n=%d err=%v", n, err)
 	}
-	if got := m.List(); len(got) != 1 || len(got[0].Offered) != len(was.Links[0].Offered) {
-		t.Fatalf("read as kept: %+v", got)
+	if c := seen["l1"]; c.All || len(c.Groups) != 2 || len(c.Offered) != 2 {
+		t.Fatalf("l1 ceiling: %+v", c)
 	}
-	if n, err := m.UpgradeOffers(); n != 1 || err != nil {
-		t.Fatalf("upgrade: %d %v", n, err)
+	if c := seen["l2"]; !c.All || len(c.Offered) != 0 {
+		t.Fatalf("l2 ceiling: %+v", c)
 	}
-	if n, err := m.UpgradeOffers(); n != 0 || err != nil {
-		t.Fatalf("again: %d %v", n, err)
-	}
-	again, err := New(path, fakeLocal{}, t.Logf)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, b := again.List(), m.List(); len(a) != len(b) || len(a[0].Offered) != len(b[0].Offered) {
-		t.Fatalf("not kept: %+v, %+v", a, b)
+	for _, field := range []string{`"all"`, `"groups"`, `"offered"`} {
+		if strings.Contains(string(b), field) {
+			t.Fatalf("links.json still contains %s: %s", field, b)
+		}
 	}
-	return again
-}
-
-// An offer's login is its kind, one each: one named apart (a role's name, Fable) is its kind, kept
-// ones too (0.2.114).
-func TestOffersByKind(t *testing.T) {
-	l, err := Check(NewLink{URL: "http://127.0.0.1:1", Offered: []OfferState{{Login: "Fable", Agent: api.AgentClaude}, {Agent: api.AgentPi}}})
-	if err != nil || len(l.Offered) != 2 || l.Offered[0].Login != "claude" || l.Offered[1].Login != "pi" {
-		t.Fatalf("%+v %v", l.Offered, err)
-	}
-	if _, err := Check(NewLink{URL: "http://127.0.0.1:1", Offered: []OfferState{{Agent: api.AgentClaude}, {Login: "Fable", Agent: api.AgentClaude}}}); !errors.Is(err, ErrBad) {
-		t.Errorf("claude twice: %v", err)
-	}
-	m := upgradedOffers(t, `{"links": [{"id": "l1", "url": "http://127.0.0.1:1", "offered": [{"login": "claude", "agent": "claude"}, {"login": "克劳德大小姐", "agent": "claude"}, {"login": "Fable", "agent": "claude", "cwd": "/x"}, {"login": "色色肥鱼", "agent": "pi", "cwd": "/y"}]}]}`)
-	got := m.List()
-	if len(got) != 1 || len(got[0].Offered) != 2 || got[0].Offered[0].Login != "claude" || got[0].Offered[1].Login != "pi" || got[0].Offered[1].Cwd != "/y" {
-		t.Errorf("kept before: %+v", got)
+	n, err = m.DropCeilings(func(id string, c LegacyCeiling) error {
+		t.Errorf("unexpected second callback for %s", id)
+		return nil
+	})
+	if err != nil || n != 0 {
+		t.Fatalf("second DropCeilings: n=%d err=%v", n, err)
 	}
 }
 

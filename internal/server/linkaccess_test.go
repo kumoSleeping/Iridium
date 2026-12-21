@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -68,21 +69,19 @@ func TestLinkScopeChanges(t *testing.T) {
 	if snap := get(); !snap.On || !slices.ContainsFunc(snap.Users, func(x api.MachineMember) bool { return x.Who == b.s.self+"/*" && x.All }) {
 		t.Fatal("missing migrated grant")
 	}
-	all := true
-	offers := []api.ServerLinkOffer{{Agent: api.AgentCodex}}
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &all, Offered: &offers}, nil)
-	if snap := get(); !slices.Equal(snap.Offered, []string{"codex"}) {
-		t.Fatal("wrong offered agents")
+	if snap := get(); !slices.Contains(snap.Offered, "codex") {
+		t.Fatalf("missing installed codex in offered: %v", snap.Offered)
 	}
-	if _, err := rm.Choices(t.Context(), "claude"); err == nil {
-		t.Fatal("old agent offer retained")
+	a.want(200, "socket", "PUT", grantPath("link:"+id, who), map[string]any{"all": true, "harness": []string{"codex"}}, nil)
+	if _, err := rm.Choices(gate.NewContext(t.Context(), b.s.webWho(b.s.meID(), "")), "claude"); err == nil {
+		t.Fatal("ungranted agent allowed")
 	}
 
 	g, err := a.s.st.AddWorkspace("later", a.work+"/new")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lk, _ := a.s.links.Get(id); !lk.Shares(g) || len(lk.Groups) != 0 {
+	if lk, _ := a.s.links.Get(id); !lk.Shares(g) {
 		t.Fatal("new workspace excluded")
 	}
 	a.want(400, "socket", "PUT", "/v1/internal/machines/link:"+id+"/master", api.SetMaster{Who: who}, nil)
@@ -265,9 +264,6 @@ func TestPeerChannelAudience(t *testing.T) {
 	if !ok {
 		t.Fatal("missing offer")
 	}
-	if err := a.s.links.SetGroups(link, []int64{group}); err != nil {
-		t.Fatal(err)
-	}
 	if err := a.s.st.ChangeAccess("link:"+link, cl.ID(), "", &store.Access{Guilds: []int64{group}}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +309,9 @@ func TestLinkGroupLooks(t *testing.T) {
 	l, ok := s.links.Get("peerlink")
 	if !ok {
 		t.Fatal("no Link")
+	}
+	if err := s.st.ChangeAccess("link:peerlink", w.peer.App.ID+"/mio", "", &store.Access{Guilds: []int64{w.groupA}}); err != nil {
+		t.Fatal(err)
 	}
 	out, err := s.linkAccess(l)
 	if err != nil {
@@ -375,17 +374,11 @@ func TestLinkHarnessDecoupledFromGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offers := []api.ServerLinkOffer{
-		{Login: "claude", Agent: api.AgentClaude},
-		{Login: "codex", Agent: api.AgentCodex},
-	}
-	allFalse := false
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &allFalse, Groups: &[]int64{group}, Offered: &offers}, nil)
 	if err := a.s.st.DropAccess("link:" + id); err != nil {
 		t.Fatal(err)
 	}
 	if l, ok = a.s.links.Get(id); !ok {
-		t.Fatal("missing Link after patch")
+		t.Fatal("missing Link")
 	}
 	claudeCh := a.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(a.work)})
 	codexCh := a.create(200, "socket", api.NewSession{Agent: api.AgentCodex, Cwd: atHost(a.work)})
@@ -405,10 +398,6 @@ func TestLinkHarnessDecoupledFromGroups(t *testing.T) {
 		if err := a.s.st.ChangeAccess("link:"+id, row.who, "", &row.grant); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Restore the offered scope after member writes (which auto-union to member rows).
-	if err := a.s.links.SetScope(id, api.ServerLinkPatch{All: &allFalse, Groups: &[]int64{group}, Offered: &offers}); err != nil {
-		t.Fatal(err)
 	}
 	l, _ = a.s.links.Get(id)
 
@@ -554,14 +543,14 @@ func TestReadsSharedAllowsHarnessOnly(t *testing.T) {
 	restricted := b.addGuest("viewer")
 	empty := b.addGuest("empty")
 
-	// Set A's actual Link roster + offered scope for one-way Harness-only access (no groups).
+	// Set A's Link roster for one-way Harness-only access (no groups), with only claude installed.
 	linkID, ok := a.s.links.Of(b.s.self)
 	if !ok {
 		t.Fatal("missing Link on A")
 	}
-	allFalse := false
-	offers := []api.ServerLinkOffer{{Login: "claude", Agent: api.AgentClaude}}
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+linkID, api.ServerLinkPatch{All: &allFalse, Groups: &[]int64{}, Offered: &offers}, nil)
+	a.s.links.InstalledOffers = func() []serverlink.Offer {
+		return []serverlink.Offer{{Login: "claude", Agent: api.AgentClaude}}
+	}
 	a.want(200, "socket", "PUT", grantPath("link:"+linkID, b.s.personID(hostAdmin)), map[string]any{"admin": true, "bash": true, "all": false, "guilds": []int64{}, "harness": []string{"claude"}}, nil)
 	a.want(200, "socket", "PUT", grantPath("link:"+linkID, b.s.personID(restricted)), map[string]any{"all": false, "guilds": []int64{}, "harness": []string{"claude"}}, nil)
 	a.want(200, "socket", "PUT", grantPath("link:"+linkID, b.s.personID(empty)), map[string]any{"all": false, "guilds": []int64{}, "harness": []string{}}, nil)
@@ -637,7 +626,7 @@ func TestReadsSharedAllowsHarnessOnly(t *testing.T) {
 	}
 }
 
-func TestLinkCeilingIntersectsMemberRows(t *testing.T) {
+func TestLinkMemberRowDirectWithoutCeiling(t *testing.T) {
 	a, b := start(t), start(t)
 	pairBoth(t, a, b)
 	id, ok := a.s.links.Of(b.s.self)
@@ -654,16 +643,6 @@ func TestLinkCeilingIntersectsMemberRows(t *testing.T) {
 	}
 	alice := b.addGuest("alice")
 	aliceWho := b.s.personID(alice)
-	allFalse := false
-	initialOffers := []api.ServerLinkOffer{
-		{Login: "claude", Agent: api.AgentClaude},
-		{Login: "agy", Agent: api.AgentAgy},
-	}
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{
-		All:     &allFalse,
-		Groups:  &[]int64{g1, g2},
-		Offered: &initialOffers,
-	}, nil)
 	a.want(200, "socket", "PUT", grantPath("link:"+id, aliceWho), map[string]any{
 		"all":     false,
 		"guilds":  []int64{g1, g2},
@@ -683,69 +662,127 @@ func TestLinkCeilingIntersectsMemberRows(t *testing.T) {
 		return nil
 	}
 	if err := checkKind("Choices", api.AgentClaude); err != nil {
-		t.Fatalf("claude under ceiling: %v", err)
+		t.Fatalf("claude on member row: %v", err)
 	}
 	if err := checkKind("Choices", api.AgentAgy); err != nil {
-		t.Fatalf("agy under ceiling: %v", err)
+		t.Fatalf("agy on member row: %v", err)
+	}
+	if err := checkKind("Choices", api.AgentCodex); err == nil {
+		t.Fatal("codex outside member row should be blocked")
 	}
 
-	// Narrowing the ceiling removes agy and g2 immediately without wiping Alice's row.
-	narrowOffers := []api.ServerLinkOffer{{Login: "claude", Agent: api.AgentClaude}}
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{
-		All:     &allFalse,
-		Groups:  &[]int64{g1},
-		Offered: &narrowOffers,
+	// Narrowing Alice's own row immediately removes agy and g2.
+	a.want(200, "socket", "PUT", grantPath("link:"+id, aliceWho), map[string]any{
+		"all":     false,
+		"guilds":  []int64{g1},
+		"harness": []string{"claude"},
 	}, nil)
 	if err := checkKind("Choices", api.AgentClaude); err != nil {
 		t.Fatalf("claude after narrow: %v", err)
 	}
 	if err := checkKind("Choices", api.AgentAgy); err == nil {
-		t.Fatal("agy should be blocked once removed from ceiling")
-	}
-	list, err := a.s.st.AccessList("link:" + id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row := list.Users[aliceWho]; !slices.Equal(row.Harness, []string{"claude", "agy"}) || !slices.Equal(row.Guilds, []int64{g1, g2}) {
-		t.Fatalf("member row was unexpectedly pruned: %+v", row)
+		t.Fatal("agy should be blocked once removed from member row")
 	}
 
-	// Editing a member row never widens the Link's ceiling.
-	a.want(200, "socket", "PUT", grantPath("link:"+id, aliceWho), map[string]any{
-		"all":     false,
-		"guilds":  []int64{g1, g2},
-		"harness": []string{"claude", "agy", "codex"},
-	}, nil)
-	lk, _ = a.s.links.Get(id)
-	if lk.All || !slices.Equal(lk.Groups, []int64{g1}) || !slices.Equal(offerKinds(lk.Offered), []api.Agent{api.AgentClaude}) {
-		t.Fatalf("member write widened Link ceiling: all=%t groups=%v offered=%v", lk.All, lk.Groups, lk.Offered)
-	}
-	if err := checkKind("Choices", api.AgentCodex); err == nil {
-		t.Fatal("codex outside ceiling should be blocked")
-	}
-
-	// receivedView clamps LinkGrant and non-full Received.Groups to the ceiling.
+	// receivedView reflects Alice's own row directly.
 	b.s.receivedAccess.Store(a.s.self, api.LinkAccess{
 		On:      true,
 		All:     false,
 		Groups:  []int64{g1},
-		Offered: []string{"claude"},
+		Offered: []string{"claude", "agy"},
 		Folders: []api.LinkGroup{{ID: g1, Name: "one"}},
-		Users:   []api.MachineMember{{Who: aliceWho, All: false, Guilds: []int64{g1, g2}, Harness: []string{"claude", "agy"}}},
+		Users:   []api.MachineMember{{Who: aliceWho, All: false, Guilds: []int64{g1}, Harness: []string{"claude"}}},
 	})
 	app := &api.App{ID: a.s.self, Far: true}
 	b.s.receivedView(caller{Identity: b.s.webWho(alice, "")}, app)
 	if !slices.Equal(app.Shares, []string{"claude"}) || app.LinkGrant == nil || !slices.Equal(app.LinkGrant.Guilds, []int64{g1}) || app.Received == nil || !slices.Equal(app.Received.Groups, []int64{g1}) {
-		t.Fatalf("receivedView not clamped to ceiling: shares=%v grant=%+v recv=%+v", app.Shares, app.LinkGrant, app.Received)
+		t.Fatalf("receivedView mismatch: shares=%v grant=%+v recv=%+v", app.Shares, app.LinkGrant, app.Received)
+	}
+}
+
+func TestLinkPeerLoginsAPI(t *testing.T) {
+	t.Parallel()
+	a, b := start(t), start(t)
+	pairBoth(t, a, b)
+
+	// Add a brand-new panel login on B that has never spoken to A.
+	silent := b.addGuest("SilentAlice")
+
+	// GET /v1/internal/link/logins: bare Link token works; login-qualified Link token and web token get 403.
+	bLink, ok := a.s.links.ByApp(b.s.self)
+	if !ok {
+		t.Fatal("missing A -> B link")
+	}
+	var rawLogins []api.Login
+	if code := b.asLogin(bLink.Token, "", "GET", "/v1/internal/link/logins", nil, &rawLogins); code != 200 {
+		t.Fatalf("GET link/logins with bare Link token: %d", code)
+	}
+	if !slices.ContainsFunc(rawLogins, func(l api.Login) bool { return l.ID == silent && l.Name == "SilentAlice" }) {
+		t.Fatalf("link/logins missing silent login %s: %+v", silent, rawLogins)
+	}
+	if code := b.asLogin(bLink.Token, a.s.meID(), "GET", "/v1/internal/link/logins", nil, nil); code != 403 {
+		t.Fatalf("GET link/logins with login header: %d, want 403", code)
+	}
+	if code := b.do("web", "GET", "/v1/internal/link/logins", nil, nil); code != 403 {
+		t.Fatalf("GET link/logins with web token: %d, want 403", code)
 	}
 
-	// Widening the ceiling back immediately restores Alice's preserved agy grant.
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{
-		All:     &allFalse,
-		Groups:  &[]int64{g1, g2},
-		Offered: &initialOffers,
-	}, nil)
-	if err := checkKind("Choices", api.AgentAgy); err != nil {
-		t.Fatalf("agy should be restored after ceiling widened: %v", err)
+	// GET /v1/internal/nodes/{node}/logins on A lists all panel logins of B live, including SilentAlice.
+	var nodeLogins []api.Login
+	a.want(200, "web", "GET", "/v1/internal/nodes/"+b.s.self+"/logins", nil, &nodeLogins)
+	if !slices.ContainsFunc(nodeLogins, func(l api.Login) bool { return l.App == b.s.self && l.ID == silent && l.Name == "SilentAlice" }) {
+		t.Fatalf("nodes/{node}/logins missing silent login %s: %+v", silent, nodeLogins)
+	}
+	// Remote callers are refused.
+	aLink, ok := b.s.links.ByApp(a.s.self)
+	if !ok {
+		t.Fatal("missing B -> A link")
+	}
+	if code := a.asLogin(aLink.Token, b.s.meID(), "GET", "/v1/internal/nodes/"+b.s.self+"/logins", nil, nil); code != 403 {
+		t.Fatalf("remote caller GET nodes/{node}/logins: %d, want 403", code)
+	}
+
+	// When B goes offline, cached logins on A are still returned as fallback.
+	if _, err := a.s.st.AddApprovedLogin(b.s.self, "cached-bob", "CachedBob", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b.stop()
+	var fallback []api.Login
+	a.want(200, "web", "GET", "/v1/internal/nodes/"+b.s.self+"/logins", nil, &fallback)
+	if !slices.ContainsFunc(fallback, func(l api.Login) bool { return l.App == b.s.self && l.ID == "cached-bob" && l.Name == "CachedBob" }) {
+		t.Fatalf("offline fallback missing cached login: %+v", fallback)
+	}
+}
+
+func TestV1PairingNoWildcard(t *testing.T) {
+	t.Parallel()
+	a, b := start(t), start(t)
+	var made serverlink.View
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east"}, &made)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var ns api.Needs
+		b.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
+		if i := slices.IndexFunc(ns.Pending, func(n api.Need) bool { return n.Kind == api.NeedAppJoin && n.Name == "east" }); i >= 0 {
+			b.want(200, "socket", "POST", "/v1/internal/needs/"+ns.Pending[i].ID, api.NeedAnswer{Allow: true}, nil)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no pairing need at B")
+		}
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if l, ok := a.s.links.Get(made.ID); ok && l.App == b.s.self && l.Token != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("A never finished pairing")
+		}
+	}
+	list, err := a.s.st.AccessList("link:" + made.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Users) != 0 {
+		t.Fatalf("v1 pairing without Users must not auto-write wildcard: %+v", list.Users)
 	}
 }

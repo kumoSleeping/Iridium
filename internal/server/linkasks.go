@@ -288,48 +288,18 @@ func (s *Server) offerReverseLink(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_link", serverlink.ErrNoLink.Error())
 		return
 	}
-	inboundUnshared := l.ReceiveOnly || (l.URL == "" && len(l.Offered) == 0 && !l.All && len(l.Groups) == 0)
-	if !inboundUnshared {
+	if !l.ReceiveOnly {
 		refuse(w, http.StatusConflict, "already_offered", "already sharing to this node")
 		return
 	}
 	var req api.NewLinkOfferAsk
-	if !readJSON(w, r, &req) {
-		return
-	}
-	harness, err := cleanRequestedHarness(req.Harness)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	kinds := harnessToAgents(harness)
-	if err := s.mayOffer(c, kinds, nil); err != nil {
-		s.forbid(w, r, err)
-		return
-	}
-	var groups []int64
-	if !req.All && len(req.Groups) > 0 {
-		gs, err := serverlink.CheckGroups(req.Groups)
-		if err == nil {
-			err = s.checkGroups(gs)
-		}
-		if err != nil {
-			fail(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		groups = gs
-	}
-	if len(kinds) == 0 && !req.All && len(groups) == 0 {
-		fail(w, http.StatusBadRequest, "select at least one Harness or group to share")
+	if r.ContentLength != 0 && !readJSON(w, r, &req) {
 		return
 	}
 	if err := s.tellPeerAsk(r.Context(), c, peer, api.PeerLinkAccess{
-		Op:        "offer",
-		From:      login,
-		Name:      whoName,
-		Harness:   harness,
-		All:       req.All,
-		GroupList: groups,
+		Op:   "offer",
+		From: login,
+		Name: whoName,
 	}); err != nil {
 		s.bindFault(w, r, err)
 		return
@@ -339,9 +309,6 @@ func (s *Server) offerReverseLink(w http.ResponseWriter, r *http.Request) {
 		Node:    s.nodeName(peer),
 		Who:     s.self + "/" + login,
 		WhoName: whoName,
-		Harness: harness,
-		All:     req.All,
-		Groups:  groups,
 		At:      time.Now().UnixMilli(),
 	}
 	if s.st != nil {
@@ -643,20 +610,7 @@ func (s *Server) activateReverseLink(offer api.LinkOfferAsk, approverWho string)
 	if !ok {
 		return serverlink.ErrNoLink
 	}
-	kinds := harnessToAgents(offer.Harness)
-	var rawOffers []api.ServerLinkOffer
-	for _, k := range kinds {
-		rawOffers = append(rawOffers, api.ServerLinkOffer{Login: string(k), Agent: k})
-	}
-	checked, err := serverlink.CheckOffers(rawOffers)
-	if err != nil {
-		return err
-	}
-	groups := slices.Clone(offer.Groups)
-	if offer.All {
-		groups = nil
-	}
-	if err := s.links.AllowReturn(l.ID, serverlink.Link{On: true, All: offer.All, Groups: groups, Offered: checked}); err != nil {
+	if err := s.links.AllowReturn(l.ID); err != nil {
 		return err
 	}
 	machine := "link:" + l.ID
@@ -723,50 +677,13 @@ func (s *Server) applyLinkAccessAsk(c caller, ask api.LinkAccessAsk) error {
 	if !ok {
 		return serverlink.ErrNoLink
 	}
-	requestedKinds := ask.Harness
-	if slices.Contains(requestedKinds, api.AllHarness) {
-		requestedKinds = nil
-		for _, k := range api.Agents {
-			requestedKinds = append(requestedKinds, string(k))
-		}
-	}
-	offers := slices.Clone(l.Offered)
-	haveKind := func(k string) bool {
-		return slices.ContainsFunc(offers, func(o serverlink.Offer) bool { return string(o.Agent) == k })
-	}
-	var nextOffers []api.ServerLinkOffer
-	for _, o := range offers {
-		nextOffers = append(nextOffers, api.ServerLinkOffer{Login: o.Login, Agent: o.Agent, Cwd: o.Cwd})
-	}
-	for _, k := range requestedKinds {
-		if !haveKind(k) && api.Agent(k).Known() {
-			cand := append(slices.Clone(nextOffers), api.ServerLinkOffer{Login: k, Agent: api.Agent(k)})
-			if s.mayOffer(c, offerKinds(cand), offerKinds(offers)) == nil {
-				nextOffers = cand
-			}
-		}
-	}
-
 	on := true
-	all := l.All
-	groups := slices.Clone(l.Groups)
-	if ask.Groups && !all && len(groups) == 0 {
-		all = true
-	}
 	if l.ReceiveOnly {
-		checked, err := serverlink.CheckOffers(nextOffers)
-		if err != nil {
+		if err := s.links.AllowReturn(l.ID); err != nil {
 			return err
 		}
-		if err := s.links.AllowReturn(l.ID, serverlink.Link{On: true, All: all, Groups: groups, Offered: checked}); err != nil {
-			return err
-		}
-	} else {
-		patch := api.ServerLinkPatch{On: &on, Offered: &nextOffers, All: &all}
-		if !all {
-			patch.Groups = &groups
-		}
-		if err := s.links.SetScope(l.ID, patch); err != nil {
+	} else if !l.On {
+		if err := s.links.SetScope(l.ID, api.ServerLinkPatch{On: &on}); err != nil {
 			return err
 		}
 	}

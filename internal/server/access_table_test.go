@@ -103,6 +103,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/link/confirm":                      {who: "HMSGN"},
 	"POST internal/link/confirm":                     {who: "HMSGN"},
 	"GET internal/link/access":                       {},
+	"GET internal/link/logins":                       {},
 	"GET internal/link/github":                       {},                       // bare Link token, single-hop lookup
 	"POST internal/link/binds":                       {who: "LKR"},             // another Iridium's own: of its logins
 	"POST internal/link/asks":                        {who: "LKR"},             // another Iridium's own: permission asks and reverse offers
@@ -340,6 +341,7 @@ var accessTable = map[string]accessRow{
 	"POST internal/link/update":                         {body: `{"version":"v1.2.3"}`}, // L names a login; the bare Link token is tested by TestSyncUpdateNotice
 	"GET internal/face":                                 {who: "HMSGNAPLKR", nf: true},
 	"GET internal/nodes/{node}/avatar":                  {who: "HMSLKR", nf: true}, // no such node: a 422 of its own; another Iridium's person too: a face of a node this one links, its + of a channel here lists it (rule one)
+	"GET internal/nodes/{node}/logins":                  {who: "HMSGN", nf: true},  // no such node: a 422 of its own
 	"POST internal/nodes/{node}/guilds/{guild}/decline": {who: "HMS", nf: true},    // no such node: a 422 of its own
 	"POST internal/nodes/{node}/ask-access":             {who: "HMSGN", nf: true},  // no such node: a 422 of its own
 	"DELETE internal/nodes/{node}/ask-access":           {who: "HMSGN", nf: true},  // no such node: a 422 of its own
@@ -514,7 +516,7 @@ func newAccessWorldWith(t *testing.T, folders bool, ready func(*Server, config.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.s.links.Add(serverlink.Link{ID: "peerlink", Name: "east", URL: "http://127.0.0.1:1", Token: "x", App: peer.ID, Groups: []int64{shared}, Offered: []serverlink.Offer{{Login: "claude", Agent: api.AgentClaude}}}); err != nil {
+	if _, err := l.s.links.Add(serverlink.Link{ID: "peerlink", Name: "east", URL: "http://127.0.0.1:1", Token: "x", App: peer.ID}); err != nil {
 		t.Fatal(err)
 	}
 	w.peer = api.Token{App: l.s.appOf(peer), Token: tok}
@@ -853,7 +855,7 @@ func (w *accessWorld) roles() string {
 	}{
 		{store.Host, s.personID(w.login('D')), store.Access{Admin: true, All: true}},
 		{store.Host, s.personID(w.login('S')), store.Access{Admin: true, Bash: true, All: true}},
-		{"link:peerlink", s.loginID(w.peer.App.ID, "mio"), store.Access{Admin: true, Bash: true, All: true}},
+		{"link:peerlink", s.loginID(w.peer.App.ID, "mio"), store.Access{Admin: true, Bash: true, Guilds: []int64{w.groupA}, Harness: []string{api.AllHarness}}},
 		{"link:peerlink", s.loginID(w.peer.App.ID, "reader"), store.Access{Guilds: []int64{w.groupA}}},
 	} {
 		if err := s.st.ChangeAccess(row.machine, row.who, "", &row.grant); err != nil {
@@ -923,7 +925,7 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 			t.Fatal(err)
 		}
 		w.peer = api.Token{App: s.appOf(peer), Token: token}
-		if _, err := s.links.Add(serverlink.Link{ID: "desk-link", App: peer.ID, Name: "desk", Offered: []serverlink.Offer{{Login: "claude", Agent: api.AgentClaude}}}); err != nil {
+		if _, err := s.links.Add(serverlink.Link{ID: "desk-link", App: peer.ID, Name: "desk"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -961,7 +963,7 @@ func testComputerAccess(t *testing.T, tc computerCase) {
 	}
 	if tc.withLink {
 		link, ok := s.links.Get("desk-link")
-		if !ok || link.App != w.peer.App.ID || link.App == b.id || len(link.Offered) != 1 || link.Offered[0].Agent != api.AgentClaude {
+		if !ok || link.App != w.peer.App.ID || link.App == b.id || !slices.ContainsFunc(link.Offered, func(o serverlink.Offer) bool { return o.Agent == api.AgentClaude }) {
 			t.Error("independent Link lost its offer")
 		}
 	}

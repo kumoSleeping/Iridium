@@ -691,7 +691,6 @@ func TestFarAgentThirdHop(t *testing.T) {
 	var made satori.Channel
 	c.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": atHost(c.work)}}, &made)
 	c.s.st.Assign(made.ID, g, true)
-	c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+c.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
 	room := "/v1/internal/channels/" + url.PathEscape(c.s.self+"/"+made.ID) + "/members"
 	r.call(r.kumo)
 	defer r.done(r.kumo)
@@ -740,7 +739,6 @@ func TestOwnSessionNotTakenOn(t *testing.T) {
 		var made satori.Channel
 		l.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": atHost(l.work)}}, &made)
 		l.s.st.Assign(made.ID, g, true)
-		l.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+l.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
 		return made.ID
 	}
 	inB, inC := share(b), share(c)
@@ -767,7 +765,7 @@ func TestFarChannelAddsLikeHere(t *testing.T) {
 	// C runs agents for B, paired as west (pairLink pairs as east, A's name at B).
 	c.s.linkOrigin = c.base
 	c.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "west",
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}}}, nil)
+		Users: []api.MachineMember{{Who: b.s.self + "/*", All: true}}}, nil)
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var ns api.Needs
 		b.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
@@ -795,7 +793,14 @@ func TestFarChannelAddsLikeHere(t *testing.T) {
 	}
 	shared, apart := room("shared"), room("apart")
 	b.s.st.Assign(shared, g, true)
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+b.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+	if lid, ok := b.s.links.Of(a.s.self); ok {
+		for _, who := range []string{a.s.self + "/*", a.s.personID(gate.HostID), a.s.personID(a.s.meID())} {
+			if err := b.s.st.ChangeAccess("link:"+lid, who, "", &store.Access{Admin: who != a.s.self+"/*", Bash: who != a.s.self+"/*", Guilds: []int64{g}, Harness: []string{api.AllHarness}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.s.publishLinkAccess(lid)
+	}
 	at := func(ch string) string { return url.QueryEscape(b.s.self + "/" + ch) }
 
 	var apps api.Apps
@@ -929,8 +934,14 @@ func TestFarTurnJoinsSharedChannel(t *testing.T) {
 	if err := r.a.s.st.Assign(shared, g, true); err != nil {
 		t.Fatal(err)
 	}
-	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
-
+	if lid, ok := r.a.s.links.Of(r.b.s.self); ok {
+		for _, who := range []string{r.b.s.self + "/*", r.b.s.personID(gate.HostID), r.b.s.personID(r.b.s.meID()), r.b.s.personID(r.kumo)} {
+			if err := r.a.s.st.ChangeAccess("link:"+lid, who, "", &store.Access{Admin: who != r.b.s.self+"/*", Bash: who != r.b.s.self+"/*", Guilds: []int64{g}, Harness: []string{api.AllHarness}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.a.s.publishLinkAccess(lid)
+	}
 	r.call(r.kumo)
 	defer r.done(r.kumo)
 	if code, raw := r.ir("POST", "/v1/internal/channels/"+shared+"/members", api.NewMember{Session: r.far}); code != 200 {
@@ -977,8 +988,14 @@ func TestFarTurnSatoriHere(t *testing.T) {
 	if err := r.a.s.st.Assign(unjoined, g, true); err != nil {
 		t.Fatal(err)
 	}
-	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
-
+	if lid, ok := r.a.s.links.Of(r.b.s.self); ok {
+		for _, who := range []string{r.b.s.self + "/*", r.b.s.personID(gate.HostID), r.b.s.personID(r.b.s.meID()), r.b.s.personID(r.kumo)} {
+			if err := r.a.s.st.ChangeAccess("link:"+lid, who, "", &store.Access{Admin: who != r.b.s.self+"/*", Bash: who != r.b.s.self+"/*", Guilds: []int64{g}, Harness: []string{api.AllHarness}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.a.s.publishLinkAccess(lid)
+	}
 	r.call(r.kumo)
 	defer r.done(r.kumo)
 	as := "agent-in:" + r.far
@@ -1116,8 +1133,6 @@ func TestFarTurnUploadCreateHere(t *testing.T) {
 	if err := r.a.s.st.Assign(shared, g, true); err != nil {
 		t.Fatal(err)
 	}
-	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
-
 	r.call(r.kumo)
 	defer r.done(r.kumo)
 	as := "agent-in:" + r.far
@@ -1258,8 +1273,6 @@ func TestOwnAgentListUsesTurnPerson(t *testing.T) {
 	if err := r.a.s.st.Assign(shared.ID, g, true); err != nil {
 		t.Fatal(err)
 	}
-	r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+r.a.s.links.List()[0].ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
-
 	r.call(r.kumo)
 	defer r.done(r.kumo)
 
@@ -1377,7 +1390,6 @@ func TestLinkedChannelAccess(t *testing.T) {
 	if !ok {
 		t.Fatal("missing C to B link")
 	}
-	c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+toB, api.ServerLinkPatch{Groups: &[]int64{group}}, nil)
 	if err := c.s.st.DropAccess("link:" + toB); err != nil {
 		t.Fatal(err)
 	}
@@ -1449,7 +1461,7 @@ func TestLinkedChannelAccess(t *testing.T) {
 
 	// r.other still has no grant from C. Both a local and a hosted agent
 	// may now visit only the channel with B's agent in it.
-	r.b.want(200, "socket", "PATCH", offer, api.ServerLinkPatch{On: ptr(true), Offered: &[]api.ServerLinkOffer{{Agent: api.AgentClaude}}}, nil)
+	r.b.want(200, "socket", "PATCH", offer, api.ServerLinkPatch{On: ptr(true)}, nil)
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if v, ok := c.s.receivedAccess.Load(r.b.s.self); ok && v.(api.LinkAccess).On && slices.Contains(v.(api.LinkAccess).Offered, "claude") {
 			break
@@ -1509,8 +1521,7 @@ func linkedTriangle(t *testing.T) (*farRig, *live, satori.Channel, satori.Channe
 			t.Fatal("A never linked back to C")
 		}
 	}
-	c.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "BravoLink", URL: r.b.base, As: "west",
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}}}, nil)
+	c.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "BravoLink", URL: r.b.base, As: "west"}, nil)
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var ns api.Needs
 		r.b.want(200, "socket", "GET", "/v1/internal/needs", nil, &ns)
@@ -1541,7 +1552,7 @@ func linkedTriangle(t *testing.T) (*farRig, *live, satori.Channel, satori.Channe
 	}
 	for _, lk := range r.b.s.links.List() {
 		if lk.App == c.s.self {
-			r.b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gb}}, nil)
+			r.b.want(200, "socket", "PUT", grantPath("link:"+lk.ID, c.s.self+"/*"), api.MachineGrant{Guilds: []int64{gb}}, nil)
 		}
 	}
 
@@ -1557,7 +1568,7 @@ func linkedTriangle(t *testing.T) (*farRig, *live, satori.Channel, satori.Channe
 	}
 	for _, lk := range r.a.s.links.List() {
 		if lk.App == r.b.s.self {
-			r.a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{ga}}, nil)
+			r.a.want(200, "socket", "PUT", grantPath("link:"+lk.ID, r.b.s.self+"/*"), api.MachineGrant{Guilds: []int64{ga}}, nil)
 		}
 	}
 
@@ -1572,7 +1583,7 @@ func linkedTriangle(t *testing.T) (*farRig, *live, satori.Channel, satori.Channe
 	}
 	for _, lk := range c.s.links.List() {
 		if lk.App == r.a.s.self {
-			c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gc}}, nil)
+			c.want(200, "socket", "PUT", grantPath("link:"+lk.ID, r.a.s.self+"/*"), api.MachineGrant{Guilds: []int64{gc}}, nil)
 		}
 	}
 
@@ -1671,7 +1682,7 @@ func TestMultiNodeHoldRefCountAndTeammateMigration(t *testing.T) {
 	}
 	for _, lk := range c.s.links.List() {
 		if lk.App == r.a.s.self {
-			c.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gc}}, nil)
+			c.want(200, "socket", "PUT", grantPath("link:"+lk.ID, r.a.s.self+"/*"), api.MachineGrant{Guilds: []int64{gc}}, nil)
 		}
 	}
 
@@ -1845,7 +1856,7 @@ func TestOwnStandaloneSessionJoinKeepsSidebarAndLiveTurn(t *testing.T) {
 	}
 	for _, lk := range b.s.links.List() {
 		if lk.App == a.s.self {
-			b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lk.ID, api.ServerLinkPatch{Groups: &[]int64{gb}}, nil)
+			b.want(200, "socket", "PUT", grantPath("link:"+lk.ID, a.s.self+"/*"), api.MachineGrant{Guilds: []int64{gb}}, nil)
 		}
 	}
 
@@ -1945,10 +1956,10 @@ func TestRemoteSessionsListAndDirectAttach(t *testing.T) {
 	pairLinkNamed := func(from, to *live, linkName, asName string) string {
 		var made serverlink.View
 		from.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
-			Name:    linkName,
-			URL:     to.base,
-			As:      asName,
-			Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}},
+			Name:  linkName,
+			URL:   to.base,
+			As:    asName,
+			Users: []api.MachineMember{{Who: to.s.self + "/*", All: true, Harness: []string{"claude"}}},
 		}, &made)
 		deadline := time.Now().Add(10 * time.Second)
 		for {
@@ -1995,7 +2006,12 @@ func TestRemoteSessionsListAndDirectAttach(t *testing.T) {
 	}
 	for _, lk := range b.s.links.List() {
 		if lk.App == d.s.self {
-			b.want(200, "web", "PATCH", "/v1/internal/serverlinks/"+lk.ID, map[string]any{"groups": []int64{bGuild}}, nil)
+			for _, who := range []string{d.s.self + "/*", d.s.personID(gate.HostID), d.s.personID(d.s.meID())} {
+				if err := b.s.st.ChangeAccess("link:"+lk.ID, who, "", &store.Access{Admin: who != d.s.self+"/*", Bash: who != d.s.self+"/*", Guilds: []int64{bGuild}, Harness: []string{api.AllHarness}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.s.publishLinkAccess(lk.ID)
 		}
 	}
 	bSharedCh := b.create(200, "web", api.NewSession{Cwd: atHost(bSharedDir), Name: "b-shared-room"})
@@ -2100,12 +2116,12 @@ func TestRemoteSessionsListAndDirectAttach(t *testing.T) {
 	b.want(200, "web", "DELETE", "/v1/internal/channels/"+bCh2+"/members/"+url.PathEscape(ident.AgentOf(b.s.self, bLocalAgent)), nil, nil)
 	b.want(200, "web", "POST", "/v1/internal/channels/"+bCh2+"/members", api.NewMember{Session: "host/" + bLocalAgent}, nil)
 
-	// Reject remote channel ID (400), unshared agent kind codexOnA (400), mismatched node/session (400), and unknown session (422).
+	// Reject remote channel ID (400), unshared agent kind codexOnA (403), mismatched node/session (400), and unknown session (422).
 	b.want(400, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: aCh}, nil)
 	if a.s.heldBy(b.s.self, aCh) {
 		t.Fatal("channel aCh must never be recorded in held:")
 	}
-	b.want(400, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: codexOnA}, nil)
+	b.want(403, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: codexOnA}, nil)
 	b.want(400, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "host", Session: "east/" + ownStandalone}, nil)
 	b.want(422, "web", "POST", "/v1/internal/channels/"+bCh+"/members", api.NewMember{Node: "east", Session: "00000000-0000-0000-0000-000000000000"}, nil)
 

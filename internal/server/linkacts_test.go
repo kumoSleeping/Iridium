@@ -509,9 +509,6 @@ func TestSharedFolderGrant(t *testing.T) {
 func TestLinkFirstMessageInvitesAgent(t *testing.T) {
 	a, b := start(t), start(t)
 	node, room, peer := remoteRoom(t, a, b)
-	link := b.s.links.List()[0]
-	offers := []api.ServerLinkOffer{{Agent: api.AgentClaude, Login: "claude"}}
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link.ID, api.ServerLinkPatch{Offered: &offers}, nil)
 	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(a.s.sharesOf(peer), "claude"); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("peer did not offer claude")

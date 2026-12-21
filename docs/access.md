@@ -13,7 +13,8 @@
 
 - Master 戴王冠，什么都有，别人改不了；只有 Master 和管理成员能改卡，不能改自己。
 - 没有自己那一行时：本机登录默认无 Harness、无群组；Link 对端账号默认为空（`EMPTY_LINK_DEFAULT`，不隐式分配任何 Harness 或群组），`local` 占位登录不进成员列表。
-- Link 页顶部设「总范围」上限卡（`offered`、`all_groups`、`groups`），修改成员行不会反向扩大总范围。实际生效为 `总范围 ∩ 成员行`；收窄上限时保留成员行原勾选（超出项标 `超上限`，重新放开后恢复）。
+- Link 不再设机器级「总范围」上限与「超上限」标记；对端可见的可用 Harness 自动等于本机已安装的 Harness，每个对端成员的权限完全由其自己在 `link:<ID>` 中的那一行决定。
+- Link 页和成员页「添加成员」通过 `GET internal/nodes/{node}/logins`（经对端 `GET internal/link/logins`）拉取对端登录列表供挑选，离线时回退本地缓存。
 - Bot、脚本、定时唤醒只有 Harness、群组。没有行的应用照旧放行。
 - 「我的账号」收起时只写已绑定的节点（如「已绑定 otae」；一个未绑时写「未绑定」），不写未绑定计数。「已绑定 N」：同色是绑在一起的一组账号，N 是本机看得到的个数。
 - 迁移 106 把原来的 `agent:<kind>` 名单并进每人一行：本机行用到哪些种类就记哪些（全部就记 `*`），在任一种类上有 `Link` 档的记 ShareLink，然后删掉 `agent:*` 行。
@@ -26,7 +27,7 @@
 - **凭据**（`secret:<NAME>`）的名单决定谁能看见和使用它。
 - **Agent 种类**不再有自己的名单，看各成员行的 Harness 和 ShareLink（见上「成员」）。
 - **Master** 是本机最高权限，权限同 `Admin`；唯一区别是其他管理员不能移除、降级或修改它。单向 Link 不设独立 Master，提供方 `Member` 可互相管理其名单。
-- **权限**分三种身份（本机与单向 Link 齐平，原 `Admin[Bash]` 已并入 `Admin`；迁移 104 将旧无 Bash 的 `admin=1` 行自动升为 `admin=1, bash=1, all_groups=1`；界面统一用英文 **Master / Member / Restricted**，中文界面也不译（kumo #530），被动展示隐藏 Member 标签；单向 Link 受限于 `on`/`offered`/`groups` 与三节点路由规则）：
+- **权限**分三种身份（本机与单向 Link 齐平，原 `Admin[Bash]` 已并入 `Admin`；迁移 104 将旧无 Bash 的 `admin=1` 行自动升为 `admin=1, bash=1, all_groups=1`；界面统一用英文 **Master / Member / Restricted**，中文界面也不译（kumo #530），被动展示隐藏 Member 标签；单向 Link 受限于开关 `on`、对端拒绝群组 `declined` 与三节点路由规则）：
   - `Master`（仅本机）：最高权限，拥有完整 `Member` 能力，不能被其他成员移除、降级或修改。
   - `Member`（`admin=1, bash=1, all=1`，原 `Admin`）：全量管理与机器权限，含宿主机文件与终端/shell/凭据/默认审批模式/工具审批、出站 Link 建改删、公网配置、服务器升级、Link 同步更新、Harness CLI 安装/卸载、永久存储清理、全部群组与共享 Agent，以及管理其他 `Member`、`Restricted`、Bot、脚本与定时任务权限（仅不能修改或移除 `Master`；发起或批准出站/回程 Link 时，对端确认方默认获 `Member`）。
   - `受限` / `Restricted`（`admin=0, bash=0`，原 `User` / `User[Guild]`）：按全部群组（`all=1`）或指定群组（`guilds=[…]`）限定可见范围，可聊天、叫起共享 Agent（全部组时）与只读角色/命名池；不可改配置，无宿主机文件或终端权限（仍可使用自己名下的轻量 Bash 连接）。Link 通配行 `<对面节点>/*` 默认落在此档。
@@ -38,7 +39,7 @@
 | 机器 | `machine` | Master | 能力范围 |
 |---|---|---|---|
 | 本机 | `host` | `meta` 的 `master` | 本机全部能力 |
-| 单向 Link | `link:<ID>` | 无（提供方管理员直管） | `offered` 和 `groups` |
+| 单向 Link | `link:<ID>` | 无（提供方管理员直管） | 本机已安装 Harness 与未拒绝群组（权限全在各成员行） |
 | Computer | 原 `apps.id` | `apps.owner` 对应的本机登录 | 电脑已开放的 shell 和目录 |
 | 凭据 | `secret:<NAME>` | `secrets.master` | 这一个凭据 |
 
@@ -49,11 +50,11 @@
 | 列 | 取值 |
 |---|---|
 | `machine` | 上表的机器键 |
-| `who` | `<节点>/<登录>`。`host` 名单同时接纳 Bot（`<本机>/<应用>/<登录>`）、频道脚本（`<本机>/script:<频道>:<名>`）和定时唤醒（`<本机>/script:cron:<频道>:<会话>:<短哈希>`）。Link 还可以选 `<对面节点>/*`（通配行仅限 `受限`，不可授予 `成员`），并可直接填入三节点远端 `<节点>/<登录>`（无须账号绑定，不享通配行）。Computer 可直接填入远端 `<节点>/<登录>`（不享 `<本机>/*` 通配行）；凭据（`secret:*`）仍限本机/已绑定登录。Computer 和凭据的 `<本机>/*` 仅覆盖本机全部成员登录（不含 Bot、应用与未绑定远端登录），只能使用 |
+| `who` | `<节点>/<登录>`。`host` 名单同时接纳 Bot（`<本机>/<应用>/<登录>`）、频道脚本（`<本机>/script:<频道>:<名>`）和定时唤醒（`<本机>/script:cron:<频道>:<会话>:<短哈希>`）。Link 还可以选 `<对面节点>/*`（通配行仅限 `受限`，不可授予 `成员`），并可直接填入三节点远端 `<节点>/<登录>`（无须账号绑定，不享通配行）。Computer 和凭据（`secret:*`）均可直接填入远端 `<节点>/<登录>`（不享 `<本机>/*` 通配行）。Computer 和凭据的 `<本机>/*` 仅覆盖本机全部成员登录（不含 Bot、应用与未绑定远端登录），只能使用 |
 | `admin`、`bash`、`all_groups` | 0 或 1（迁移 91 引入 `all_groups`；迁移 104 合并 `Admin[Bash]` 后，本机和 Link 上 `admin=1` 与 `bash=1` 等价，统一写入 `admin=1, bash=1, all_groups=1`）。Computer 和凭据的每行都是使用（写入 `bash=1`），`admin=1` 还能管理名单 |
 | `guilds` | 组 ID 的 JSON 数组。写入 `all_groups=1` 时清空 |
 
-Link 的 `on` 关闭时保留记录，停止提供全部能力。给出的 Agent 和组只在 Link 记录里设置一次。“整台”用 `all: true` 表示，包含以后新建的组，写入时清空 `groups`。收回一个组时无需改名单。
+Link 的 `on` 关闭时保留记录，停止提供全部能力；不再保存 Link 级总范围（`all`、`groups`、`offered`）。收回某个成员的权限直接修改或删除其成员行即可。
 
 ## 判断
 
@@ -93,40 +94,40 @@ Link 的 `on` 关闭时保留记录，停止提供全部能力。给出的 Agent
 
 ### 谁管
 
-- 给的一方 A 的本机机主或 `admin` 直接负责创建、删除、开关、选择给出的 Agent 和组，以及维护 `link:<ID>` 成员名单。
+- 给的一方 A 的本机机主或 `admin` 直接负责创建、删除、开关 Link，以及维护 `link:<ID>` 成员名单。
 - 收的一方 B 仅读取推送过来的只读授权摘要。B 的本机 `admin` 可查看摘要、管理同步更新或断开连接。
 
 ### 新配对
 
-1. A 的 `Member` 填 B 的地址发起创建（`name`、`as` 均可选，默认使用双方节点名），向 B 发 `POST internal/pair`，带 `v: 2` 和发起人的 `by`（`<A>/<登录>` 和名字）。发起方可在请求中附带可选初始名单 `users`（仅由发起方指定，不含确认方挑选）；配对完成后写入 A 侧 `link:<ID>` 名单，若确认登录未在 `users` 中，自动获 `Member`（`admin=1, bash=1, all=1`）。
+1. A 的 `Member` 填 B 的地址发起创建（`name`、`as` 均可选，默认使用双方节点名），向 B 发 `POST internal/pair`，带 `v: 2` 和发起人的 `by`（`<A>/<登录>` 和名字），不再在配对时挑选给出的 Agent 或群组。发起方可在请求中附带可选初始名单 `users`（仅由发起方指定，不含确认方挑选）；配对完成后写入 A 侧 `link:<ID>` 名单，若确认登录未在 `users` 中，自动获 `Member`（`admin=1, bash=1, all=1, harness=["*"]`），其余登录无行即无权限。
 2. B 返回配对码和确认地址 `<B>/_ir/link?code=…`（`confirm`），打开后跳转至 B 的 Iridium 确认弹窗。A 仅向发起账号展示确认链接；同时 B 管理员的「设置 › 请求」也会显示一条不含配对码的待批条目。
-3. 发起人在 B 登录确认。B 用 A 的节点 ID 建立应用（已有的沿用），并回传本节点名与确认登录。
-4. A 轮询 `GET internal/pair/{request}`，拿到 TOKEN、B 的节点 ID、B 的节点名和确认登录信息后直接开通，并立即将该确认登录写入 A 侧 `link:<ID>` 名单（`bash=1`）。
+3. 发起人在 B 登录确认连接。B 用 A 的节点 ID 建立应用（已有的沿用），并回传本节点名与确认登录。
+4. A 轮询 `GET internal/pair/{request}`，拿到 TOKEN、B 的节点 ID、B 的节点名和确认登录信息后直接开通，并立即将该确认登录写入 A 侧 `link:<ID>` 名单（`Member`）。
 5. 桌面应用同时持有两边登录时自动完成第 3 步。CLI 打印确认地址。
 
 ### 一次建两条
 
-- 第 1 步可带 `back {all | groups, offered}` 申请双向连接，请求 B 也给 A。
-- 在 B 确认的登录有本机 `admin` 时，可在同一页调整回程范围并确认。B 创建给 A 的 Link，并将发起人 `by` 写入该回程 Link 的名单（`bash=1`）。
-- 确认者没有本机 `admin` 时，先开通 A 给 B 的 Link。回程进入 B 的“请求”，待 B 的 `admin` 批准后开通并将 `by` 写入名单（`bash=1`）。
+- 第 1 步可带 `back {}` 申请双向连接，请求 B 也给 A。
+- 在 B 确认的登录有本机 `admin` 时，可在同一页勾选双向共享并确认。B 创建给 A 的 Link，并将发起人 `by` 写入该回程 Link 的名单（`Member`）。
+- 确认者没有本机 `admin` 时，先开通 A 给 B 的 Link。回程进入 B 的“请求”，待 B 的 `admin` 批准后开通并将 `by` 写入名单（`Member`）。
 - 两条记录共用连接，开关和名单各自独立。
 
 ### 使用权限
 
-A 按给 B 的 Link 范围和名单判权，`admin`、`bash`、`harness`、`groups` 四轴各自独立。
+A 仅按 `link:<ID>` 名单中成员自己的那一行判权（受开关 `on` 与已安装 Harness 约束），`admin`、`bash`、`harness`、`groups` 四轴各自独立。
 
 | B 请求的操作 | 所需权限 |
 |---|---|
-| `Choices` / `Open` / `PeerSessions` / `PeerQuota`、HTTP `GET internal/agents/{agent}/choices` | 个人 `Harness ∩ offered`（不要求 `all_groups` 或指定群组；未授种类返回 403） |
-| `Close`（释放 B 持有的会话） | 任一有效授权（`admin`、`bash`、`all`、任一群组或任一 `Harness ∩ offered`） |
+| `Choices` / `Open` / `PeerSessions` / `PeerQuota`、HTTP `GET internal/agents/{agent}/choices` | 个人 `Harness`（限本机已安装种类；不要求 `all_groups` 或指定群组；未授种类返回 403） |
+| `Close`（释放 B 持有的会话） | 任一有效授权（`admin`、`bash`、`all`、任一群组或任一已安装 `Harness`） |
 | `Decline`（拒绝共享群组） | `all`（全部群组） |
 | 将 A 的 Agent 加入或移出 B 的频道、归档、修改模式和模型、读取会话记录 | `bash` |
 | 叫起已在 B 频道的 A 的 Agent、回答自己回合的提问 | 按频道权限，免查 Link 名单 |
-| 在 A 的共享组查看频道、发言、新建频道 | `all` 或获该群组授权 |
-| 在 A 的共享频道添加 A 的新 Agent | 对应共享组授权与 `Harness ∩ offered`；非 `admin` 须使用频道目录并保留审批，`admin` 可指定任意本机目录 |
+| 在 A 的共享组查看频道、发言、新建频道 | `all` 或获该群组授权（且未被 `declined`） |
+| 在 A 的共享频道添加 A 的新 Agent | 对应共享组授权与个人 `Harness`；非 `admin` 须使用频道目录并保留审批，`admin` 可指定任意本机目录 |
 | 运行命令、使用终端或文件 | `bash`；共享组不授予磁盘文件访问 |
 
-A 通过 `GET internal/link/access` 将总范围和名单（含 `harness`；绑定账号只有 `Harness ∩ offered` 时也下发）推给 B。B 的 `receivedView` 按 `总范围 ∩ 成员行` 保留 `Far`、`Shares`、`Offered` 和可见群组，不因 `all=false` 清空；实际请求仍由 A 判权。
+A 通过 `GET internal/link/access` 将开关、本机已安装 Harness、各成员实际授权及成员可见群组推给 B（私有群组不下发）。B 的 `receivedView` 直接按成员行展示 `Far`、`Shares`、`Offered` 和可见群组；实际请求仍由 A 判权。
 
 ### 回程
 
@@ -142,14 +143,14 @@ A 给 B 后，A 上对该 Link 有 `Admin` 的登录可以进入 B 上有 A 的 
 
 ## 设置与撤权
 
-- 打开设置，同一对端节点合并为单页 Link：上方“我共享给 `<对端>`”由提供方直接管理开关、Agent、共享范围与 `link:<ID>` 名单，下方“`<对端>` 共享给本机”展示只读授权摘要与同步更新。
+- 打开设置，同一对端节点合并为单页 Link：上方“我共享给 `<对端>`”只管理连接开关，下方“`<对端>` 共享给本机”展示只读授权摘要与同步更新；具体成员授权统一在「成员」页对应 Link 分组下配置。
 - 接入电脑与 Link 各自独立授权和撤权，名称相同也不合并。
 - 撤权时中断失去权限的回合，关闭相应终端及连接，清除该登录留下的命令和定时唤醒。保留 Agent、其他人的配置和仍有授权的范围。旧定时唤醒未记录设置人时，不猜归属。
 
 ## 新旧并存
 
 - 不做版本握手。A 升级后立即按名单判权。旧版 B 可能仍显示无权使用的入口，请求会被 A 拒绝。B 升级后隐藏这些入口。
-- 新配对要求 B 支持 `v: 2`。旧版 B 沿用原配对流程，在“请求”里批准；A 在名单为空时默认写入 `<B节点>/*`（`all=1`，即 `User`，不可为 `Admin`），随后由 A 的 `admin` 按需调整名单。
+- 新配对要求 B 支持 `v: 2`。旧版 B 沿用原配对流程，在“请求”里批准；不再自动写入 `<B节点>/*` 通配行（已有升级产生的通配行保持不变），随后由 A 的 `Member` 按需在成员页为具体登录授权。
 - 旧版 B 批准配对时勾选“提供给对方的 Agent”建立的回连，仍作为 B 给 A 的独立 Link 接收。
 
 ## 升级
@@ -160,9 +161,10 @@ A 给 B 后，A 上对该 Link 有 `Admin` 的登录可以进入 B 上有 A 的 
    - `guest=0` 的本机登录获得 `host` 的 `admin=1, bash=1`。`guest=1` 的组权限取自 `login_guilds`。
    - 逐条核对 `login_channels`，缺少本人时补入频道成员。升级后仍能进入这些频道，权限只在相应频道生效。
    - 迁移后删除 `logins.guest`、`login_guilds`、`login_channels` 和旧访客缓存。本机 Master 留空，由本机入口用 `ir master <登录>` 或在本机窗口指定。
-2. 单向 Link（`0.3.0-link-access`、`0.3.0-drop-link-master`）
-   - `0.3.0-link-access`：每条原记录保留 `offered` 和 `groups`，设置 `on=true`，并在 `link:<ID>` 名单中给 `<对面节点>/*` 写入 `all=1`（`User`；早于迁移 91 的旧 `bash=1` 通配行已由迁移 91 降回 `all=1, bash=0`）。原有双向连接按两个方向分别迁移，未完成的回连继续交付。
+2. 单向 Link（`0.3.0-link-access`、`0.3.0-drop-link-master`、`0.3.0-drop-link-ceiling`）
+   - `0.3.0-link-access`：每条原记录设置 `on=true`，并在 `link:<ID>` 名单为空时给 `<对面节点>/*` 写入 `all=1`（`User`；早于迁移 91 的旧 `bash=1` 通配行已由迁移 91 降回 `all=1, bash=0`）。原有双向连接按两个方向分别迁移，未完成的回连继续交付。
    - `0.3.0-drop-link-master`：将 `links.json` 中残余的非空 `master` 写入 `access`（`machine='link:<ID>'`、`who=<master>`、`bash=1`），随后重写 `links.json` 清除 `master` / `masterName` 字段。
+   - `0.3.0-drop-link-ceiling`：读取旧 `links.json` 中每条 Link 的 `all`、`groups`、`offered`，将其与 `link:<ID>` 下每条现有成员行取交集并写回成员行（保证升级前后每个登录的实际权限完全一致，无人因去掉总范围而多出权限），随后重写 `links.json` 去掉 `all`、`groups`、`offered`。
 3. Computer（`0.3.0-personal-computers`）
    - 个人电脑不再在设置左侧保留独立“接入电脑”分组，全部收归至用户个人页（设置 → 「你」），通过服务端下发的原生脚本（`/connect.sh`、`/connect.ps1`）连接并自动停掉同机遗留的 `iridium computer`。
    - `0.3.0-personal-computers`：删除所有无主或归属登录已失效的个人电脑，清空其余有主个人电脑在 `access` 表中的旧共享记录，保留原文件夹组、历史会话和用量记录。之后由 Master 重新按名单共享。

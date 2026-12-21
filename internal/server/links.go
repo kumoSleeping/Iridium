@@ -32,27 +32,18 @@ import (
 // never an app. The TOKEN goes in and never out.
 func (s *Server) linkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/link/access", s.getLinkAccess)
+	mux.HandleFunc("GET /v1/internal/link/logins", s.getLinkLogins)
 	mux.HandleFunc("GET /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, s.linkViews(callerOf(r)))
 	}))
-	mux.HandleFunc("POST /v1/internal/serverlinks", s.bashPerson(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		var req serverlink.NewLink
 		if !readJSON(w, r, &req) {
 			return
 		}
 		l, err := serverlink.Check(req)
-		if err == nil {
-			err = s.checkOffers(l.Offered)
-		}
-		if err == nil {
-			err = s.checkGroups(l.Groups)
-		}
 		if err != nil {
 			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-		if err := s.mayOffer(callerOf(r), offerKinds(l.Offered), nil); err != nil {
-			s.forbid(w, r, err)
 			return
 		}
 		if len(l.Users) > 0 {
@@ -128,35 +119,17 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		s.logf("server: %s linked this Iridium to %s (%s)", callerOf(r).Name, l.URL, l.ID)
 		reply(w, http.StatusOK, v)
 	}))
-	// What a link shares, changed: its folder groups (linkshared.go).
-	mux.HandleFunc("PATCH /v1/internal/serverlinks/{id}", s.bashPerson(func(w http.ResponseWriter, r *http.Request) {
+	// Link connection state (on/off) and declined groups updated.
+	mux.HandleFunc("PATCH /v1/internal/serverlinks/{id}", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		var req api.ServerLinkPatch
 		if !readJSON(w, r, &req) {
 			return
 		}
 		id := r.PathValue("id")
-		if req.Groups != nil && (req.All == nil || !*req.All) {
-			gs, err := serverlink.CheckGroups(*req.Groups)
-			if err == nil {
-				err = s.checkGroups(gs)
-			}
-			if err != nil {
-				refuse(w, http.StatusBadRequest, "bad_request", err.Error())
-				return
-			}
-			req.Groups = &gs
-		}
-		if req.Groups != nil || req.All != nil || req.On != nil || req.Offered != nil || req.Declined != nil {
-			l, ok := s.links.Outgoing(id)
-			if !ok {
+		if req.On != nil || req.Declined != nil {
+			if _, ok := s.links.Outgoing(id); !ok {
 				refuse(w, 422, "no_such_link", serverlink.ErrNoLink.Error())
 				return
-			}
-			if req.Offered != nil {
-				if err := s.mayOffer(callerOf(r), offerKinds(*req.Offered), offerKinds(l.Offered)); err != nil {
-					s.forbid(w, r, err)
-					return
-				}
 			}
 			if err := s.links.SetScope(id, req); err != nil {
 				if errors.Is(err, serverlink.ErrBad) {
@@ -385,6 +358,18 @@ func (s *Server) checkOffers(os []serverlink.Offer) error {
 	return nil
 }
 
+// installedOffers returns one Offer per Harness currently installed on this Iridium.
+func (s *Server) installedOffers() []serverlink.Offer {
+	out := make([]serverlink.Offer, 0, len(api.Agents))
+	for _, a := range agents.Describe() {
+		if s.m != nil && s.m.Missing(a.Agent) {
+			continue
+		}
+		out = append(out, serverlink.Offer{Login: string(a.Agent), Agent: a.Agent})
+	}
+	return out
+}
+
 // openLinks makes the links kept in the state directory (not run yet: startLinks).
 func (s *Server) openLinks() {
 	path := ""
@@ -395,6 +380,7 @@ func (s *Server) openLinks() {
 	if err != nil {
 		s.logf("server: links: %v", err)
 	}
+	m.InstalledOffers = s.installedOffers
 	m.OnTokens = s.reloadSecrets
 	m.OnChange = func() { s.terminalsChanged(); s.dropsSoon(); s.pairPlacesSoon(); go s.pushFarHoldersAll() }
 	m.InitAccess = func(l serverlink.Link, who string) error {
@@ -432,14 +418,7 @@ func (s *Server) openLinks() {
 			grant := store.Access{Admin: true, Bash: true, All: true}
 			return s.st.ChangeAccess("link:"+l.ID, who, "", &grant)
 		}
-		if len(l.Users) > 0 || confirmerListed {
-			return nil
-		}
-		cur, err := s.st.AccessList("link:" + l.ID)
-		if err != nil || len(cur.Users) > 0 {
-			return err
-		}
-		return s.st.ChangeAccess("link:"+l.ID, l.App+"/*", "", &store.Access{All: true})
+		return nil
 	}
 	m.OnAccess = s.publishLinkAccess
 	s.links = m

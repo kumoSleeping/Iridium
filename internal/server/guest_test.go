@@ -395,7 +395,10 @@ func TestSharedAppsSingleScan(t *testing.T) {
 	if err := s.st.Assign(room, group, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.links.Add(serverlink.Link{ID: "east", App: "peer", Token: "test", Groups: []int64{group}}); err != nil {
+	if _, err := s.links.Add(serverlink.Link{ID: "east", App: "peer", Token: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.ChangeAccess("link:east", "peer/*", "", &store.Access{Guilds: []int64{group}}); err != nil {
 		t.Fatal(err)
 	}
 	guest, err := s.gate().CreateWebLogin("visitor")

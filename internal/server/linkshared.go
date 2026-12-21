@@ -114,23 +114,15 @@ func sharedLines(ms []sharedLine) string {
 }
 
 // Decline: B takes no more of group g (kumo #440, 2026-12-16: B turns off A's share of it over
-// the Link, not only out of its own sight). Sharing some: taken out of them, as its Admin's PATCH
-// would. Sharing all: g declined (Link.Declined), all still shared and B's grant as it was, new
-// groups shared as they come.
+// the Link, not only out of its own sight). Adds g to Link.Declined; an Admin clearing Declined
+// re-enables it.
 func (p linkPeer) Decline(ctx context.Context, g int64) error {
 	l := p.now()
 	if p.s.links == nil || !l.Shares(g) {
 		return nil
 	}
-	patch := api.ServerLinkPatch{}
-	if l.All {
-		d := append(slices.Clone(l.Declined), g)
-		patch.Declined = &d
-	} else {
-		gs := slices.DeleteFunc(slices.Clone(l.Groups), func(x int64) bool { return x == g })
-		patch.Groups = &gs
-	}
-	if err := p.s.links.SetScope(l.ID, patch); err != nil {
+	d := append(slices.Clone(l.Declined), g)
+	if err := p.s.links.SetScope(l.ID, api.ServerLinkPatch{Declined: &d}); err != nil {
 		return err
 	}
 	p.s.accessUpdated("link:"+l.ID, "")

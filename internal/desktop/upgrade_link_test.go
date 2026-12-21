@@ -76,7 +76,7 @@ func TestDesktopAgentLinkUpgrade(t *testing.T) {
 			return
 		}
 		u := link.Users[0]
-		if u.Admin || u.Bash || u.All || link.All || u.ShareLink || len(u.Guilds) > 0 || !slices.Equal(u.Harness, []string{"codex"}) || len(link.Offered) != 1 || link.Offered[0].Agent != "codex" {
+		if u.Admin || u.Bash || u.All || u.ShareLink || len(u.Guilds) > 0 || !slices.Equal(u.Harness, []string{"codex"}) {
 			t.Error("expected only the selected Agent")
 		}
 		creates.Add(1)
@@ -90,10 +90,6 @@ func TestDesktopAgentLinkUpgrade(t *testing.T) {
 		}
 		switch patches.Add(1) {
 		case 1:
-			if patch.Offered == nil || len(*patch.Offered) != 1 || (*patch.Offered)[0].Agent != "claude" {
-				t.Error("bad selection")
-			}
-		case 2:
 			if patch.On == nil || *patch.On {
 				t.Error("expected revocation")
 			}
@@ -148,7 +144,7 @@ func TestDesktopAgentLinkUpgrade(t *testing.T) {
 		t.Fatal("an empty selection should stop the Agent-only join")
 	}
 	syncLinks()
-	if upgrades.Load() != 1 || creates.Load() != 1 || patches.Load() != 2 || updates.Load() != 1 {
+	if upgrades.Load() != 1 || creates.Load() != 1 || patches.Load() != 1 || updates.Load() != 1 {
 		t.Fatalf("upgrade=%d create=%d patches=%d grants=%d", upgrades.Load(), creates.Load(), patches.Load(), updates.Load())
 	}
 }

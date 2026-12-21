@@ -83,10 +83,9 @@ func TestLinkDirectEndToEnd(t *testing.T) {
 
 	var made serverlink.View
 	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
-		Name:    "Bee",
-		URL:     proxyURL,
-		As:      "east",
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}},
+		Name: "Bee",
+		URL:  proxyURL,
+		As:   "east",
 	}, &made)
 
 	waitLink := func(what string, ok func(v serverlink.View) bool) serverlink.View {

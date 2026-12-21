@@ -153,7 +153,15 @@ func TestUsedQuota(t *testing.T) {
 	a := startQuota(api.AgentQuota{Agent: api.AgentClaude, Account: "a@example.test", Plan: "private", Windows: window, Balance: []api.Balance{{Currency: "USD", Total: 9}}},
 		api.AgentQuota{Agent: api.AgentCodex, Account: "private", Windows: window})
 	b := startQuota(api.AgentQuota{Agent: api.AgentCodex, Account: "local", Windows: window})
-	rm, _ := pairBoth(t, a, b) // A offers Claude to B.
+	rm, _ := pairBoth(t, a, b) // A grants Claude only to B.
+	if lid, ok := a.s.links.Of(b.s.self); ok {
+		for _, who := range []string{b.s.self + "/*", b.s.personID(b.s.meID())} {
+			if err := a.s.st.ChangeAccess("link:"+lid, who, "", &store.Access{Admin: who != b.s.self+"/*", Bash: who != b.s.self+"/*", All: true, Harness: []string{"claude"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.s.publishLinkAccess(lid)
+	}
 	for _, row := range []struct {
 		host                 *live
 		agent, terminal, via string

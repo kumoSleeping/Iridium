@@ -155,7 +155,7 @@ func (s *Server) linkRecord(l serverlink.Link, id string) bool {
 		now = s.st.Now(id)
 	}
 	for _, ch := range s.ch.Of(now) {
-		if g, ok := s.guildOf(ch); ok && l.Shares(g) {
+		if g, ok := s.guildOf(ch); ok && s.linkHasGroup(l, g) {
 			return true
 		}
 	}

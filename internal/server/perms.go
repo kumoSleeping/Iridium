@@ -46,10 +46,10 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 		return s.linkGrant(l, id, true)
 	}
 	// A person of a linked node bound to one here (docs/link.md "账号绑定") is that one's on
-	// its computers; personal computers also accept explicit remote <node>/<login> entries without
-	// binding (#295, #300), while credentials remain local/bound only.
+	// its computers and credentials; personal computers and credentials also accept explicit remote
+	// <node>/<login> entries without binding (#295, #300, #80).
 	bound := ""
-	isComputer := machine != store.Host && !strings.HasPrefix(machine, "secret:")
+	acceptsRemote := machine != store.Host
 	if !id.Web() {
 		if id.Login == "" {
 			return store.Access{}
@@ -79,7 +79,7 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 				bound = b.Here
 			}
 		}
-		if bound == "" && (!isComputer || !id.Node || !ident.ValidNode(id.App) || id.App == s.self) {
+		if bound == "" && (!acceptsRemote || !id.Node || !ident.ValidNode(id.App) || id.App == s.self) {
 			return store.Access{}
 		}
 	}
@@ -102,7 +102,7 @@ func (s *Server) can(id gate.Identity, machine string) store.Access {
 				best = access.Higher(best, api.MachineGrant{Bash: true, All: true})
 			}
 		}
-		if isComputer && !id.Web() && id.Node && id.App != "" && id.Login != "" && id.App != s.self {
+		if acceptsRemote && !id.Web() && id.Node && id.App != "" && id.Login != "" && id.App != s.self {
 			if a, ok := m.Users[ident.PersonOf(id.App, id.Login)]; ok {
 				best = access.Higher(best, api.MachineGrant(a))
 			}
@@ -358,7 +358,10 @@ func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 		return s.seesRemote(c, w.Node, satori.Audience{Guild: w.ID})
 	}
 	if l, _, ok := s.turnLink(c); ok {
-		return l.Shares(w.ID) && (c.Login == "" || s.linkRights(c).Allows(w.ID))
+		if c.Login == "" {
+			return s.linkHasGroup(l, w.ID)
+		}
+		return l.Shares(w.ID) && s.linkRights(c).Allows(w.ID)
 	}
 	if s.hasAll(c) {
 		return true

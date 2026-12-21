@@ -156,16 +156,9 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
 
 /** In-place tier editor slid inside the 320px PersonCard popover for both host and Link users. */
 function PersonAccessEditor({ user, name, access, onClose }: { user: string; name: string; access: MemberAccess; onClose: () => void }) {
-  const links = useApps().data?.links ?? [];
   const allGroups = useShownGroups();
   const isLink = access.machine.startsWith("link:");
-  const linkID = isLink ? access.machine.slice(5) : "";
-  const link = isLink ? links.find((l) => l.id === linkID) : undefined;
-  const groups = useMemo(() => {
-    if (!isLink) return undefined;
-    if (!link?.groups?.length) return allGroups;
-    return allGroups.filter((g) => link.groups!.includes(g.id));
-  }, [isLink, link, allGroups]);
+  const groups = isLink ? allGroups : undefined;
   const [draft, setDraft] = useState<MachineGrant>(() => ({
     admin: !!access.admin,
     bash: !!access.bash,

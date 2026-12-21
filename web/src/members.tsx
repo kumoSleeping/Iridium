@@ -1,20 +1,20 @@
 // 成员 (kumo #733, #736, #752, #755, #760, #766, #772, #897, #930, #971, #974, #994, #1008, #1022):
 // one card a member, collapsed by default and unfolding downward on press: 设为管理员, then
-// Harness and groups as chips. A Link node puts its total scope ceiling card (总范围) above its
-// member cards; effective access is ceiling ∩ member row, preserving member picks when narrowed.
+// Harness and groups as chips. Access is configured directly per person with no Link-level ceiling.
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { useId, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, Link2, ShieldCheck } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { ChevronRight, Link2, Plus, ShieldCheck } from "lucide-react";
 import { api } from "./api/client";
-import type { Agent, Login, MachineAccess, MachineMember, RunHolder, ServerLink, ServerLinkOffer, ServerLinkPatch } from "./api/types.gen";
-import { useAgents, useApps, useMe, isMaster } from "./data";
+import type { Agent, Login, MachineAccess, MachineMember, RunHolder, ServerLink } from "./api/types.gen";
+import { useApps, useMe, isMaster } from "./data";
 import { GroupChip, GroupMark, useShownGroups, useAccessWrite, type Shown } from "./guest";
 import { KIND_HUES } from "./hues";
 import { t } from "./i18n";
-import { accessQ, isPersonLogin } from "./machineroster";
+import { AddItemRow } from "./itemrow";
+import { accessQ, isPersonLogin, peerLoginsQ } from "./machineroster";
+import { Unfold } from "./rows";
 import { colorVar } from "./tagcolor";
-import { errText, toast } from "./toast";
 import { AGENTS, agentName, Avatar, cn, Logo, PeerFace, ServerFace, Switch, useSure } from "./ui";
 import { useBinds } from "./who";
 
@@ -136,31 +136,18 @@ function Face({ face, master, admin }: { face: ReactNode; master?: boolean; admi
   );
 }
 
-/** A Link's total scope ceiling: member rows intersect with it at runtime. */
-type Ceiling = { harness: string[]; allGroups: boolean; groups: number[] };
-
-/** Explicit Harness kinds picked on row that are currently excluded by ceiling. */
-const cappedKinds = (row: Row, kinds: string[], ceiling?: Ceiling) =>
-  !ceiling || row.harness.includes(ALL) ? [] : kinds.filter((k) => row.harness.includes(k) && !ceiling.harness.includes(k));
-
-/** Explicit group IDs picked on row that are currently excluded by ceiling. */
-const cappedGroupIds = (row: Row, groupIds: number[], ceiling?: Ceiling) =>
-  !ceiling || row.all || ceiling.allGroups ? [] : row.guilds.filter((id) => groupIds.includes(id) && !ceiling.groups.includes(id));
-
 /** A chip of a kind: its mark, its name; not picked, the mark grey (waking on hover). */
 export function KindChip({
   kind,
   on,
   onClick,
   disabled,
-  capped,
   title,
 }: {
   kind: string;
   on: boolean;
   onClick?: () => void;
   disabled?: boolean;
-  capped?: boolean;
   title?: string;
 }) {
   return (
@@ -169,7 +156,6 @@ export function KindChip({
       hue={kind === ALL ? "var(--tag-blue)" : KIND_HUES[kind]}
       {...(onClick ? { onClick } : {})}
       {...(disabled ? { disabled } : {})}
-      {...(capped ? { capped } : {})}
       {...(title ? { title } : {})}
       face={kind === ALL ? undefined : <Logo agent={kind as Agent} size={14} />}
       name={kind === ALL ? t("members.all") : agentName(kind as Agent)}
@@ -201,11 +187,6 @@ function Part({ title, aside, children }: { title: string; aside?: ReactNode; ch
   );
 }
 
-const CAPPED_BADGE_STYLE = {
-  color: "color-mix(in oklch, var(--tag-orange) 80%, var(--ink))",
-  background: "color-mix(in oklch, var(--tag-orange) 13%, transparent)",
-};
-
 function SwitchLine({ icon, label, on, set }: { icon: ReactNode; label: string; on: boolean; set?: (on: boolean) => void }) {
   return (
     <div className="flex h-9 items-center gap-2.5">
@@ -221,8 +202,6 @@ export function Summary({
   row,
   kinds,
   groups,
-  groupIds,
-  ceiling,
   deflt,
   lead,
   showAdmin,
@@ -230,54 +209,27 @@ export function Summary({
   row: Row;
   kinds: string[];
   groups: number;
-  groupIds?: number[];
-  ceiling?: Ceiling;
   deflt?: boolean;
   lead?: ReactNode;
   showAdmin?: boolean;
 }) {
-  const used = row.harness.includes(ALL)
-    ? ceiling
-      ? kinds.filter((k) => ceiling.harness.includes(k))
-      : kinds
-    : kinds.filter((k) => row.harness.includes(k));
+  const used = row.harness.includes(ALL) ? kinds : kinds.filter((k) => row.harness.includes(k));
   const parts: ReactNode[] = [];
   if (lead) parts.push(lead);
   else if (showAdmin && row.admin) parts.push(t("members.adminTag"));
   parts.push(
     used.length ? (
       <span className="flex items-center gap-[3px]">
-        {used.map((k) => {
-          const cap = !!ceiling && !ceiling.harness.includes(k);
-          return cap ? (
-            <span key={k} title={t("members.capped")} className="relative inline-flex items-center opacity-35 grayscale">
-              <Logo agent={k as Agent} size={13} />
-              <span aria-hidden className="pointer-events-none absolute inset-x-[-1px] top-1/2 h-[1px] -rotate-45 bg-current" />
-            </span>
-          ) : (
-            <Logo key={k} agent={k as Agent} size={13} />
-          );
-        })}
+        {used.map((k) => (
+          <Logo key={k} agent={k as Agent} size={13} />
+        ))}
       </span>
     ) : (
       t("members.noHarness")
     ),
   );
-  if (ceiling) {
-    const ids = groupIds ?? [];
-    const allowedCount = ceiling.allGroups ? groups : ids.length > 0 ? ceiling.groups.filter((id) => ids.includes(id)).length : ceiling.groups.length;
-    if (ceiling.allGroups && row.all) {
-      parts.push(t("members.allGroups"));
-    } else if (row.all) {
-      parts.push(allowedCount > 0 ? t("members.groupCount", { n: allowedCount }) : t("members.noGroups"));
-    } else {
-      const eff = row.guilds.filter((id) => (ids.length === 0 || ids.includes(id)) && (ceiling.allGroups || ceiling.groups.includes(id))).length;
-      parts.push(eff > 0 ? t("members.groupCount", { n: eff }) : t("members.noGroups"));
-    }
-  } else {
-    const gCount = groups > 0 ? Math.min(row.guilds.length, groups) : row.guilds.length;
-    parts.push(row.all ? t("members.allGroups") : gCount > 0 ? t("members.groupCount", { n: gCount }) : t("members.noGroups"));
-  }
+  const gCount = groups > 0 ? Math.min(row.guilds.length, groups) : row.guilds.length;
+  parts.push(row.all ? t("members.allGroups") : gCount > 0 ? t("members.groupCount", { n: gCount }) : t("members.noGroups"));
   if (deflt) parts.push(t("members.default"));
   return (
     <span className="no-bar flex h-[18px] items-center gap-2 overflow-x-auto text-[11.5px] whitespace-nowrap text-ink-3">
@@ -355,7 +307,6 @@ export function MemberCard({
   deflt,
   kinds,
   groups,
-  ceiling,
   write,
   reset,
   lead,
@@ -372,7 +323,6 @@ export function MemberCard({
   deflt: Row;
   kinds: string[];
   groups: Shown[];
-  ceiling?: Ceiling;
   write?: (next: Row) => void;
   reset?: () => void;
   lead?: ReactNode;
@@ -384,7 +334,6 @@ export function MemberCard({
   const set = master ? undefined : write;
   const put = (p: Partial<Row>) => set?.({ ...shown, ...p });
   const groupIds = groups.map((g) => g.id);
-  const hasCap = cappedKinds(shown, kinds, ceiling).length > 0 || cappedGroupIds(shown, groupIds, ceiling).length > 0;
   const sureRemove = useSure(() => onRemove?.());
   return (
     <FoldCard
@@ -395,19 +344,14 @@ export function MemberCard({
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-sm leading-5">{name}</span>
-              {hasCap && (
-                <span className="shrink-0 rounded px-1.5 text-[10.5px] leading-4 font-medium" style={CAPPED_BADGE_STYLE}>
-                  {t("members.capped")}
-                </span>
-              )}
             </span>
-            <Summary row={shown} kinds={kinds} groups={groups.length} groupIds={groupIds} {...(ceiling ? { ceiling } : {})} deflt={!master && !row && kind === "peer"} lead={lead} showAdmin={!master} />
+            <Summary row={shown} kinds={kinds} groups={groups.length} deflt={!master && !row && kind === "peer"} lead={lead} showAdmin={!master} />
           </span>
           <BindTag who={who} />
         </>
       }
     >
-      <Rights kind={kind} row={shown} put={set && put} kinds={kinds} groups={groups} groupIds={groupIds} {...(ceiling ? { ceiling } : {})} />
+      <Rights kind={kind} row={shown} put={set && put} kinds={kinds} groups={groups} groupIds={groupIds} />
       <BoundList who={who} />
       {((reset && row) || detail || onRemove) && (
         <div className="mt-2.5 flex items-center justify-between gap-1.5">
@@ -481,7 +425,6 @@ export function Rights({
   kinds,
   groups,
   groupIds,
-  ceiling,
 }: {
   kind: Kind;
   row: Row;
@@ -489,157 +432,45 @@ export function Rights({
   kinds: string[];
   groups: Shown[];
   groupIds: number[];
-  ceiling?: Ceiling;
 }) {
-  const capH = cappedKinds(row, kinds, ceiling);
-  const capG = cappedGroupIds(row, groupIds, ceiling);
-  const allowedH = ceiling ? kinds.filter((k) => ceiling.harness.includes(k)) : kinds;
-  const everyH = allowedH.length > 0 && (row.harness.includes(ALL) || allowedH.every((k) => uses(row.harness, k)));
-  const allowedG = ceiling ? (ceiling.allGroups ? groupIds : ceiling.groups.filter((id) => groupIds.includes(id))) : groupIds;
-  const everyG = allowedG.length > 0 && (row.all || allowedG.every((id) => row.guilds.includes(id)));
+  const everyH = kinds.length > 0 && (row.harness.includes(ALL) || kinds.every((k) => uses(row.harness, k)));
+  const everyG = groupIds.length > 0 && (row.all || groupIds.every((id) => row.guilds.includes(id)));
 
   const toggleAllHarness = () => {
     if (!put) return;
-    if (!ceiling) {
-      put({ harness: everyH ? [] : [ALL] });
-      return;
-    }
-    if (everyH) {
-      put({ harness: row.harness.includes(ALL) ? [] : row.harness.filter((k) => !allowedH.includes(k)) });
-    } else {
-      put({ harness: [...new Set([...row.harness.filter((k) => k !== ALL), ...allowedH])] });
-    }
+    put({ harness: everyH ? [] : [ALL] });
   };
   const toggleHarness = (k: string) => {
     if (!put) return;
-    if (!ceiling) {
-      put({ harness: everyH ? kinds.filter((x) => x !== k) : row.harness.includes(k) ? row.harness.filter((x) => x !== k) : [...row.harness, k] });
-      return;
-    }
-    const allowed = ceiling.harness.includes(k);
-    const has = row.harness.includes(k);
-    if (row.harness.includes(ALL)) {
-      if (!allowed) return;
-      put({ harness: allowedH.filter((x) => x !== k) });
-      return;
-    }
-    if (has) {
-      put({ harness: row.harness.filter((x) => x !== k) });
-    } else if (allowed) {
-      put({ harness: [...row.harness, k] });
-    }
+    put({ harness: everyH ? kinds.filter((x) => x !== k) : row.harness.includes(k) ? row.harness.filter((x) => x !== k) : [...row.harness, k] });
   };
   const toggleAllGroups = () => {
     if (!put) return;
-    if (!ceiling || ceiling.allGroups) {
-      put({ all: !everyG, guilds: [] });
-      return;
-    }
-    if (everyG) {
-      put({ all: false, guilds: row.all ? [] : row.guilds.filter((id) => !allowedG.includes(id)) });
-    } else {
-      put({ all: false, guilds: [...new Set([...row.guilds, ...allowedG])] });
-    }
+    put({ all: !everyG, guilds: [] });
   };
   const toggleGroup = (id: number) => {
     if (!put) return;
-    if (!ceiling) {
-      put({ all: false, guilds: everyG ? groupIds.filter((x) => x !== id) : row.guilds.includes(id) ? row.guilds.filter((x) => x !== id) : [...row.guilds, id] });
-      return;
-    }
-    const allowed = ceiling.allGroups || ceiling.groups.includes(id);
-    if (row.all) {
-      if (!allowed) return;
-      put({ all: false, guilds: allowedG.filter((x) => x !== id) });
-      return;
-    }
-    if (row.guilds.includes(id)) {
-      put({ all: false, guilds: row.guilds.filter((x) => x !== id) });
-    } else if (allowed) {
-      put({ all: false, guilds: [...row.guilds, id] });
-    }
+    put({ all: false, guilds: everyG ? groupIds.filter((x) => x !== id) : row.guilds.includes(id) ? row.guilds.filter((x) => x !== id) : [...row.guilds, id] });
   };
 
   return (
     <>
       {kind !== "actor" && <SwitchLine icon={<ShieldCheck size={15} />} label={t("members.manage")} on={row.admin} {...(put ? { set: (admin: boolean) => put({ admin }) } : {})} />}
       {kind !== "actor" && <div className="mt-1.5 h-px bg-edge" />}
-      <Part
-        title="Harness"
-        aside={
-          ceiling ? (
-            capH.length > 0 ? (
-              <span className="font-medium" style={{ color: "color-mix(in oklch, var(--tag-orange) 80%, var(--ink))" }}>
-                {t("members.cappedList", { items: capH.map((k) => agentName(k as Agent)).join("、") })}
-              </span>
-            ) : (
-              <span className="tabular-nums">{t("members.kindCount", { n: allowedH.length })}</span>
-            )
-          ) : undefined
-        }
-      >
+      <Part title="Harness">
         <div role="group" aria-label="Harness" className="flex flex-wrap gap-1.5">
-          <KindChip kind={ALL} on={everyH} {...(put && (!ceiling || allowedH.length > 0) ? { onClick: toggleAllHarness } : { disabled: true })} />
+          <KindChip kind={ALL} on={everyH} {...(put ? { onClick: toggleAllHarness } : { disabled: true })} />
           {kinds.map((k) => {
-            const allowed = !ceiling || ceiling.harness.includes(k);
-            const explicit = row.harness.includes(k);
-            const on = allowed && (row.harness.includes(ALL) || explicit);
-            if (ceiling && !allowed && explicit) {
-              return (
-                <KindChip
-                  key={k}
-                  kind={k}
-                  on={false}
-                  capped
-                  title={t("members.capped")}
-                  {...(put ? { onClick: () => toggleHarness(k) } : { disabled: true })}
-                />
-              );
-            }
-            if (!allowed) {
-              return <KindChip key={k} kind={k} on={false} disabled title={t("members.notOffered")} />;
-            }
+            const on = row.harness.includes(ALL) || row.harness.includes(k);
             return <KindChip key={k} kind={k} on={on} {...(put ? { onClick: () => toggleHarness(k) } : { disabled: true })} />;
           })}
         </div>
       </Part>
-      <Part
-        title={t("members.groups")}
-        aside={
-          ceiling ? (
-            capG.length > 0 ? (
-              <span className="font-medium" style={{ color: "color-mix(in oklch, var(--tag-orange) 80%, var(--ink))" }}>
-                {t("members.cappedCount", { n: capG.length })}
-              </span>
-            ) : (
-              <span className="tabular-nums">{ceiling.allGroups ? t("members.all") : t("members.groupCount", { n: allowedG.length })}</span>
-            )
-          ) : undefined
-        }
-      >
+      <Part title={t("members.groups")}>
         <div role="group" aria-label={t("members.groups")} className="flex flex-wrap gap-1.5">
-          <GroupChip on={everyG} name={t("members.all")} {...(put && (!ceiling || allowedG.length > 0) ? { onClick: toggleAllGroups } : { disabled: true })} />
+          <GroupChip on={everyG} name={t("members.all")} {...(put ? { onClick: toggleAllGroups } : { disabled: true })} />
           {groups.map((w) => {
-            const allowed = !ceiling || ceiling.allGroups || ceiling.groups.includes(w.id);
-            const explicit = !row.all && row.guilds.includes(w.id);
-            const on = allowed && (row.all || row.guilds.includes(w.id));
-            if (ceiling && !allowed && explicit) {
-              return (
-                <GroupChip
-                  key={w.id}
-                  on={false}
-                  capped
-                  title={t("members.capped")}
-                  face={<GroupMark w={w} />}
-                  {...(w.color ? { hue: colorVar(w.color) } : {})}
-                  name={w.name}
-                  {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })}
-                />
-              );
-            }
-            if (!allowed) {
-              return <GroupChip key={w.id} on={false} disabled title={t("members.notOffered")} face={<GroupMark w={w} />} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} />;
-            }
+            const on = row.all || row.guilds.includes(w.id);
             return <GroupChip key={w.id} on={on} face={<GroupMark w={w} />} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />;
           })}
         </div>
@@ -701,6 +532,7 @@ function useRows(machine: string) {
     });
   };
   return {
+    all: merged,
     get: (who: string) => byWho.get(who),
     put: (who: string, r: Row) => {
       const shareLink = machine === "host" && r.admin;
@@ -762,106 +594,9 @@ export function LocalMembers({ logins, onRemove }: { logins: Login[]; onRemove?:
   );
 }
 
-/** A Link's kinds as it offers them. */
-export const offeredKinds = (l: ServerLink) => [...new Set((l.offered ?? []).map((o) => o.agent).filter((a): a is Agent => !!a))];
-
-/** Link total scope ceiling card (Scheme A): sits at the top of a Link's member list. */
-function LinkScopeCard({
-  on,
-  kinds,
-  groups,
-  offers,
-  ceiling,
-  patch,
-}: {
-  on: boolean;
-  kinds: string[];
-  groups: Shown[];
-  offers: ServerLinkOffer[];
-  ceiling: Ceiling;
-  patch?: (p: ServerLinkPatch) => void;
-}) {
-  const groupIds = groups.map((g) => g.id);
-  const pickedGroupCount = ceiling.allGroups ? groupIds.length : ceiling.groups.filter((id) => groupIds.includes(id)).length;
-  const hAll = kinds.length > 0 && kinds.every((k) => ceiling.harness.includes(k));
-  const toggleAllHarness = () => {
-    if (!patch) return;
-    if (hAll) {
-      patch({ offered: [] });
-      return;
-    }
-    const next: ServerLinkOffer[] = [];
-    for (const k of kinds) {
-      const existing = offers.find((o) => o.agent === k);
-      next.push(existing ? { login: existing.login, agent: existing.agent, ...(existing.cwd ? { cwd: existing.cwd } : {}) } : { login: k, agent: k as Agent });
-    }
-    patch({ offered: next });
-  };
-  const toggleHarness = (k: string) => {
-    if (!patch) return;
-    if (ceiling.harness.includes(k)) {
-      patch({ offered: offers.filter((o) => o.agent !== k).map((o) => ({ login: o.login, agent: o.agent, ...(o.cwd ? { cwd: o.cwd } : {}) })) });
-    } else {
-      patch({ offered: [...offers.map((o) => ({ login: o.login, agent: o.agent, ...(o.cwd ? { cwd: o.cwd } : {}) })), { login: k, agent: k as Agent }] });
-    }
-  };
-  const toggleAllGroups = () => patch?.({ all: !ceiling.allGroups, groups: [] });
-  const toggleGroup = (id: number) => {
-    if (!patch) return;
-    if (ceiling.allGroups) {
-      patch({ all: false, groups: groupIds.filter((g) => g !== id) });
-    } else {
-      patch({ all: false, groups: ceiling.groups.includes(id) ? ceiling.groups.filter((g) => g !== id) : [...ceiling.groups, id] });
-    }
-  };
-
-  return (
-    <FoldCard
-      who="scope"
-      bodyClass="px-2.5 pb-3"
-      head={
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm leading-5 font-medium">{t("members.ceiling")}</span>
-            <span className="shrink-0 rounded bg-fill px-1.5 text-[10.5px] leading-4 font-medium text-ink-2">{t("members.ceilingTag")}</span>
-          </span>
-          <span className="no-bar flex h-[18px] items-center gap-2 overflow-x-auto text-[11.5px] whitespace-nowrap text-ink-3">
-            {!on ? (
-              <span>{t("members.off")}</span>
-            ) : (
-              <>
-                <span className="flex shrink-0 items-center gap-[3px]">
-                  {ceiling.harness.length > 0 ? ceiling.harness.map((k) => <Logo key={k} agent={k as Agent} size={13} />) : t("members.noHarness")}
-                </span>
-                <span className="shrink-0">{ceiling.allGroups ? t("members.allGroups") : pickedGroupCount > 0 ? t("members.groupCount", { n: pickedGroupCount }) : t("members.noGroups")}</span>
-              </>
-            )}
-          </span>
-        </span>
-      }
-    >
-      <Part title="Harness" aside={<span className="tabular-nums">{`${ceiling.harness.length} / ${kinds.length}`}</span>}>
-        <div role="group" aria-label="Harness" className="flex flex-wrap gap-1.5">
-          <KindChip kind={ALL} on={hAll} {...(patch ? { onClick: toggleAllHarness } : { disabled: true })} />
-          {kinds.map((k) => (
-            <KindChip key={k} kind={k} on={ceiling.harness.includes(k)} {...(patch ? { onClick: () => toggleHarness(k) } : { disabled: true })} />
-          ))}
-        </div>
-      </Part>
-      <Part title={t("members.groups")} aside={<span className="tabular-nums">{ceiling.allGroups ? t("members.all") : `${pickedGroupCount} / ${groupIds.length}`}</span>}>
-        <div role="group" aria-label={t("members.groups")} className="flex flex-wrap gap-1.5">
-          <GroupChip on={ceiling.allGroups} name={t("members.all")} {...(patch ? { onClick: toggleAllGroups } : { disabled: true })} />
-          {groups.map((w) => (
-            <GroupChip key={w.id} on={ceiling.allGroups || ceiling.groups.includes(w.id)} face={<GroupMark w={w} />} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(patch ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />
-          ))}
-        </div>
-      </Part>
-    </FoldCard>
-  );
-}
-
-/** A Link's member page (Scheme A): explicit total scope ceiling card (总范围) above per-person
- *  cards; effective rights are ceiling ∩ member row. */
+/** A Link's member page: per-person cards with no Link-level ceiling; lists all peer logins
+ *  (fetched live from the peer when online, merged with cached logins and explicit roster rows)
+ *  plus an inline add control for offline or 3-hop logins. */
 export function LinkMembers({
   l,
   peerLogins,
@@ -871,95 +606,128 @@ export function LinkMembers({
   peerLogins: Login[];
   manage?: boolean;
 }) {
-  const qc = useQueryClient();
+  const meNode = useMe().data?.node ?? "";
   const machine = "link:" + l.id;
   const allGroups = useShownGroups();
   const rows = useRows(machine);
   const may = useEditor();
-  const agentsInfo = useAgents().data;
-  const [latest, setLatest] = useState<{ source: ServerLink; value: ServerLink } | null>(null);
-  const pendingPatch = useRef(0);
-  const scope = latest && latest.source === l ? latest.value : l;
-  const offers = scope.offered ?? [];
-  const ceiling: Ceiling = {
-    harness: offeredKinds(scope),
-    allGroups: !!scope.all,
-    groups: scope.groups ?? [],
-  };
-  const kinds = (AGENTS as string[]).filter((k) => {
-    const info = agentsInfo?.find((a) => a.agent === k);
-    return !info || info.canLink !== false || ceiling.harness.includes(k as Agent);
-  });
-  const patchScope = (p: ServerLinkPatch) => {
-    const prev = latest;
-    setLatest({ source: l, value: { ...scope, ...p } as ServerLink });
-    pendingPatch.current += 1;
-    void api.patchLink(l.id, p).then(
-      (value) => {
-        pendingPatch.current -= 1;
-        if (pendingPatch.current === 0) {
-          setLatest({ source: l, value });
-          return qc.invalidateQueries({ queryKey: ["apps"] });
-        }
-      },
-      (e) => {
-        pendingPatch.current -= 1;
-        if (pendingPatch.current === 0) setLatest(prev);
-        toast(t("guest.failed"), { error: true, description: errText(e) });
-      },
-    );
-  };
-  const people = peerLogins.filter((p) => isPersonLogin(l.app ?? "", p.id));
-  const wildcardWho = l.app ? `${l.app}/*` : "";
+  const peerNode = l.app ?? "";
+  const { data: livePeerLogins } = useQuery({ ...peerLoginsQ(peerNode), enabled: !!peerNode });
+  const [adding, setAdding] = useState(false);
+  const [input, setInput] = useState("");
+
+  const wildcardWho = peerNode ? `${peerNode}/*` : "";
   const rawWild = wildcardWho ? rowOf(rows.get(wildcardWho)) : undefined;
-  const canEditScope = manage && may(wildcardWho);
+
+  // Merge live peer logins, locally cached peer logins, and explicit roster entries (excluding wildcard).
+  const byWho = new Map<string, { who: string; name: string; avatar?: string }>();
+  for (const p of peerLogins) {
+    if (!peerNode || !isPersonLogin(peerNode, p.id)) continue;
+    const who = `${peerNode}/${p.id}`;
+    byWho.set(who, { who, name: p.name || p.id, ...(p.avatar ? { avatar: p.avatar } : {}) });
+  }
+  for (const p of livePeerLogins ?? []) {
+    if (!peerNode || !isPersonLogin(peerNode, p.id)) continue;
+    const who = `${peerNode}/${p.id}`;
+    byWho.set(who, { who, name: p.name || p.id, ...(p.avatar ? { avatar: p.avatar } : {}) });
+  }
+  for (const u of rows.all) {
+    if (!u.who || u.who === wildcardWho || u.who.endsWith("/*") || byWho.has(u.who)) continue;
+    const slash = u.who.indexOf("/");
+    const login = slash > 0 ? u.who.slice(slash + 1) : u.who;
+    byWho.set(u.who, { who: u.who, name: login });
+  }
+  const people = [...byWho.values()];
 
   const writePerson = (targetWho: string, nextRow: Row) => {
     if (rawWild && wildcardWho) {
       rows.drop(wildcardWho);
       for (const other of people) {
-        const otherWho = `${l.app}/${other.id}`;
-        if (otherWho !== targetWho && !rows.get(otherWho)) {
-          rows.put(otherWho, { ...rawWild, shareLink: false });
+        if (other.who !== targetWho && !rows.get(other.who)) {
+          rows.put(other.who, { ...rawWild, shareLink: false });
         }
       }
     }
     rows.put(targetWho, { ...nextRow, shareLink: false });
   };
 
+  const typed = input.trim();
+  const addTarget = typed ? (typed.includes("/") ? typed : peerNode ? `${peerNode}/${typed}` : "") : "";
+  const slash = addTarget.indexOf("/");
+  const addNode = slash > 0 ? addTarget.slice(0, slash) : "";
+  const addLogin = slash > 0 ? addTarget.slice(slash + 1) : "";
+  const canAdd =
+    !!addTarget &&
+    (addNode === peerNode || (/^[a-z2-7]{16}$/.test(addNode) && addNode !== meNode)) &&
+    !addTarget.endsWith("/*") &&
+    !byWho.has(addTarget) &&
+    isPersonLogin(addNode, addLogin);
+
+  const submitAdd = () => {
+    if (!canAdd) return;
+    writePerson(addTarget, EMPTY_LINK_DEFAULT);
+    setInput("");
+    setAdding(false);
+  };
+
   return (
     <div className="flex flex-col gap-1">
-      <LinkScopeCard
-        on={scope.on !== false}
-        kinds={kinds}
-        groups={allGroups}
-        offers={offers}
-        ceiling={ceiling}
-        {...(canEditScope ? { patch: patchScope } : {})}
-      />
       {people.length === 0 ? (
         <p className="m-0 px-2.5 py-2 text-xs text-ink-3">{t("manage.none")}</p>
       ) : (
         people.map((p) => {
-          const who = `${l.app}/${p.id}`;
-          const row = rowOf(rows.get(who)) ?? rawWild;
-          const editable = manage && may(who);
+          const row = rowOf(rows.get(p.who)) ?? rawWild;
+          const editable = manage && may(p.who);
           return (
             <MemberCard
-              key={who}
-              who={who}
+              key={p.who}
+              who={p.who}
               kind="person"
               face={<Avatar src={p.avatar} name={p.name} size={32} />}
               name={p.name}
               row={row}
               deflt={EMPTY_LINK_DEFAULT}
-              kinds={kinds}
+              kinds={AGENTS}
               groups={allGroups}
-              ceiling={ceiling}
-              {...(editable ? { write: (r: Row) => writePerson(who, r) } : {})}
+              {...(editable ? { write: (r: Row) => writePerson(p.who, r) } : {})}
             />
           );
         })
+      )}
+      {manage && peerNode && (
+        <>
+          <AddItemRow id={`link-member-add:${l.id}`} label={t("machines.addUser")} onClick={() => setAdding((v) => !v)} />
+          <Unfold open={adding}>
+            <div className="flex items-center gap-2 px-2 py-1">
+              <input
+                className="g-field no-ring h-9 min-w-0 flex-1 rounded-md px-2 text-sm"
+                aria-label={t("machines.login")}
+                placeholder={t("machines.login")}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canAdd) {
+                    e.preventDefault();
+                    submitAdd();
+                  }
+                }}
+                autoCapitalize="none"
+                autoCorrect="off"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                disabled={!canAdd}
+                onClick={submitAdd}
+                aria-label={t("machines.addUser")}
+                className="g-press g-picked grid size-9 shrink-0 place-items-center rounded-md text-ink disabled:opacity-40"
+              >
+                <Plus size={15} aria-hidden />
+              </button>
+            </div>
+          </Unfold>
+        </>
       )}
     </div>
   );

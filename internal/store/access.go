@@ -159,9 +159,9 @@ func (s *Store) ChangeAccess(machine, who, owner string, a *Access) error {
 					return gate.ErrNotFound
 				}
 				if node != s.Node() {
-					// Personal computers accept explicit remote <node>/<login> entries without requiring
-					// a local account binding (#295, #300); host and credentials stay local-only.
-					if machine == Host || strings.HasPrefix(machine, "secret:") || !ident.ValidNode(node) {
+					// Personal computers and credentials accept explicit remote <node>/<login> entries
+					// without requiring a local account binding (#295, #300, #80); host stays local-only.
+					if machine == Host || !ident.ValidNode(node) {
 						return gate.ErrNotFound
 					}
 				} else {

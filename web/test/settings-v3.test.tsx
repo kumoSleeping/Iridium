@@ -66,8 +66,6 @@ const OUT_LINK: ServerLink = {
   app: "ir_starfx",
   on: true,
   connected: true,
-  all: false,
-  groups: [1],
   offered: [{ login: "claude", agent: "claude", state: "ok" }],
 };
 const LOGINS: Login[] = [
@@ -153,7 +151,8 @@ describe("Settings v3 (S2)", () => {
     const peerCard = el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="StarFX-GServ"]')!;
     expect(el.textContent).not.toContain(OUT_LINK.url);
     await click(peerCard.querySelector<HTMLElement>('[role="button"]'));
-    expect(el.textContent).toContain(t("link.dirOut", { name: "StarFX-GServ" }));
+    expect(el.textContent).toContain(OUT_LINK.url);
+    expect(el.textContent).not.toContain(t("link.dirOut", { name: "StarFX-GServ" }));
     const backBtn = () => el.querySelector<HTMLButtonElement>(`button[aria-label="${t("nav.back")}"]`)!;
     expect(backBtn()).not.toBeNull();
 
@@ -179,23 +178,24 @@ describe("Settings v3 (S2)", () => {
     expect(linkSection.querySelector(`[aria-label="${t("link.dirBoth", { name: "StarFX-GServ" })}"]`)).not.toBeNull();
     expect(el.textContent).not.toContain(OUT_LINK.url);
 
-    // Unfold card -> clean basic data (address, outbound summary + switch, inbound summary, request access, delete).
+    // Unfold card -> clean connection controls (address, on/off switch, inbound summary, request access, delete; no outbound scope row).
     await click(card.querySelector<HTMLElement>('[role="button"]'));
     expect(el.textContent).toContain(OUT_LINK.url);
     expect(el.textContent).toContain("Iridium 开发");
     expect(el.textContent).toContain(t("link.askAccess"));
+    expect(el.textContent).not.toContain(t("link.dirOut", { name: "StarFX-GServ" }));
     expect(el.textContent).not.toContain("/*");
 
-    // Clicking outbound summary jumps to 成员 › StarFX-GServ (total scope ceiling + per-person cards).
-    const outSummaryBtn = [...card.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t("members.groupCount", { n: 1 })))!;
-    await click(outSummaryBtn);
-    expect(el.querySelector('[data-member="scope"]')).not.toBeNull();
+    // Members › StarFX-GServ configures per-person rows directly with no ceiling card.
+    await click(el.querySelector<HTMLElement>('[data-flip="settings:members"]')!);
+    await click(el.querySelector<HTMLElement>('[data-flip="item:m:lk1"] > [role="button"]')!);
+    expect(el.querySelector('[data-member="scope"]')).toBeNull();
     const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_starfx/alice"]')!;
     await click(aliceCard.querySelector<HTMLElement>('[role="button"]'));
     const everyGroup = [...aliceCard.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)][0]!;
     expect(everyGroup.textContent).toBe(t("members.all"));
     await click(everyGroup);
-    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", expect.objectContaining({ all: false, guilds: [1] }));
+    expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", expect.objectContaining({ all: true, guilds: [] }));
 
     // Account binding (我的账号) lives on the user's own kumo (me) personal page.
     await click(el.querySelector<HTMLElement>('[data-flip="settings:me"]')!);
@@ -230,18 +230,13 @@ describe("Settings v3 (S2)", () => {
     });
     await click(el.querySelector<HTMLButtonElement>(`button[role="radio"][aria-label="${t("link.twoWay")}"]`)!);
     expect(el.querySelector<HTMLButtonElement>(`button[role="radio"][aria-label="${t("link.twoWay")}"]`)?.getAttribute("aria-checked")).toBe("true");
-
-    const allBox = [...el.querySelectorAll<HTMLButtonElement>(`[aria-label="${t("link.groups")}"] button[role="checkbox"]`)].find((b) => b.textContent === t("link.groupsAll"))!;
-    await click(allBox);
+    expect(el.querySelector(`[aria-label="${t("link.groups")}"]`)).toBeNull();
 
     const createBtn = [...el.querySelectorAll<HTMLButtonElement>("button[type='submit']")].find((b) => b.textContent?.trim() === t("manage.create"))!;
     await click(createBtn);
     expect(newLink).toHaveBeenCalledWith({
       v: 2,
       url: "https://peer.example",
-      offered: [],
-      all: true,
-      groups: [],
       back: {},
     });
   });
@@ -338,10 +333,7 @@ describe("Settings v3 (S2)", () => {
     const macInCard = el.querySelector<HTMLElement>('section[aria-label="Link"] [aria-label="MacIn"]')!;
     await click(macInCard.querySelector<HTMLElement>('[role="button"]'));
     await click([...macInCard.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("link.offerBack")));
-    const offerAllChip = [...macInCard.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button`)].find((b) => b.textContent === t("members.all"))!;
-    await click(offerAllChip);
-    await click([...macInCard.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("link.offerSend")));
-    expect(offerBack).toHaveBeenCalledWith("ir_in", { harness: [], all: true, groups: [] });
+    expect(offerBack).toHaveBeenCalledWith("ir_in", {});
 
     const delLink = [...starCard.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("apps.delete"))!;
     await click(delLink);
@@ -414,7 +406,7 @@ describe("Settings v3 (S2)", () => {
 
   test("My account on personal page drops unbound count when bound, and disconnected Links/computers grey out across Settings", async () => {
     const offlinePeer: App = { id: "ir_otae", name: "otae", type: "iridium", online: false, usedToday: 0, received: { on: true, offered: ["claude"], all: false, groups: [], folders: [], users: [] } } as App;
-    const offlineLink: ServerLink = { id: "lk_off", name: "otae", url: "https://otae.example", app: "ir_otae", on: true, connected: false, all: false, groups: [], offered: [] };
+    const offlineLink: ServerLink = { id: "lk_off", name: "otae", url: "https://otae.example", app: "ir_otae", on: true, connected: false, offered: [] };
     const offlineMac: App = { ...MAC, online: false };
     const appsPayload = { apps: [HOST, offlineMac, PEER, offlinePeer], logins: LOGINS, invites: [], links: [OUT_LINK, offlineLink] };
     queryClient.setQueryData(["apps"], appsPayload);

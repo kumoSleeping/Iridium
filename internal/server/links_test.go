@@ -52,16 +52,15 @@ func TestServerLinkPairs(t *testing.T) {
 		return api.Need{}
 	}
 	var made serverlink.View
-	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east",
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}, {Agent: api.AgentCodex}}}, &made)
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east"}, &made)
 	v := until(made.ID, "no code", func(v serverlink.View) bool { return v.Pairing == "pending" && v.Code != "" })
 	nd := pairNeed("east")
-	if nd.Code != v.Code || nd.Pair == nil || nd.Pair.Type != "iridium" || len(nd.Pair.Logins) != 2 || nd.Pair.Logins[0].ID != "claude" || nd.Pair.Logins[1].ID != "codex" {
+	if nd.Code != v.Code || nd.Pair == nil || nd.Pair.Type != "iridium" || !slices.ContainsFunc(nd.Pair.Logins, func(l api.PairLogin) bool { return l.ID == "claude" }) || !slices.ContainsFunc(nd.Pair.Logins, func(l api.PairLogin) bool { return l.ID == "codex" }) {
 		t.Fatalf("B's need %+v (pair %+v), A shows %s", nd, nd.Pair, v.Code)
 	}
 	b.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
 	v = until(made.ID, "not linked", func(v serverlink.View) bool {
-		return v.Connected && v.Pairing == "" && v.Offered[0].State == "ok" && v.Offered[1].State == "ok"
+		return v.Connected && v.Pairing == "" && len(v.Offered) > 0 && !slices.ContainsFunc(v.Offered, func(o serverlink.OfferState) bool { return o.State != "ok" })
 	})
 	if v.Code != "" {
 		t.Fatalf("a paired link still shows a code: %+v", v)
@@ -85,8 +84,7 @@ func TestServerLinkPairs(t *testing.T) {
 
 	// Another, denied at B: it stays denied; asked again, a new code waits.
 	var two serverlink.View
-	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{URL: b.base, As: "west",
-		Offered: []serverlink.OfferState{{Login: "claude", Agent: api.AgentClaude}}}, &two)
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{URL: b.base, As: "west"}, &two)
 	v = until(two.ID, "no code", func(v serverlink.View) bool { return v.Pairing == "pending" && v.Code != "" })
 	first := v.Code
 	a.want(400, "socket", "POST", "/v1/internal/serverlinks/"+two.ID+"/pair", nil, nil)

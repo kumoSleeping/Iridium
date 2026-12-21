@@ -38,9 +38,9 @@ func TestPrivateLinkPair(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			req := api.NewServerLink{V: 2, Name: "Destination", URL: b.base, As: "Source", Offered: []api.ServerLinkOffer{{Agent: api.AgentClaude}}}
+			req := api.NewServerLink{V: 2, Name: "Destination", URL: b.base, As: "Source"}
 			if tc.back {
-				req.Back = &api.LinkScope{All: true}
+				req.Back = &api.LinkScope{}
 			}
 			var made api.ServerLink
 			if code := a.asLogin(a.s.webToken, source, "POST", "/v1/internal/serverlinks", req, &made); code != 200 {
@@ -87,14 +87,14 @@ func TestPrivateLinkPair(t *testing.T) {
 				// The desktop supplies an origin when it has one. A receiving
 				// admin still cannot turn the pairing into a return grant.
 				admin := b.addPanel("admin")
-				if code := b.asLogin(b.s.webToken, admin, "POST", path, api.ConfirmLink{Code: made.Code, Back: &api.LinkScope{All: true}}, nil); code != 403 {
+				if code := b.asLogin(b.s.webToken, admin, "POST", path, api.ConfirmLink{Code: made.Code, Back: &api.LinkScope{}}, nil); code != 403 {
 					t.Fatalf("unsolicited return share: %d", code)
 				}
 			}
 			if tc.inbox {
 				approval := api.NeedAnswer{Allow: true}
 				if tc.share {
-					approval.Offered = []api.ServerLinkOffer{{Agent: api.AgentClaude}}
+					approval.Back = true
 				}
 				var result api.NeedReply
 				if code := b.asLogin(b.s.webToken, receiver, "POST", "/v1/internal/needs/"+inbox.Pending[0].ID, approval, &result); code != 200 || result.State != "allowed" {
@@ -141,15 +141,15 @@ func TestPrivateLinkPair(t *testing.T) {
 						t.Fatal("unexpected pending return request")
 					}
 					if pending {
-						if len(ns) != 1 || ns[0].ReturnLink != l.ID || ns[0].ReturnScope == nil || !ns[0].ReturnScope.All {
+						if len(ns) != 1 || ns[0].ReturnLink != l.ID || ns[0].ReturnScope == nil {
 							t.Fatal("missing return request")
 						}
-						b.want(200, "socket", "POST", "/v1/internal/needs/"+ns[0].ID, api.NeedAnswer{Allow: true, All: true}, nil)
+						b.want(200, "socket", "POST", "/v1/internal/needs/"+ns[0].ID, api.NeedAnswer{Allow: true, Back: true}, nil)
 						l, _ = b.s.links.Get(l.ID)
 					}
 					if tc.share || pending {
-						if !l.On || l.All != pending {
-							t.Fatal("wrong return scope")
+						if !l.On {
+							t.Fatal("return Link not active")
 						}
 						ret, err := b.s.st.AccessList("link:" + l.ID)
 						rg := ret.Users[a.s.personID(source)]
@@ -187,7 +187,7 @@ func TestPrivateLinkPairAutoNames(t *testing.T) {
 	}
 	receiver := b.addGuest("reader")
 	// Both name and as omitted: handshake synchronizes peer node names automatically.
-	req := api.NewServerLink{V: 2, URL: b.base, Offered: []api.ServerLinkOffer{{Agent: api.AgentClaude}}}
+	req := api.NewServerLink{V: 2, URL: b.base}
 	var made api.ServerLink
 	if code := a.asLogin(a.s.webToken, source, "POST", "/v1/internal/serverlinks", req, &made); code != 200 {
 		t.Fatalf("start: %d", code)

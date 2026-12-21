@@ -181,7 +181,7 @@ func (s *Server) boundHost(who string, a store.Access) store.Access {
 
 // linkAsHost is what link l's roster gives who, as the host has it (access.ToHost).
 func (s *Server) linkAsHost(l serverlink.Link, who string) api.MachineGrant {
-	return access.ToHost(api.MachineGrant(s.linkRow(l, who, true)), l.All, l.Groups)
+	return access.ToHost(api.MachineGrant(s.linkRow(l, who, true)), l.Declined)
 }
 
 // boundLink is link l's grant to the login there of a bound pair, raised to the host's to the

@@ -59,6 +59,9 @@ func pairBoth(t *testing.T, a, b *live) (rm *sessions.Remote, node string) {
 				if !ok {
 					return
 				}
+				if err := provider.s.st.ChangeAccess("link:"+lid, peer.s.self+"/*", "", &store.Access{All: true}); err != nil {
+					t.Fatal(err)
+				}
 				for _, login := range []string{gate.HostID, peer.s.meID()} {
 					if login == "" {
 						continue
@@ -165,7 +168,19 @@ func remoteRoom(t *testing.T, a, b *live) (node, room, whose string) {
 	a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": atHost(a.work)}}, &made)
 	a.s.st.Assign(made.ID, g, true)
 	link := a.s.links.List()[0]
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+link.ID, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
+	for _, row := range []struct {
+		who   string
+		grant store.Access
+	}{
+		{b.s.self + "/*", store.Access{Guilds: []int64{g}, Harness: []string{api.AllHarness}}},
+		{b.s.personID(gate.HostID), store.Access{Admin: true, Bash: true, Guilds: []int64{g}, Harness: []string{api.AllHarness}}},
+		{b.s.personID(b.s.meID()), store.Access{Admin: true, Bash: true, Guilds: []int64{g}, Harness: []string{api.AllHarness}}},
+	} {
+		if err := a.s.st.ChangeAccess("link:"+link.ID, row.who, "", &row.grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.s.publishLinkAccess(link.ID)
 	return node, made.ID, link.App
 }
 
@@ -661,7 +676,6 @@ func TestLinkRemoteAgentStatePreservesRunningNode(t *testing.T) {
 	// Pair B -> A (B offers claude to A, and A links back to B).
 	pairBoth(t, b, a)
 	node := a.s.self
-	aLink := a.s.links.List()[0].ID
 	// Create a folder group + channel on A and share that group with B.
 	g, err := a.s.st.AddWorkspace("g", a.work+"/g")
 	if err != nil {
@@ -671,8 +685,6 @@ func TestLinkRemoteAgentStatePreservesRunningNode(t *testing.T) {
 	a.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": atHost(a.work)}}, &made)
 	a.s.st.Assign(made.ID, g, true)
 	room := made.ID
-	gs := []int64{g}
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+aLink, api.ServerLinkPatch{Groups: &gs}, nil)
 
 	// Add a session on A driven by B (its real running node is B, while its member ID is A's).
 	a.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{

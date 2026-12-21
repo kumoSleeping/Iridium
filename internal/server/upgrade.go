@@ -96,6 +96,7 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-secret-access", func(s *Server) error { return s.st.UpgradeSecretAccess() }},
 	{"0.3.0-actor-access", (*Server).upgradeActorAccess},
 	{"0.3.0-clamp-link-members", (*Server).upgradeClampLinkMembers},
+	{"0.3.0-drop-link-ceiling", (*Server).upgradeDropLinkCeiling},
 }
 
 // webUpgrades run once the web is there too: they list the people as the apps' list has them
@@ -1222,7 +1223,7 @@ func (s *Server) upgradeAccess() error {
 	}
 	if s.links != nil {
 		for _, l := range s.links.List() {
-			lines = append(lines, fmt.Sprintf("link:%s %q app=%s groups=%v", l.ID, l.Name, l.App, l.Groups))
+			lines = append(lines, fmt.Sprintf("link:%s %q app=%s on=%t", l.ID, l.Name, l.App, l.On))
 		}
 	}
 	if len(lines) == 0 {
@@ -1236,7 +1237,16 @@ func (s *Server) upgradeLinkAccess() error {
 	if s.links == nil || len(s.links.List()) == 0 {
 		return nil
 	}
-	if err := s.links.UpgradeAccess(); err != nil {
+	if err := s.links.UpgradeAccess(func(l serverlink.Link) error {
+		if l.App == "" || l.Token == "" {
+			return nil
+		}
+		cur, err := s.st.AccessList("link:" + l.ID)
+		if err != nil || len(cur.Users) > 0 {
+			return err
+		}
+		return s.st.ChangeAccess("link:"+l.ID, l.App+"/*", "", &store.Access{All: true})
+	}); err != nil {
 		return err
 	}
 	p := filepath.Join(s.cfg.StatePath(), "iridium.access.txt")
@@ -1253,24 +1263,26 @@ func (s *Server) upgradeLinkAccess() error {
 	return nil
 }
 
-// upgradeClampLinkMembers aligns legacy Link member rows down to each outgoing Link's current
-// share scope (Offered, All, Groups) so the per-person union model never exposes agents or groups
-// that the Link itself did not previously share.
+// upgradeClampLinkMembers is superseded by 0.3.0-drop-link-ceiling, which clamps member rows
+// directly from legacy links.json ceiling fields before rewriting links.json without them.
 func (s *Server) upgradeClampLinkMembers() error {
+	return nil
+}
+
+// upgradeDropLinkCeiling compresses each outgoing Link's legacy ceiling (all, groups, offered)
+// into every existing member row of link:<ID> so removing the Link ceiling changes no login's
+// effective permissions, then rewrites links.json without those removed fields.
+func (s *Server) upgradeDropLinkCeiling() error {
 	if s.links == nil || s.st == nil {
 		return nil
 	}
 	clamped := 0
-	for _, v := range s.links.List() {
-		l, ok := s.links.Outgoing(v.ID)
-		if !ok {
-			continue
-		}
-		m, err := s.st.AccessList("link:" + l.ID)
+	migrated, err := s.links.DropCeilings(func(id string, c serverlink.LegacyCeiling) error {
+		m, err := s.st.AccessList("link:" + id)
 		if err != nil {
 			return err
 		}
-		offered := offerKinds(l.Offered)
+		offered := offerKinds(c.Offered)
 		everyOffered := true
 		for _, k := range api.Agents {
 			if !slices.Contains(offered, k) {
@@ -1305,10 +1317,10 @@ func (s *Server) upgradeClampLinkMembers() error {
 				}
 			}
 			next.Harness = harness
-			if !l.All {
+			if !c.All {
 				if a.All {
 					next.All = false
-					next.Guilds = slices.Clone(l.Groups)
+					next.Guilds = slices.Clone(c.Groups)
 					if next.Guilds == nil {
 						next.Guilds = []int64{}
 					}
@@ -1316,7 +1328,7 @@ func (s *Server) upgradeClampLinkMembers() error {
 				} else {
 					gs := make([]int64, 0, len(a.Guilds))
 					for _, g := range a.Guilds {
-						if slices.Contains(l.Groups, g) {
+						if slices.Contains(c.Groups, g) {
 							gs = append(gs, g)
 						} else {
 							changed = true
@@ -1328,14 +1340,18 @@ func (s *Server) upgradeClampLinkMembers() error {
 			if !changed {
 				continue
 			}
-			if err := s.st.ChangeAccess("link:"+l.ID, who, "", &next); err != nil {
+			if err := s.st.ChangeAccess("link:"+id, who, "", &next); err != nil {
 				return err
 			}
 			clamped++
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if clamped > 0 {
-		s.logf("server: upgrade: clamped %d Link member rows to each Link's current share scope", clamped)
+	if migrated > 0 || clamped > 0 {
+		s.logf("server: upgrade: dropped Link ceiling on %d links (%d member rows clamped)", migrated, clamped)
 	}
 	return nil
 }

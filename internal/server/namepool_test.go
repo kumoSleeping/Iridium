@@ -213,12 +213,10 @@ func TestNamePoolForLinkedAgent(t *testing.T) {
 		t.Fatalf("private session disclosed: %+v", e)
 	}
 
-	// Keep the login's Harness, but withdraw the offer.
-	if err := provider.s.links.SetScope(link, api.ServerLinkPatch{Offered: &[]api.ServerLinkOffer{}}); err != nil {
-		t.Fatal(err)
-	}
+	// Withdraw the login's Harness: GET names is refused.
+	provider.want(200, "socket", "PUT", grantPath("link:"+link, viewer.s.personID(login)), map[string]any{"harness": []string{}}, nil)
 	if code := viewer.asLogin(viewer.s.webToken, login, "GET", path, nil, nil); code != 403 {
-		t.Fatalf("no offered agent: GET names = %d, want 403", code)
+		t.Fatalf("no harness: GET names = %d, want 403", code)
 	}
 }
 

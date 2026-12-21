@@ -656,16 +656,12 @@ type ComputerGrant struct {
 type NeedAnswer struct {
 	All   bool `json:"all,omitempty"`
 	Allow bool `json:"allow"`
+	// Back: link_confirm allowed with return Link enabled (two-way).
+	Back bool `json:"back,omitempty"`
 	// Value: secret_set's value, typed by the person; stored, never given back.
 	Value string `json:"value,omitempty"`
 	// ForSession: secret_use allowed for the rest of the session (till it stops).
 	ForSession bool `json:"forSession,omitempty"`
-	// Offered: app_join of another Iridium that said where it is (PairRequest.Back):
-	// what this Iridium offers there in turn (docs/link.md "双向"); none: nothing offered, linked
-	// back all the same.
-	Offered []ServerLinkOffer `json:"offered,omitempty"`
-	// Groups: the same Iridium's: the folder groups shared there in turn (ServerLink.Groups).
-	Groups []int64 `json:"groups,omitempty"`
 	// Invite approvals may also name the channel that initiated the request.
 	Admin    bool     `json:"admin,omitempty"`
 	Bash     bool     `json:"bash,omitempty"`

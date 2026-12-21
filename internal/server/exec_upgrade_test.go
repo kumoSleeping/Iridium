@@ -148,9 +148,7 @@ func TestLightweightCapCUAndSeamlessExecUpgrade(t *testing.T) {
 	headlessPeer.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{
 		URL:   provider.base,
 		Token: upReply.Token,
-
-		Offered: []api.ServerLinkOffer{{Agent: "claude"}},
-		Users:   []api.MachineMember{{Who: upReply.Owner, Harness: []string{"claude"}}},
+		Users: []api.MachineMember{{Who: upReply.Owner, Harness: []string{"claude"}}},
 	}, nil)
 
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(25 * time.Millisecond) {

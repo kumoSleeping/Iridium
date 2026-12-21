@@ -65,7 +65,6 @@ func TestLinkAgentJoinRefusalSaysWhy(t *testing.T) {
 	if !ok {
 		t.Fatal("no link of A at B")
 	}
-	b.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+lid, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
 	// A's person: User on B's Link, not Admin[Bash].
 	if err := b.s.st.ChangeAccess("link:"+lid, a.s.personID(a.s.meID()), "", &store.Access{All: true}); err != nil {
 		t.Fatal(err)

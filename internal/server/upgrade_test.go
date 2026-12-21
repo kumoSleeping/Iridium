@@ -388,8 +388,8 @@ func TestUpgradeNoManualAsk(t *testing.T) {
 	}
 }
 
-// 0.2.121-link-offers: a link's offers kept before 0.2.114 (a role's, a login named apart) are
-// made over once and kept so; read as they are otherwise.
+// 0.2.121-link-offers: superseded by deriving Offered dynamically from installed Harnesses;
+// the step completes cleanly as a no-op and links expose installed Harnesses.
 func TestUpgradeLinkOffers(t *testing.T) {
 	t.Parallel()
 	s, cfg, _ := setup(t)
@@ -399,29 +399,13 @@ func TestUpgradeLinkOffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.openLinks()
-	if got := s.links.List(); len(got) != 1 || len(got[0].Offered) != 3 {
-		t.Fatalf("read as kept: %+v", got)
-	}
 	_ = s.st.Keep(upgradePrefix+"0.2.121-link-offers", "")
 	s.upgrade(upgrades)
 	if s.st.Kept(upgradePrefix+"0.2.121-link-offers") == "" {
 		t.Fatal("not marked done")
 	}
-	if got := s.links.List(); len(got) != 1 || len(got[0].Offered) != 1 || got[0].Offered[0].Login != "claude" || got[0].Offered[0].Cwd != "/x" {
+	if got := s.links.List(); len(got) != 1 || len(got[0].Offered) == 0 {
 		t.Fatalf("after: %+v", got)
-	}
-	b, _ := os.ReadFile(path)
-	if strings.Contains(string(b), "Fable") || strings.Contains(string(b), "fish") {
-		t.Errorf("not kept so: %s", b)
-	}
-	// Done: not again, whatever is kept now.
-	if err := os.WriteFile(path, []byte(kept), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s.openLinks()
-	s.upgrade(upgrades)
-	if got := s.links.List(); len(got[0].Offered) != 3 {
-		t.Errorf("run again: %+v", got)
 	}
 }
 
@@ -809,7 +793,10 @@ func TestUpgradeDropLinkMaster(t *testing.T) {
 	}
 }
 
-func TestUpgradeClampLinkMembers(t *testing.T) {
+// 0.3.0-drop-link-ceiling compresses legacy Link ceilings (all, groups, offered) into every
+// existing member row of link:<ID> so no login's effective permissions change before vs after
+// migration, and strips those removed fields from links.json.
+func TestUpgradeDropLinkCeiling(t *testing.T) {
 	t.Parallel()
 	s, cfg, _ := setup(t)
 	g1, err := s.st.AddWorkspace("g1", filepath.Join(cfg.StateDir, "g1"))
@@ -820,54 +807,137 @@ func TestUpgradeClampLinkMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g3, err := s.st.AddWorkspace("g3", filepath.Join(cfg.StateDir, "g3"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	allOffers := make([]api.ServerLinkOffer, 0, len(api.Agents))
 	for _, k := range api.Agents {
 		allOffers = append(allOffers, api.ServerLinkOffer{Login: string(k), Agent: k})
+	}
+	type ceilingSpec struct {
+		all     bool
+		groups  []int64
+		offered []api.Agent
+		decline []int64
+	}
+	ceilings := map[string]ceilingSpec{
+		"lnk1": {all: false, groups: nil, offered: []api.Agent{api.AgentCodex, api.AgentPi}},
+		"lnk2": {all: false, groups: []int64{g1}, offered: []api.Agent{api.AgentCodex}},
+		"lnk3": {all: true, groups: nil, offered: api.Agents, decline: []int64{g3}},
+		"lnk4": {all: false, groups: nil, offered: nil},
 	}
 	linksPath := filepath.Join(cfg.StateDir, "links.json")
 	raw := fmt.Sprintf(`{"links":[
   {"id":"lnk1","on":true,"name":"Otae","url":"https://otae.example.com","token":"tok1","app":"peer111111111111","all":false,"groups":[],"offered":[{"login":"codex","agent":"codex"},{"login":"pi","agent":"pi"}]},
   {"id":"lnk2","on":true,"name":"Beta","url":"https://beta.example.com","token":"tok2","app":"peer222222222222","all":false,"groups":[%d],"offered":[{"login":"codex","agent":"codex"}]},
-  {"id":"lnk3","on":true,"name":"Full","url":"https://full.example.com","token":"tok3","app":"peer333333333333","all":true,"groups":[],"offered":%s}
-]}`, g1, mustJSON(allOffers))
+  {"id":"lnk3","on":true,"name":"Full","url":"https://full.example.com","token":"tok3","app":"peer333333333333","all":true,"groups":[],"declined":[%d],"offered":%s},
+  {"id":"lnk4","on":true,"name":"Empty","url":"https://empty.example.com","token":"tok4","app":"peer444444444444","all":false,"groups":[],"offered":[]}
+]}`, g1, g3, mustJSON(allOffers))
 	if err := os.WriteFile(linksPath, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.links.Restart()
-	// lnk1: wildcard All=true & Harness=["*"] must clamp down to [codex pi], All=false, Guilds=[].
-	if err := s.st.ChangeAccess("link:lnk1", "peer111111111111/alice", "", &store.Access{Admin: true, All: true}); err != nil {
-		t.Fatal(err)
+	s.openLinks()
+
+	members := []struct {
+		link, who string
+		row       store.Access
+	}{
+		{"lnk1", "peer111111111111/alice", store.Access{Admin: true, Bash: true, All: true, Harness: []string{api.AllHarness}}},
+		{"lnk1", "peer111111111111/*", store.Access{All: true, Harness: []string{api.AllHarness}}},
+		{"lnk2", "peer222222222222/bob", store.Access{Harness: []string{"claude", "codex"}, Guilds: []int64{g1, g2}}},
+		{"lnk2", "peer222222222222/dave", store.Access{All: true, Harness: []string{api.AllHarness}}},
+		{"lnk3", "peer333333333333/carol", store.Access{All: true, Harness: []string{api.AllHarness}}},
+		{"lnk4", "peer444444444444/eve", store.Access{All: true, Harness: []string{api.AllHarness}}},
 	}
-	// lnk2: explicit Claude + g2 must clamp to [codex] + [g1].
-	if err := s.st.ChangeAccess("link:lnk2", "peer222222222222/bob", "", &store.Access{Harness: []string{"claude", "codex"}, Guilds: []int64{g1, g2}}); err != nil {
-		t.Fatal(err)
+	for _, m := range members {
+		if err := s.st.ChangeAccess("link:"+m.link, m.who, "", &m.row); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// lnk3: already offers every agent and All=true -> keeps ["*"].
-	if err := s.st.ChangeAccess("link:lnk3", "peer333333333333/carol", "", &store.Access{All: true, Harness: []string{api.AllHarness}}); err != nil {
-		t.Fatal(err)
+
+	// Compute expected effective permissions BEFORE migration (legacy ceiling ∩ member row).
+	type effPerms struct {
+		admin, bash bool
+		groups      map[int64]bool
+		agents      map[api.Agent]bool
 	}
-	if err := s.st.Keep(upgradePrefix+"0.3.0-clamp-link-members", ""); err != nil {
+	before := map[string]effPerms{}
+	for _, m := range members {
+		c := ceilings[m.link]
+		ep := effPerms{
+			admin:  m.row.Admin,
+			bash:   m.row.Bash,
+			groups: map[int64]bool{},
+			agents: map[api.Agent]bool{},
+		}
+		for _, g := range []int64{g1, g2, g3} {
+			ceilingOK := !slices.Contains(c.decline, g) && (c.all || slices.Contains(c.groups, g))
+			ep.groups[g] = ceilingOK && m.row.Allows(g)
+		}
+		installed := map[api.Agent]bool{}
+		for _, o := range s.installedOffers() {
+			installed[o.Agent] = true
+		}
+		for _, k := range api.Agents {
+			ceilingOK := installed[k] && slices.Contains(c.offered, k)
+			rowOK := slices.Contains(m.row.Harness, api.AllHarness) || slices.Contains(m.row.Harness, string(k))
+			ep.agents[k] = ceilingOK && rowOK
+		}
+		before[m.link+":"+m.who] = ep
+	}
+
+	if err := s.st.Keep(upgradePrefix+"0.3.0-drop-link-ceiling", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.upgrade(gatedUpgrades)
-	if s.st.Kept(upgradePrefix+"0.3.0-clamp-link-members") == "" {
-		t.Fatal("0.3.0-clamp-link-members did not complete")
+	if s.st.Kept(upgradePrefix+"0.3.0-drop-link-ceiling") == "" {
+		t.Fatal("0.3.0-drop-link-ceiling did not complete")
 	}
-	l1, _ := s.st.AccessList("link:lnk1")
-	if a := l1.Users["peer111111111111/alice"]; !a.Admin || !a.Bash || a.All || len(a.Guilds) != 0 || !slices.Equal(a.Harness, []string{"codex", "pi"}) {
-		t.Fatalf("lnk1 alice after clamp = %+v", a)
+
+	// Verify effective permissions AFTER migration match BEFORE for every member on every Link.
+	for _, m := range members {
+		lk, ok := s.links.Get(m.link)
+		if !ok {
+			t.Fatalf("link %s missing after migration", m.link)
+		}
+		list, err := s.st.AccessList("link:" + m.link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := list.Users[m.who]
+		want := before[m.link+":"+m.who]
+		if got.Admin != want.admin || got.Bash != want.bash {
+			t.Errorf("%s %s admin/bash = (%t,%t), want (%t,%t)", m.link, m.who, got.Admin, got.Bash, want.admin, want.bash)
+		}
+		for _, g := range []int64{g1, g2, g3} {
+			afterOK := lk.Shares(g) && got.Allows(g)
+			if afterOK != want.groups[g] {
+				t.Errorf("%s %s group %d: after=%t, before=%t (row=%+v)", m.link, m.who, g, afterOK, want.groups[g], got)
+			}
+		}
+		for _, k := range api.Agents {
+			afterOK := offersHarness(lk, got, k)
+			if afterOK != want.agents[k] {
+				t.Errorf("%s %s agent %s: after=%t, before=%t (row=%+v)", m.link, m.who, k, afterOK, want.agents[k], got)
+			}
+		}
 	}
-	l2, _ := s.st.AccessList("link:lnk2")
-	if a := l2.Users["peer222222222222/bob"]; a.All || !slices.Equal(a.Guilds, []int64{g1}) || !slices.Equal(a.Harness, []string{"codex"}) {
-		t.Fatalf("lnk2 bob after clamp = %+v", a)
+
+	// Verify links.json no longer stores removed ceiling fields.
+	disk, err := os.ReadFile(linksPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	l3, _ := s.st.AccessList("link:lnk3")
-	if a := l3.Users["peer333333333333/carol"]; !a.All || !slices.Equal(a.Harness, []string{api.AllHarness}) {
-		t.Fatalf("lnk3 carol after clamp = %+v", a)
+	for _, field := range []string{`"all"`, `"groups"`, `"offered"`} {
+		if strings.Contains(string(disk), field) {
+			t.Fatalf("links.json still contains %s: %s", field, disk)
+		}
 	}
+
 	// Second run is idempotent.
-	if err := s.upgradeClampLinkMembers(); err != nil {
-		t.Fatalf("second upgradeClampLinkMembers: %v", err)
+	if err := s.upgradeDropLinkCeiling(); err != nil {
+		t.Fatalf("second upgradeDropLinkCeiling: %v", err)
 	}
 }
 

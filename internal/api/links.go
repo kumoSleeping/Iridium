@@ -7,7 +7,6 @@ import "slices"
 type ServerLink struct {
 	Confirm string            `json:"confirm,omitempty"`
 	On      bool              `json:"on"`
-	All     bool              `json:"all,omitempty"`
 	ID      string            `json:"id"`
 	Name    string            `json:"name"`
 	URL     string            `json:"url"`
@@ -33,10 +32,7 @@ type ServerLink struct {
 	Taken bool `json:"taken,omitempty"`
 	// TakenOwn: that other is this Iridium's own name (PUT internal/name renames it).
 	TakenOwn bool `json:"takenOwn,omitempty"`
-	// Groups: the folder groups shared with B (docs/link.md "共享"): B lists the channels in
-	// them and reads them, read only; none at first.
-	Groups []int64 `json:"groups"`
-	// Declined: those of all the groups B declined, All on (不接受此共享): not shared.
+	// Declined: folder groups B declined (不接受此共享): not shared.
 	Declined []int64 `json:"declined,omitempty"`
 }
 
@@ -51,20 +47,16 @@ type ServerLinkOffer struct {
 	State string `json:"state,omitempty"`
 }
 
-// NewServerLink is POST /v1/internal/serverlinks: B's address (URL) and what is offered there.
+// NewServerLink is POST /v1/internal/serverlinks: B's address (URL).
 // Token, the TOKEN of an app made at B by hand; none, it pairs at B: a person there allows it by
 // the code both sides show, named As there ("" this Iridium's own name).
 type NewServerLink struct {
-	V       int               `json:"v,omitempty"`
-	Back    *LinkScope        `json:"back,omitempty"`
-	All     bool              `json:"all,omitempty"`
-	Name    string            `json:"name,omitempty"`
-	URL     string            `json:"url"`
-	Token   string            `json:"token,omitempty"`
-	As      string            `json:"as,omitempty"`
-	Offered []ServerLinkOffer `json:"offered"`
-	// Groups: the folder groups shared with B (ServerLink.Groups).
-	Groups []int64 `json:"groups,omitempty"`
+	V     int        `json:"v,omitempty"`
+	Back  *LinkScope `json:"back,omitempty"`
+	Name  string     `json:"name,omitempty"`
+	URL   string     `json:"url"`
+	Token string     `json:"token,omitempty"`
+	As    string     `json:"as,omitempty"`
 	// Users: optional initial access grants for peer logins applied when pairing finishes (#186, #190).
 	// Coexists with the confirmer auto-getting Admin; if the confirmer is listed, their entry wins.
 	Users []MachineMember `json:"users,omitempty"`
@@ -73,11 +65,8 @@ type NewServerLink struct {
 // ServerLinkPatch is PATCH /v1/internal/serverlinks/{id}: what is changed of a link (absent:
 // as it is).
 type ServerLinkPatch struct {
-	Offered *[]ServerLinkOffer `json:"offered,omitempty"`
-	On      *bool              `json:"on,omitempty"`
-	All     *bool              `json:"all,omitempty"`
-	Groups  *[]int64           `json:"groups,omitempty"`
-	// Declined: those B declined made these (an Admin ticking one again takes it off).
+	On *bool `json:"on,omitempty"`
+	// Declined: those B declined made these (an Admin clearing one re-enables it).
 	Declined *[]int64 `json:"declined,omitempty"`
 }
 
@@ -88,26 +77,23 @@ type LinkAccess struct {
 	On      bool        `json:"on"`
 	All     bool        `json:"all"`
 	Groups  []int64     `json:"groups"`
-	// Declined: of all the groups, those this one declined (Link.Declined): not shared.
+	// Declined: folder groups this one declined (Link.Declined): not shared.
 	Declined []int64         `json:"declined,omitempty"`
 	Users    []MachineMember `json:"users"`
 }
 
 // Shares: group g is shared on this Link: on, and g one of its groups, or all shared and g not
-// declined (不接受此共享). The one rule, for the Iridium that shares (link.Link.Shares) and the
-// one shared with (its copy of this, as last told).
+// declined (不接受此共享). Used by the receiving node on its cached snapshot (supports both new
+// ceilingless providers sending All=true and legacy providers sending explicit Groups).
 func (a LinkAccess) Shares(g int64) bool {
 	return a.On && g != 0 && (a.All && !slices.Contains(a.Declined, g) || slices.Contains(a.Groups, g))
 }
 
-type LinkScope struct {
-	All     bool              `json:"all,omitempty"`
-	Groups  []int64           `json:"groups,omitempty"`
-	Offered []ServerLinkOffer `json:"offered,omitempty"`
-}
+// LinkScope marks a two-way Link pairing request or confirmation (non-nil means share back).
+type LinkScope struct{}
 
 // ConfirmLink answers a private confirmation. An admin grants a return Link
-// only with an explicit Back (even {}). Omitted or null means receive only.
+// only with an explicit Back ({}). Omitted or null means receive only.
 // Later and non-admin confirmations leave any proposed return for approval.
 type ConfirmLink struct {
 	Later bool       `json:"later,omitempty"`
@@ -125,11 +111,9 @@ type LinkGroup struct {
 	Color  Color  `json:"color,omitempty"`
 }
 type LinkConfirmation struct {
-	Login  string      `json:"login"`
-	Groups []LinkGroup `json:"groups,omitempty"`
-	Agents []Agent     `json:"agents,omitempty"`
-	Name   string      `json:"name"`
-	By     PairLogin   `json:"by"`
-	Back   *LinkScope  `json:"back,omitempty"`
-	Admin  bool        `json:"admin"`
+	Login string     `json:"login"`
+	Name  string     `json:"name"`
+	By    PairLogin  `json:"by"`
+	Back  *LinkScope `json:"back,omitempty"`
+	Admin bool       `json:"admin"`
 }

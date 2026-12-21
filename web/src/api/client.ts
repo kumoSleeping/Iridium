@@ -23,6 +23,7 @@ import type {
   LinkAccessAsk,
   LinkConfirmation,
   LinkOfferAsk,
+  Login,
   NewLinkAccessAsk,
   NewLinkOfferAsk,
   NeedAnswer,
@@ -783,11 +784,13 @@ export const api = {
    *  name as (none: the one it asked by). */
   pairLink: (id: string, as?: string) => write<{ ok: boolean }>("POST", `/v1/internal/serverlinks/${enc(id)}/pair`, as ? { as } : {}),
   removeLink: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/serverlinks/${enc(id)}`),
-  /** PATCH …/serverlinks/{id}: what a Link shares there (its folder groups). */
+  /** PATCH …/serverlinks/{id}: toggle a Link on/off or update declined groups. */
   patchLink: (id: string, p: ServerLinkPatch) => write<ServerLink>("PATCH", `/v1/internal/serverlinks/${enc(id)}`, p),
+  /** GET /v1/internal/nodes/{node}/logins: list person logins of a linked peer. */
+  nodeLogins: (node: string) => get<Login[]>(`/v1/internal/nodes/${enc(node)}/logins`),
   askLinkAccess: (node: string, p: NewLinkAccessAsk) => write<LinkAccessAsk>("POST", `/v1/internal/nodes/${enc(node)}/ask-access`, p),
   dropLinkAccess: (node: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/nodes/${enc(node)}/ask-access`),
-  offerReverseLink: (node: string, p: NewLinkOfferAsk) => write<LinkOfferAsk>("POST", `/v1/internal/nodes/${enc(node)}/offer-link`, p),
+  offerReverseLink: (node: string, p: NewLinkOfferAsk = {}) => write<LinkOfferAsk>("POST", `/v1/internal/nodes/${enc(node)}/offer-link`, p),
   dropReverseLink: (node: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/nodes/${enc(node)}/offer-link`),
   /** GET /v1/internal/link/confirm?code: review a private Link v2 request as the receiving login. */
   linkConfirm: (code: string) => get<LinkConfirmation>(`/v1/internal/link/confirm?code=${enc(code)}`),

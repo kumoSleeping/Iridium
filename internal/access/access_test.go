@@ -24,19 +24,19 @@ func TestHigher(t *testing.T) {
 	}
 }
 
-// A Link's grant never lifts the host beyond what the Link shares, nor to admin or bash.
+// A Link's grant never lifts the host to admin or bash, and drops groups declined by the peer.
 func TestToHost(t *testing.T) {
 	adminBash := Grant{Admin: true, Bash: true, All: true}
-	if g := ToHost(adminBash, true, nil); g.Admin || g.Bash || !g.All {
-		t.Fatalf("admin[bash], the whole node shared: %+v", g)
+	if g := ToHost(adminBash, nil); g.Admin || g.Bash || !g.All {
+		t.Fatalf("admin[bash]: %+v", g)
 	}
-	if g := ToHost(Grant{All: true}, false, []int64{4, 7}); g.All || g.Admin || !slices.Equal(g.Guilds, []int64{4, 7}) {
-		t.Fatalf("user, two groups shared: %+v", g)
+	if g := ToHost(Grant{All: true}, []int64{4}); g.Admin || g.Bash || !g.All {
+		t.Fatalf("user: %+v", g)
 	}
-	if g := ToHost(Grant{Guilds: []int64{4, 9}}, false, []int64{4, 7}); !slices.Equal(g.Guilds, []int64{4}) {
-		t.Fatalf("one group given, one of them shared: %+v", g)
+	if g := ToHost(Grant{Guilds: []int64{4, 9}}, []int64{9}); !slices.Equal(g.Guilds, []int64{4}) {
+		t.Fatalf("one group declined: %+v", g)
 	}
-	if g := ToHost(Grant{}, true, nil); Tier(false, g) != "" {
+	if g := ToHost(Grant{}, nil); Tier(false, g) != "" {
 		t.Fatalf("none: %+v", g)
 	}
 }

@@ -166,22 +166,16 @@ func FromHost(master bool, g Grant) Grant {
 	return g
 }
 
-// ToHost is a Link roster grant as the host has it: the folder groups the Link shares (all:
-// every group, host User), never admin or bash; a roster grant of some groups, those of them
-// the Link shares.
-func ToHost(g Grant, all bool, groups []int64) Grant {
+// ToHost is a Link roster grant as the host has it: the member's own folder groups and Harness
+// (never admin or bash), excluding any folder groups the peer declined.
+func ToHost(g Grant, declined []int64) Grant {
 	h := slices.Clone(g.Harness)
-	switch {
-	case g.All && all:
+	if g.All {
 		return Grant{All: true, Harness: h}
-	case g.All:
-		return Grant{Guilds: slices.Clone(groups), Harness: h}
-	case all:
-		return Grant{Guilds: slices.Clone(g.Guilds), Harness: h}
 	}
 	var out []int64
 	for _, x := range g.Guilds {
-		if slices.Contains(groups, x) {
+		if !slices.Contains(declined, x) {
 			out = append(out, x)
 		}
 	}

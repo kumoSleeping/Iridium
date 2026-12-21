@@ -170,7 +170,7 @@ func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
 func (x linkLocal) ServeSessions(ctx context.Context, l serverlink.Link, c sessions.Conn) error {
 	s := x.s
 	peer := linkPeer{s: s, l: l}
-	local := localSessions{Manager: s.m, s: s, allowsRole: func(r store.Role) bool { return linkOffersAgent(peer.now(), r.Agent) }}
+	local := localSessions{Manager: s.m, s: s, allowsRole: func(r store.Role) bool { return r.Agent == "" || s.linkHasAgent(peer.now(), r.Agent) }}
 	err := sessions.Serve(ctx, c, local, s.feed, s.hub, peer, s.self, s.logf)
 	s.stood(l.App, nil, err)
 	return err

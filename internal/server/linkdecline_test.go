@@ -25,10 +25,6 @@ func TestLinkDecline(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := a.s.links.List()[0].ID
-	shared := func() ([]int64, bool) {
-		l, _ := a.s.links.Get(id)
-		return l.Groups, l.All
-	}
 	decline := func(gid int64) {
 		t.Helper()
 		path := fmt.Sprintf("/v1/internal/nodes/%s/guilds/%d/decline", rm.App, gid)
@@ -45,20 +41,12 @@ func TestLinkDecline(t *testing.T) {
 		}
 	}
 
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{Groups: &[]int64{g, h}}, nil)
-	decline(g)
-	if gs, all := shared(); all || !slices.Equal(gs, []int64{h}) {
-		t.Fatalf("after declining g: %v all=%v", gs, all)
-	}
-
-	all := true
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &all}, nil)
 	decline(h)
 	l, _ := a.s.links.Get(id)
-	if !l.All || !slices.Equal(l.Declined, []int64{h}) || l.Shares(h) || !l.Shares(g) {
-		t.Fatalf("after declining h of all: %+v", l)
+	if !slices.Equal(l.Declined, []int64{h}) || l.Shares(h) || !l.Shares(g) {
+		t.Fatalf("after declining h: %+v", l)
 	}
-	// All still all: a group made later is shared; B's grant is not touched.
+	// A group made later is shared; B's grant is not touched.
 	k, err := a.s.st.AddWorkspace("k", filepath.Join(a.work, "k"))
 	if err != nil {
 		t.Fatal(err)
@@ -66,16 +54,9 @@ func TestLinkDecline(t *testing.T) {
 	if l, _ = a.s.links.Get(id); !l.Shares(k) {
 		t.Fatalf("a new group not shared: %+v", l)
 	}
-	// Ticked again by A's Admin: shared again.
+	// Re-enabled by A's Member: shared again.
 	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{Declined: &[]int64{}}, nil)
-	if l, _ = a.s.links.Get(id); !l.All || len(l.Declined) != 0 || !l.Shares(h) {
-		t.Fatalf("ticked again: %+v", l)
-	}
-	// Shared all anew (from some): nothing declined.
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{Declined: &[]int64{h}}, nil)
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{Groups: &[]int64{g}}, nil)
-	a.want(200, "socket", "PATCH", "/v1/internal/serverlinks/"+id, api.ServerLinkPatch{All: &all}, nil)
-	if l, _ = a.s.links.Get(id); len(l.Declined) != 0 {
-		t.Fatalf("all anew: %+v", l)
+	if l, _ = a.s.links.Get(id); len(l.Declined) != 0 || !l.Shares(h) {
+		t.Fatalf("re-enabled: %+v", l)
 	}
 }

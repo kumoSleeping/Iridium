@@ -3,7 +3,7 @@
 // faint line and its tier on the same key; a Link's first row is the other node's default access
 // (<node>/*), and its logins with no row of their own inherit its tier. The first rows shown, the
 // rest under the sidebar's "还有 N 个"; at its foot, adding one.
-import { useQuery } from "./api/query";
+import { useQueries, useQuery } from "./api/query";
 import { Menu } from "@base-ui/react/menu";
 import { ArrowRightLeft, ArrowUpRight, ChevronDown, UsersRound } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -34,6 +34,12 @@ export const accessQ = (machine: string) => ({
   meta: { inside: true },
 });
 export const linkAccessQ = (id: string) => accessQ("link:" + id);
+export const peerLoginsQ = (node: string) => ({
+  queryKey: ["nodeLogins", node] as const,
+  queryFn: () => api.nodeLogins(node),
+  staleTime: 15_000,
+  meta: { inside: true },
+});
 
 /** The rows shown before "还有 N 个" (the wildcard row apart). */
 const SHOWN = 4;
@@ -242,7 +248,7 @@ function AddMember({ machine, node, isLink, use, groups, known, taken }: { machi
   const slash = target.indexOf("/");
   const targetNode = slash > 0 ? target.slice(0, slash) : "";
   const targetLogin = slash > 0 ? target.slice(slash + 1) : "";
-  const allowRemote = !!isLink || (machine !== "host" && !machine.startsWith("secret:") && !machine.startsWith("agent:"));
+  const allowRemote = !!isLink || (machine !== "host" && !machine.startsWith("agent:"));
   const nodeOk = targetNode === node || (allowRemote && /^[a-z2-7]{16}$/.test(targetNode) && targetNode !== (isLink ? meNode : node));
   const valid = !!target && nodeOk && !target.endsWith("/*") && !taken(target) && isPersonLogin(targetNode, targetLogin);
   const choices = known.filter((c) => !taken(full(c.id)));
@@ -324,11 +330,28 @@ export function MachineRoster({ machine, manage }: { machine: string; manage: bo
   const { data } = useQuery(accessQ(machine));
   if (!me) return null;
   const wildcard = me.node + "/*";
-  // Personal computers accept an exact login of a linked node. Ownership stays local.
+  // Personal computers and credentials accept explicit remote logins of linked nodes. Ownership stays local.
   const peers = new Map((apps?.apps ?? []).filter((a) => a.type === "iridium").map((a) => [a.id, a.name || a.id]));
-  const remote = use !== "agent" && !machine.startsWith("secret:")
-    ? (apps?.logins ?? []).filter((l) => peers.has(l.app) && l.approvedAt && l.id !== "local" && isPersonLogin(l.app, l.id))
-    : [];
+  const peerIds = use !== "agent" ? [...peers.keys()] : [];
+  const livePeerResults = useQueries({
+    queries: peerIds.map((pid) => ({ ...peerLoginsQ(pid), enabled: manage })),
+  });
+  const remoteByWho = new Map<string, Login>();
+  if (use !== "agent") {
+    for (const l of apps?.logins ?? []) {
+      if (peers.has(l.app) && l.approvedAt && l.id !== "local" && isPersonLogin(l.app, l.id)) {
+        remoteByWho.set(`${l.app}/${l.id}`, l);
+      }
+    }
+    for (const res of livePeerResults) {
+      for (const l of res.data ?? []) {
+        if (peers.has(l.app) && l.id !== "local" && isPersonLogin(l.app, l.id)) {
+          remoteByWho.set(`${l.app}/${l.id}`, l);
+        }
+      }
+    }
+  }
+  const remote = [...remoteByWho.values()];
   const names = [...people, ...remote].map((l) => ({ ...l, name: ofWeb(l) ? l.name : `${l.name || l.id} @ ${peers.get(l.app)}` }));
   const byWho = (id: string) => names.find((l) => `${l.app}/${l.id}` === id);
   const member = (id: string, grant: Member["grant"]): Member => {
@@ -390,7 +413,7 @@ export function LinkRoster({ link, peerName, candidates }: { link: ServerLink; p
   const manages = !!me.admin;
   const mayUser = canUseAll(me);
   const allGuilds = (guilds?.guilds ?? []).map((g) => shownGroup({ ...g, root: g.path }, colors, machines));
-  const groups = (link.all ? allGuilds : allGuilds.filter((g) => link.groups?.includes(g.id))).filter((g) => mayUser || me.guilds?.includes(g.id));
+  const groups = allGuilds.filter((g) => mayUser || me.guilds?.includes(g.id));
   const users = data?.users ?? [];
   const wildcard = node + "/*";
   const wildGrant = users.find((u) => u.who === wildcard);

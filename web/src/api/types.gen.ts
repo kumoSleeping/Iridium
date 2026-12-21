@@ -1737,6 +1737,10 @@ export interface NeedAnswer {
   all?: boolean;
   allow: boolean;
   /**
+   * Back: link_confirm allowed with return Link enabled (two-way).
+   */
+  back?: boolean;
+  /**
    * Value: secret_set's value, typed by the person; stored, never given back.
    */
   value?: string;
@@ -1744,16 +1748,6 @@ export interface NeedAnswer {
    * ForSession: secret_use allowed for the rest of the session (till it stops).
    */
   forSession?: boolean;
-  /**
-   * Offered: app_join of another Iridium that said where it is (PairRequest.Back):
-   * what this Iridium offers there in turn (docs/link.md "双向"); none: nothing offered, linked
-   * back all the same.
-   */
-  offered?: ServerLinkOffer[];
-  /**
-   * Groups: the same Iridium's: the folder groups shared there in turn (ServerLink.Groups).
-   */
-  groups?: number /* int64 */[];
   /**
    * Invite approvals may also name the channel that initiated the request.
    */
@@ -3470,7 +3464,6 @@ export interface GitHubPull {
 export interface ServerLink {
   confirm?: string;
   on: boolean;
-  all?: boolean;
   id: string;
   name: string;
   url: string;
@@ -3511,12 +3504,7 @@ export interface ServerLink {
    */
   takenOwn?: boolean;
   /**
-   * Groups: the folder groups shared with B (docs/link.md "共享"): B lists the channels in
-   * them and reads them, read only; none at first.
-   */
-  groups: number /* int64 */[];
-  /**
-   * Declined: those of all the groups B declined, All on (不接受此共享): not shared.
+   * Declined: folder groups B declined (不接受此共享): not shared.
    */
   declined?: number /* int64 */[];
 }
@@ -3533,23 +3521,17 @@ export interface ServerLinkOffer {
   state?: string;
 }
 /**
- * NewServerLink is POST /v1/internal/serverlinks: B's address (URL) and what is offered there.
+ * NewServerLink is POST /v1/internal/serverlinks: B's address (URL).
  * Token, the TOKEN of an app made at B by hand; none, it pairs at B: a person there allows it by
  * the code both sides show, named As there ("" this Iridium's own name).
  */
 export interface NewServerLink {
   v?: number /* int */;
   back?: LinkScope;
-  all?: boolean;
   name?: string;
   url: string;
   token?: string;
   as?: string;
-  offered: ServerLinkOffer[];
-  /**
-   * Groups: the folder groups shared with B (ServerLink.Groups).
-   */
-  groups?: number /* int64 */[];
   /**
    * Users: optional initial access grants for peer logins applied when pairing finishes (#186, #190).
    * Coexists with the confirmer auto-getting Admin; if the confirmer is listed, their entry wins.
@@ -3561,12 +3543,9 @@ export interface NewServerLink {
  * as it is).
  */
 export interface ServerLinkPatch {
-  offered?: ServerLinkOffer[];
   on?: boolean;
-  all?: boolean;
-  groups?: number /* int64 */[];
   /**
-   * Declined: those B declined made these (an Admin ticking one again takes it off).
+   * Declined: those B declined made these (an Admin clearing one re-enables it).
    */
   declined?: number /* int64 */[];
 }
@@ -3578,19 +3557,19 @@ export interface LinkAccess {
   all: boolean;
   groups: number /* int64 */[];
   /**
-   * Declined: of all the groups, those this one declined (Link.Declined): not shared.
+   * Declined: folder groups this one declined (Link.Declined): not shared.
    */
   declined?: number /* int64 */[];
   users: MachineMember[];
 }
+/**
+ * LinkScope marks a two-way Link pairing request or confirmation (non-nil means share back).
+ */
 export interface LinkScope {
-  all?: boolean;
-  groups?: number /* int64 */[];
-  offered?: ServerLinkOffer[];
 }
 /**
  * ConfirmLink answers a private confirmation. An admin grants a return Link
- * only with an explicit Back (even {}). Omitted or null means receive only.
+ * only with an explicit Back ({}). Omitted or null means receive only.
  * Later and non-admin confirmations leave any proposed return for approval.
  */
 export interface ConfirmLink {
@@ -3611,8 +3590,6 @@ export interface LinkGroup {
 }
 export interface LinkConfirmation {
   login: string;
-  groups?: LinkGroup[];
-  agents?: Agent[];
   name: string;
   by: PairLogin;
   back?: LinkScope;

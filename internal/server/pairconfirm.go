@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -63,19 +62,6 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 	ps.mu.Unlock()
 	if !submit {
 		view := api.LinkConfirmation{Name: v.pair.Name, By: v.by, Back: v.back, Admin: s.panel(c), Login: c.Name}
-		if view.Admin && view.Back != nil {
-			groups, err := s.st.Workspaces()
-			if err != nil {
-				s.error(w, r, err)
-				return
-			}
-			for _, g := range groups {
-				view.Groups = append(view.Groups, api.LinkGroup{ID: g.ID, Name: g.Name})
-			}
-			for _, agent := range agents.Describe() {
-				view.Agents = append(view.Agents, agent.Agent)
-			}
-		}
 		reply(w, 200, view)
 		return
 	}
@@ -98,8 +84,8 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 		finish("denied")
 		return
 	}
-	if need != "" && (answer.All || len(answer.Groups) > 0 || len(answer.Offered) > 0) {
-		req.Back = &api.LinkScope{All: answer.All, Groups: answer.Groups, Offered: answer.Offered}
+	if need != "" && (answer.Back || answer.All) {
+		req.Back = &api.LinkScope{}
 	}
 	admin := s.panel(c)
 	scope := req.Back
@@ -107,7 +93,7 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 		s.forbid(w, r, errApprove)
 		return
 	}
-	// Only the confirming admin's explicit scope can activate a return
+	// Only the confirming admin's explicit approval can activate a return
 	// Link. The peer's proposal may only be queued for a separate decision.
 	deferred := !admin || req.Later
 	if need == "" && deferred && scope == nil {
@@ -119,19 +105,12 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 	if scope != nil {
 		back.who = v.by.ID
 		if !deferred {
-			if err := s.mayOffer(c, offerKinds(scope.Offered), nil); err != nil {
-				s.forbid(w, r, err)
-				return
-			}
-			a := api.NeedAnswer{Offered: scope.Offered, Groups: scope.Groups, All: scope.All}
-			l, _, err := s.backOffer(nd, a)
-			if err != nil {
+			if _, _, err := s.backOffer(nd, api.NeedAnswer{}); err != nil {
 				fail(w, 400, err.Error())
 				return
 			}
 			back.receive = false
-			back.all, back.groups, back.offered = l.All, l.Groups, scope.Offered
-			for _, o := range l.Offered {
+			for _, o := range s.installedOffers() {
 				logins = append(logins, api.PairLogin{ID: o.Login, Name: o.Login})
 			}
 		} else {
@@ -158,14 +137,14 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 }
 
 func (s *Server) allowReturn(n api.Need, a api.NeedAnswer) error {
-	scope, ok, err := s.backOffer(n, a)
+	_, ok, err := s.backOffer(n, a)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return serverlink.ErrBad
 	}
-	if err := s.links.AllowReturn(n.ReturnLink, scope); err != nil {
+	if err := s.links.AllowReturn(n.ReturnLink); err != nil {
 		return err
 	}
 	if n.ReturnWho != "" {

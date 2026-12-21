@@ -669,7 +669,6 @@ export function GroupChip({
   onClick,
   disabled,
   kind = "toggle",
-  capped,
   title,
   className,
 }: {
@@ -680,26 +679,21 @@ export function GroupChip({
   onClick?: () => void;
   disabled?: boolean;
   kind?: "toggle" | "action";
-  capped?: boolean;
   title?: string;
   className?: string;
 }) {
   const interactive = !!(onClick || disabled);
   const look = cn(
     "flex h-[27px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow,opacity] duration-(--dur-2)",
-    capped
-      ? "g-chip-cap opacity-95"
-      : on
-        ? "g-chip-on pr-[8.5px]"
-        : "bg-transparent text-ink-3",
+    on ? "g-chip-on pr-[8.5px]" : "bg-transparent text-ink-3",
     className,
   );
   const icon = face && (
-    <span className={cn("grid shrink-0 transition-[filter,opacity] duration-(--dur-2)", !on && !capped && "opacity-44 grayscale group-enabled:group-hover:opacity-90 group-enabled:group-hover:grayscale-0", capped && "opacity-45 grayscale")}>
+    <span className={cn("grid shrink-0 transition-[filter,opacity] duration-(--dur-2)", !on && "opacity-44 grayscale group-enabled:group-hover:opacity-90 group-enabled:group-hover:grayscale-0")}>
       {face}
     </span>
   );
-  const chk = interactive && on && !capped && kind === "toggle" && <Check size={11} strokeWidth={2.5} aria-hidden className="shrink-0 opacity-90" />;
+  const chk = interactive && on && kind === "toggle" && <Check size={11} strokeWidth={2.5} aria-hidden className="shrink-0 opacity-90" />;
   const style = hue ? ({ "--hue": hue } as CSSProperties) : undefined;
   if (!interactive)
     return (
@@ -720,11 +714,7 @@ export function GroupChip({
       className={cn(
         "group g-press enabled:cursor-pointer",
         look,
-        capped
-          ? "enabled:hover:opacity-100"
-          : on
-            ? "enabled:hover:brightness-[0.97]"
-            : "enabled:hover:bg-(--fill) enabled:hover:text-ink-2",
+        on ? "enabled:hover:brightness-[0.97]" : "enabled:hover:bg-(--fill) enabled:hover:text-ink-2",
         "disabled:opacity-45",
       )}
     >

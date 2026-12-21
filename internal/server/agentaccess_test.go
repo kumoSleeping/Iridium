@@ -70,49 +70,23 @@ func TestMemberHarness(t *testing.T) {
 	if code := set(admin, l.s.personID(admin), true, []string{"claude"}); code != 403 {
 		t.Fatalf("editing oneself: %d, want 403", code)
 	}
-	newLink := func(by string, kinds ...api.Agent) (serverlink.View, int) {
+	newLink := func(by string) (serverlink.View, int) {
 		var v serverlink.View
-		var offered []serverlink.OfferState
-		for _, k := range kinds {
-			offered = append(offered, serverlink.OfferState{Login: string(k), Agent: k})
-		}
-		code := as(by, "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Hub", URL: peer.base, As: "spoke", Offered: offered}, &v)
+		code := as(by, "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Hub", URL: peer.base, As: "spoke"}, &v)
 		return v, code
 	}
-	if _, code := newLink(member, api.AgentClaude); code != 403 {
-		t.Fatalf("non-admin offers claude: %d, want 403", code)
+	if _, code := newLink(member); code != 403 {
+		t.Fatalf("non-admin creates Link: %d, want 403", code)
 	}
-	// Limit admin's Harness to claude alone -> can offer claude, cannot offer codex.
+	// Limit admin's Harness to claude alone -> canLink follows admin's own Harness; creating a Link needs Admin.
 	if code := set(master, l.s.personID(admin), true, []string{"claude"}); code != 200 {
 		t.Fatalf("set admin Harness: %d", code)
 	}
 	if !canLink(admin, api.AgentClaude) || canLink(admin, api.AgentCodex) {
 		t.Fatal("canLink follows admin's own Harness")
 	}
-	v, code := newLink(admin, api.AgentClaude)
-	if code != 200 {
-		t.Fatalf("an Admin offers claude within its Harness: %d", code)
-	}
-
-	// PATCH: what it offers already stays; a kind outside admin's Harness is refused.
-	patch := func(kinds ...api.Agent) int {
-		offered := []api.ServerLinkOffer{}
-		for _, k := range kinds {
-			offered = append(offered, api.ServerLinkOffer{Login: string(k), Agent: k})
-		}
-		return as(admin, "PATCH", "/v1/internal/serverlinks/"+v.ID, api.ServerLinkPatch{Offered: &offered}, nil)
-	}
-	if code := set(master, l.s.personID(admin), true, []string{"pi"}); code != 200 {
-		t.Fatalf("narrow admin Harness: %d", code)
-	}
-	if code := patch(api.AgentClaude); code != 200 {
-		t.Fatalf("an offer made kept: %d", code)
-	}
-	if code := patch(api.AgentClaude, api.AgentCodex); code != 403 {
-		t.Fatalf("codex added outside admin's Harness: %d, want 403", code)
-	}
-	if code := patch(); code != 200 {
-		t.Fatalf("offers taken off: %d", code)
+	if _, code := newLink(admin); code != 200 {
+		t.Fatalf("an Admin creates Link: %d", code)
 	}
 
 	// Harness: a kind out of it is neither started nor called; the Master's has every kind.

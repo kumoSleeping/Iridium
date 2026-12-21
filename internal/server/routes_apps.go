@@ -50,6 +50,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/apps", s.apps)
 	mux.HandleFunc("GET /v1/internal/nodes", s.nodes)
 	mux.HandleFunc("GET /v1/internal/nodes/{node}/avatar", s.nodeAvatarGet)                // linknode.go
+	mux.HandleFunc("GET /v1/internal/nodes/{node}/logins", s.nodeLogins)                   // linkaccess.go
 	mux.HandleFunc("POST /v1/internal/nodes/{node}/guilds/{guild}/decline", s.nodeDecline) // linknode.go
 	s.passkeyRoutes(mux)
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}", s.approverOr(s.ownsApp("id"), s.revoke))
@@ -949,9 +950,6 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "bad_value", "type the value (64 KiB at most)")
 			return
 		case cf.Kind == api.NeedAppJoin && !s.checkBackOffer(w, cf, a):
-			return
-		case cf.Kind == api.NeedAppJoin && a.Allow && s.mayOffer(c, offerKinds(a.Offered), nil) != nil:
-			s.forbid(w, r, s.mayOffer(c, offerKinds(a.Offered), nil))
 			return
 		case cf.Kind == api.NeedAppMake || cf.Kind == api.NeedAppToken:
 			// Its TOKEN goes in place of a credential by that name only for who manages it.

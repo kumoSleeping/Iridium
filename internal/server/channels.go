@@ -317,7 +317,7 @@ func (s *Server) peopleOf(ch string) ([]api.ChannelApp, []api.ChannelLogin, erro
 		// listed explicitly in the channel's people table.
 		shared := false
 		if a.Type == linkAppType && hasGuild {
-			if lk, ok := s.linkOfWhose(a.ID); ok && lk.Shares(g) {
+			if lk, ok := s.linkOfWhose(a.ID); ok && s.linkHasGroup(lk, g) {
 				shared = true
 			}
 		}
