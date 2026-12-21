@@ -18,7 +18,7 @@ import { FLOW_FADE, FLOW_HOLD, flowSeason, frost, SEASONS, type Frost } from "./
 import { useMinute } from "./ui";
 import "./frost.css";
 
-export type FlowTiming = { hold: number; fade: number };
+export type FlowTiming = { hold: number; fade: number; manualFade?: number };
 
 export function useFrost() {
   const { season } = useChoices();
@@ -1146,7 +1146,7 @@ export const Snow = memo(function Snow({
     let outgoing: SkyLayer | null = null;
     let outTiles: TilePair | null = null;
     let transMix = 0; // 0 = steady; 0 < transMix < 1 = cross-dissolving outgoing -> active
-    let manualTrans = false; // true when animating a manual season switch over MANUAL_FADE
+    let manualTrans = false; // advance the dissolve by elapsed time, independent of the flow clock
     let wasFlow = flowRef.current;
     let localFlowMs = 0; // local clock used when flowTiming is provided (e.g. settings preview)
     let reportedScene: Frost = initialScene;
@@ -1824,11 +1824,14 @@ export const Snow = memo(function Snow({
         const target = sceneRef.current;
         if (target !== active.scene) {
           beginTransition(target, true);
+        } else if (outgoing) {
+          // Picking the incoming season stops the flow clock. Finish from the current mix.
+          manualTrans = true;
         }
       }
 
       if (manualTrans && outgoing) {
-        transMix += dt / MANUAL_FADE;
+        transMix += dt / (timingRef.current?.manualFade ?? MANUAL_FADE);
         if (transMix >= 0.45) reportScene(active.scene);
         if (transMix >= 1) finishTransition();
       }

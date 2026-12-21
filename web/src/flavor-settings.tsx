@@ -8,8 +8,8 @@ import { Block, Field } from "./rows";
 import { SEASONS, type Frost } from "./season";
 import { cn, SHELL, SHELL_LINE, Switch } from "./ui";
 
-// Unhurried preview cadence so slow staggered seasonal dissolves are easy to watch in Settings.
-const PREVIEW_FLOW: FlowTiming = { hold: 6, fade: 9 };
+// Keep the drifting cycle slow, but let the preview follow consecutive picks promptly.
+const PREVIEW_FLOW: FlowTiming = { hold: 6, fade: 9, manualFade: 0.3 };
 
 export function FlavorSettings({ Head }: { Head: ComponentType<{ name: ReactNode; keys: ReactNode }> }) {
   const on = useFun();
