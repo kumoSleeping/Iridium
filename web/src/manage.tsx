@@ -80,7 +80,7 @@ import { AGENTS, agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver,
 import { useQuery } from "./api/query";
 import { AccessPopover, BindPicker, type BindTo, canEditAccess, GroupChip, tierLabel, useShownGroups } from "./guest";
 import { actorsQ } from "./actors";
-import { AccessRights, FoldCard, grantOfRow, inviteRow, keepInviteRow, KindChip, LinkMembers, LocalMembers, Rights, RunPill, type Row } from "./members";
+import { AccessRights, FoldCard, grantOfRow, inviteRow, keepInviteRow, KindChip, LinkMembers, LocalMembers, Rights, RunPill, useLinkPeople, type Row } from "./members";
 import { ComputerFace, LINK_COLOR } from "./machines";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -1700,49 +1700,77 @@ function MembersOverviewPage({
             ))}
             {invite && <AddItemRow id="invite-new" label={t("manage.invite")} onClick={() => nav.open(NEW_INVITE)} />}
           </FoldCard>
-          {pairedLinks.map((l) => {
-            const p = peerOf(l, apps);
-            const name = p?.name || l.name;
-            const on = l.on !== false;
-            const connected = on && (!!l.connected || !!p?.online);
-            const key = `m:${l.id}`;
-            const peopleCount = (l.app ? appLogins(l.app) : []).filter((x) => isPersonLogin(l.app ?? "", x.id)).length;
-            return (
-              <FoldCard
-                key={`${key}:${focusKey === key}`}
-                who={key}
-                defaultOpen={focusKey === key}
-                faint={!connected}
-                bodyClass="pr-3 pb-3 pl-3 sm:pl-[52px]"
-                extra={{
-                  "data-flip": `item:${key}`,
-                  ...ahead(() => {
-                    void qc.prefetchQuery(linkAccessQ(l.id));
-                    if (l.app) void qc.prefetchQuery(peerLoginsQ(l.app));
-                  }),
-                }}
-                head={
-                  <>
-                    <span className={cn("inline-flex shrink-0 rounded-full transition-[opacity,filter] duration-(--dur-2)", !connected && "opacity-50 grayscale")}>
-                      <PeerFace src={p?.avatar} id={p?.id || l.app || l.id} name={name} size={FACE} />
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className={cn("truncate text-md font-medium", connected ? "text-ink" : "text-ink-3")}>{name}</span>
-                      <span className="truncate text-xs text-ink-3">{t("manage.count", { n: peopleCount })}</span>
-                    </div>
-                    {connected && <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />}
-                  </>
-                }
-              >
-                <div inert={!on || undefined} className={cn("flex flex-col transition-opacity duration-(--dur-2)", !on && "opacity-45")}>
-                  <LinkMembers l={l} peerLogins={l.app ? appLogins(l.app) : []} manage={manage} />
-                </div>
-              </FoldCard>
-            );
-          })}
+          {pairedLinks.map((l) => (
+            <LinkMemberFoldCard
+              key={`m:${l.id}`}
+              l={l}
+              peer={peerOf(l, apps)}
+              peerLogins={l.app ? appLogins(l.app) : []}
+              manage={manage}
+              focus={focusKey === `m:${l.id}`}
+            />
+          ))}
         </div>
       </Block>
     </div>
+  );
+}
+
+/** Remote peer member card in Settings › Members: makes the access direction explicit
+ *  ("Members from <peer> · Access here") and counts the same merged person list shown when unfolded. */
+function LinkMemberFoldCard({
+  l,
+  peer: p,
+  peerLogins,
+  manage,
+  focus,
+}: {
+  l: ServerLink;
+  peer?: App;
+  peerLogins: Login[];
+  manage: boolean;
+  focus: boolean;
+}) {
+  const qc = useQueryClient();
+  const name = p?.name || l.name;
+  const on = l.on !== false;
+  const connected = on && (!!l.connected || !!p?.online);
+  const key = `m:${l.id}`;
+  const { people } = useLinkPeople(l, peerLogins, connected);
+  return (
+    <FoldCard
+      key={`${key}:${focus}`}
+      who={key}
+      defaultOpen={focus}
+      faint={!connected}
+      bodyClass="pr-3 pb-3 pl-3 sm:pl-[52px]"
+      extra={{
+        "data-flip": `item:${key}`,
+        ...ahead(() => {
+          void qc.prefetchQuery(linkAccessQ(l.id));
+          if (l.app) void qc.prefetchQuery(peerLoginsQ(l.app));
+        }),
+      }}
+      head={
+        <>
+          <span className={cn("inline-flex shrink-0 rounded-full transition-[opacity,filter] duration-(--dur-2)", !connected && "opacity-50 grayscale")}>
+            <PeerFace src={p?.avatar} id={p?.id || l.app || l.id} name={name} size={FACE} />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={cn("truncate text-md font-medium", connected ? "text-ink" : "text-ink-3")}>{t("members.fromPeer", { name })}</span>
+              <span className="g-tag shrink-0 rounded-full bg-fill/55 px-1.5 py-px text-[10.5px] leading-4 text-ink-3">{t("members.accessLocal")}</span>
+            </span>
+            <span className="truncate text-xs text-ink-3">{t("manage.count", { n: people.length })}</span>
+          </div>
+          {connected && <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />}
+        </>
+      }
+    >
+      <div inert={!on || undefined} className={cn("flex flex-col transition-opacity duration-(--dur-2)", !on && "opacity-45")}>
+        <LinkMembers l={l} peerLogins={peerLogins} manage={manage} />
+      </div>
+    </FoldCard>
   );
 }
 
@@ -2552,14 +2580,22 @@ function linkPathText(path?: string, latency?: number): string {
   return "";
 }
 
-/** Shared display label for a LAN network or active direct route: optional system name, CIDR address(es), and NIC name(s). */
+/** Shared display label for a LAN network: human-readable network name on top, with CIDR and NIC tucked as muted secondary metadata. */
 function DirectNetLabel({ name, addrs, iface, fallback }: { name?: string; addrs?: string[]; iface?: string; fallback?: string }) {
   const addrText = addrs?.filter(Boolean).join(" ") || "";
-  const primary = addrText || (!name ? fallback : "") || "";
+  const secondary = [addrText, iface].filter(Boolean).join(" · ");
+  if (name) {
+    return (
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm text-ink">{name}</span>
+        {secondary && <span className="truncate text-[11px] text-ink-3 tabular-nums">{secondary}</span>}
+      </span>
+    );
+  }
+  const primary = addrText || fallback || "";
   return (
     <span className="no-bar flex min-w-0 items-baseline gap-2 overflow-x-auto whitespace-nowrap">
-      {name && <span className="text-sm">{name}</span>}
-      {primary && <span className={cn("tabular-nums", name ? "text-xs text-ink-2" : "text-sm")}>{primary}</span>}
+      {primary && <span className="text-sm tabular-nums">{primary}</span>}
       {iface && <span className="text-xs text-ink-3">{iface}</span>}
     </span>
   );
@@ -2568,6 +2604,7 @@ function DirectNetLabel({ name, addrs, iface, fallback }: { name?: string; addrs
 function LinkDirectBlock({ ld }: { ld: LinkDirectSettings }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
   const save = (patch: LinkDirectPatch) => {
     setBusy(true);
     void api.putSettings({ linkDirect: patch }).then(
@@ -2576,42 +2613,82 @@ function LinkDirectBlock({ ld }: { ld: LinkDirectSettings }) {
     );
   };
   const current = ld.on && !ld.anynet ? (ld.current ?? []) : [];
+  const allowedCount = current.filter((n) => n.auto || ld.nets.some((x) => x.gw === n.gw)).length;
+  const summary = !ld.on
+    ? t("link.directOff")
+    : ld.anynet
+      ? t("link.directAuto")
+      : allowedCount > 0
+        ? t("link.directAllowed", { n: allowedCount })
+        : t("link.directNone");
+  const expandable = current.length > 0;
   return (
-    <Block>
-      <Field label={t("link.directTitle")}>
-        <Switch on={ld.on} disabled={busy} onChange={(on) => save({ on })} label={t("link.directTitle")} />
-      </Field>
-      {current.length > 0 && (
-        <>
-          <PartLabel label={t("link.allowNet")} />
-          {current.map((n) => {
-            const trusted = ld.nets.some((x) => x.gw === n.gw);
-            // Display name comes strictly from the live snapshot (never old ld.nets[].name).
-            const netLabel = n.name || n.addrs?.filter(Boolean).join(" ") || n.gw;
-            return (
-              <div key={n.gw} className="flex min-h-10 min-w-0 items-center justify-between gap-3 px-2.5 pointer-coarse:min-h-11">
-                <DirectNetLabel name={n.name} addrs={n.addrs} iface={n.if} fallback={n.gw} />
-                {n.auto ? (
-                  <span className="shrink-0 text-xs text-ink-3">{t("link.privateNet")}</span>
-                ) : (
-                  <span className="shrink-0">
-                    <Switch
-                      on={trusted}
-                      disabled={busy}
-                      label={`${t("link.allowNet")} ${netLabel}`}
-                      onChange={(on) => {
-                        const rest = ld.nets.filter((x) => x.gw !== n.gw);
-                        save({ nets: on ? [...rest, { gw: n.gw, ...(n.name ? { name: n.name } : {}) }] : rest });
-                      }}
-                    />
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </>
-      )}
-    </Block>
+    <div className="mt-2">
+      <Block>
+        <div className="flex min-h-11 items-center gap-2 px-2.5 py-1.5 pointer-coarse:min-h-12">
+          {expandable ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+            >
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium text-ink">{t("link.directTitle")}</span>
+                <span className="truncate text-xs text-ink-3">{summary}</span>
+              </span>
+            </button>
+          ) : (
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-medium text-ink">{t("link.directTitle")}</span>
+              <span className="truncate text-xs text-ink-3">{summary}</span>
+            </span>
+          )}
+          <Switch on={ld.on} disabled={busy} onChange={(on) => save({ on })} label={t("link.directTitle")} />
+          {expandable && (
+            <button
+              type="button"
+              aria-label={t("link.allowNet")}
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+              className="g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-4 hover:g-picked hover:text-ink"
+            >
+              <ChevronRight size={14} className={cn("transition-transform duration-(--dur-2)", open && "rotate-90")} aria-hidden />
+            </button>
+          )}
+        </div>
+        <Unfold open={open && expandable}>
+          <div className="border-t border-edge/70 pt-1 pb-1.5">
+            <PartLabel label={t("link.allowNet")} />
+            {current.map((n) => {
+              const trusted = ld.nets.some((x) => x.gw === n.gw);
+              // Display name comes strictly from the live snapshot (never old ld.nets[].name).
+              const netLabel = n.name || n.addrs?.filter(Boolean).join(" ") || n.gw;
+              return (
+                <div key={n.gw} className="flex min-h-10 min-w-0 items-center justify-between gap-3 px-2.5 py-1 pointer-coarse:min-h-11">
+                  <DirectNetLabel name={n.name} addrs={n.addrs} iface={n.if} fallback={n.gw} />
+                  {n.auto ? (
+                    <span className="shrink-0 text-xs text-ink-3">{t("link.privateNet")}</span>
+                  ) : (
+                    <span className="shrink-0">
+                      <Switch
+                        on={trusted}
+                        disabled={busy}
+                        label={`${t("link.allowNet")} ${netLabel}`}
+                        onChange={(on) => {
+                          const rest = ld.nets.filter((x) => x.gw !== n.gw);
+                          save({ nets: on ? [...rest, { gw: n.gw, ...(n.name ? { name: n.name } : {}) }] : rest });
+                        }}
+                      />
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Unfold>
+      </Block>
+    </div>
   );
 }
 
@@ -2656,20 +2733,14 @@ function LinksPage({
     <div className="flex flex-col">
       <Head
         name="Link"
-        keys={
-          <span className="flex items-center gap-1.5">
-            {bash && (
-              <button type="button" aria-label={t("link.add")} onClick={() => nav.open(NEW_LINK)} className={cn(KEY, "h-7 gap-1 px-2.5 text-xs")}>
-                <Plus size={13} />
-                <span>{t("link.add")}</span>
-              </button>
-            )}
-            <ConceptHint title={t("concept.linkAsk")} body={t("concept.linkDesc")} onOpenGuide={() => nav.guide?.("link")} />
-          </span>
-        }
+        keys={<ConceptHint title={t("concept.linkAsk")} body={t("concept.linkDesc")} onOpenGuide={() => nav.guide?.("link")} />}
       />
-      {bash && ld && <LinkDirectBlock ld={ld} />}
       <section aria-label="Link">
+        {bash && (
+          <div className="pb-1">
+            <AddItemRow id="link-add" label={t("link.add")} onClick={() => nav.open(NEW_LINK)} extra={{ "aria-label": t("link.add") }} />
+          </div>
+        )}
         {linkRows.length === 0 ? (
           <Block>
             <p className="m-0 px-2.5 py-2 text-xs text-ink-3">{t("manage.none")}</p>
@@ -2683,6 +2754,7 @@ function LinksPage({
           </div>
         )}
       </section>
+      {bash && ld && <LinkDirectBlock ld={ld} />}
     </div>
   );
 }
@@ -2832,7 +2904,10 @@ function LinkFoldCard({
   const ended = !!l?.pairing && l.pairing !== "pending" && l.pairing !== "asking";
   const nameConflict = l?.pairing === "refused" && (l.refusal === "name_taken" || l.refusal === "bad_name");
   const activePath = entry.online ? (l?.path || peer?.path) : undefined;
+  const activeLatency = activePath ? (l?.path === activePath ? l?.latency : peer?.latency) : undefined;
   const activeVia = activePath === "direct" ? (l?.path === "direct" ? l.via : peer?.path === "direct" ? peer.via : undefined) : undefined;
+  const routeText = linkPathText(activePath, activeLatency);
+  const viaTip = activeVia ? [activeVia.addr, activeVia.if].filter(Boolean).join(" · ") : "";
   const isInboundUnshared = !l && !!peer;
   const askKindChoices = (peer?.received?.offered?.length ? peer.received.offered : AGENTS) as Agent[];
   const avatarNode = (
@@ -2916,12 +2991,12 @@ function LinkFoldCard({
       </Field>
 
       <Field label={t("link.route")}>
-        {activePath === "direct" && activeVia ? (
-          <DirectNetLabel addrs={[activeVia.addr]} iface={activeVia.if} />
-        ) : activePath === "direct" ? (
-          t("link.direct")
-        ) : activePath === "public" ? (
-          t("link.public")
+        {routeText && viaTip ? (
+          <Tip label={viaTip}>
+            <span className="g-tag inline-flex items-center rounded-full bg-fill/55 px-2 py-0.5 text-xs text-ink-2 tabular-nums">{routeText}</span>
+          </Tip>
+        ) : routeText ? (
+          <span className="text-sm text-ink-2 tabular-nums">{routeText}</span>
         ) : null}
       </Field>
 

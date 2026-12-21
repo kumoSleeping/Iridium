@@ -168,7 +168,7 @@ describe("SettingsWindow without Agents page and with Link drag-to-reorder", () 
 
     // Switch to Members and Roles overview pages and confirm the same peer order applies there too.
     await act(async () => host.querySelector<HTMLElement>('[data-flip="settings:members"]')!.click());
-    expect(names('[data-flip^="item:m:lk_"]')).toEqual(["Beta", "Gamma", "Alpha"]);
+    expect(names('[data-flip^="item:m:lk_"]')).toEqual(["来自 Beta 的成员", "来自 Gamma 的成员", "来自 Alpha 的成员"]);
     await act(async () => host.querySelector<HTMLElement>('[data-flip="settings:roles"]')!.click());
     expect(names('[data-flip^="item:r:node_"]')).toEqual(["Beta", "Gamma", "Alpha"]);
   });

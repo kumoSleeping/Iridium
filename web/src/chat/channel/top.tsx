@@ -44,16 +44,13 @@ import { StageKey } from "./stage";
 import { actsOf } from "./menu";
 import { appAll, loginOf, peopleOf } from "./setup";
 import { farNode, isFar, nodeIn, type Placed } from "../../node";
-import { useNode, useNodeName } from "../../nodebadge";
+import { NodeChip, NodeChipOf, stripNodePrefix, useNode } from "../../nodebadge";
 import { PersonCard, PersonItems, usePersonActs } from "./person";
 
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
 
-const subNow = (now?: string, faded?: boolean) =>
-  now ? <span className={cn("max-w-36 truncate text-xs text-ink-3", faded && "opacity-50 grayscale")}>{now}</span> : null;
-
 /** bare: no mark at the row's end (the + panel's rows: kumo, 2026-11-25). */
-function Sub({ icon, label, name, lead, now, nowFaded, i, bare, children }: { icon: ReactNode; label: string; name?: ReactNode; lead?: ReactNode; now?: string; nowFaded?: boolean; i: number; bare?: boolean; children: ReactNode }) {
+function Sub({ icon, label, name, lead, now, trail, i, bare, children }: { icon: ReactNode; label: string; name?: ReactNode; lead?: ReactNode; now?: string; trail?: ReactNode; i: number; bare?: boolean; children: ReactNode }) {
   return (
     <Deeper
       row={
@@ -62,7 +59,8 @@ function Sub({ icon, label, name, lead, now, nowFaded, i, bare, children }: { ic
           {lead}
           {/* name: the label as drawn (an agent's under its colour's stroke). */}
           {name ? <span className="flex min-w-0 flex-1">{name}</span> : <span className="min-w-0 flex-1 truncate">{label}</span>}
-          {subNow(now, nowFaded)}
+          {trail}
+          {now && <span className="max-w-36 truncate text-xs text-ink-3">{now}</span>}
         </>
       }
       title={label}
@@ -79,17 +77,19 @@ function Sub({ icon, label, name, lead, now, nowFaded, i, bare, children }: { ic
  *  may be done to them (person.tsx PersonItems), as an agent's row opens its own. Nothing to do
  *  (oneself with no @): a plain row. */
 function PersonSub({ of, name, face, call }: { of?: Placed; name: string; face: ReactNode; call?: (name: string) => void }) {
-  const label = useNodeName(of, name);
+  const node = useNode(of);
+  const shown = stripNodePrefix(name, node);
   const acts = usePersonActs(name, call);
   if (!acts.length)
     return (
       <div className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
         <span className="grid">{face}</span>
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate">{shown}</span>
+        <NodeChip node={node} />
       </div>
     );
   return (
-    <Sub icon={face} label={label} i={0}>
+    <Sub icon={face} label={shown} trail={<NodeChip node={node} />} i={0}>
       <PersonItems name={name} call={call} />
     </Sub>
   );
@@ -380,6 +380,7 @@ function MemberList({ id, intend, viewers, joinedBots, ask, script, inviteFirst,
         <span className={cn("flex min-w-0 flex-1 items-center gap-2.5", !b.online && "opacity-50 grayscale")}>
           <MemberFace member={b.member} name={b.name} avatar={b.avatar} node={b.node} size={16} />
           <span className="min-w-0 flex-1 truncate">{b.name}</span>
+          <NodeChipOf of={b.node ? { member: b.member, node: b.node } : b.member} />
           <span className="shrink-0 text-xs text-ink-3">{b.online ? t("bot.online") : t("bot.offline")}</span>
         </span>
       }
@@ -486,11 +487,10 @@ function AgentSub({ id, a, may, call, record, ask, done }: { id: string; a: Agen
   const icon = <MemberPic member={a.member} name={a.nick} avatar={a.avatar} agent={a.agent || undefined} size={16} />;
   const lead = <ContextMark session={rec} summary={st?.context} />;
   const label = a.nick || agentName(a.agent);
+  const node = useNode(a);
   // Its colour, a stroke over its name (colors.tsx).
   const color = useAgentColor(a);
   const name = <Marked color={color}>{label}</Marked>;
-  const node = useNode(a);
-  const faded = !!node && !node.online;
   // A node's agent with nothing to do with it here (not of the channel's people): a plain row.
   if (!here && !call && !may)
     return (
@@ -498,11 +498,11 @@ function AgentSub({ id, a, may, call, record, ask, done }: { id: string; a: Agen
         <span className="grid">{icon}</span>
         {lead}
         <span className="flex min-w-0 flex-1">{name}</span>
-        {subNow(node?.name, faded)}
+        <NodeChip node={node} />
       </div>
     );
   return (
-    <Sub icon={icon} lead={lead} label={label} name={name} now={node?.name} nowFaded={faded} i={0}>
+    <Sub icon={icon} lead={lead} label={label} name={name} trail={<NodeChip node={node} />} i={0}>
       <MemberItems channel={id} a={a} may={may} call={call} record={record} ask={(kind) => ask({ kind, a })} done={done} />
     </Sub>
   );

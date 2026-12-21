@@ -24,7 +24,7 @@ import { namesOf, type Named } from "./nick";
 import { InlineName, ProfileCard, useCard, type CardKey } from "./profilecard";
 import { hasApp, hasLogin, isLinkPerson, peopleOf } from "./setup";
 import { isFar, NODE_TYPE } from "../../node";
-import { NodeLine, nodeName, useNode } from "../../nodebadge";
+import { NodeLine, stripNodePrefix, useNode } from "../../nodebadge";
 
 const selfNameError = (e: unknown) => {
   if (e instanceof ApiError) {
@@ -73,7 +73,7 @@ export function PersonCard({ user, name, avatar, app, call }: { user: string; na
   const keys: CardKey[] = [];
   if (call) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => call(name) });
   const currentName = botEditable && localBot ? localBot.name : editable && me ? me.name : name;
-  const shown = nodeName(currentName, node);
+  const shown = stripNodePrefix(currentName, node);
   const faceSrc = botEditable && localBot ? (localBot.avatar ?? avatar ?? card?.avatar) : editable && me ? (me.avatar ?? avatar ?? card?.avatar) : (avatar ?? card?.avatar);
   const access = card?.access;
   const isLink = !!access && access.machine.startsWith("link:");

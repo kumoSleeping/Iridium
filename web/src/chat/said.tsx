@@ -45,7 +45,7 @@ import { partialInput } from "./partial";
 import { machineNamed, MentionCard, NamedCards, ProcCards, Worded } from "./mention";
 import { draftWords, fromSatori, type Mention, sessionOf, type Source, withoutFiles, withoutNameLines } from "./refs";
 import { MachineFace } from "../machines";
-import { useNodeName } from "../nodebadge";
+import { NodeChip, stripNodePrefix, useNode, useNodeName } from "../nodebadge";
 import { useFacePop } from "./facepop";
 import { useList, useListRow } from "../store";
 import type { Agent } from "../api/types.gen";
@@ -269,7 +269,9 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   // The face's card, pressed, and its menu, one open at a time (facepop.ts).
   const pop = useFacePop({ menu: !!menu });
   const mine = who.kind === "you";
+  const node = useNode(who);
   const name = useNodeName(who, who.name);
+  const shownName = stripNodePrefix(who.name, node);
   // A session's letter: its folder too, in the tip; the name is its title alone.
   const whole = !mine && who.where ? `${name} · ${tilde(who.where)}` : name;
   const tip = mine ? t("msg.fromPanel", { name: deviceOf(who) ? `${name} · ${t(deviceOf(who)![1])}` : name }) : jump ? t("msg.jump", { name: whole }) : who.channel ? t("msg.viaChannel", { name }) : whole;
@@ -313,17 +315,18 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
       )}
       {/* wide: its column as wide as the row lets it (an agent's words of another Iridium, drawn as an agent's). */}
       <div className={cn("flex min-w-0 flex-col gap-1", left ? "items-start" : "items-end", wide && "flex-1")}>
-        <div data-nopick className={cn("flex max-w-full min-w-0 items-center gap-1", bare && "hidden")}>
+        <div data-nopick className={cn("flex max-w-full min-w-0 items-center gap-1.5", bare && "hidden")}>
           {/* The time on the inner side: after the name on the left, before it on the right. */}
           {!left && <When time={time} n={n} />}
           {jump ? (
             <button type="button" onClick={jump} className="chat-sender-name group flex min-w-0 items-center gap-0.5 rounded-sm px-0.5 text-ink-3 hover:text-ink-2">
-              <span className="min-w-0 truncate">{name}</span>
+              <span className="min-w-0 truncate">{shownName}</span>
               <ArrowUpRight size={11} className="shrink-0 text-ink-4 group-hover:text-ink-2" />
             </button>
           ) : (
-            <span className="chat-sender-name min-w-0 truncate px-0.5 text-ink-3">{"color" in who && who.color ? <Marked inline color={who.color}>{name}</Marked> : name}</span>
+            <span className="chat-sender-name min-w-0 truncate px-0.5 text-ink-3">{"color" in who && who.color ? <Marked inline color={who.color}>{shownName}</Marked> : shownName}</span>
           )}
+          <NodeChip node={node} />
           {left && <When time={time} n={n} />}
         </div>
         {children}

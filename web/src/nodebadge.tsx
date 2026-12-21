@@ -55,10 +55,48 @@ export function nodeName(name: string, node?: Pick<NodeInfo, "name">): string {
   return name.startsWith(prefix) ? name : `${prefix}${name}`;
 }
 
+/** Strips a leading "<node>/" prefix when a visual NodeChip is already rendered beside the name. */
+export function stripNodePrefix(name: string, node?: Pick<NodeInfo, "name">): string {
+  if (!node?.name || !name) return name;
+  const prefix = `${node.name}/`;
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
 /** Only people use a platform prefix. An agent is called by its channel nickname. */
 export function useNodeName(of: Placed, name: string): string {
   const node = useNode(of);
   return who(of).kind === "agent" ? name : nodeName(name, node);
+}
+
+/** Inline pill container showing a remote node's circular PeerFace + server name (kumo, 2026-12-22):
+ *  only drawn for non-local nodes; offline nodes automatically fade to greyscale; long names truncate
+ *  with a hover Tip. */
+export function NodeChip({ node, compact, className }: { node?: NodeInfo; compact?: boolean; className?: string }) {
+  if (!node) return null;
+  const tip = node.online ? node.name : `${node.name} · ${nodeStateText(node)}`;
+  return (
+    <Tip label={tip}>
+      <span
+        data-node-chip={node.id}
+        aria-label={node.name}
+        className={cn(
+          "g-tag inline-flex max-w-[114px] shrink-0 items-center rounded-full bg-fill/55 font-medium text-ink-2 select-none transition-[opacity,filter] duration-(--dur-2)",
+          compact ? "h-[17px] gap-1 pr-1.5 pl-[2px] text-[10.5px] leading-none" : "h-[19px] gap-1 pr-1.5 pl-[2.5px] text-[11px] leading-none",
+          !node.online && "opacity-50 grayscale",
+          className,
+        )}
+      >
+        <PeerFace src={node.face} size={compact ? 13 : 14} id={node.id} name={node.name} />
+        <span className="min-w-0 truncate">{node.name}</span>
+      </span>
+    </Tip>
+  );
+}
+
+/** Convenience wrapper resolving a Placed entity's node before rendering NodeChip. */
+export function NodeChipOf({ of, compact, className }: { of?: Placed; compact?: boolean; className?: string }) {
+  const node = useNode(of);
+  return <NodeChip node={node} compact={compact} className={className} />;
 }
 
 /** The badge alone, of the node of is on, for a face's own positioned box (size: the face's);
@@ -68,14 +106,14 @@ export function NodeOn({ of, size }: { of: Placed; size: number }) {
   return node ? <NodeBadge node={node} size={badgeSize(size)} /> : null;
 }
 
-/** A card's line saying the node: 节点：otae, and · 对方版本过旧 while it is refused as of another
+/** A card's node indicator: unified NodeChip, plus · 对方版本过旧 while it is refused as of another
  *  version (docs/link.md "版本"). Nothing for this Iridium's. */
 export function NodeLine({ node }: { node?: NodeInfo }) {
   if (!node) return null;
   return (
-    <span className="mt-1 truncate text-xs leading-5 text-ink-3">
-      {t("node.field", { name: node.name })}
-      {node.old && <span className="text-err">{` · ${oldText(node.old)}`}</span>}
+    <span className="mt-1.5 inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs leading-5 text-ink-3">
+      <NodeChip node={node} />
+      {node.old && <span className="text-err">{`· ${oldText(node.old)}`}</span>}
     </span>
   );
 }

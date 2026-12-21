@@ -20,6 +20,7 @@ import { useMe } from "../../data";
 import { t } from "../../i18n";
 import { setCapsulePulse } from "../../mobilecapsule";
 import { isFar } from "../../node";
+import { NodeChip, stripNodePrefix, useNode } from "../../nodebadge";
 import { useNodeRow } from "../../noderows";
 import { useList } from "../../store";
 import { working } from "../../tree";
@@ -364,6 +365,50 @@ const kindWord = { agent: "bar.agent", shell: "bar.shell", task: "bar.task" } as
 /** A stage's words: the tool's own name while a call goes on. */
 const stageWord = (st: Stage) => (st.kind === "tool" ? st.tool : t(`bar.${st.kind}`));
 
+function TurnHolderChip({
+  holder,
+  canRevoke,
+  revoking,
+  onRevoke,
+}: {
+  holder: TurnHolder;
+  canRevoke: boolean;
+  revoking: boolean;
+  onRevoke: () => void;
+}) {
+  const restricted = holder.role === "restricted";
+  const node = useNode(holder.who);
+  const name = stripNodePrefix(holder.name, node);
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-ink-2">
+      {restricted ? (
+        <SquareDashed size={11} aria-hidden className="shrink-0 text-ink-4" />
+      ) : (
+        <Avatar {...(holder.avatar ? { src: holder.avatar } : {})} name={name} size={14} pattern={personPattern(holder.who)} />
+      )}
+      <span className="truncate">{name}</span>
+      <NodeChip node={node} compact />
+      {restricted && <span className="shrink-0 text-[11px] text-ink-4">{t("access.user")}</span>}
+      {canRevoke && (
+        <Tip label={t("bar.revokePerm")} side="top">
+          <button
+            type="button"
+            aria-label={t("bar.revokePerm")}
+            disabled={revoking}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRevoke();
+            }}
+            className="g-press -mr-0.5 grid size-4 shrink-0 place-items-center rounded-sm text-ink-4 hover:g-picked-in hover:text-ink disabled:opacity-40"
+          >
+            <X size={10} aria-hidden />
+          </button>
+        </Tip>
+      )}
+    </span>
+  );
+}
+
 /** One agent's group in the panel: its row, then its tasks. The row itself only folds its tasks
  *  (none, it is no key at all); going to its message and stopping it are keys of their own at its
  *  right (kumo + Neon, 2026-11-26: the whole row a jump was too easy to press). */
@@ -397,6 +442,7 @@ function Group({
   const [revoking, setRevoking] = useState(false);
   const folds = w.tasks.length > 0;
   const rec = recordOf(w.a);
+  const node = useNode(w.a);
   const showPerms = replying && ((holders?.length ?? 0) > 0 || !!revoked);
   const revoke = async () => {
     setRevoking(true);
@@ -412,6 +458,7 @@ function Group({
     <>
       <MemberFace member={w.a.member} name={w.a.nick || w.a.name} avatar={w.a.avatar} agent={w.a.agent} node={w.a.node} size={18} />
       <span className="min-w-0 truncate font-medium text-ink">{w.a.nick || w.a.name}</span>
+      <NodeChip node={node} />
       {folds && <ChevronRight size={13} aria-hidden className={cn("-ml-1 shrink-0 text-ink-4 transition-transform duration-(--dur-2)", !shut && "rotate-90")} />}
       <span key={replying ? stageWord(stage) : "back"} className="g-fade min-w-0 shrink-[2] truncate text-sm text-ink-3">
         {replying ? stageWord(stage) : t("bar.back", { n: w.running })}
@@ -447,35 +494,8 @@ function Group({
           {holders && holders.length > 0 ? (
             holders.map((h) => {
               const mine = isSelfHolder(h.who, me, binds);
-              const restricted = h.role === "restricted";
               const canRevoke = mine && holders.length > 1;
-              return (
-                <span key={h.who} className="inline-flex min-w-0 max-w-full items-center gap-1 text-ink-2">
-                  {restricted ? (
-                    <SquareDashed size={11} aria-hidden className="shrink-0 text-ink-4" />
-                  ) : (
-                    <Avatar {...(h.avatar ? { src: h.avatar } : {})} name={h.name} size={14} pattern={personPattern(h.who)} />
-                  )}
-                  <span className="truncate">{h.name}</span>
-                  {restricted && <span className="shrink-0 text-[11px] text-ink-4">{t("access.user")}</span>}
-                  {canRevoke && (
-                    <Tip label={t("bar.revokePerm")} side="top">
-                      <button
-                        type="button"
-                        aria-label={t("bar.revokePerm")}
-                        disabled={revoking}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void revoke();
-                        }}
-                        className="g-press -mr-0.5 grid size-4 shrink-0 place-items-center rounded-sm text-ink-4 hover:g-picked-in hover:text-ink disabled:opacity-40"
-                      >
-                        <X size={10} aria-hidden />
-                      </button>
-                    </Tip>
-                  )}
-                </span>
-              );
+              return <TurnHolderChip key={h.who} holder={h} canRevoke={canRevoke} revoking={revoking} onRevoke={() => void revoke()} />;
             })
           ) : (
             <span className="text-ink-4">{t("bar.noPerm")}</span>

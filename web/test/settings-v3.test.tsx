@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
 import type { App, Login, Me, ServerLink } from "../src/api/types.gen";
 import { setLang, t } from "../src/i18n";
-import { linkAccessQ } from "../src/machineroster";
+import { linkAccessQ, peerLoginsQ } from "../src/machineroster";
 import { LinkDetail, SettingsWindow } from "../src/manage";
 import { setCarried } from "../src/store";
 import { PHONE } from "../src/ui";
@@ -212,11 +212,14 @@ describe("Settings v3 (S2)", () => {
     expect(document.body.textContent).toContain(t("bind.note"));
   });
 
-  test("New Link form opens from LinksPage header, drops both name inputs, picks one of three directions and gives Member only as asked", async () => {
+  test("New Link form opens from LinksPage AddItemRow, drops both name inputs, picks one of three directions and gives Member only as asked", async () => {
     const newLink = vi.spyOn(api, "newLink").mockResolvedValue({ ...OUT_LINK, id: "lk2", pairing: "pending" });
     const el = await draw(<SettingsWindow tab="links" theme="auto" setTheme={() => {}} />);
 
-    await click(el.querySelector<HTMLElement>(`button[aria-label="${t("link.add")}"]`)!);
+    // Add entry lives inside the Link list section rather than the top-right header.
+    const addRow = el.querySelector<HTMLElement>(`section[aria-label="Link"] [aria-label="${t("link.add")}"]`);
+    expect(addRow).not.toBeNull();
+    await click(addRow!);
     // Neither "名字" nor "在对方的名字" input exists in the simplified form.
     expect(el.querySelector(`input[aria-label="${t("term.name")}"]`)).toBeNull();
     expect(el.querySelector(`input[aria-label="${t("link.as")}"]`)).toBeNull();
@@ -435,5 +438,60 @@ describe("Settings v3 (S2)", () => {
     // Disconnected Lite Bash computer also greys its avatar in Settings › Lite Bash.
     await click(el.querySelector<HTMLElement>('[data-flip="settings:computers"]')!);
     expect(el.querySelector('[data-flip="item:computer:mac"] .grayscale')).not.toBeNull();
+  });
+
+  test("LinksPage places LAN direct collapsed below Link list and hides raw direct IP behind route tooltip", async () => {
+    const directLink: ServerLink = { ...OUT_LINK, path: "direct", latency: 3, via: { addr: "192.168.50.12", if: "en0" } };
+    const appsPayload = { apps: [HOST, MAC, PEER], logins: LOGINS, invites: [], links: [directLink] };
+    queryClient.setQueryData(["apps"], appsPayload);
+    vi.spyOn(api, "apps").mockResolvedValue(appsPayload as never);
+    queryClient.setQueryData(["settings"], {
+      linkDirect: {
+        on: true,
+        anynet: false,
+        nets: [{ gw: "192.168.50.1", name: "Kumo-Office-5G" }],
+        current: [{ gw: "192.168.50.1", name: "Kumo-Office-5G", addrs: ["192.168.50.0/24"], if: "en0" }],
+      },
+    });
+
+    const el = await draw(<SettingsWindow tab="links" theme="auto" setTheme={() => {}} />);
+
+    // Link list section appears before LAN direct summary, and raw CIDR is collapsed by default.
+    const linkSection = el.querySelector('section[aria-label="Link"]')!;
+    const lanToggle = el.querySelector<HTMLButtonElement>(`button[aria-label="${t("link.allowNet")}"]`)!;
+    expect(lanToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(linkSection.compareDocumentPosition(lanToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(el.textContent).toContain(t("link.directAllowed", { n: 1 }));
+    expect(el.textContent).not.toContain("192.168.50.0/24");
+
+    // Expanding LAN direct reveals human-readable network name with CIDR as secondary metadata.
+    await click(lanToggle);
+    expect(el.textContent).toContain("Kumo-Office-5G");
+    expect(el.textContent).toContain("192.168.50.0/24");
+
+    // Unfolding the direct Link card shows concise latency text without dumping raw IP inline.
+    const card = linkSection.querySelector<HTMLElement>('[aria-label="StarFX-GServ"]')!;
+    await click(card.querySelector<HTMLElement>('[role="button"]'));
+    expect(el.textContent).toContain(t("link.directMs", { ms: 3 }));
+    expect(el.textContent).not.toContain("192.168.50.12");
+  });
+
+  test("MembersPage clarifies remote access direction and counts merged live peer logins", async () => {
+    const liveLogins = [
+      { id: "alice", name: "Alice" },
+      { id: "bob", name: "Bob" },
+      { id: "carol", name: "Carol" },
+    ];
+    queryClient.setQueryData(peerLoginsQ("ir_starfx").queryKey, liveLogins);
+    vi.spyOn(api, "nodeLogins").mockResolvedValue(liveLogins as Login[]);
+
+    const el = await draw(<SettingsWindow tab="members" theme="auto" setTheme={() => {}} />);
+    const card = el.querySelector<HTMLElement>('[data-flip="item:m:lk1"]')!;
+    expect(card.textContent).toContain(t("members.fromPeer", { name: "StarFX-GServ" }));
+    expect(card.textContent).toContain(t("members.accessLocal"));
+    expect(card.textContent).toContain(t("manage.count", { n: 3 }));
+
+    await click(card.querySelector<HTMLElement>('[role="button"]'));
+    expect(card.querySelectorAll('[data-member^="ir_starfx/"]')).toHaveLength(3);
   });
 });

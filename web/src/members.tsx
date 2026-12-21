@@ -620,32 +620,15 @@ export const keepInviteRow = (r: Row) => keep(INVITE_HARNESS, JSON.stringify(r.h
 /** A row as an invite says it. */
 export const grantOfRow = (r: Row) => ({ admin: r.admin, all: r.all, guilds: r.all ? [] : r.guilds, harness: r.harness });
 
-/** A Link's member page: per-person cards with no Link-level ceiling; lists all peer logins
- *  (fetched live from the peer when online, merged with cached logins and explicit roster rows)
- *  plus an inline add control for offline or 3-hop logins. */
-export function LinkMembers({
-  l,
-  peerLogins,
-  manage = false,
-}: {
-  l: ServerLink;
-  peerLogins: Login[];
-  manage?: boolean;
-}) {
-  const meNode = useMe().data?.node ?? "";
+/** Merges cached peer logins, live peer logins (when online), and explicit roster rows
+ *  for a Link into one deduplicated person list so card header counts match expanded rows. */
+export function useLinkPeople(l: ServerLink, peerLogins: Login[], online = true) {
   const machine = "link:" + l.id;
-  const allGroups = useShownGroups();
   const rows = useRows(machine);
-  const may = useEditor();
   const peerNode = l.app ?? "";
-  const { data: livePeerLogins } = useQuery({ ...peerLoginsQ(peerNode), enabled: !!peerNode });
-  const [adding, setAdding] = useState(false);
-  const [input, setInput] = useState("");
-
+  const { data: livePeerLogins } = useQuery({ ...peerLoginsQ(peerNode), enabled: !!peerNode && online });
   const wildcardWho = peerNode ? `${peerNode}/*` : "";
-  const rawWild = wildcardWho ? rowOf(rows.get(wildcardWho)) : undefined;
 
-  // Merge live peer logins, locally cached peer logins, and explicit roster entries (excluding wildcard).
   const byWho = new Map<string, { who: string; name: string; avatar?: string }>();
   for (const p of peerLogins) {
     if (!peerNode || !isPersonLogin(peerNode, p.id)) continue;
@@ -663,7 +646,30 @@ export function LinkMembers({
     const login = slash > 0 ? u.who.slice(slash + 1) : u.who;
     byWho.set(u.who, { who: u.who, name: login });
   }
-  const people = [...byWho.values()];
+  return { people: [...byWho.values()], byWho, rows, wildcardWho };
+}
+
+/** A Link's member page: per-person cards with no Link-level ceiling; lists all peer logins
+ *  (fetched live from the peer when online, merged with cached logins and explicit roster rows)
+ *  plus an inline add control for offline or 3-hop logins. */
+export function LinkMembers({
+  l,
+  peerLogins,
+  manage = false,
+}: {
+  l: ServerLink;
+  peerLogins: Login[];
+  manage?: boolean;
+}) {
+  const meNode = useMe().data?.node ?? "";
+  const allGroups = useShownGroups();
+  const may = useEditor();
+  const peerNode = l.app ?? "";
+  const { people, byWho, rows, wildcardWho } = useLinkPeople(l, peerLogins);
+  const [adding, setAdding] = useState(false);
+  const [input, setInput] = useState("");
+
+  const rawWild = wildcardWho ? rowOf(rows.get(wildcardWho)) : undefined;
 
   const writePerson = (targetWho: string, nextRow: Row) => {
     if (rawWild && wildcardWho) {

@@ -86,6 +86,7 @@ import { useOver } from "../../keepover";
 import { runsAhead, ScriptMenu, ScriptPop, useScripts, type ScriptPage } from "./script";
 import { useFacePop } from "../facepop";
 import { farNode, isFar, nodeIn } from "../../node";
+import { NodeChip, useNode } from "../../nodebadge";
 import { agentID, CAN_ALL, CAN_NONE, canOf, localSession, pairOf, personPattern, recordID, recordOf, who as whoIs, type Can } from "../../who";
 import { nodeRowOf, nodeRowsRead, useNodeRow } from "../../noderows";
 
@@ -1135,6 +1136,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   const runningNode = useCarriedPick<LiveSession, LiveSession["node"] | undefined>(remote ? "session:" + remote : null, (st) => st?.node);
   const remoteAgent = useCarriedPick<LiveSession, LiveSession["agent"] | undefined>(remote ? "session:" + remote : null, (st) => st?.agent);
   const color = useAgentColor(a?.kind === "agent" ? { session: a.session, member: agentID(a), node: a.node } : undefined);
+  const agentNode = useNode(a?.kind === "agent" ? (now ?? { member: agentID(a), node: runningNode || a.runningNode || a.node }) : undefined);
   const msgs = g.lines.flatMap((l) => (l.m ? [l.m] : []));
   // The channel's events (and a line of no one's), drawn by their kind, whoever did them.
   if (g.events || a?.kind === "none") return <EventLines msgs={msgs} channel={channel} may={may} />;
@@ -1184,6 +1186,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
         <div data-lead="" className={cn("relative flex min-h-(--text-xs--line-height) min-w-0 items-center gap-1.5", g.bare && "hidden")}>
           {/* Its colour, its session's tag, a stroke over its name (colors.tsx Marked): agents of one model told apart (kumo, 2026-12-08). */}
           <Marked color={color} className="chat-sender-name max-w-[40%] shrink-0 font-medium text-ink-2">{now?.nick || a.nick}</Marked>
+          <NodeChip node={agentNode} />
           <span className="min-w-0 truncate text-xs text-ink-4">{/* What it runs as now; that not known just now (its kind's name alone: its state between
               two turns, a limit hit), what its message says it ran as, not the bare kind: the
               line shortened and the row jumped (kumo, 2026-11-25). */}
