@@ -92,7 +92,7 @@ func (s *Server) receivedGrant(c caller, app string) (store.Access, bool) {
 	}
 	var wildcard store.Access
 	for _, u := range a.Users {
-		all := u.All || (u.Harness == nil && (u.Admin || u.Bash) && len(u.Guilds) == 0)
+		all := u.All || (a.All && u.Harness == nil && (u.Admin || u.Bash) && len(u.Guilds) == 0)
 		harness := u.Harness
 		// Keep older providers that predate MachineMember.Harness (e.g. b.ebb858b on
 		// codex-a/b/c) working in the receiver's view; providers themselves read DB rows directly.
@@ -182,7 +182,7 @@ func (s *Server) linkAccess(l serverlink.Link) (api.LinkAccess, error) {
 	// A bound pair's login there with no row of its own: by its pair (docs/link.md "账号绑定").
 	for _, b := range s.bindRows() {
 		if _, had := a.Users[b.There]; b.State == store.BindBound && b.Peer == l.App && !had {
-			if g := s.linkGrant(l, gate.Identity{Self: s.self, Node: true, App: l.App, Login: strings.TrimPrefix(b.There, l.App+"/")}, true); g.All || len(g.Guilds) > 0 || hasOfferedHarness(l, g) {
+			if g := s.linkGrant(l, gate.Identity{Self: s.self, Node: true, App: l.App, Login: strings.TrimPrefix(b.There, l.App+"/")}, true); g.Admin || g.Bash || g.All || len(g.Guilds) > 0 || hasOfferedHarness(l, g) {
 				out.Users = append(out.Users, accessMember(b.There, g))
 			}
 		}

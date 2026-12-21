@@ -157,13 +157,15 @@ func Higher(a, b Grant) Grant {
 	return out
 }
 
-// FromHost is a host grant as a Link roster has it: the Master's is Admin[Bash], the others the
-// same tier (a Link has no Master).
+// FromHost is a host grant as a Link roster has it: the Master's is Admin[Bash], the others keep
+// their Admin/Bash/ShareLink role without leaking local folder groups or Harness onto the Link.
+// Which folder groups and Harnesses cross a Link is configured exclusively on the Link's own
+// member rows (link:<id>).
 func FromHost(master bool, g Grant) Grant {
 	if master {
-		return Grant{Admin: true, Bash: true, All: true, Harness: []string{api.AllHarness}, ShareLink: true}
+		return Grant{Admin: true, Bash: true, ShareLink: true}
 	}
-	return g
+	return Grant{Admin: g.Admin, Bash: g.Bash, ShareLink: g.ShareLink}
 }
 
 // ToHost is a Link roster grant as the host has it: the member's own folder groups and Harness
