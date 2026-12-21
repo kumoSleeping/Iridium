@@ -225,6 +225,7 @@ export const en: Dict = {
   "status.needsWho": "{who} {text}",
   "reply.notWoken": "Not woken",
   "reply.working": "Working in the background",
+  "reply.edit": "Edit before sending",
   "reply.done": "Done",
   "status.error": "Error",
   "status.starting": "Starting",

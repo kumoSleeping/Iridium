@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "../src/api/client";
+import type { ChannelMembers } from "../src/api/types.gen";
 import { ReplyActions } from "../src/chat/channel/actions";
 import { msgOf } from "../src/chat/channel/lib";
 import { upsert } from "../src/chat/channel/rows";
@@ -18,6 +19,7 @@ function mount(ui: React.ReactElement) {
   const root = createRoot(host);
   act(() => root.render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>));
   return {
+    qc,
     host,
     unmount: () => {
       act(() => root.unmount());
@@ -93,38 +95,51 @@ describe("ReplyActions", () => {
     expect(waitFooter.innerHTML).not.toContain("border-need");
     expect(host.querySelector("[data-need-done]")).not.toBeNull();
 
-    // Click send callback line -> has underline when active, sends configured text, drops underline once sent
     const sendBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
       b.textContent?.includes("方案 A"),
     )!;
-    expect(sendBtn.querySelector("span")?.className).toContain("underline");
     await act(async () => {
       sendBtn.click();
     });
     expect(sendSpy).toHaveBeenCalledWith("ch1", "按方案 A 执行");
-    expect(sendBtn.querySelector("span")?.className).not.toContain("underline");
-
     expect(sendSpy).toHaveBeenCalledTimes(1);
 
     unmount();
   });
 
-  test("a quick reply wakes the linked author by ID only when needed", async () => {
+  test.each([
+    { nick: "Alpha", from: "home/*", text: "Yes & go", mention: false },
+    { nick: "Alpha", from: "home/other", text: "Yes & go", mention: true },
+    { nick: "Alpha", from: "home/other", text: "@Alpha go", mention: false },
+    { nick: undefined, from: "home/other", text: "Yes & go", mention: true },
+  ])("send and edit address the linked author only when needed ($nick, $from, $text)", async ({ nick, from, text, mention }) => {
     const send = vi.spyOn(api, "send").mockResolvedValue({ input: "in1" });
+    const onFill = vi.fn();
     const author = "peer/agent:s1";
-    vi.spyOn(api, "members").mockResolvedValue({
+    const { qc, host, unmount } = mount(
+      <ReplyActions
+        channel="ch3" author={author} active may agents={[]} onFill={onFill}
+        buttons={[{ type: "send", label: "Go", text }]}
+      />,
+    );
+    qc.setQueryData<ChannelMembers>(["members", "ch3"], {
       channel: "ch3", joined: true, apps: [], logins: [], me: "home/kumo",
-      members: [{ member: author, nick: "Alpha", on: [{ message: { from: ["home/other"] } }] }],
+      members: [
+        { member: "home/agent:s1", name: "Codex", on: [{ message: { from: ["*"] } }] },
+        { member: author, name: "Codex", nick, on: [{ message: { from: [from] } }] },
+      ],
     });
-    for (const text of ["Yes & go", "@Alpha go"]) {
-      const { host, unmount } = mount(
-        <ReplyActions channel="ch3" author={author} active may agents={[]} buttons={[{ type: "send", label: "Go", text }]} />,
-      );
-      await act(async () => host.querySelector("button")!.click());
-      unmount();
-    }
-    expect(send.mock.calls[0]?.[5]).toBe('<at id="peer/agent:s1"/> Yes &amp; go');
-    expect(send).toHaveBeenLastCalledWith("ch3", "@Alpha go");
+
+    // Editing must reach the composer during the tap, with unescaped text.
+    host.querySelector<HTMLButtonElement>("[data-reply-edit]")!.click();
+    expect(onFill).toHaveBeenCalledExactlyOnceWith(mention ? '<at id="peer/agent:s1"/> Yes & go' : text);
+    expect(send).not.toHaveBeenCalled();
+
+    const button = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Go")!;
+    await act(async () => button.click());
+    if (mention) expect(send.mock.calls[0]?.[5]).toBe('<at id="peer/agent:s1"/> Yes &amp; go');
+    else expect(send).toHaveBeenCalledWith("ch3", text);
+    unmount();
   });
 
   test("handed to agents: a line each, → face name, 未唤醒 where not woken; nothing for a person", () => {

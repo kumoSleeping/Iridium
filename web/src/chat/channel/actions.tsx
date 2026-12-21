@@ -3,7 +3,7 @@
 // docs/channels.md "唤醒"): one line "→ face name" each, nothing for a person to press or tick;
 // greyed, the name struck, 未唤醒, where it was not woken.
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, CornerDownRight, LoaderCircle } from "lucide-react";
+import { ArrowRight, Check, CornerDownRight, LoaderCircle, Pencil } from "lucide-react";
 import { useState } from "react";
 import { api, type ReplyButton, type WaitNote, type WaitWho } from "../../api/client";
 import type { ChannelMembers, Color } from "../../api/types.gen";
@@ -17,8 +17,17 @@ import { errText, toast } from "../../toast";
 import { cn, needForMe, Tip } from "../../ui";
 import { who } from "../../who";
 import { MemberFace } from "./face";
-import { nickSpans, type AgentRow } from "./lib";
+import { atWords, nickSpans, type AgentRow } from "./lib";
 import { fromOf, wakesFor } from "./scripts";
+
+const replyText = (b: ReplyButton) => (b.text || b.label).trim();
+
+function needsMention(members: ChannelMembers | undefined, author: string, text: string, viewer?: string): boolean {
+  if (!members) return false;
+  const target = members.members.find((m) => m.member === author);
+  const nick = target?.nick || target?.name;
+  return !!target && !wakesFor(fromOf(target.on ?? []), members.me ?? viewer) && !(nick && nickSpans(text, [nick]).length);
+}
 
 function WaitTargetTag({ target, agents, asleep }: { target: WaitWho; agents: AgentRow[]; asleep?: boolean }) {
   const isAgentTarget = target.kind === "agent";
@@ -36,9 +45,9 @@ function WaitTargetTag({ target, agents, asleep }: { target: WaitWho; agents: Ag
   const color: Color | undefined = liveColor ?? (isColor(target.color) ? target.color : undefined);
   const label = matched?.nick || target.name;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1">
-      {target.id && (
-        <span className={cn("inline-flex shrink-0", asleep && "opacity-45")}>
+    <span className={cn("inline-flex min-w-0 items-center", isAgentTarget ? "gap-1" : "gap-1.5")}>
+      {target.id ? (
+        <span className={cn("inline-flex shrink-0", !isAgentTarget && "size-[15px] items-center justify-center", asleep && "opacity-45")}>
           <MemberFace
             member={target.id}
             name={label}
@@ -48,7 +57,7 @@ function WaitTargetTag({ target, agents, asleep }: { target: WaitWho; agents: Ag
             size={14}
           />
         </span>
-      )}
+      ) : !isAgentTarget && <span className="size-[15px] shrink-0" aria-hidden />}
       {asleep ? (
         <span className="truncate font-medium text-ink-4 line-through">{label}</span>
       ) : isAgentTarget && color ? (
@@ -70,6 +79,7 @@ export function ReplyActions({
   active,
   may,
   agents,
+  onFill,
 }: {
   channel: string;
   author: string;
@@ -78,6 +88,7 @@ export function ReplyActions({
   active: boolean;
   may: boolean;
   agents: AgentRow[];
+  onFill?: (words: string) => void;
 }) {
   const qc = useQueryClient();
   const me = useMe();
@@ -109,16 +120,14 @@ export function ReplyActions({
   // no local session row, so address the button's author by full member ID.
   const post = async (text: string) => {
     const members = await qc.ensureQueryData<ChannelMembers>({ queryKey: ["members", channel], queryFn: () => api.members(channel) });
-    const target = members.members.find((m) => m.member === author);
-    const nick = target?.nick || target?.name;
-    const mention = target && !wakesFor(fromOf(target.on ?? []), members.me ?? viewer) && !(nick && nickSpans(text, [nick]).length);
+    const mention = needsMention(members, author, text, viewer);
     const go = () => mention ? api.command(channel, author, text) : api.send(channel, text);
     await (row?.needs ? optimisticClearNeed(channel, go) : go());
   };
 
   const sendReply = async (idx: number, b: ReplyButton) => {
     if (!may || !active || sendingIdx !== null || sentIdx !== null) return;
-    const text = (b.text || b.label).trim();
+    const text = replyText(b);
     if (!text) return;
     setSendingIdx(idx);
     try {
@@ -132,68 +141,84 @@ export function ReplyActions({
   };
 
   return (
-    <div className="mt-2.5 flex flex-col gap-2" data-reply-actions="">
-      {list.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {list.map((b, i) => {
-            const busy = sendingIdx === i;
-            const picked = sentIdx === i;
-            const enabled = may && active && sentIdx === null && sendingIdx === null;
-            const preview = b.text && b.text !== b.label ? b.text : undefined;
-            const btn = (
-              <button
-                key={`send-${i}-${b.label}`}
-                type="button"
-                disabled={!enabled}
-                onClick={() => void sendReply(i, b)}
-                className={cn(
-                  "group/cb inline-flex w-fit max-w-full items-start gap-1.5 rounded-sm py-0.5 text-left text-sm leading-[1.55] transition-[color,opacity] duration-(--dur-1) outline-none focus-visible:ring-2 focus-visible:ring-ink/25 pointer-coarse:py-1",
-                  enabled
-                    ? "cursor-pointer text-ink"
-                    : picked
-                      ? "cursor-default text-ink-2"
-                      : "cursor-default text-ink-3 opacity-45",
-                )}
-              >
-                {busy ? (
-                  <LoaderCircle size={13} className="mt-[4px] shrink-0 animate-spin text-ink-3" aria-hidden />
-                ) : picked ? (
-                  <Check size={13} className="mt-[4px] shrink-0 text-ink-2" aria-hidden />
-                ) : (
-                  <CornerDownRight
-                    size={13}
-                    className={cn(
-                      "mt-[4px] shrink-0 transition-[color,transform] duration-(--dur-1)",
-                      enabled ? "text-ink-4 group-hover/cb:translate-x-[1.5px] group-hover/cb:text-ink-2" : "text-ink-4",
-                    )}
-                    aria-hidden
-                  />
-                )}
-                <span
+    <div data-reply-actions="" className="mt-2.5 flex flex-col gap-0.5">
+      {list.map((b, i) => {
+        const busy = sendingIdx === i;
+        const picked = sentIdx === i;
+        const enabled = may && active && sentIdx === null && sendingIdx === null;
+        const preview = b.text && b.text !== b.label ? b.text : undefined;
+        const btn = (
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => void sendReply(i, b)}
+            className={cn(
+              "relative inline-flex min-w-0 items-start gap-1.5 rounded-l-sm px-1.5 py-[3px] last:rounded-r-sm text-left text-sm leading-[1.55] transition-[color,opacity] duration-(--dur-1) outline-none focus-visible:ring-2 focus-visible:ring-ink/25",
+              enabled
+                ? "cursor-pointer text-ink pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-px"
+                : picked
+                  ? "cursor-default text-ink-2"
+                  : "cursor-default text-ink-3 opacity-45",
+            )}
+          >
+            <span className="mt-[3px] grid size-[15px] shrink-0 place-items-center">
+              {busy ? (
+                <LoaderCircle size={13} className="animate-spin text-ink-3" aria-hidden />
+              ) : picked ? (
+                <Check size={13} className="text-ink-2" aria-hidden />
+              ) : (
+                <CornerDownRight
+                  size={13}
                   className={cn(
-                    "min-w-0 break-words",
-                    enabled &&
-                      "underline decoration-ink-4 decoration-1 underline-offset-[3.5px] transition-[text-decoration-color] duration-(--dur-1) group-hover/cb:decoration-ink",
+                    "text-ink-4 transition-[color,translate] duration-(--dur-1)",
+                    enabled && "group-hover/cb:translate-x-[1.5px] group-hover/cb:text-ink-2",
                   )}
+                  aria-hidden
+                />
+              )}
+            </span>
+            <span className="min-w-0 break-words">{b.label}</span>
+          </button>
+        );
+        return (
+          <div
+            key={`send-${i}-${b.label}`}
+            className={cn(
+              "group/cb -mx-1.5 flex w-fit max-w-full rounded-md transition-colors duration-(--dur-1)",
+              enabled && "hover:g-picked",
+            )}
+          >
+            {preview ? <Tip label={preview}>{btn}</Tip> : btn}
+            {enabled && onFill && (
+              <Tip label={t("reply.edit")}>
+                <button
+                  type="button"
+                  data-reply-edit=""
+                  aria-label={t("reply.edit")}
+                  onClick={() => {
+                    const text = replyText(b);
+                    if (!text) return;
+                    // Keep focus in the tap that opens the keyboard. The channel already has its members.
+                    const members = qc.getQueryData<ChannelMembers>(["members", channel]);
+                    const mention = needsMention(members, author, text, viewer);
+                    onFill(mention ? `${atWords(author)} ${text}` : text);
+                  }}
+                  className="g-press inline-flex w-6 shrink-0 items-start justify-center rounded-r-sm pt-[7px] text-ink-3 opacity-0 transition-[opacity,background-color,color] duration-(--dur-1) outline-none group-hover/cb:opacity-100 group-focus-within/cb:opacity-100 hover:g-picked hover:text-ink focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ink/25 pointer-coarse:opacity-100"
                 >
-                  {b.label}
-                </span>
-              </button>
-            );
-            return preview ? (
-              <Tip key={`send-${i}-${b.label}`} label={preview}>
-                {btn}
+                  <Pencil size={12} aria-hidden />
+                </button>
               </Tip>
-            ) : (
-              btn
-            );
-          })}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })}
 
       {wait?.working && active && (
-        <div data-working-footer="" className="flex min-w-0 items-center gap-1.5 text-xs leading-snug text-ink-3">
-          <CornerDownRight size={12} className="shrink-0 text-ink-4" aria-hidden />
+        <div
+          data-working-footer=""
+          className={cn("flex min-w-0 items-center gap-1.5 text-xs text-ink-3", list.length ? "py-[3px] leading-[1.55]" : "leading-snug")}
+        >
+          <CornerDownRight size={12} className={cn("shrink-0 text-ink-4", list.length > 0 && "size-[15px] p-[1.5px]")} aria-hidden />
           <span className="min-w-0 truncate">{t("reply.working")}</span>
         </div>
       )}
@@ -201,9 +226,8 @@ export function ReplyActions({
       {wait && !wait.working && hasPersonTarget && (
         <div
           data-wait-footer=""
-          className="group/wait flex min-w-0 items-center gap-1.5 text-xs leading-snug text-ink-3"
+          className="group/wait flex min-w-0 items-center gap-1.5 py-[3px] text-xs leading-[1.55] text-ink-3"
         >
-          <CornerDownRight size={12} className="shrink-0 text-ink-4" aria-hidden />
           {shownPeople.length > 0 ? (
             <span className="inline-flex min-w-0 shrink-0 items-center gap-1">
               {shownPeople.slice(0, 3).map((wt, i) => (
@@ -213,7 +237,9 @@ export function ReplyActions({
                 </span>
               ))}
             </span>
-          ) : null}
+          ) : (
+            <span className="size-[15px] shrink-0" aria-hidden />
+          )}
           <span className="min-w-0 truncate">{wait.text}</span>
           {waitActive && may && (
             <Tip label={t("menu.markDone")}>
@@ -242,9 +268,11 @@ export function ReplyActions({
             key={`${wt.id ?? wt.name}-${i}`}
             data-to-agent=""
             data-asleep={asleep || undefined}
-            className={cn("flex min-w-0 items-center gap-1.5 text-xs leading-snug", asleep ? "text-ink-4" : "text-ink-3")}
+            className={cn("flex min-w-0 items-center gap-1.5 py-[3px] text-xs leading-[1.55]", asleep ? "text-ink-4" : "text-ink-3")}
           >
-            <ArrowRight size={12} className="shrink-0 text-ink-4" aria-hidden />
+            <span className="grid size-[15px] shrink-0 place-items-center">
+              <ArrowRight size={12} className="text-ink-4" aria-hidden />
+            </span>
             <WaitTargetTag target={wt} agents={agents} asleep={asleep} />
             {asleep && <span className="shrink-0">{t("reply.notWoken")}</span>}
           </div>

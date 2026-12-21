@@ -225,6 +225,7 @@ export const zh = {
   "status.needsWho": "{who} {text}",
   "reply.notWoken": "未唤醒",
   "reply.working": "后台进行中",
+  "reply.edit": "填入编辑",
   "reply.done": "完成",
   "status.error": "出错",
   "status.starting": "启动中",
