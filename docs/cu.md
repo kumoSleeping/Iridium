@@ -45,7 +45,7 @@
 | 后台输入文本 | 后台 `CGEvent` Unicode；非首窗受限时对可编辑控件回退 `AXSelectedText` / `AXValue`（`ax_value`） | 现代框架（Chromium/Electron/UWP/WinUI3/WPF）走 **UIA3 `ValuePattern`**（`uia_value`）；经典 Win32 走 `WM_CHAR` / `WM_PASTE` | 优先 **AT-SPI2 `EditableText`**（`atspi_text`，解决 GTK/Wayland 打字）；否则 X11 键盘事件 |
 | 后台鼠标/拖动/滚轮 | `CGEventPostToPid` + AppKit `subtype 1/2` 激活（不抬窗、不加 `(-1,-1)` 预点击） | 现代框架滚轮可走 UIA3 `ScrollPattern`；其余走 `PostMessage`（遇 UAC/UIPI 直接报错） | X11 未遮挡走 **免 root MPX + `XTestFakeDevice*`**（`mpx_xtest`，不碰主光标）；遮挡走 `XSendEvent`。Wayland wlroots 走 **`ext-transient-seat-v1` + `zwlr_virtual_pointer_v1`**（`wayland_seat`） |
 | 快捷键 | `CGEventPostToPid`（带修饰键时序） | `PostMessage`（读实时 `GetAsyncKeyState` 的程序受限） | X11 键盘事件；Wayland Hyprland 走 `hyprctl dispatch sendshortcut`（`hyprland_shortcut`） |
-| 隔离画布（`display up`） | `CGVirtualDisplay` + PiP 浮窗 | Win32 隔离桌面 `CreateDesktopW`（配合 `LaunchOnIsolatedDesktop` 启动隔离进程） | 按优先级自动拉起 `gamescope` / `labwc` headless / `weston` headless / `Xvfb` / `xpra` |
+| 隔离画布（`display up`） | `CGVirtualDisplay` + PiP 浮窗（未指定 `--width`/`--height` 时默认跟随主屏逻辑分辨率、HiDPI、刷新率与物理尺寸，避免首次镜像切换导致主屏重绘缩放） | Win32 隔离桌面 `CreateDesktopW`（默认 `1600×1000`，配合 `LaunchOnIsolatedDesktop` 启动隔离进程） | 按优先级自动拉起 `gamescope` / `labwc` headless / `weston` headless / `Xvfb` / `xpra`（默认 `1600×1000`） |
 | 跨平台浏览器特化（可选） | 目标进程自带 `--remote-debugging-port` 或显式设置 `ICU_CDP_PORT`/`ICU_CDP_URL`（仅限回环）时，透明走 **CDP**（支持后台 CSS `:hover`、自定义 DOM 菜单、遮挡截屏与快捷键） | 同左 | 同左 |
 
 ---

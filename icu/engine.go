@@ -262,16 +262,12 @@ func (e *Engine) findWindow(query string) (Window, error) {
 }
 
 // DisplayUp starts (or returns) the session's isolated virtual display.
+// Non-positive width and height leave sizing to the platform backend (macOS matches the
+// current main display mode; Windows and Linux default to 1600x1000).
 func (e *Engine) DisplayUp(width, height int, hiDPI, pip bool) (VirtualDisplayInfo, error) {
 	vb, ok := e.backend.(VirtualDisplayBackend)
 	if !ok {
 		return VirtualDisplayInfo{}, fmt.Errorf("virtual display is not supported on %s", runtime.GOOS)
-	}
-	if width <= 0 {
-		width = 1600
-	}
-	if height <= 0 {
-		height = 1000
 	}
 	return vb.StartVirtualDisplay(e.opts.SessionDir, width, height, hiDPI, pip)
 }

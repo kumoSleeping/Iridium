@@ -44,6 +44,10 @@ type darwinVDispAPI struct {
 	displayVendorNumber   func(display uint32) uint32
 	displayModelNumber    func(display uint32) uint32
 	displaySerialNumber   func(display uint32) uint32
+	displayScreenSize     func(display uint32) cgSize
+	displayModeWidth      func(mode uintptr) uintptr
+	displayModeHeight     func(mode uintptr) uintptr
+	displayModeRefresh    func(mode uintptr) float64
 	beginDisplayConfig    func(cfg *uintptr) int32
 	configDisplayMirror   func(cfg uintptr, display uint32, master uint32) int32
 	configDisplayOrigin   func(cfg uintptr, display uint32, x, y int32) int32
@@ -90,6 +94,10 @@ func loadVDispAPI() (*darwinVDispAPI, error) {
 		purego.RegisterLibFunc(&api.displayVendorNumber, cg, "CGDisplayVendorNumber")
 		purego.RegisterLibFunc(&api.displayModelNumber, cg, "CGDisplayModelNumber")
 		purego.RegisterLibFunc(&api.displaySerialNumber, cg, "CGDisplaySerialNumber")
+		purego.RegisterLibFunc(&api.displayScreenSize, cg, "CGDisplayScreenSize")
+		purego.RegisterLibFunc(&api.displayModeWidth, cg, "CGDisplayModeGetWidth")
+		purego.RegisterLibFunc(&api.displayModeHeight, cg, "CGDisplayModeGetHeight")
+		purego.RegisterLibFunc(&api.displayModeRefresh, cg, "CGDisplayModeGetRefreshRate")
 		purego.RegisterLibFunc(&api.beginDisplayConfig, cg, "CGBeginDisplayConfiguration")
 		purego.RegisterLibFunc(&api.configDisplayMirror, cg, "CGConfigureDisplayMirrorOfDisplay")
 		purego.RegisterLibFunc(&api.configDisplayOrigin, cg, "CGConfigureDisplayOrigin")
@@ -110,12 +118,6 @@ func loadVDispAPI() (*darwinVDispAPI, error) {
 // RunVirtualDisplayDaemon instantiates a macOS CGVirtualDisplay and keeps it alive until ctx
 // is cancelled or the user closes the optional floating PiP monitor window.
 func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip bool, metaPath string) error {
-	if width <= 0 {
-		width = 1600
-	}
-	if height <= 0 {
-		height = 1000
-	}
 	api, err := loadVDispAPI()
 	if err != nil {
 		return err
@@ -126,6 +128,7 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 	}
 	origMainID := cg.mainDisplayID()
 	origMainBounds := cg.displayBounds(origMainID)
+	spec := resolveVirtualDisplaySpec(width, height, hiDPI, queryMainDisplayMode(cg, api, origMainID))
 
 	clsDesc := objc.GetClass("CGVirtualDisplayDescriptor")
 	clsMode := objc.GetClass("CGVirtualDisplayMode")
@@ -150,12 +153,9 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 	defer desc.Send(selRelease)
 
 	objc.Send[uintptr](desc, objc.RegisterName("setName:"), nameStr)
-	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsWide:"), uint32(width))
-	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsHigh:"), uint32(height))
-	// ~24" 16:10 physical dimensions in millimeters.
-	mmW := math.Round(float64(width) * 0.35)
-	mmH := math.Round(float64(height) * 0.35)
-	objc.Send[uintptr](desc, objc.RegisterName("setSizeInMillimeters:"), cgSize{W: mmW, H: mmH})
+	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsWide:"), uint32(spec.MaxPixelW))
+	objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsHigh:"), uint32(spec.MaxPixelH))
+	objc.Send[uintptr](desc, objc.RegisterName("setSizeInMillimeters:"), cgSize{W: spec.SizeMMW, H: spec.SizeMMH})
 	// Pick the lowest unused serial slot among active virtual displays so sequential sessions
 	// reuse slot 1 (allowing macOS to remember Extended placement without mirror renegotiation)
 	// while concurrent virtual displays receive distinct serials. Windows are explicitly
@@ -168,18 +168,14 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 		objc.Send[uintptr](desc, objc.RegisterName("setQueue:"), q)
 	}
 
-	modeW, modeH := width, height
 	hiDPIFlag := uint32(0)
-	if hiDPI {
-		// In HiDPI mode, maxPixels is 2x logical so macOS renders crisp 2x Retina matching the main display.
-		objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsWide:"), uint32(width*2))
-		objc.Send[uintptr](desc, objc.RegisterName("setMaxPixelsHigh:"), uint32(height*2))
+	if spec.HiDPI {
 		hiDPIFlag = 1
 	}
 	mode := objc.Send[objc.ID](
 		objc.Send[objc.ID](objc.ID(clsMode), selAlloc),
 		objc.RegisterName("initWithWidth:height:refreshRate:"),
-		uint64(modeW), uint64(modeH), float64(60.0),
+		uint64(spec.ModeW), uint64(spec.ModeH), spec.RefreshRate,
 	)
 	if mode == 0 {
 		return fmt.Errorf("failed to create CGVirtualDisplayMode")
@@ -296,6 +292,25 @@ func pickVirtualDisplaySerial(active []displayIdentity) uint32 {
 			return s
 		}
 	}
+}
+
+func queryMainDisplayMode(cg *darwinCG, api *darwinVDispAPI, mainID uint32) mainDisplayMode {
+	if mainID == 0 || cg == nil || api == nil {
+		return mainDisplayMode{}
+	}
+	var out mainDisplayMode
+	if m := cg.displayCopyMode(mainID); m != 0 {
+		defer cg.displayModeRelease(m)
+		out.LogicalW = int(api.displayModeWidth(m))
+		out.LogicalH = int(api.displayModeHeight(m))
+		out.PixelW = int(cg.displayModePixelW(m))
+		out.PixelH = int(cg.displayModePixelH(m))
+		out.RefreshRate = api.displayModeRefresh(m)
+	}
+	mm := api.displayScreenSize(mainID)
+	out.SizeMMW = mm.W
+	out.SizeMMH = mm.H
+	return out
 }
 
 func activeDisplayIdentities(cg *darwinCG, api *darwinVDispAPI) []displayIdentity {
