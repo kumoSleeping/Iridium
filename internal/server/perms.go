@@ -494,7 +494,7 @@ func (s *Server) filterSessions(c caller, l []api.Session) []api.Session {
 // stateFilter is an event stream's hub.Filter for a caller that does not see every session: the
 // list without the others, a session's own states as none.
 func (s *Server) stateFilter(c caller) func(key string, v []byte) []byte {
-	all := s.nonGuest(c)
+	all := s.nonGuest(c) && s.hasAll(c)
 	return func(key string, v []byte) []byte {
 		if all {
 			return v

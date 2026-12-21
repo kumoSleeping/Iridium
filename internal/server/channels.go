@@ -204,8 +204,8 @@ func (s *Server) inChannel(c caller, ch string) error {
 		return nil
 	case s.has(ch, c.App, c.Login):
 		return nil
-	case c.Web() && !c.byAgent() && !s.nonGuest(c) && s.entersHere(c, ch):
-		// A guest given the channel's folder group is one of its people, whoever they name
+	case c.Web() && !c.byAgent() && !s.hasAll(c) && s.entersHere(c, ch):
+		// One given the channel's folder group is one of its people, whoever they name
 		// (kumo, 2026-12-02: worked out, not written in).
 		return nil
 	}

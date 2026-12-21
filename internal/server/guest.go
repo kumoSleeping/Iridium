@@ -133,10 +133,11 @@ func coverOf(id string) string {
 	return id[:i] + "/*"
 }
 
-// wakeCheck: c may wake agent t, named or subscribed, by what it says in channel ch: one not a guest
-// as it may use t's session; anyone else, an agent of a channel it sees (mayWake).
+// wakeCheck: c may wake agent t, named or subscribed, by what it says in channel ch: one with
+// Bash and every group as it may use t's session; anyone else, an agent of a channel it sees
+// (mayWake).
 func (s *Server) wakeCheck(c caller, ch, t string) error {
-	if s.nonGuest(c) {
+	if s.nonGuest(c) && s.hasAll(c) {
 		if _, err := s.using(c, t); err != nil {
 			return err
 		}

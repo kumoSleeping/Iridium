@@ -1,8 +1,13 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
 	"testing"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -73,5 +78,69 @@ func TestHostHarnessDerivesBashWithinGroups(t *testing.T) {
 	}
 	if !s.panel(c) || !s.nonGuestAt(c, "in-mine") || s.nonGuestAt(c, "in-theirs") {
 		t.Fatal("管理成员 should manage while seeing only picked group's sessions")
+	}
+}
+
+// A member with Bash (non-empty Harness) restricted to picked groups must still be able to @-wake
+// agents inside its group's channels, and its event stream must stay filtered to its groups.
+func TestScopedBashMemberWakeAndStream(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorldAs(t, true)
+	l, s := w.l, w.l.s
+	who := s.personID(w.guest)
+	l.want(200, "socket", "PUT", grantPath(store.Host, who), api.MachineGrant{Guilds: []int64{w.groupA}, Harness: []string{api.AllHarness}}, nil)
+	c := w.guestCaller()
+	if a := s.can(c.Identity, store.Host); !a.Bash || a.All || !slices.Equal(a.Guilds, []int64{w.groupA}) {
+		t.Fatalf("scoped grant: %+v", a)
+	}
+
+	nick := s.ch.Name(w.helperA)
+	var out map[string]any
+	if code := w.sat('B', "message.create", map[string]any{"channel_id": w.a, "content": "@" + nick + " hello"}, &out); code != 200 {
+		t.Fatalf("@%s in groupA channel: got %d %v, want 200", nick, code, out)
+	}
+
+	// Out-of-group channel or out-of-channel agent stays refused.
+	if err := s.wakeCheck(c, w.b, w.helperB); !access.IsDenied(err) {
+		t.Fatalf("wakeCheck out-of-group: got %v, want denied", err)
+	}
+	if err := s.wakeCheck(c, w.a, w.helperB); !access.IsDenied(err) {
+		t.Fatalf("wakeCheck non-member agent: got %v, want denied", err)
+	}
+
+	// Kind restriction still applies when waking inside an allowed group.
+	l.want(200, "socket", "PUT", grantPath(store.Host, who), api.MachineGrant{Guilds: []int64{w.groupA}, Harness: []string{"codex"}}, nil)
+	if err := s.wakeCheck(c, w.a, w.helperA); !access.IsDenied(err) {
+		t.Fatalf("wakeCheck disallowed kind: got %v, want denied", err)
+	}
+	l.want(200, "socket", "PUT", grantPath(store.Host, who), api.MachineGrant{Guilds: []int64{w.groupA}, Harness: []string{api.AllHarness}}, nil)
+
+	// stateFilter must filter guilds, list, voice, and session:* for scoped Bash members.
+	filter := s.stateFilter(c)
+	allGuilds, _ := json.Marshal(api.Guilds{Guilds: []api.Workspace{{ID: w.groupA}, {ID: w.groupB}}, Folders: []api.FolderMark{{Path: l.work, Pinned: true}}})
+	var g api.Guilds
+	if err := json.Unmarshal(filter("guilds", allGuilds), &g); err != nil || len(g.Guilds) != 1 || g.Guilds[0].ID != w.groupA || len(g.Folders) != 0 {
+		t.Fatalf("stateFilter guilds: %+v (%v)", g, err)
+	}
+	ls, _ := s.m.List(context.Background())
+	rawList, _ := json.Marshal(ls)
+	var rows []api.Session
+	if err := json.Unmarshal(filter("list", rawList), &rows); err != nil {
+		t.Fatalf("stateFilter list unmarshal: %v", err)
+	}
+	if !slices.ContainsFunc(rows, func(x api.Session) bool { return x.ID == w.a }) ||
+		slices.ContainsFunc(rows, func(x api.Session) bool { return x.ID == w.b }) {
+		t.Fatalf("stateFilter list leaked or missed channel: %+v", rows)
+	}
+	rawVoice, _ := json.Marshal(map[string]any{strconv.FormatInt(w.groupA, 10): []any{}, strconv.FormatInt(w.groupB, 10): []any{}})
+	var voice map[string]any
+	if err := json.Unmarshal(filter("voice", rawVoice), &voice); err != nil || len(voice) != 1 || voice[strconv.FormatInt(w.groupA, 10)] == nil {
+		t.Fatalf("stateFilter voice: %+v (%v)", voice, err)
+	}
+	if got := string(filter("session:"+w.b, []byte(`{"id":"`+w.b+`"}`))); got != "null" {
+		t.Fatalf("stateFilter session:groupB = %s, want null", got)
+	}
+	if got := string(filter("session:"+w.a, []byte(`{"id":"`+w.a+`"}`))); got == "null" {
+		t.Fatal("stateFilter hid session:groupA")
 	}
 }
