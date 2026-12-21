@@ -100,20 +100,20 @@ type CUStreamPatch struct {
 
 // CUStreamHeader is the JSON header preceding raw image bytes in GET /v1/internal/cu/stream.
 type CUStreamHeader struct {
-	Seq      int64           `json:"seq"`
-	Kind     string          `json:"kind"` // "full", "patch", "keepalive", "error"
-	MIME     string          `json:"mime,omitempty"`
-	W        int             `json:"w,omitempty"`
-	H        int             `json:"h,omitempty"`
-	Host     string          `json:"host,omitempty"`
-	OS       string          `json:"os,omitempty"`
-	Target   string          `json:"target,omitempty"`
+	Seq       int64           `json:"seq"`
+	Kind      string          `json:"kind"` // "full", "patch", "keepalive", "error"
+	MIME      string          `json:"mime,omitempty"`
+	W         int             `json:"w,omitempty"`
+	H         int             `json:"h,omitempty"`
+	Host      string          `json:"host,omitempty"`
+	OS        string          `json:"os,omitempty"`
+	Target    string          `json:"target,omitempty"`
 	WindowID  uint32          `json:"windowId,omitempty"`
 	DisplayID uint32          `json:"displayId,omitempty"`
 	FPS       float64         `json:"fps,omitempty"`
-	Bytes    int             `json:"bytes,omitempty"`
-	Patches  []CUStreamPatch `json:"patches,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Bytes     int             `json:"bytes,omitempty"`
+	Patches   []CUStreamPatch `json:"patches,omitempty"`
+	Error     string          `json:"error,omitempty"`
 }
 
 // CUMark coordinates are pixels of the returned image.
@@ -140,19 +140,19 @@ type CUBox struct {
 // CUInput injects one low-latency interactive input or clipboard action on a host,
 // bypassing uimark detection and settle waits for direct human remote control.
 type CUInput struct {
-	Computer string   `json:"computer,omitempty"`
+	Computer  string   `json:"computer,omitempty"`
 	Kind      string   `json:"kind"` // "click", "down", "move", "up", "scroll", "key", "type", "paste", "copy"
 	WindowID  uint32   `json:"windowId,omitempty"`
 	DisplayID uint32   `json:"displayId,omitempty"`
-	X        float64  `json:"x,omitempty"`      // normalized 0..1 across target display/window
-	Y        float64  `json:"y,omitempty"`      // normalized 0..1 across target display/window
-	Button   string   `json:"button,omitempty"` // "left" (default), "right", "middle"
-	Count    int      `json:"count,omitempty"`  // 1 (default) or 2
-	DX       int      `json:"dx,omitempty"`     // horizontal wheel ticks
-	DY       int      `json:"dy,omitempty"`     // vertical wheel ticks (negative = down, positive = up)
-	Key      string   `json:"key,omitempty"`    // key name or combo (e.g. "enter", "backspace", "mod+c")
-	Mods     []string `json:"mods,omitempty"`   // optional modifiers ("shift", "ctrl", "alt", "cmd", "mod")
-	Text     string   `json:"text,omitempty"`   // text payload for "type" or "paste"
+	X         float64  `json:"x,omitempty"`      // normalized 0..1 across target display/window
+	Y         float64  `json:"y,omitempty"`      // normalized 0..1 across target display/window
+	Button    string   `json:"button,omitempty"` // "left" (default), "right", "middle"
+	Count     int      `json:"count,omitempty"`  // 1 (default) or 2
+	DX        int      `json:"dx,omitempty"`     // horizontal wheel ticks
+	DY        int      `json:"dy,omitempty"`     // vertical wheel ticks (negative = down, positive = up)
+	Key       string   `json:"key,omitempty"`    // key name or combo (e.g. "enter", "backspace", "mod+c")
+	Mods      []string `json:"mods,omitempty"`   // optional modifiers ("shift", "ctrl", "alt", "cmd", "mod")
+	Text      string   `json:"text,omitempty"`   // text payload for "type" or "paste"
 }
 
 // CUInputResult reports the outcome of a direct CUInput action.

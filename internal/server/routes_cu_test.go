@@ -786,7 +786,6 @@ func TestCULiveStreamNeverSeedsMarkedSnapshotAcrossTiers(t *testing.T) {
 	checkAllTiers("green", func(c color.RGBA) bool { return c.G > 160 && c.R < 80 })
 }
 
-
 type multiDisplayScreen struct {
 	displays []cu.Display
 	colors   map[uint32]color.RGBA

@@ -5,6 +5,7 @@ package icu
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"os"
 	"os/exec"
@@ -27,7 +28,6 @@ const (
 	axValueCGPointType    = 1
 	axValueCGSizeType     = 2
 	cgConfigureForSession = 1
-	virtualDisplaySerial  = uint32(0x49520001)
 )
 
 type darwinVDispAPI struct {
@@ -142,12 +142,18 @@ func RunVirtualDisplayDaemon(ctx context.Context, width, height int, hiDPI, pip 
 	mmW := math.Round(float64(width) * 0.35)
 	mmH := math.Round(float64(height) * 0.35)
 	objc.Send[uintptr](desc, objc.RegisterName("setSizeInMillimeters:"), cgSize{W: mmW, H: mmH})
-	// Fixed serial number across sessions so macOS recognizes the same virtual display instead of
-	// treating each session as a brand-new monitor. Windows are explicitly evacuated before
-	// unplugging so Mission Control never strands them.
+	// Stable per-session serial number so macOS remembers Extended-display placement and does
+	// not trigger mirror-mode resolution renegotiation on the built-in screen. Windows are
+	// explicitly evacuated before unplugging so Mission Control never strands them.
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(metaPath))
+	serial := h.Sum32() & 0x7fffffff
+	if serial == 0 {
+		serial = 1
+	}
 	objc.Send[uintptr](desc, objc.RegisterName("setProductID:"), uint32(0x1337))
 	objc.Send[uintptr](desc, objc.RegisterName("setVendorID:"), uint32(0x4952))
-	objc.Send[uintptr](desc, objc.RegisterName("setSerialNum:"), virtualDisplaySerial)
+	objc.Send[uintptr](desc, objc.RegisterName("setSerialNum:"), serial)
 	if q := api.dispatchQueueCreate("ltd.kumo.ir-cu.vdisplay", 0); q != 0 {
 		objc.Send[uintptr](desc, objc.RegisterName("setQueue:"), q)
 	}

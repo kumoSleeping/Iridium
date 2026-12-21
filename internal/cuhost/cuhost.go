@@ -795,8 +795,20 @@ func (h *Host) broadcastError(prod *streamProducer, seq *int64, msg string) {
 	prod.mu.Unlock()
 }
 
+func findWindowByID(wins []cu.Window, id uint32) *cu.Window {
+	for i := range wins {
+		if wins[i].ID == id {
+			w := wins[i]
+			return &w
+		}
+	}
+	return nil
+}
+
 // resolveTarget resolves windowID (checking onscreen Windows first, then AllWindows for windows on
-// other Spaces/desktops) and displayID (falling back to the window's display or the main display).
+// other Spaces/desktops) and displayID. When a window is found, its actual containing display
+// takes precedence over any cached displayID so moved windows keep accurate coordinates; displayID
+// applies when no window is found (falling back to the main display).
 // Shared by live preview capture and interactive direct input so both resolve identical targets.
 func resolveTarget(backend cu.Backend, windowID, displayID uint32) (*cu.Window, cu.Display, error) {
 	displays, err := backend.Displays()
@@ -813,12 +825,10 @@ func resolveTarget(backend cu.Backend, windowID, displayID uint32) (*cu.Window, 
 			break
 		}
 	}
-	hasExplicitDisp := false
 	if displayID != 0 {
 		for _, d := range displays {
 			if d.ID == displayID {
 				disp = d
-				hasExplicitDisp = true
 				break
 			}
 		}
@@ -827,36 +837,22 @@ func resolveTarget(backend cu.Backend, windowID, displayID uint32) (*cu.Window, 
 		if wb, ok := backend.(cu.WindowBackend); ok {
 			var found *cu.Window
 			if wins, werr := wb.Windows(); werr == nil {
-				for i := range wins {
-					if wins[i].ID == windowID {
-						w := wins[i]
-						found = &w
-						break
-					}
-				}
+				found = findWindowByID(wins, windowID)
 			}
 			if found == nil {
 				if awb, ok := backend.(interface{ AllWindows() ([]cu.Window, error) }); ok {
 					if all, aerr := awb.AllWindows(); aerr == nil {
-						for i := range all {
-							if all[i].ID == windowID {
-								w := all[i]
-								found = &w
-								break
-							}
-						}
+						found = findWindowByID(all, windowID)
 					}
 				}
 			}
 			if found != nil {
-				if !hasExplicitDisp {
-					cx := found.OriginX + found.LogicalW/2
-					cy := found.OriginY + found.LogicalH/2
-					for _, d := range displays {
-						if cx >= d.OriginX && cx < d.OriginX+d.LogicalW && cy >= d.OriginY && cy < d.OriginY+d.LogicalH {
-							disp = d
-							break
-						}
+				cx := found.OriginX + found.LogicalW/2
+				cy := found.OriginY + found.LogicalH/2
+				for _, d := range displays {
+					if cx >= d.OriginX && cx < d.OriginX+d.LogicalW && cy >= d.OriginY && cy < d.OriginY+d.LogicalH {
+						disp = d
+						break
 					}
 				}
 				return found, disp, nil

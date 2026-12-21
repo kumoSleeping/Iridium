@@ -291,7 +291,6 @@ func TestStreamLateSubscriberGetsCurrentFrameAfterPatches(t *testing.T) {
 	}
 }
 
-
 type targetTestBackend struct {
 	mockBackend
 	displays   []cu.Display
@@ -381,10 +380,14 @@ func TestResolveTargetFallbackAndDisplayRouting(t *testing.T) {
 		t.Fatalf("closed window + displayID=2 got win=%d disp=%d err=%v, want 0/2", actualWin, actualDisp, err)
 	}
 
-	// 4. Window on display 2 with displayID=0 resolves its containing display (2).
-	_, _, actualWin, actualDisp, err = captureLiveTarget(ctx, b, 172500, 0)
+	// 4. Window on display 2 resolves its actual display (2) even when stale displayID=1 is passed.
+	_, _, actualWin, actualDisp, err = captureLiveTarget(ctx, b, 172500, 1)
 	if err != nil || actualWin != 172500 || actualDisp != 2 {
-		t.Fatalf("window on vdisp got win=%d disp=%d err=%v, want 172500/2", actualWin, actualDisp, err)
+		t.Fatalf("window on vdisp with stale displayID=1 got win=%d disp=%d err=%v, want 172500/2", actualWin, actualDisp, err)
+	}
+	win, ox, oy, lw, lh, hasBound, err = h.resolveDirectSpace(b, 172500, 1)
+	if err != nil || !hasBound || win.ID != 172500 || ox != 1500 || oy != 40 || lw != 1400 || lh != 900 {
+		t.Fatalf("moved window direct space with stale displayID=1: win=%+v bounds=(%v,%v,%v,%v) bound=%v err=%v", win, ox, oy, lw, lh, hasBound, err)
 	}
 
 	// 5. Missing window and unknown displayID fall back to main display (1).
