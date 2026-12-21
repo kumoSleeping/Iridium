@@ -110,6 +110,11 @@ func follow(t *testing.T, l *live, asLive bool) <-chan satori.Event {
 	if err := c.Write(dctx, websocket.MessageText, b); err != nil {
 		t.Fatal(err)
 	}
+	// READY follows the choice of the event cursor. Earlier messages may be skipped.
+	ws := &satoriWS{t: t, c: c}
+	if op, err := ws.read(nil); err != nil || op != satori.OpReady {
+		t.Fatalf("READY: %d %v", op, err)
+	}
 	out := make(chan satori.Event, 1000)
 	go func() {
 		defer close(out)
@@ -181,7 +186,18 @@ func remoteRoom(t *testing.T, a, b *live) (node, room, whose string) {
 		}
 	}
 	a.s.publishLinkAccess(link.ID)
-	return node, made.ID, link.App
+	// pairBoth's initial All grant also covers g. Wait for B to see the narrower grant.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if v, ok := b.s.receivedAccess.Load(node); ok {
+			access := v.(api.LinkAccess)
+			if !access.All && access.Shares(g) {
+				return node, made.ID, link.App
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatalf("B did not receive the restricted grant for group %d from %s", g, node)
+		}
+	}
 }
 
 // A session link keeps its target when a message crosses a Link in either direction.
