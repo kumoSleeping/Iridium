@@ -20,7 +20,7 @@ Iridium 的持久化元数据保存在单个 SQLite 数据库中。对话原文�
   - `guilds`：文件夹组 ID 的 JSON 数组；当 `bash=1` 时统一清为 `[]`（拥有主机使用权即看全部组）。
   - **Master 不写入 `access`**：本机 Master 存于 `meta` 的 `master` 键，Link 的 Master 存于状态目录 `links.json`，Computer 的 Master 存于 `apps.owner`。将某登录设为 Master 时，从对应机器的 `access` 中移除其使用者行。
 - **`apps`**（主键 `id`）：本机节点、已接入 Computer、已配对 Link 与外部 Bot 的应用记录，含 `type`、`token_hash`、`owner`、`agents_off` 与别名。
-- **`logins`**（主键 `(app, id)`）：本机与各应用的登录身份、头像、通行密钥（`passkeys`）、加密 TOTP 密钥（`totp`）、远端 Agent 种类与运行身份（`agent`、`runs`）。迁移 85 已移除旧 `guest` 列。
+- **`logins`**（主键 `(app, id)`）：本机与各应用的登录身份、头像、通行密钥（`passkeys`）、远端 Agent 种类与运行身份（`agent`、`runs`）。迁移 85 已移除旧 `guest` 列，迁移 109 已移除 `totp*` 列。
 - **`web_sessions`**（主键 `hash`）：网页、桌面端与 CLI 设备登录会话、设备公钥（`pub_key`）、短期 Cookie 截止时间（`cookie_until`）与桌面接入机器（`machine`）。
 - **`invites`**（主键 `id`）：待接受的邀请与已有登录签发链接；权限槽位存在 `perms`（JSON，已由 `0.3.0-access-invites` 统一为 `admin`、`bash`、`guilds`、`channels`）。
 - **`secrets`** / **`secret_uses`**：AES-256-GCM 加密凭据（主密钥在同目录 `secrets.key`）及注入审计日志。

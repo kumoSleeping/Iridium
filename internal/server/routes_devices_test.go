@@ -76,8 +76,8 @@ func enter(l *live, url string) *browser {
 }
 
 // 签发 again for a login there; its devices listed to it; 锁定 one ends it and its stream at
-// once; a guest binds its own passkeys and authenticator (no 允许自行绑定, kumo,
-// 2026-12-02), never another's.
+// once; a guest binds its own passkeys (no 允许自行绑定, kumo, 2026-12-02), never another's;
+// 续签 extends a device to a full 180 days for admins (with Master protection).
 func TestDevicesAndBind(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -90,20 +90,14 @@ func TestDevicesAndBind(t *testing.T) {
 	if pad.do("GET", "/v1/internal/me", nil, &me); me.Name != "pad" || me.Bash {
 		t.Fatalf("pad: %+v", me)
 	}
-	var setup api.AuthenticatorSetup
-	if code := pad.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/authenticator", nil, &setup); code != 200 || setup.Secret == "" || !strings.HasPrefix(setup.QR, "data:image/svg+xml") {
-		t.Fatalf("bind an authenticator, allowed: %d", code)
-	}
 	if code := pad.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/passkeys/options", nil, nil); code != 200 {
 		t.Fatalf("bind a passkey, allowed: %d", code)
 	}
-	// Another's: not even a non-guest's for it.
-	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Bash: true}, &inv)
+	// Another's: not even an admin's for it.
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo", Admin: true}, &inv)
 	kumo := enter(l, inv.URL)
-	for _, p := range []string{"/authenticator", "/passkeys/options"} {
-		if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad"+p, nil, nil); code != 403 {
-			t.Fatalf("%s, for another: %d", p, code)
-		}
+	if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/passkeys/options", nil, nil); code != 403 {
+		t.Fatalf("passkeys/options, for another: %d", code)
 	}
 	// It issues for itself (kumo, 2026-12-07), not for another (TestIssueOwnLink).
 	if code := pad.do("POST", "/v1/internal/invites", api.NewInvite{Login: "kumo"}, nil); code != 403 {
@@ -131,6 +125,33 @@ func TestDevicesAndBind(t *testing.T) {
 			first = d
 		}
 	}
+
+	// Renewing a device to full 180 days: non-admin refused; admin and host allowed;
+	// another admin cannot renew Master's device, while Master and host can.
+	if code := second.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices/"+first.ID+"/renew", nil, nil); code != 403 {
+		t.Fatalf("renew by non-admin: %d", code)
+	}
+	var renewed api.DeviceRenewed
+	if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices/"+first.ID+"/renew", nil, &renewed); code != 200 || !renewed.OK || renewed.ExpiresAt < first.ExpiresAt {
+		t.Fatalf("renew by admin: %d %+v", code, renewed)
+	}
+	if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/kumo/devices/"+kumo.device+"/renew", nil, &renewed); code != 200 || !renewed.OK {
+		t.Fatalf("renew own by admin: %d %+v", code, renewed)
+	}
+	// Make pad's neighbor another admin and set kumo as Master: another admin cannot renew Master.
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "adm2", Admin: true}, &inv)
+	adm2 := enter(l, inv.URL)
+	kumoInfo, _ := l.s.gate().Find("kumo")
+	if err := l.s.st.SetHostMaster(l.s.personID(kumoInfo.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if code := adm2.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/kumo/devices/"+kumo.device+"/renew", nil, nil); code != 403 {
+		t.Fatalf("renew Master by another admin: %d", code)
+	}
+	if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/kumo/devices/"+kumo.device+"/renew", nil, &renewed); code != 200 || !renewed.OK {
+		t.Fatalf("renew Master by Master: %d", code)
+	}
+	l.want(200, "socket", "POST", "/v1/internal/apps/"+l.s.self+"/logins/kumo/devices/"+kumo.device+"/renew", nil, &renewed)
 
 	// The first device's event stream; the second locks it: the stream ends at once.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -162,9 +183,8 @@ func TestDevicesAndBind(t *testing.T) {
 	if code := pad.do("GET", "/v1/internal/me", nil, nil); code != 401 {
 		t.Fatalf("a locked device: %d", code)
 	}
-	// Unlocking a device's renewal: one not a guest or the host, not the login itself.
-	if code := second.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices/"+first.ID+"/unlock", nil, nil); code != 403 {
-		t.Fatalf("unlock by itself: %d", code)
+	if code := kumo.do("POST", "/v1/internal/apps/"+l.s.self+"/logins/pad/devices/"+first.ID+"/renew", nil, nil); code != 422 {
+		t.Fatalf("renew locked device: %d", code)
 	}
 
 	// An agent whose turn is not known: none of it; of a turn of the host's, as the host (kumo #235).

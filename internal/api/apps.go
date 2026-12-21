@@ -253,11 +253,6 @@ type Login struct {
 	Bash   bool    `json:"bash,omitempty"`
 	All    bool    `json:"all,omitempty"`
 	Guilds []int64 `json:"guilds,omitempty"`
-	// Of a login of this node: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
-	// some device of it from renewing (for an hour, or till one not a guest unlocks it:
-	// …/devices/{device}/unlock).
-	Authenticator bool `json:"authenticator,omitempty"`
-	RenewLocked   bool `json:"renewLocked,omitempty"`
 }
 
 // Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
@@ -324,61 +319,49 @@ type BindPasskey struct {
 }
 
 // DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
-// 续期 (renew), 命令行 (cli); "" from before.
+// 命令行 (cli), 本机登录 (local); "" from before.
 type DeviceVia string
 
 const (
 	ViaIssue   DeviceVia = "issue"
 	ViaDevice  DeviceVia = "device"
 	ViaPasskey DeviceVia = "passkey"
-	ViaRenew   DeviceVia = "renew"
-	ViaCLI     DeviceVia = "cli" // 命令行: ir at a terminal (ir login); only what the chat uses
+	ViaCLI     DeviceVia = "cli"   // 命令行: ir at a terminal (ir login); only what the chat uses
+	ViaLocal   DeviceVia = "local" // 本机登录: this machine's own window or ir on its socket
 )
 
 // DeviceLogin is a device's login (设备登录) of a login of this node, as listed: 180 days from when it
 // was made (Bound: its device holds a key of its own; not: 未绑定, the browser's session only;
 // Legacy: from before device keys, bound as it is next used).
 type DeviceLogin struct {
-	ID       string    `json:"id"`
-	Platform string    `json:"platform,omitempty"` // its browser ("Mac · Chrome"), or the desktop app's computer
-	Device   Device    `json:"device,omitempty"`
-	Via      DeviceVia `json:"via,omitempty"`
-	App      bool      `json:"app,omitempty"`   // the desktop app
-	Place    string    `json:"place,omitempty"` // its country as it came (ISO 3166 code), "" not known
-	Bound    bool      `json:"bound"`
-	Legacy   bool      `json:"legacy,omitempty"`
-	Current  bool      `json:"current,omitempty"` // the one asking
-	Expired  bool      `json:"expired,omitempty"` // its 180 days are over: kept for 续期
-	// RenewLockedUntil: wrong codes stopped its renewal till then (ms; 0 not).
-	RenewLockedUntil int64 `json:"renewLockedUntil,omitempty"`
-	CreatedAt        int64 `json:"createdAt"`
-	LastSeenAt       int64 `json:"lastSeenAt"`
-	ExpiresAt        int64 `json:"expiresAt"`
+	ID         string    `json:"id"`
+	Platform   string    `json:"platform,omitempty"` // its browser ("Mac · Chrome"), or the desktop app's computer
+	Device     Device    `json:"device,omitempty"`
+	Via        DeviceVia `json:"via,omitempty"`
+	App        bool      `json:"app,omitempty"`   // the desktop app
+	Place      string    `json:"place,omitempty"` // its country as it came (ISO 3166 code), "" not known
+	Bound      bool      `json:"bound"`
+	Legacy     bool      `json:"legacy,omitempty"`
+	Current    bool      `json:"current,omitempty"` // the one asking
+	Expired    bool      `json:"expired,omitempty"` // its 180 days are over: kept for admin renewal
+	CreatedAt  int64     `json:"createdAt"`
+	LastSeenAt int64     `json:"lastSeenAt"`
+	ExpiresAt  int64     `json:"expiresAt"`
+}
+
+// DeviceRenewed answers POST …/devices/{device}/renew: the device's new expiry (ms).
+type DeviceRenewed struct {
+	OK        bool  `json:"ok"`
+	ExpiresAt int64 `json:"expiresAt"`
 }
 
 // Devices is GET /v1/internal/apps/{app}/logins/{login}/devices: its devices' logins (newest
-// first), the links issued for it not used yet, its authenticator, whether it may bind a passkey
-// and an authenticator (MayBind: it is the one asking, in person).
+// first), the links issued for it not used yet, and whether it may bind a passkey (MayBind: it is
+// the one asking, in person).
 type Devices struct {
-	Devices         []DeviceLogin `json:"devices"`
-	Links           []IssuedLink  `json:"links"`
-	Authenticator   bool          `json:"authenticator"`
-	AuthenticatorAt int64         `json:"authenticatorAt,omitempty"`
-	MayBind         bool          `json:"mayBind,omitempty"`
-}
-
-// AuthenticatorSetup answers POST …/authenticator: a new secret to bind, shown this once (its
-// text, its otpauth:// URI and that as a QR code); bound as a code from it is given (PUT).
-type AuthenticatorSetup struct {
-	Secret    string `json:"secret"`
-	URI       string `json:"uri"`
-	QR        string `json:"qr,omitempty"`
-	ExpiresAt int64  `json:"expiresAt"`
-}
-
-// AuthenticatorCode is PUT …/authenticator: a code from the secret just shown.
-type AuthenticatorCode struct {
-	Code string `json:"code"`
+	Devices []DeviceLogin `json:"devices"`
+	Links   []IssuedLink  `json:"links"`
+	MayBind bool          `json:"mayBind,omitempty"`
 }
 
 // PasskeyDevice is PUT …/passkeys/{id}/device: a device, or "" by the browser it is used in.

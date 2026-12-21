@@ -1262,13 +1262,6 @@ export interface Login {
   bash?: boolean;
   all?: boolean;
   guilds?: number /* int64 */[];
-  /**
-   * Of a login of this node: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
-   * some device of it from renewing (for an hour, or till one not a guest unlocks it:
-   * …/devices/{device}/unlock).
-   */
-  authenticator?: boolean;
-  renewLocked?: boolean;
 }
 /**
  * Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
@@ -1332,14 +1325,14 @@ export interface BindPasskey {
 }
 /**
  * DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
- * 续期 (renew), 命令行 (cli); "" from before.
+ * 命令行 (cli), 本机登录 (local); "" from before.
  */
 export type DeviceVia = string;
 export const ViaIssue: DeviceVia = "issue";
 export const ViaDevice: DeviceVia = "device";
 export const ViaPasskey: DeviceVia = "passkey";
-export const ViaRenew: DeviceVia = "renew";
 export const ViaCLI: DeviceVia = "cli"; // 命令行: ir at a terminal (ir login); only what the chat uses
+export const ViaLocal: DeviceVia = "local"; // 本机登录: this machine's own window or ir on its socket
 /**
  * DeviceLogin is a device's login (设备登录) of a login of this node, as listed: 180 days from when it
  * was made (Bound: its device holds a key of its own; not: 未绑定, the browser's session only;
@@ -1355,42 +1348,27 @@ export interface DeviceLogin {
   bound: boolean;
   legacy?: boolean;
   current?: boolean; // the one asking
-  expired?: boolean; // its 180 days are over: kept for 续期
-  /**
-   * RenewLockedUntil: wrong codes stopped its renewal till then (ms; 0 not).
-   */
-  renewLockedUntil?: number /* int64 */;
+  expired?: boolean; // its 180 days are over: kept for admin renewal
   createdAt: number /* int64 */;
   lastSeenAt: number /* int64 */;
   expiresAt: number /* int64 */;
 }
 /**
+ * DeviceRenewed answers POST …/devices/{device}/renew: the device's new expiry (ms).
+ */
+export interface DeviceRenewed {
+  ok: boolean;
+  expiresAt: number /* int64 */;
+}
+/**
  * Devices is GET /v1/internal/apps/{app}/logins/{login}/devices: its devices' logins (newest
- * first), the links issued for it not used yet, its authenticator, whether it may bind a passkey
- * and an authenticator (MayBind: it is the one asking, in person).
+ * first), the links issued for it not used yet, and whether it may bind a passkey (MayBind: it is
+ * the one asking, in person).
  */
 export interface Devices {
   devices: DeviceLogin[];
   links: IssuedLink[];
-  authenticator: boolean;
-  authenticatorAt?: number /* int64 */;
   mayBind?: boolean;
-}
-/**
- * AuthenticatorSetup answers POST …/authenticator: a new secret to bind, shown this once (its
- * text, its otpauth:// URI and that as a QR code); bound as a code from it is given (PUT).
- */
-export interface AuthenticatorSetup {
-  secret: string;
-  uri: string;
-  qr?: string;
-  expiresAt: number /* int64 */;
-}
-/**
- * AuthenticatorCode is PUT …/authenticator: a code from the secret just shown.
- */
-export interface AuthenticatorCode {
-  code: string;
 }
 /**
  * PasskeyDevice is PUT …/passkeys/{id}/device: a device, or "" by the browser it is used in.

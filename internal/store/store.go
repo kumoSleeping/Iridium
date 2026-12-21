@@ -766,6 +766,13 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS outbox_at ON outbox(at);`,
 	// 108: interactive web pages mounted to channels or guilds (static file/dir or proxied service).
 	webPagesSchema,
+	// 109: remove TOTP authenticator and renewal lock columns; clear legacy via='renew' rows.
+	`ALTER TABLE logins DROP COLUMN totp;
+	ALTER TABLE logins DROP COLUMN totp_at;
+	ALTER TABLE logins DROP COLUMN totp_step;
+	ALTER TABLE web_sessions DROP COLUMN fails;
+	ALTER TABLE web_sessions DROP COLUMN renew_locked_until;
+	UPDATE web_sessions SET via = '' WHERE via = 'renew';`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.

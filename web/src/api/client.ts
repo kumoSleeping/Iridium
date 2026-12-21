@@ -104,7 +104,7 @@ import type {
   NewGuild,
   ActorList,
 } from "./types.gen";
-import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
+import type { BindPasskey, Device, DeviceRenewed, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Agent, AgentQuota, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { Bind, BindLooks, JoinCode, NewBind, NewServerLink, ServerLink, ServerLinkPatch } from "./types.gen";
 import { farNode, isFar } from "../node";
@@ -845,18 +845,14 @@ export const api = {
   /** Binding a passkey on this device: navigator.credentials.create's options, then its answer. */
   passkeyOptions: async (login: string) => write<PasskeyCeremony>("POST", `${await personAt(login)}/passkeys/options`),
   bindPasskey: async (login: string, b: BindPasskey) => write<{ ok: boolean }>("POST", `${await personAt(login)}/passkeys`, b),
-  /** A login's devices' logins (设备登录), the links issued for it, its authenticator. */
+  /** A login's devices' logins (设备登录) and the links issued for it. */
   devices: async (login: string) => get<Devices>(`${await personAt(login)}/devices`),
   /** 锁定: that device's login ends now. */
   lockDevice: async (login: string, id: string) => write<{ ok: boolean }>("DELETE", `${await personAt(login)}/devices/${enc(id)}`),
-  /** A device's renewal, locked by wrong codes, open again (a non-guest). */
-  unlockDevice: async (login: string, id: string) => write<{ ok: boolean }>("POST", `${await personAt(login)}/devices/${enc(id)}/unlock`),
+  /** 续签 (admin): extends that device's login to a full 180 days from now. */
+  renewDevice: async (login: string, id: string) => write<DeviceRenewed>("POST", `${await personAt(login)}/devices/${enc(id)}/renew`),
   /** 签发 for a login there: a one-time link that logs in one more device of it. */
   issue: (login: string) => write<Invite>("POST", "/v1/internal/invites", { login } satisfies NewInvite),
-  /** The authenticator: a new secret shown once, bound with a code from it, removed. */
-  beginAuthenticator: async (login: string) => write<AuthenticatorSetup>("POST", `${await personAt(login)}/authenticator`),
-  confirmAuthenticator: async (login: string, code: string) => write<{ ok: boolean }>("PUT", `${await personAt(login)}/authenticator`, { code } satisfies AuthenticatorCode),
-  removeAuthenticator: async (login: string) => write<{ ok: boolean }>("DELETE", `${await personAt(login)}/authenticator`),
   /** What a passkey is on: a device, or "" by the browser it is used in. */
   passkeyDevice: async (login: string, id: string, device: Device | "") =>
     write<{ ok: boolean }>("PUT", `${await personAt(login)}/passkeys/${enc(id)}/device`, { device: device as Device } satisfies PasskeyDevice),

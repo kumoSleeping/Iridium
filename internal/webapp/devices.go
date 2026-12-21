@@ -1,8 +1,7 @@
 package webapp
 
-// A login's devices (设备登录, docs/web.md "设备"), its authenticator (身份验证器) and its passkeys
-// bound from its own page: what the server's routes (package server, routes_devices.go) manage,
-// who may being theirs to say.
+// A login's devices (设备登录, docs/web.md "设备") and its passkeys bound from its own page: what
+// the server's routes (package server, routes_devices.go) manage, who may being theirs to say.
 
 import (
 	"bytes"
@@ -20,31 +19,27 @@ import (
 
 // Errors.
 var (
-	ErrNoDevice  = errors.New("webapp: no such device")
-	ErrNoPending = errors.New("webapp: no authenticator being bound; begin again")
-	ErrBadCode   = errors.New("webapp: wrong code")
-	ErrNoSealer  = errors.New("webapp: this store keeps no authenticator")
-	ErrNoFlow    = errors.New("webapp: the passkey's ceremony is over; begin again")
-	ErrTaken     = errors.New("webapp: that passkey is bound already")
+	ErrNoDevice      = errors.New("webapp: no such device")
+	ErrUnboundDevice = errors.New("webapp: unbound device cannot be renewed")
+	ErrNoFlow        = errors.New("webapp: the passkey's ceremony is over; begin again")
+	ErrTaken         = errors.New("webapp: that passkey is bound already")
 )
 
 // DeviceInfo is a device's login as listed: no cookie, no key.
 type DeviceInfo struct {
-	ID       string
-	Platform string // its browser, or the desktop app's computer
-	Device   string // computer, phone… (its passkey's, else as its browser said)
-	Via      string // ViaIssue…; "" from before
-	App      bool
-	Place    string
-	Bound    bool // it holds a key of its own
-	Legacy   bool // from before device keys, not bound yet
-	Current  bool // the one asking
-	Expired  bool // its 180 days are over (kept for 续期)
-	// RenewLockedUntil: wrong codes stopped its renewal till then (zero: not).
-	RenewLockedUntil time.Time
-	CreatedAt        time.Time
-	LastSeenAt       time.Time
-	ExpiresAt        time.Time
+	ID         string
+	Platform   string // its browser, or the desktop app's computer
+	Device     string // computer, phone… (its passkey's, else as its browser said)
+	Via        string // ViaIssue…; "" from before
+	App        bool
+	Place      string
+	Bound      bool // it holds a key of its own
+	Legacy     bool // from before device keys, not bound yet
+	Current    bool // the one asking
+	Expired    bool // its 180 days are over (kept for admin renewal)
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
 }
 
 // Devices are login's devices, newest first; current is the asking one's ID.
@@ -62,9 +57,6 @@ func (w *Web) Devices(login, current string) []DeviceInfo {
 			CreatedAt: s.CreatedAt, LastSeenAt: s.LastSeenAt, ExpiresAt: s.ExpiresAt}
 		if d.Device == "" {
 			d.Device = cmpOr(s.Device, deviceOfPlatform(s.Platform))
-		}
-		if now.Before(s.RenewLockedUntil) {
-			d.RenewLockedUntil = s.RenewLockedUntil
 		}
 		out = append(out, d)
 	}
@@ -101,17 +93,29 @@ func (w *Web) LockDevice(login, id string) error {
 	return nil
 }
 
-// UnlockRenewal lets device id of login renew again now, before its hour is over.
-func (w *Web) UnlockRenewal(login, id string) error {
+// RenewDevice extends device id of login to a full SessionTTL (180 days) from now.
+// An expired device still within KeepExpired is restored; an unbound browser session
+// (no device key, not legacy, not local) cannot be renewed.
+func (w *Web) RenewDevice(login, id string) (time.Time, error) {
+	now := w.now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s, ok := w.st.sessions[id]
-	if !ok || s.Login != login {
-		return ErrNoDevice
+	if !ok || s.Login != login || sessionGone(s, now) {
+		return time.Time{}, ErrNoDevice
 	}
-	s.Fails, s.RenewLockedUntil = 0, time.Time{}
-	w.log.Info("webapp: device renewal unlocked", "endpoint", login, "device", id)
-	return w.commitLocked(Change{Sessions: []Session{s}})
+	if len(s.PubKey) == 0 && !s.legacy() && s.Via != ViaLocal {
+		return time.Time{}, ErrUnboundDevice
+	}
+	s.ExpiresAt = now.Add(SessionTTL)
+	if s.Via == ViaLocal {
+		s.CookieUntil = s.ExpiresAt
+	}
+	if err := w.commitLocked(Change{Sessions: []Session{s}}); err != nil {
+		return time.Time{}, err
+	}
+	w.log.Info("webapp: device renewed", "endpoint", login, "device", id, "until", s.ExpiresAt)
+	return s.ExpiresAt, nil
 }
 
 // ---- 签发 for a login there ----
@@ -193,105 +197,6 @@ func (w *Web) IssuedLinks(login string) []InviteInfo {
 		}
 	}
 	return out
-}
-
-// ---- the authenticator ----
-
-// totpAAD binds a login's sealed authenticator secret to it.
-func totpAAD(login string) string { return "ir_web totp:" + login }
-
-const totpPendingTTL = 10 * time.Minute
-
-type pendingTOTP struct {
-	secret  []byte
-	expires time.Time
-}
-
-// pendingTOTPs: secrets shown to be bound, by login, till a code confirms one (memory only;
-// guarded by Web.mu).
-type pendingTOTPs struct {
-	m map[string]pendingTOTP
-}
-
-// Authenticator says whether login has an authenticator, and since when.
-func (w *Web) Authenticator(login string) (bool, time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	c := w.st.creds[login]
-	return len(c.TOTP) > 0, c.TOTPAt
-}
-
-// BeginTOTP makes a new authenticator secret for login, to be shown once (its base32 text and
-// otpauth:// URI) and bound as a code from it confirms it (ConfirmTOTP). Not stored till then.
-func (w *Web) BeginTOTP(login string) (secret, uri string, err error) {
-	if _, ok := w.store.(Sealer); !ok {
-		return "", "", ErrNoSealer
-	}
-	info, ok := w.core.Endpoint(login)
-	if !ok || info.Kind != gate.KindPanel {
-		return "", "", ErrNotFound
-	}
-	b := gate.RandomBytes(totpBytes)
-	w.mu.Lock()
-	w.totps.m[login] = pendingTOTP{secret: b, expires: w.now().Add(totpPendingTTL)}
-	w.mu.Unlock()
-	return totpEncoding.EncodeToString(b), totpURI(b, info.Name, hostOnly(w.host)), nil
-}
-
-// ConfirmTOTP binds the secret BeginTOTP made for login once code is one of its: sealed by the
-// store, in place of one before.
-func (w *Web) ConfirmTOTP(login, code string) error {
-	sealer, ok := w.store.(Sealer)
-	if !ok {
-		return ErrNoSealer
-	}
-	now := w.now()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	p, ok := w.totps.m[login]
-	if !ok || !now.Before(p.expires) {
-		delete(w.totps.m, login)
-		return ErrNoPending
-	}
-	step, good := totpCheck(p.secret, code, now, 0)
-	if !good {
-		return ErrBadCode
-	}
-	sealed, err := sealer.Seal(totpAAD(login), p.secret)
-	if err != nil {
-		return err
-	}
-	c := w.st.creds[login]
-	c.Login, c.TOTP, c.TOTPAt, c.TOTPStep = login, sealed, now, step
-	if err := w.commitLocked(Change{Creds: []Cred{c}}); err != nil {
-		return err
-	}
-	delete(w.totps.m, login)
-	w.log.Info("webapp: authenticator bound", "endpoint", login)
-	return nil
-}
-
-// RemoveTOTP takes login's authenticator away: its expired devices renew no more by it.
-func (w *Web) RemoveTOTP(login string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	delete(w.totps.m, login)
-	c, ok := w.st.creds[login]
-	if !ok || len(c.TOTP) == 0 {
-		return nil
-	}
-	c.TOTP, c.TOTPAt, c.TOTPStep = nil, time.Time{}, 0
-	w.log.Info("webapp: authenticator removed", "endpoint", login)
-	return w.commitLocked(Change{Creds: []Cred{c}})
-}
-
-// openTOTPLocked is c's authenticator secret, in the clear for a moment.
-func (w *Web) openTOTPLocked(c Cred) ([]byte, error) {
-	sealer, ok := w.store.(Sealer)
-	if !ok {
-		return nil, ErrNoSealer
-	}
-	return sealer.Open(totpAAD(c.Login), c.TOTP)
 }
 
 // ---- a passkey bound from the login's own page ----
@@ -378,17 +283,4 @@ func (w *Web) finishPasskey(f *flow, response json.RawMessage, r *http.Request) 
 	}
 	w.log.Info("webapp: passkey bound", "endpoint", login, "passkeys", len(c.Passkeys))
 	return nil
-}
-
-// RenewLocked: wrong codes stopped some device of login from renewing, now.
-func (w *Web) RenewLocked(login string) bool {
-	now := w.now()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, s := range w.st.sessions {
-		if s.Login == login && now.Before(s.RenewLockedUntil) {
-			return true
-		}
-	}
-	return false
 }

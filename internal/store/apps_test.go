@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +30,6 @@ func webUTC(st webapp.State) string {
 		for j := range c.Passkeys {
 			c.Passkeys[j].CreatedAt, c.Passkeys[j].LastUsedAt = c.Passkeys[j].CreatedAt.UTC(), c.Passkeys[j].LastUsedAt.UTC()
 		}
-		c.TOTPAt = c.TOTPAt.UTC()
 	}
 	for i := range st.Invites {
 		st.Invites[i].CreatedAt, st.Invites[i].ExpiresAt = st.Invites[i].CreatedAt.UTC(), st.Invites[i].ExpiresAt.UTC()
@@ -39,7 +37,7 @@ func webUTC(st webapp.State) string {
 	for i := range st.Sessions {
 		l := &st.Sessions[i]
 		l.CreatedAt, l.LastSeenAt, l.ExpiresAt = l.CreatedAt.UTC(), l.LastSeenAt.UTC(), l.ExpiresAt.UTC()
-		l.CookieUntil, l.RenewLockedUntil = l.CookieUntil.UTC(), l.RenewLockedUntil.UTC()
+		l.CookieUntil = l.CookieUntil.UTC()
 	}
 	b, _ := json.Marshal(st)
 	return string(b)
@@ -60,25 +58,14 @@ func TestGateStore(t *testing.T) {
 	t0 := time.Date(2026, 11, 5, 12, 0, 0, 123456789, time.UTC)
 	panel := gate.Endpoint{ID: "aaaaaaaaaaaaaaaa", Name: "mac", Kind: gate.KindPanel,
 		Avatar: []byte{0x89, 'P', 'N', 'G'}, AvatarVersion: "v1", CreatedAt: t0, LastSeenAt: t0.Add(time.Minute), ApprovedAt: t0}
-	sealed, err := s.Web().(webapp.Sealer).Seal("ir_web totp:"+panel.ID, []byte("the secret"))
-	if err != nil || bytes.Contains(sealed, []byte("the secret")) {
-		t.Fatalf("sealed: %v", err)
-	}
-	if v, err := s.Web().(webapp.Sealer).Open("ir_web totp:"+panel.ID, sealed); err != nil || string(v) != "the secret" {
-		t.Fatalf("opened: %q %v", v, err)
-	}
-	if _, err := s.Web().(webapp.Sealer).Open("ir_web totp:other", sealed); err == nil {
-		t.Fatal("opened for another login")
-	}
 	cred := webapp.Cred{Login: panel.ID, UserHandle: []byte{1, 2, 3},
-		Passkeys: []webapp.Passkey{{Credential: webauthn.Credential{ID: []byte("cred"), PublicKey: []byte("pk")}, CreatedAt: t0, LastUsedAt: t0}},
-		TOTP:     sealed, TOTPAt: t0, TOTPStep: 42}
+		Passkeys: []webapp.Passkey{{Credential: webauthn.Credential{ID: []byte("cred"), PublicKey: []byte("pk")}, CreatedAt: t0, LastUsedAt: t0}}}
 	bot := gate.Endpoint{ID: "bbbbbbbbbbbbbbbb", Name: "bot", Kind: gate.KindChannel, Type: "computer", TokenHash: "abc", CreatedAt: t0.Add(time.Second)}
 	other := gate.Endpoint{ID: "cccccccccccccccc", Name: "mac", Kind: gate.KindChannel, Aliases: []string{"studio", "work"}, CreatedAt: t0.Add(2 * time.Second)}
 	setup := webapp.Invite{ID: "setup", Hash: "h0", Setup: true, CreatedAt: t0}
 	inv := webapp.Invite{ID: "invite01", Hash: "h1", Name: "pad", Perms: []byte(`{"_perms":{"agents":["pi"],"scope":["*"]}}`), CreatedAt: t0, ExpiresAt: t0.Add(10 * time.Minute)}
 	login := webapp.Session{ID: "s1", Hash: "c1", CookieUntil: t0.Add(10 * time.Minute), PubKey: []byte("pub"), Login: panel.ID, Via: "issue",
-		Platform: "Mac · Chrome", Place: "JP", Fails: 3, RenewLockedUntil: t0.Add(time.Hour), App: true,
+		Platform: "Mac · Chrome", Place: "JP", App: true,
 		CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(7 * 24 * time.Hour)}
 	if err := web.Apply(webapp.Change{Creds: []webapp.Cred{cred}}); err == nil {
 		t.Error("passkeys for a login not there")

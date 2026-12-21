@@ -1,4 +1,4 @@
-// A row of a list in a login's detail in 管理 (its devices, its passkeys, its authenticator): the
+// A row of a list in a login's detail in 管理 (its devices, its passkeys): the
 // sidebar's row, as 管理's own lists and FoldRow are (manage.tsx; kumo, 2026-12-02): a face as
 // tall as its two lines, its name, one faint line, its keys at the right.
 import { Plus } from "lucide-react";

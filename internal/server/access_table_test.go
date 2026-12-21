@@ -381,13 +381,10 @@ var accessTable = map[string]accessRow{
 	"PUT internal/apps/{app}/logins/{login}/passkeys/{passkey}/device": {who: "HMSGN", own: true, body: `{"device":""}`},
 	"DELETE internal/apps/{app}/logins/{login}/passkeys/{passkey}":     {who: "HMSGN", own: true},
 
-	// A login manages its own devices. Unlocking a renewal requires an admin.
-	"GET internal/apps/{app}/logins/{login}/devices":                  {who: "HMSGN", own: true},
-	"DELETE internal/apps/{app}/logins/{login}/devices/{device}":      {who: "HMSGN", own: true}, // no such device: a 422 of its own
-	"POST internal/apps/{app}/logins/{login}/devices/{device}/unlock": {who: "HMS", own: true},
-	"POST internal/apps/{app}/logins/{login}/authenticator":           {who: "MSGN", own: true},
-	"PUT internal/apps/{app}/logins/{login}/authenticator":            {who: "MSGN", own: true, body: `{"code":"000000"}`},
-	"DELETE internal/apps/{app}/logins/{login}/authenticator":         {who: "HMSGN", own: true},
+	// A login manages its own devices. Renewing a device to full 180 days requires an admin.
+	"GET internal/apps/{app}/logins/{login}/devices":                 {who: "HMSGN", own: true},
+	"DELETE internal/apps/{app}/logins/{login}/devices/{device}":     {who: "HMSGN", own: true}, // no such device: a 422 of its own
+	"POST internal/apps/{app}/logins/{login}/devices/{device}/renew": {who: "HMS", own: true},
 }
 
 // passkeyRoutes are the passkeys' routes, built from a base in routes_passkeys.go (irhelp has

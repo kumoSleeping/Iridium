@@ -734,16 +734,16 @@ func TestSessionTimeouts(t *testing.T) {
 	days := int(SessionTTL / (24 * time.Hour))
 	for day := 1; day < days; day++ {
 		h.clock.Advance(24 * time.Hour)
-		wantStatus(t, h.renew(d, ""), http.StatusOK)
+		wantStatus(t, h.renew(d), http.StatusOK)
 		if _, code := h.whoami(); code != 200 {
 			t.Fatalf("day %d: %d", day, code)
 		}
 	}
 	h.clock.Advance(24 * time.Hour)
-	w := h.renew(d, "")
+	w := h.renew(d)
 	wantStatus(t, w, http.StatusForbidden)
-	if r := decode[renewReply](t, w); r.Code != "expired" || r.Renew {
-		t.Fatalf("its days over, nothing to renew with: %+v", r)
+	if r := decode[renewReply](t, w); r.Code != "expired" {
+		t.Fatalf("its days over: %+v", r)
 	}
 
 	// A passkey logs in again; with no key (no WebCrypto there) for the browser's session only.
@@ -790,7 +790,7 @@ func TestSweeperClosesExpiredConnections(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 	h.clock.Advance(CookieTTL / 2)
-	wantStatus(t, h.renew(h.dev, ""), http.StatusOK)
+	wantStatus(t, h.renew(h.dev), http.StatusOK)
 	h.clock.Advance(CookieTTL / 2)
 	h.w.sweep()
 	select {

@@ -44,8 +44,8 @@ const (
 	// A device's login (设备登录) holds 180 days from when it was made, used or not, however it
 	// came, in a browser and in the desktop app alike (kumo, 2026-12-02; 180 days before).
 	SessionTTL = 180 * 24 * time.Hour
-	// KeepExpired: an expired one's row is kept so long after, for that device to renew it (续期)
-	// with the login's authenticator; its cookie lives as long.
+	// KeepExpired: an expired one's row is kept so long after, so an admin can renew it back to
+	// SessionTTL without the device signing in again.
 	KeepExpired = 90 * 24 * time.Hour
 	InviteTTL   = 10 * time.Minute
 	// CookieTTL: a cookie's life. The device gets the next one by signing a challenge with its
@@ -59,10 +59,9 @@ const (
 	ViaIssue   = "issue"   // 签发: a one-time link one not a guest or the host issued
 	ViaDevice  = "device"  // 添加设备: another device of the login allowed it (applogin.go)
 	ViaPasskey = "passkey" // 通行密钥
-	ViaRenew   = "renew"   // 续期: an expired one renewed on the same device with the authenticator
 	// 命令行: ir at a terminal (ir login), allowed by another device of the login as 添加设备 is.
 	// Its key lies in a file there, where what runs on that computer reads it too: it is let to
-	// what the chat uses alone (Config.Chat), allows no device and is not renewed by a code.
+	// what the chat uses alone (Config.Chat) and allows no device.
 	ViaCLI = "cli"
 
 	// Headers the web layer speaks for a login with (Satori's), set on every browser request it
@@ -167,7 +166,6 @@ type Web struct {
 	flows *flows
 	apps  appLogins // the devices asking to be added, the desktop app among them (applogin.go)
 	tries limiter   // failures by client (limiter.go)
-	totps pendingTOTPs
 
 	localSecret string     // the local window's cookie value (localwindow.go)
 	codes       localCodes // one-time codes for it
@@ -199,7 +197,7 @@ func New(cfg Config) (*Web, error) {
 	w := &Web{
 		cfg: cfg, core: cfg.Core, store: cfg.Store, log: cfg.Logger, now: cfg.Now, ipHeader: cfg.ClientIPHeader,
 		flows: newFlows(), apps: appLogins{m: map[string]*appLogin{}}, reqs: map[*inFlight]struct{}{},
-		tries: limiter{m: map[string]*tries{}}, totps: pendingTOTPs{m: map[string]pendingTOTP{}},
+		tries: limiter{m: map[string]*tries{}},
 		prevCookies: map[string]prevCookie{}, challenges: map[string]challenge{},
 		stop: make(chan struct{}), done: make(chan struct{}),
 	}
@@ -1024,11 +1022,6 @@ func (w *Web) sweep() {
 	for h, p := range w.prevCookies {
 		if !now.Before(p.until) {
 			delete(w.prevCookies, h)
-		}
-	}
-	for l, p := range w.totps.m {
-		if !now.Before(p.expires) {
-			delete(w.totps.m, l)
 		}
 	}
 	for n, c := range w.challenges {

@@ -1,21 +1,20 @@
 package server
 
-// A login of this node's devices and what renews them (docs/api.md "身份", docs/web.md "设备"):
+// A login of this node's devices and how they are managed (docs/api.md "身份", docs/web.md "设备"):
 //
 //   - 签发 again for a login there (POST internal/invites {login}): one not a guest in person or
 //     the host; or the login itself in person, guest or not, from a device not added by 添加设备
 //     (kumo, 2026-12-07); the link logs in one more device of it.
 //   - Its devices' logins (设备登录): listed to it and to who manages; 锁定 one (its row goes, its
-//     cookie is refused, its open streams end now): it, or who manages; a device's renewal locked
-//     by wrong codes unlocked: one not a guest in person or the host.
-//   - Bound from its own page (a person on that login, in person): a passkey and an
-//     authenticator, by the login itself, guest or not (kumo, 2026-12-02: no 允许自行绑定).
-//     The authenticator removed: it, or who manages.
+//     cookie is refused, its open streams end now): it, or who manages; 续签 one (direct reset to
+//     full 180 days, also restoring an expired device within KeepExpired): an admin (Master or host
+//     for any login; other admins for themselves and non-Master logins).
+//   - Bound from its own page (a person on that login, in person): a passkey, by the login itself,
+//     guest or not (kumo, 2026-12-02: no 允许自行绑定).
 
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -26,25 +25,29 @@ import (
 func (s *Server) deviceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/apps/{app}/logins/{login}/devices", s.passkeyLogin(s.listDevices))
 	mux.HandleFunc("DELETE /v1/internal/apps/{app}/logins/{login}/devices/{device}", s.passkeyLogin(s.lockDevice))
-	mux.HandleFunc("POST /v1/internal/apps/{app}/logins/{login}/devices/{device}/unlock", s.managing(s.unlockDevice))
-	mux.HandleFunc("POST /v1/internal/apps/{app}/logins/{login}/authenticator", s.binding(s.beginAuthenticator))
-	mux.HandleFunc("PUT /v1/internal/apps/{app}/logins/{login}/authenticator", s.binding(s.confirmAuthenticator))
-	mux.HandleFunc("DELETE /v1/internal/apps/{app}/logins/{login}/authenticator", s.passkeyLogin(s.removeAuthenticator))
+	mux.HandleFunc("POST /v1/internal/apps/{app}/logins/{login}/devices/{device}/renew", s.managingDevice(s.renewDevice))
 }
 
 var (
 	errBind = &access.Denied{What: "binding this login", Rule: "only the person on that login binds it"}
 )
 
-// managing lets through one not a guest in person or the host (never an agent), with the person
-// {login} names found.
-func (s *Server) managing(h func(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo)) http.HandlerFunc {
+// managingDevice lets through an admin (host or Admin in person, never an agent without a turn):
+// the host or Master may renew any login's devices; another admin may renew its own or any
+// non-Master login's devices.
+func (s *Server) managingDevice(h func(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info, ok := s.webLogin(w, r)
 		if !ok {
 			return
 		}
-		if !s.panel(callerOf(r)) {
+		c := callerOf(r)
+		if !s.panel(c) {
+			s.forbid(w, r, errApprove)
+			return
+		}
+		own := c.Web() && c.Login == info.ID
+		if !own && !c.Host() && !s.managesLogin(c, info.ID) {
 			s.forbid(w, r, errApprove)
 			return
 		}
@@ -67,8 +70,8 @@ func (s *Server) binding(h func(w http.ResponseWriter, r *http.Request, login ga
 	}
 }
 
-// mayBind: c is a person on login, in person: every login binds its own passkeys and
-// authenticator (kumo, 2026-12-02: no 允许自行绑定).
+// mayBind: c is a person on login, in person: every login binds its own passkeys
+// (kumo, 2026-12-02: no 允许自行绑定).
 func (s *Server) mayBind(c caller, login string) bool {
 	return !c.byAgent() && c.Web() && c.Login == login
 }
@@ -79,14 +82,11 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, login gate.
 	for _, d := range s.web().Devices(login.ID, c.web) {
 		out.Devices = append(out.Devices, api.DeviceLogin{ID: d.ID, Platform: d.Platform, Device: api.Device(d.Device), Via: api.DeviceVia(d.Via),
 			App: d.App, Place: d.Place, Bound: d.Bound, Legacy: d.Legacy, Current: d.Current, Expired: d.Expired,
-			RenewLockedUntil: ms(d.RenewLockedUntil), CreatedAt: ms(d.CreatedAt), LastSeenAt: ms(d.LastSeenAt), ExpiresAt: ms(d.ExpiresAt)})
+			CreatedAt: ms(d.CreatedAt), LastSeenAt: ms(d.LastSeenAt), ExpiresAt: ms(d.ExpiresAt)})
 	}
 	for _, l := range s.web().IssuedLinks(login.ID) {
 		out.Links = append(out.Links, api.IssuedLink{ID: l.ID, CreatedAt: ms(l.CreatedAt), ExpiresAt: ms(l.ExpiresAt)})
 	}
-	var at time.Time
-	out.Authenticator, at = s.web().Authenticator(login.ID)
-	out.AuthenticatorAt = ms(at)
 	reply(w, http.StatusOK, out)
 }
 
@@ -100,13 +100,15 @@ func (s *Server) lockDevice(w http.ResponseWriter, r *http.Request, login gate.E
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) unlockDevice(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	if !s.deviceDone(w, r, s.web().UnlockRenewal(login.ID, r.PathValue("device"))) {
+// renewDevice is 续签 (admin only): extends the device's login to a full 180 days from now.
+func (s *Server) renewDevice(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
+	until, err := s.web().RenewDevice(login.ID, r.PathValue("device"))
+	if !s.deviceDone(w, r, err) {
 		return
 	}
-	s.logf("server: %s let a device of %s renew again", callerOf(r).Name, login.Name)
+	s.logf("server: %s renewed a device of %s", callerOf(r).Name, login.Name)
 	s.terminalsChanged()
-	reply(w, http.StatusOK, map[string]any{"ok": true})
+	reply(w, http.StatusOK, api.DeviceRenewed{OK: true, ExpiresAt: ms(until)})
 }
 
 func (s *Server) deviceDone(w http.ResponseWriter, r *http.Request, err error) bool {
@@ -115,56 +117,12 @@ func (s *Server) deviceDone(w http.ResponseWriter, r *http.Request, err error) b
 		return true
 	case errors.Is(err, webapp.ErrNoDevice):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_device", err.Error())
+	case errors.Is(err, webapp.ErrUnboundDevice):
+		refuse(w, http.StatusUnprocessableEntity, "unbound_device", err.Error())
 	default:
 		s.error(w, r, err)
 	}
 	return false
-}
-
-// beginAuthenticator makes a secret to bind, shown this once: text, URI, QR code.
-func (s *Server) beginAuthenticator(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	secret, uri, err := s.web().BeginTOTP(login.ID)
-	if err != nil {
-		s.gateDone(w, r, err)
-		return
-	}
-	out := api.AuthenticatorSetup{Secret: secret, URI: uri, ExpiresAt: ms(time.Now().Add(10 * time.Minute))}
-	if out.QR, err = qrSVG(uri); err != nil {
-		s.logf("server: the authenticator's QR code: %v", err)
-	}
-	reply(w, http.StatusOK, out)
-}
-
-// confirmAuthenticator binds it once a code from it is right.
-func (s *Server) confirmAuthenticator(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	var req api.AuthenticatorCode
-	if !readJSON(w, r, &req) {
-		return
-	}
-	switch err := s.web().ConfirmTOTP(login.ID, req.Code); {
-	case errors.Is(err, webapp.ErrBadCode):
-		refuse(w, http.StatusBadRequest, "bad_code", err.Error())
-		return
-	case errors.Is(err, webapp.ErrNoPending):
-		refuse(w, http.StatusConflict, "no_pending", err.Error())
-		return
-	case err != nil:
-		s.error(w, r, err)
-		return
-	}
-	s.logf("server: an authenticator bound to %s", login.Name)
-	s.terminalsChanged()
-	reply(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) removeAuthenticator(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	if err := s.web().RemoveTOTP(login.ID); err != nil {
-		s.error(w, r, err)
-		return
-	}
-	s.logf("server: %s removed the authenticator of %s", callerOf(r).Name, login.Name)
-	s.terminalsChanged()
-	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // issueFor is POST internal/invites {login}: 签发 again for a login there, by one not a guest in

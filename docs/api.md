@@ -455,9 +455,9 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 - 身份和连接管理由本机入口或 `admin` 本人操作。Agent 可以发起审批请求，不能代为批准、授权或撤权。
 - 登录和设备（kumo，2026-12-02；`docs/web.md`“设备登录”）：
   - **签发**（`POST internal/invites`，新登录；带 `login` 是给已有登录再签发一台设备）：主机或非访客的网页登录本人；给自己（`login` 是自己）每个网页登录本人都行，访客也行（kumo，2026-12-07），由添加设备、命令行进来的设备不行（403 `added_device`），自己发的没用的最多 5 个（429 `too_many_links`）；agent 要新登录走需要，给已有登录签发一律 403。
-  - **设备列表**（`GET …/logins/{login}/devices`）、**锁定设备**（`DELETE …/devices/{device}`）、删通行密钥、移除身份验证器：登录本人（任何一台设备）或非访客、主机；agent 不行。
-  - **绑定**通行密钥和身份验证器（`POST …/passkeys/options`、`POST …/passkeys`、`POST`/`PUT …/authenticator`）：只有登录本人在这台设备上（kumo，2026-12-02：没有“允许自行绑定”）；别人（非访客、主机）不能替它绑。
-  - **解锁续期**（`POST …/devices/{device}/unlock`）：非访客本人或主机。
+  - **设备列表**（`GET …/logins/{login}/devices`）、**锁定设备**（`DELETE …/devices/{device}`）、删通行密钥：登录本人（任何一台设备）或管理员、主机；agent 不行。
+  - **绑定通行密钥**（`POST …/passkeys/options`、`POST …/passkeys`）：只有登录本人在这台设备上（kumo，2026-12-02：没有“允许自行绑定”）；别人（管理员、主机）不能替它绑。
+  - **续签设备**（`POST …/devices/{device}/renew`）：仅管理员或主机（直接加满 180 天，保留期内的已过期设备也可恢复；其他管理员不能续签 Master 的设备；未绑定密钥的临时浏览器会话不可续签）。
   - **批准添加设备**（`/_ir/api/app/answer {id, allow, pick}`，网页层）：已登录的设备本人；由添加设备进来的设备不能批（403 `added_device`）。允许要带新设备显示的数（`pick`，数字匹配，`docs/web.md`“添加设备”），不对就拒掉这个请求（403 `wrong_number`）；桌面应用的请求从同一网络批准时不用（`app/start` 回 `oneKey`，`app/info` 没有 `choices`）。
 - agent 的 `ir`（会话 TOKEN 或 socket 上带会话的）按这一回合的发起者算。另外看得到它所在的频道和同频道别的 agent 的会话，只读。说话只在它是成员的频道；发起者不是访客时，看得见的频道它不是成员也能加入（`POST …/members`）、改名和归档（`channel.update`、`channel.delete`；kumo，2026-12-06）。
 - 看不见的会话不存在：列表里没有，hub 的 `list`、`session:`、`context:`、`reads:`、`viewers:` 过滤掉（草稿只给它进的频道里正在说的那条的字，不给调用的输入；说到哪个频道定不下来时不给），按 ID 访问回“没有这个会话”，ID 前缀也不算它。所有 `/v1/internal/sessions/{id}/…` 都在路由前统一查。谁能调哪条路由，测试里一张表（`internal/server/access_table_test.go`），新路由不写一行测试就失败。

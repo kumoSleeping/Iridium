@@ -284,12 +284,9 @@ DELETE internal/apps/{id}/logins/{login}/avatar - -> {ok}  take it away; person 
 PUT internal/me/logins/{login}/avatar {avatar} -> {ok}  an app gives a login of its own a face (as above); the app's own TOKEN only
 PUT internal/me/logins/{login}/profile {name, avatar?} -> {ok}  an app names a login of its own and gives it a face (base64); the app's own TOKEN only (another Iridium: its agents and people, each a login of its app here, made as they first speak, approved at once)
 POST internal/invites {name?, bash?, guilds?, admin?, login?} -> Invite a one-time link for a new login, or login for another device of an existing one. It grants at most the caller's own rights. An agent asks for approval.
-GET internal/apps/{app}/logins/{login}/devices - -> Devices  its devices' logins (30 days each), issued links not used yet, its authenticator; it or a person not a guest
-DELETE internal/apps/{app}/logins/{login}/devices/{device} - -> {ok}  删除: that device's login ends now (its row gone, no renewal), its open streams too; it or a person not a guest
-POST internal/apps/{app}/logins/{login}/devices/{device}/unlock - -> {ok}  let a device renew again before its hour (locked by wrong codes); person only
-POST internal/apps/{app}/logins/{login}/authenticator - -> AuthenticatorSetup  a new authenticator secret, shown once; the login itself in person
-PUT internal/apps/{app}/logins/{login}/authenticator {code} -> {ok}  bind it with a code from it; the login itself
-DELETE internal/apps/{app}/logins/{login}/authenticator - -> {ok}  remove it; it or a person not a guest
+GET internal/apps/{app}/logins/{login}/devices - -> Devices  its devices' logins (180 days each) and issued links not used yet; it or an admin
+DELETE internal/apps/{app}/logins/{login}/devices/{device} - -> {ok}  删除: that device's login ends now (its row gone, no renewal), its open streams too; it or an admin
+POST internal/apps/{app}/logins/{login}/devices/{device}/renew - -> DeviceRenewed  续签: extend a device's login directly to a full 180 days (also restoring an expired one within KeepExpired); admin only
 GET internal/needs - -> Needs  waiting for a person; person only  view=pending.id,pending.kind,pending.name
 GET internal/needs/{id}?wait - -> NeedState  how a need went; wait up to 60 s
 POST internal/needs/{id} {allow, value?, forSession?, offered?, groups?, bash?, admin?, guilds?, channels?} -> NeedReply  allow or deny; person only (a guest: a new computer's pairing, its own then)

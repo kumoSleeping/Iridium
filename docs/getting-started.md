@@ -48,7 +48,7 @@ ir public
   ```sh
   ir api POST internal/invites name=<名字>
   ```
-  被邀请人打开 `/_ir/join#<令牌>` 注册即可。注册后建议在个人身份页绑定**通行密钥（Passkey）**或 **6 位身份验证器（TOTP）**。
+  被邀请人打开 `/_ir/join#<令牌>` 注册即可。注册后建议在个人身份页绑定**通行密钥（Passkey）**。
 
 ## 3. 认领本机机主（Master）与核对 `iridium.access.txt`
 

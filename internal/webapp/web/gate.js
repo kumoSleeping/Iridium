@@ -1,4 +1,4 @@
-// Gate pages (login, join, 添加设备, 续期). UI only: the server makes every check.
+// Gate pages (login, join, 添加设备). UI only: the server makes every check.
 'use strict';
 
 // The theme saved by the web app wins over the system's; runs before the first paint.
@@ -48,14 +48,7 @@ const S = {
   cancelled: ['已取消，或超时', 'Cancelled, or timed out'],
   provider: ['系统通行密钥服务出错', 'The system passkey service failed'],
   browser: ['浏览器拒绝了', 'The browser refused'],
-  renewWho: ['{name} 在这个浏览器的登录已过期', "{name}'s login in this browser has expired"],
-  renewHint: ['身份验证器中的 6 位代码', 'The 6-digit code from the authenticator'],
-  codePh: ['6 位代码', '6-digit code'],
-  renewBtn: ['续期', 'Renew'],
-  otherWay: ['其他方式', 'Other ways'],
   back: ['返回', 'Back'],
-  badCode: ['代码不对', 'Wrong code'],
-  renewLocked: ['续期已锁定，1 小时后再试', 'Renewal locked. Try again in an hour.'],
   asks: ['请求登录', 'Asks to sign in'],
   newDevice: ['新设备', 'New device'],
   pickLabel: ['选择对方显示的数字', 'The number it shows'],
@@ -227,8 +220,8 @@ async function keyNamed(k, id) {
   await keyPut({ id, key: k.pair.privateKey }).catch(() => {});
 }
 
-/** Signs a challenge with this device's key: the next cookie, or (code) 续期. */
-async function proof(rec, code) {
+/** Signs a challenge with this device's key to get the next cookie. */
+async function proof(rec) {
   const c = await api('/_ir/api/device/challenge', { device: rec.id });
   if (c.status !== 200) return c;
   if (!c.data?.nonce) throw new Error('missing challenge');
@@ -242,7 +235,7 @@ async function proof(rec, code) {
     const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, rec.key, msg);
     signature = bufToB64u(sig);
   }
-  return api('/_ir/api/device/renew', { device: rec.id, nonce: c.data.nonce, signature, code: code || undefined });
+  return api('/_ir/api/device/renew', { device: rec.id, nonce: c.data.nonce, signature });
 }
 
 function encodeCredential(c) {
@@ -264,7 +257,7 @@ function encodeCredential(c) {
 const decodeIds = (list) => (list || []).map((c) => ({ ...c, id: b64uToBuf(c.id) }));
 
 function view(name) {
-  for (const v of ['wait', 'login', 'renew', 'join', 'app', 'code', 'bind', 'bad', 'done']) {
+  for (const v of ['wait', 'login', 'join', 'app', 'code', 'bind', 'bad', 'done']) {
     const el = $('v-' + v);
     if (el) el.hidden = v !== name;
   }
@@ -512,41 +505,7 @@ async function renewByKey(then) {
     return 'ok';
   }
   if (![400, 401, 403].includes(r.status)) return 'transient';
-  if (r.data?.code === 'expired' && (r.data.renew || r.data.locked)) {
-    showRenew(rec, r.data, then);
-    return 'ok';
-  }
   return 'denied';
-}
-
-function showRenew(rec, d, then) {
-  view('renew');
-  $('renew-who').replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('renewWho').replace('{name}', d.name) }),
-    Object.assign(document.createElement('span'), { textContent: t('renewHint') }));
-  const code = $('code');
-  const ok = () => /^\d{6}$/.test(code.value);
-  if (d.locked) status(t('renewLocked'), true);
-  code.oninput = () => {
-    code.value = code.value.replace(/\D/g, '').slice(0, 6);
-    $('renew').disabled = !ok();
-    status('');
-  };
-  $('renew-form').onsubmit = (e) => {
-    e.preventDefault();
-    if (!ok()) return;
-    busy($('renew'), async () => {
-      const r = await proof(rec, code.value);
-      if (r.status === 200) return then();
-      code.value = '';
-      $('renew').disabled = true;
-      if (r.status === 429) status(t('tooMany'), true);
-      else if (r.data.locked) status(t('renewLocked'), true);
-      else status(t('badCode'), true);
-      code.focus();
-    });
-  };
-  $('renew-other').onclick = () => showLogin(window.__irSession || {}, then);
-  code.focus();
 }
 
 let addTimer = 0;

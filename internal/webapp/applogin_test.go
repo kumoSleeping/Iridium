@@ -115,7 +115,7 @@ func TestAppLogin(t *testing.T) {
 	if _, code := h.whoami(); code != http.StatusUnauthorized {
 		t.Fatalf("the app's cookie after days: %d", code)
 	}
-	wantStatus(t, h.renew(app, ""), http.StatusOK)
+	wantStatus(t, h.renew(app), http.StatusOK)
 	if got, code := h.whoami(); code != http.StatusOK || got.Login != me.Login {
 		t.Fatalf("the app is %+v (%d), want %s", got, code, me.Login)
 	}
@@ -254,7 +254,7 @@ func TestAppLoginDeniedAndExpired(t *testing.T) {
 
 	s = h.startApp("late", "s2")
 	h.clock.Advance(AppLoginTTL)
-	wantStatus(t, h.renew(h.dev, ""), http.StatusOK) // the browser's next cookie
+	wantStatus(t, h.renew(h.dev), http.StatusOK) // the browser's next cookie
 	if _, code := h.pollApp(s.ID, "s2"); code != http.StatusNotFound {
 		t.Fatalf("expired: %d", code)
 	}
@@ -339,7 +339,7 @@ func TestCLILogin(t *testing.T) {
 	if _, code := h.whoami(); code != http.StatusUnauthorized {
 		t.Fatalf("its cookie after an hour: %d", code)
 	}
-	wantStatus(t, h.renew(cli, ""), http.StatusOK)
+	wantStatus(t, h.renew(cli), http.StatusOK)
 	if _, code := h.whoami(); code != http.StatusOK {
 		t.Fatalf("after its key's proof: %d", code)
 	}

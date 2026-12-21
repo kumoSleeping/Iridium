@@ -6,10 +6,9 @@ package webapp
 // short-lived (CookieTTL); the next one is had by signing a challenge with the key:
 //
 //  1. POST /_ir/api/device/challenge {device} → {nonce}: random, for that device, one use, a minute.
-//  2. POST /_ir/api/device/renew {device, nonce, signature[, code]}: the signature (IEEE P1363, as
+//  2. POST /_ir/api/device/renew {device, nonce, signature}: the signature (IEEE P1363, as
 //     WebCrypto gives it) of proofMessage(origin, device, nonce). The device's login live: the next
-//     cookie. Expired (its 180 days over) but kept: 续期 with the login's authenticator's code, on
-//     this device alone; wrong codes lock that for an hour (maxRenewFails).
+//     cookie. Expired (its 180 days over): 403 expired (an admin can still renew it within KeepExpired).
 //
 // A cookie copied out of the browser works till its end and is not renewed: no key. A page that
 // cannot keep a key (no WebCrypto or IndexedDB, a private window that drops it) logs in without
@@ -33,10 +32,6 @@ import (
 const (
 	challengeTTL  = time.Minute
 	maxChallenges = 2000
-	// maxRenewFails wrong codes in a row as a device renews lock its renewal for renewLock (an
-	// hour; kumo, 2026-12-02), or till one not a guest unlocks it.
-	maxRenewFails = 10
-	renewLock     = time.Hour
 )
 
 type challenge struct {
@@ -122,24 +117,19 @@ type renewRequest struct {
 	Device    string `json:"device"`
 	Nonce     string `json:"nonce"`
 	Signature string `json:"signature"` // base64url
-	Code      string `json:"code,omitempty"`
 }
 
 // renewReply: the device's login renewed (ok, its cookie set), or why not: expired (its 180 days
-// are over: Renew says the authenticator may renew it here, Locked that wrong codes stopped that
-// for now), and the login's name.
+// are over), and the login's name.
 type renewReply struct {
 	OK     bool   `json:"ok,omitempty"`
 	Code   string `json:"code,omitempty"`
 	Device string `json:"device,omitempty"`
 	Until  int64  `json:"until,omitempty"` // the new cookie's end (ms)
 	Name   string `json:"name,omitempty"`
-	Renew  bool   `json:"renew,omitempty"`
-	Locked bool   `json:"locked,omitempty"`
 }
 
-// apiRenew: the device proves it holds its key: the next cookie; or, its login expired, 续期 with
-// the authenticator's code.
+// apiRenew: the device proves it holds its key: the next cookie.
 func (w *Web) apiRenew(rw http.ResponseWriter, r *http.Request, key string) {
 	var req renewRequest
 	if !decodeJSON(rw, r, &req) {
@@ -170,69 +160,18 @@ func (w *Web) apiRenew(rw http.ResponseWriter, r *http.Request, key string) {
 		w.failed(rw, key, "device proof", http.StatusForbidden, "bad_proof", errors.New("its login is gone"))
 		return
 	}
-	if !sessionExpired(s, now) {
-		token := w.nextCookieLocked(&s, now)
-		s.LastSeenAt = now
-		err := w.commitLocked(Change{Sessions: []Session{s}})
+	if sessionExpired(s, now) {
 		w.mu.Unlock()
-		if err != nil {
-			writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
-			return
-		}
-		w.setCookie(rw, r, token, s, now)
-		writeJSON(rw, http.StatusOK, renewReply{OK: true, Device: s.ID, Until: s.CookieUntil.UnixMilli(), Name: info.Name})
+		writeJSON(rw, http.StatusForbidden, renewReply{Code: "expired", Name: info.Name})
 		return
 	}
-	// Expired: 续期, on this device (its key proved), with the authenticator alone.
-	cred := w.st.creds[s.Login]
-	locked := now.Before(s.RenewLockedUntil)
-	// A terminal's login (ViaCLI) is not renewed: it logs in again (ir login).
-	reply := renewReply{Code: "expired", Name: info.Name, Renew: len(cred.TOTP) > 0 && !locked && s.Via != ViaCLI, Locked: locked && len(cred.TOTP) > 0}
-	if req.Code == "" || !reply.Renew {
-		w.mu.Unlock()
-		writeJSON(rw, http.StatusForbidden, reply)
-		return
-	}
-	secret, err := w.openTOTPLocked(cred)
-	if err != nil {
-		w.mu.Unlock()
-		w.log.Error("webapp: the authenticator's secret", "endpoint", s.Login, "err", err)
-		writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
-		return
-	}
-	step, good := totpCheck(secret, req.Code, now, cred.TOTPStep)
-	if !good {
-		s.Fails++
-		reply.Code = "bad_code"
-		if s.Fails >= maxRenewFails {
-			s.Fails, s.RenewLockedUntil = 0, now.Add(renewLock)
-			reply.Renew, reply.Locked, reply.Code = false, true, "renew_locked"
-			w.log.Warn("webapp: a device's renewal locked: wrong codes", "endpoint", s.Login, "name", info.Name, "device", s.ID, "until", s.RenewLockedUntil, "client", key)
-		}
-		w.commitLocked(Change{Sessions: []Session{s}})
-		w.mu.Unlock()
-		if reply.Locked && w.cfg.OnPasskey != nil {
-			w.cfg.OnPasskey(s.Login)
-		}
-		w.tries.fail(key, now)
-		w.log.Info("webapp: renewal failed", "client", key, "device", s.ID)
-		writeJSON(rw, http.StatusForbidden, reply)
-		return
-	}
-	cred.TOTPStep = step
-	s.Fails, s.RenewLockedUntil = 0, time.Time{}
-	s.Via, s.CreatedAt, s.LastSeenAt, s.ExpiresAt = ViaRenew, now, now, now.Add(SessionTTL)
 	token := w.nextCookieLocked(&s, now)
-	err = w.commitLocked(Change{Creds: []Cred{cred}, Sessions: []Session{s}})
+	s.LastSeenAt = now
+	err = w.commitLocked(Change{Sessions: []Session{s}})
 	w.mu.Unlock()
 	if err != nil {
 		writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
 		return
-	}
-	w.core.Seen(s.Login)
-	w.log.Info("webapp: device renewed", "endpoint", s.Login, "name", info.Name, "device", s.ID, "client", key)
-	if w.cfg.OnPasskey != nil {
-		w.cfg.OnPasskey(s.Login)
 	}
 	w.setCookie(rw, r, token, s, now)
 	writeJSON(rw, http.StatusOK, renewReply{OK: true, Device: s.ID, Until: s.CookieUntil.UnixMilli(), Name: info.Name})

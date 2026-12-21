@@ -51,7 +51,7 @@ import { setTint, type Tint, useTint } from "./tint";
 import { ColorDots, Marked } from "./colors";
 import { mayShell } from "./tty/open";
 import { TermRows } from "./tty/rows";
-import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
+import { DevicesCount, DevicesFold, devicesQ } from "./devices";
 import { AddItemRow, Disc, ItemRow, Seen } from "./itemrow";
 import { BetaSwitch, SyncSwitch, SignOut, UpdateItem } from "./system";
 import { GitHubFold, GitHubWho, githubQ } from "./github";
@@ -2186,9 +2186,9 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
   const ownAvatar = l.ownName !== undefined ? l.ownAvatar : l.avatar;
   const gh = bindings.find((b) => b.member === member);
   // Lite Bash's line has a join code in it: asked for ahead of that page.
-  const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices" | "auth">("");
-  const flip = (x: "passkeys" | "github" | "devices" | "auth") => () => setOpen((o) => (o === x ? "" : x));
-  const is = (x: "passkeys" | "github" | "devices" | "auth") => open === x;
+  const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices">("");
+  const flip = (x: "passkeys" | "github" | "devices") => () => setOpen((o) => (o === x ? "" : x));
+  const is = (x: "passkeys" | "github" | "devices") => open === x;
   useQuery({ ...passkeysQ(l.id), enabled: !!me?.public }); // asked ahead: it unfolds whole
   useQuery({ ...devicesQ(l.id), enabled: !!me?.public || !!me?.local });
   const mine = l.id === me?.login;
@@ -2247,16 +2247,6 @@ export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: 
             </Field>
             <Unfold open={open === "devices"}>
               <DevicesFold login={l} />
-            </Unfold>
-          </>
-        )}
-        {me?.public && (
-          <>
-            <Field label={t("auth.title")} onClick={flip("auth")} open={is("auth")}>
-              <AuthenticatorState login={l} />
-            </Field>
-            <Unfold open={open === "auth"}>
-              <AuthenticatorFold login={l} />
             </Unfold>
           </>
         )}

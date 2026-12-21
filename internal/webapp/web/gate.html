@@ -86,17 +86,6 @@
         </div>
       </section>
 
-      <!-- 续期: this device's login is over; the authenticator's code renews it here. -->
-      <section id="v-renew" class="view" hidden>
-        <form id="renew-form" novalidate>
-          <p id="renew-who" class="adds"></p>
-          <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*"
-                 maxlength="6" enterkeyhint="go" data-tp="codePh">
-          <button id="renew" class="btn" type="submit" data-t="renewBtn" disabled></button>
-        </form>
-        <button id="renew-other" class="link" type="button" data-t="otherWay"></button>
-      </section>
-
       <section id="v-join" class="view" hidden>
         <form id="join-form" novalidate>
           <p id="adds" class="adds" hidden></p>

@@ -1,7 +1,6 @@
 package webapp
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,10 +9,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -63,13 +59,12 @@ func (h *harness) challenge(d *device) string {
 	return decode[map[string]string](h.t, w)["nonce"]
 }
 
-// renew is the page getting its next cookie (or, code given, renewing an expired login) by d's
-// key, no cookie sent.
-func (h *harness) renew(d *device, code string) *httptest.ResponseRecorder {
+// renew is the page getting its next cookie by d's key, no cookie sent.
+func (h *harness) renew(d *device) *httptest.ResponseRecorder {
 	h.t.Helper()
 	n := h.challenge(d)
 	return h.do(req{method: "POST", path: "/_ir/api/device/renew", noCookie: true,
-		body: renewRequest{Device: d.id, Nonce: n, Signature: d.sign(h.t, proofMessage(testOrigin, d.id, n)), Code: code}})
+		body: renewRequest{Device: d.id, Nonce: n, Signature: d.sign(h.t, proofMessage(testOrigin, d.id, n))}})
 }
 
 // sessionID is the device's login cookie names now.
@@ -91,7 +86,7 @@ func TestDeviceKey(t *testing.T) {
 
 	// The page renews ahead: a new cookie; the copied one still till its own end, then not.
 	h.clock.Advance(CookieTTL / 2)
-	wantStatus(t, h.renew(d, ""), http.StatusOK)
+	wantStatus(t, h.renew(d), http.StatusOK)
 	fresh := h.cookie
 	if fresh == copied {
 		t.Fatal("the same cookie again")
@@ -107,7 +102,7 @@ func TestDeviceKey(t *testing.T) {
 	// Who has the cookie alone renews nothing: another key's signature, none, a replay.
 	thief := newDevice(t)
 	thief.id = d.id
-	wantStatus(t, h.renew(thief, ""), http.StatusForbidden)
+	wantStatus(t, h.renew(thief), http.StatusForbidden)
 	n := h.challenge(d)
 	sig := d.sign(t, proofMessage(testOrigin, d.id, n))
 	good := renewRequest{Device: d.id, Nonce: n, Signature: sig}
@@ -122,13 +117,13 @@ func TestDeviceKey(t *testing.T) {
 		body: renewRequest{Device: d.id, Nonce: n, Signature: d.sign(t, proofMessage(testOrigin, d.id, n))}}), http.StatusForbidden) // stale
 
 	// Across a restart: the cookie stands, and the key renews.
-	wantStatus(t, h.renew(d, ""), http.StatusOK)
+	wantStatus(t, h.renew(d), http.StatusOK)
 	h.open(testOrigin)
 	if got, code := h.whoami(); code != http.StatusOK || got.ID != me.ID {
 		t.Fatalf("after a restart: %d", code)
 	}
 	h.clock.Advance(CookieTTL)
-	wantStatus(t, h.renew(d, ""), http.StatusOK)
+	wantStatus(t, h.renew(d), http.StatusOK)
 
 	// 锁定: its open stream ends now, its cookie is refused, its key renews nothing.
 	r := httptest.NewRequest("GET", "/v1/internal/events", nil)
@@ -152,104 +147,81 @@ func TestDeviceKey(t *testing.T) {
 	if _, code := h.whoami(); code != http.StatusUnauthorized {
 		t.Fatalf("a locked device's cookie: %d", code)
 	}
-	wantStatus(t, h.renew(d, ""), http.StatusForbidden)
+	wantStatus(t, h.renew(d), http.StatusForbidden)
 	if err := h.w.LockDevice(me.ID, d.id); err != ErrNoDevice {
 		t.Fatalf("locked twice: %v", err)
 	}
 	h.noSecretsLogged()
 }
 
-// 续期: on the same device, its 180 days over, the authenticator's code renews it; never another
-// device; ten wrong codes lock that for an hour, or till one unlocks it.
-func TestRenewWithAuthenticator(t *testing.T) {
+// 续签: RenewDevice resets a device's expiry to a full SessionTTL (180 days) from now, restores
+// expired devices within KeepExpired so their existing key works again without signing in anew,
+// updates CookieUntil for local logins, and refuses unbound browser sessions.
+func TestRenewDevice(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	wantStatus(t, h.join(nil, h.setupToken(), ptr("kumo")), http.StatusOK)
 	d := h.dev
 	me, _ := h.whoami()
 
-	text, uri, err := h.w.BeginTOTP(me.ID)
+	// Active device after 50 days: renewed directly to a full 180 days from now.
+	h.clock.Advance(50 * 24 * time.Hour)
+	until, err := h.w.RenewDevice(me.ID, d.id)
+	if err != nil || !until.Equal(h.clock.Now().Add(SessionTTL)) {
+		t.Fatalf("renew active: %v %v", until, err)
+	}
+
+	// Expired device (within KeepExpired): device proof gets 403 expired; admin renewal restores it.
+	h.clock.Advance(SessionTTL + time.Minute)
+	w := h.renew(d)
+	if r := decode[renewReply](t, w); w.Code != http.StatusForbidden || r.Code != "expired" || r.Name != "kumo" {
+		t.Fatalf("expired: %d %+v", w.Code, r)
+	}
+	if list := h.w.Devices(me.ID, ""); len(list) != 1 || !list[0].Expired {
+		t.Fatalf("expired in list: %+v", list)
+	}
+	until, err = h.w.RenewDevice(me.ID, d.id)
+	if err != nil || !until.Equal(h.clock.Now().Add(SessionTTL)) {
+		t.Fatalf("renew expired: %v %v", until, err)
+	}
+	wantStatus(t, h.renew(d), http.StatusOK)
+	if got, code := h.whoami(); code != http.StatusOK || got.ID != me.ID {
+		t.Fatalf("back online after renew: %d", code)
+	}
+	if list := h.w.Devices(me.ID, ""); len(list) != 1 || list[0].Expired || !list[0].ExpiresAt.Equal(h.clock.Now().Add(SessionTTL)) {
+		t.Fatalf("devices after renew: %+v", list)
+	}
+
+	// Unbound browser session: cannot be renewed.
+	h.cookie = ""
+	link, _ := h.w.IssueLink(me.ID)
+	w = h.do(req{method: "POST", path: "/_ir/api/join/enter", body: joinRequest{Token: tokenOf(t, link.URL)}})
+	wantStatus(t, w, http.StatusOK)
+	unboundID, _ := decode[map[string]any](t, w)["device"].(string)
+	if _, err := h.w.RenewDevice(me.ID, unboundID); err != ErrUnboundDevice {
+		t.Fatalf("renew unbound: %v", err)
+	}
+
+	// Local login (ViaLocal): renewal extends both ExpiresAt and CookieUntil.
+	localTok, localSess, err := h.w.LocalDevice(me.ID, "host · ir")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.secrets = append(h.secrets, text)
-	secret, _ := totpEncoding.DecodeString(text)
-	if !strings.Contains(uri, "secret="+text) {
-		t.Fatalf("uri %s", uri)
+	h.clock.Advance(SessionTTL + time.Minute)
+	if _, ok := h.w.LocalSession(localTok); ok {
+		t.Fatal("expired local session still valid")
 	}
-	if err := h.w.ConfirmTOTP(me.ID, "000000"); err != ErrBadCode && totpCode(secret, totpStep(h.clock.Now())) != "000000" {
-		t.Fatalf("a wrong code: %v", err)
+	if _, err := h.w.RenewDevice(me.ID, localSess.ID); err != nil {
+		t.Fatalf("renew local: %v", err)
 	}
-	if err := h.w.ConfirmTOTP(me.ID, totpCode(secret, totpStep(h.clock.Now()))); err != nil {
-		t.Fatal(err)
-	}
-	if on, _ := h.w.Authenticator(me.ID); !on {
-		t.Fatal("not bound")
-	}
-	// Not in the clear in the store, nor in the log.
-	data, _ := os.ReadFile(filepath.Join(h.dir, "state", "web.json"))
-	if bytes.Contains(data, secret) || bytes.Contains(data, []byte(text)) || strings.Contains(h.logs.String(), text) {
-		t.Fatal("the authenticator's secret is stored or logged in the clear")
+	if _, ok := h.w.LocalSession(localTok); !ok {
+		t.Fatal("renewed local session not valid")
 	}
 
-	h.clock.Advance(SessionTTL + time.Minute)
-	code := func() string { return totpCode(secret, totpStep(h.clock.Now())) }
-	w := h.renew(d, "")
-	if r := decode[renewReply](t, w); w.Code != http.StatusForbidden || r.Code != "expired" || !r.Renew || r.Name != "kumo" {
-		t.Fatalf("expired: %d %+v", w.Code, r)
+	// Past KeepExpired: gone, ErrNoDevice.
+	h.clock.Advance(SessionTTL + KeepExpired + time.Minute)
+	if _, err := h.w.RenewDevice(me.ID, d.id); err != ErrNoDevice {
+		t.Fatalf("renew past KeepExpired: %v", err)
 	}
-	// Another device (another key), with the code: nothing; the authenticator logs in no device by itself.
-	thief := newDevice(t)
-	thief.id = d.id
-	wantStatus(t, h.renew(thief, code()), http.StatusForbidden)
-
-	// Wrong codes: locked at the tenth, for an hour.
-	for i := 1; i <= maxRenewFails; i++ {
-		r := decode[renewReply](t, h.renew(d, "000001"))
-		if (i == maxRenewFails) != r.Locked {
-			t.Fatalf("wrong code %d: %+v", i, r)
-		}
-	}
-	if !h.w.RenewLocked(me.ID) {
-		t.Fatal("not locked")
-	}
-	if r := decode[renewReply](t, h.renew(d, code())); r.OK || !r.Locked {
-		t.Fatalf("locked, the right code: %+v", r)
-	}
-	// One not a guest unlocks it before its hour.
-	if err := h.w.UnlockRenewal(me.ID, d.id); err != nil {
-		t.Fatal(err)
-	}
-	h.clock.Advance(totpPeriod * time.Second)
-	c := code()
-	wantStatus(t, h.renew(d, c), http.StatusOK)
-	if got, code := h.whoami(); code != http.StatusOK || got.ID != me.ID {
-		t.Fatalf("renewed: %d", code)
-	}
-	list := h.w.Devices(me.ID, "")
-	if len(list) != 1 || list[0].Via != ViaRenew || list[0].Expired || !list[0].ExpiresAt.Equal(h.clock.Now().Add(SessionTTL)) {
-		t.Fatalf("devices: %+v", list)
-	}
-	// The same code is not accepted twice, though for another device of the login.
-	h.cookie = ""
-	link, _ := h.w.IssueLink(me.ID)
-	wantStatus(t, h.join(nil, tokenOf(t, link.URL), nil), http.StatusOK)
-	other := h.dev
-	h.clock.Advance(SessionTTL + time.Minute)
-	c = code()
-	wantStatus(t, h.renew(d, c), http.StatusOK)
-	if r := decode[renewReply](t, h.renew(other, c)); r.OK || r.Code != "bad_code" {
-		t.Fatalf("a code again: %+v", r)
-	}
-	h.clock.Advance(totpPeriod * time.Second)
-	wantStatus(t, h.renew(other, code()), http.StatusOK)
-	h.clock.Advance(SessionTTL + time.Minute)
-	// An hour's lock passes by itself.
-	for i := 0; i < maxRenewFails; i++ {
-		h.renew(d, "000001")
-	}
-	h.clock.Advance(renewLock)
-	h.w.tries = limiter{m: map[string]*tries{}} // the client's own count, apart from the device's
-	wantStatus(t, h.renew(d, code()), http.StatusOK)
 	h.noSecretsLogged()
 }
 
@@ -290,7 +262,7 @@ func TestLegacyBindsKey(t *testing.T) {
 	}
 	h.cookie = bound
 	h.clock.Advance(CookieTTL)
-	wantStatus(t, h.renew(d, ""), http.StatusOK)
+	wantStatus(t, h.renew(d), http.StatusOK)
 	list := h.w.Devices(me.ID, h.sessionID(h.cookie))
 	i := slices.IndexFunc(list, func(x DeviceInfo) bool { return x.Current })
 	if i < 0 || !list[i].Bound || list[i].Legacy || !list[i].ExpiresAt.Equal(h.clock.Now().Add(SessionTTL-CookieTTL)) {

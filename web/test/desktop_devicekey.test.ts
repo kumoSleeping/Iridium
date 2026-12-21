@@ -250,7 +250,6 @@ describe("desktop native device keys (gate.js & preload shim)", () => {
       <div class="spinner"></div>
       <div id="v-wait" class="view"></div>
       <div id="v-login" class="view" hidden></div>
-      <div id="v-renew" class="view" hidden></div>
       <div id="v-join" class="view" hidden></div>
       <div id="v-app" class="view" hidden></div>
       <div id="v-code" class="view" hidden></div>

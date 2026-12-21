@@ -510,15 +510,12 @@ func (s *Server) appOf(info gate.EndpointInfo) api.App {
 func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 	a := s.can(s.webWho(info.ID, info.Name), store.Host)
 	passkeys, sessions := s.web().Counts(info.ID)
-	l := api.Login{
+	return api.Login{
 		App: s.self, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(s.personID(info.ID)), Device: s.deviceOf(info.ID),
 		Admin: a.Admin, Bash: a.Bash, All: a.All, Master: s.hostMaster(s.personID(info.ID)), Guilds: a.Guilds,
-		RenewLocked: s.web().RenewLocked(info.ID),
 	}
-	l.Authenticator, _ = s.web().Authenticator(info.ID)
-	return l
 }
 
 // meOf is the caller as GET /v1/internal/me has it.
