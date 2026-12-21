@@ -8,7 +8,7 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
 import { useState } from "react";
 import { api, catalogScope, missing, queryClient } from "./api/client";
-import type { Agent, AgentInfo, App, Me, Model, Role } from "./api/types.gen";
+import type { Agent, AgentInfo, App, KindUse, Me, Model, Role } from "./api/types.gen";
 import { choicesQ, HERE, type At } from "./chat/choices";
 import { t } from "./i18n";
 import { zh, type Key } from "./i18n/zh";
@@ -56,30 +56,96 @@ export const roleListsFor = (node?: string) =>
       }
     : localRoleLists;
 
+/** Latest in-memory cached value matching predicate, preferring the most recently updated entry
+ *  (and higher carried count v on ties, surviving server restarts where v resets). */
+function latestRoleCache<T>(predicate: (q: { queryKey: readonly unknown[] }) => boolean, verOf: (key: readonly unknown[]) => number): T | undefined {
+  let bestAt = -1;
+  let bestVer = -1;
+  let best: T | undefined;
+  for (const q of queryClient.getQueryCache().findAll({ queryKey: ["roles"], predicate })) {
+    if (q.state.data === undefined) continue;
+    const at = q.state.dataUpdatedAt;
+    const ver = verOf(q.queryKey);
+    if (at > bestAt || (at === bestAt && ver > bestVer)) {
+      bestAt = at;
+      bestVer = ver;
+      best = q.state.data as T;
+    }
+  }
+  return best;
+}
+
+/** As keptQuery, but prefers an already-loaded in-memory version of the same query family over
+ *  the persisted snapshot when the carried "roles" count advances (preventing optimistic or
+ *  just-saved deletes/edits from briefly flashing the stale pre-change snapshot). */
+function keptRoleQuery<T>(name: string, live: () => T | undefined, fn: () => Promise<T>) {
+  const k = keptQuery(name, fn);
+  return {
+    queryFn: k.queryFn,
+    initialData: (): T | undefined => live() ?? k.initialData(),
+    initialDataUpdatedAt: 0,
+  };
+}
+
 /** The roles as asked for, by the carried "roles" count. */
-const rolesQ = (v: number) => ({ queryKey: ["roles", v], staleTime: 30_000, ...keptQuery("roles", () => api.roles().catch((e) => (missing(e) ? [] : Promise.reject(e)))) });
-/** The same target can offer different roles to each channel host. */
-export const farRolesQ = (node: string, channel?: string, v = 0) => ({
-  queryKey: channel ? ["roles", "at", catalogScope(channel), node, v] : ["roles", v, "at", node],
+const rolesQ = (v: number) => ({
+  queryKey: ["roles", v],
   staleTime: 30_000,
-  ...keptQuery(`roles:at:${node}${channel ? `:${catalogScope(channel)}` : ""}`, () =>
-    (channel ? api.roles(node, channel) : api.roles(node)).catch((e) => (missing(e) ? [] : Promise.reject(e)))),
+  ...keptRoleQuery(
+    "roles",
+    () => latestRoleCache<Role[]>(localRoleLists.predicate, (k) => k[1] as number),
+    () => api.roles().catch((e) => (missing(e) ? [] : Promise.reject(e))),
+  ),
 });
+/** The same target can offer different roles to each channel host. */
+export const farRolesQ = (node: string, channel?: string, v = 0) => {
+  const scope = channel ? catalogScope(channel) : "";
+  const predicate = channel
+    ? ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey.length === 5 && queryKey[1] === "at" && queryKey[2] === scope && queryKey[3] === node && typeof queryKey[4] === "number"
+    : ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey.length === 4 && typeof queryKey[1] === "number" && queryKey[2] === "at" && queryKey[3] === node;
+  return {
+    queryKey: channel ? ["roles", "at", scope, node, v] : ["roles", v, "at", node],
+    staleTime: 30_000,
+    ...keptRoleQuery(
+      `roles:at:${node}${channel ? `:${scope}` : ""}`,
+      () => latestRoleCache<Role[]>(predicate, (k) => (channel ? k[4] : k[1]) as number),
+      () => (channel ? api.roles(node, channel) : api.roles(node)).catch((e) => (missing(e) ? [] : Promise.reject(e))),
+    ),
+  };
+};
 
 /** Caller's last-used timestamps for linked nodes' agent kinds ("<node>/<agent>" -> ms). channel:
  *  another node's channel: as that node keeps them (its linked nodes). */
-export const farKindsUsedQ = (v: number, channel?: string) => ({
-  queryKey: ["roles", v, "used", "kinds", ...(channel ? [catalogScope(channel)] : [])],
-  staleTime: 30_000,
-  ...keptQuery(`roles:used:kinds${channel ? `:${catalogScope(channel)}` : ""}`, () => api.farKindsUsed(channel).catch((e) => (missing(e) ? {} : Promise.reject(e)))),
-});
+export const farKindsUsedQ = (v: number, channel?: string) => {
+  const scope = channel ? catalogScope(channel) : "";
+  const predicate = ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey.length === (channel ? 5 : 4) && typeof queryKey[1] === "number" && queryKey[2] === "used" && queryKey[3] === "kinds" && (!channel || queryKey[4] === scope);
+  return {
+    queryKey: ["roles", v, "used", "kinds", ...(channel ? [scope] : [])],
+    staleTime: 30_000,
+    ...keptRoleQuery(
+      `roles:used:kinds${channel ? `:${scope}` : ""}`,
+      () => latestRoleCache<Record<string, number>>(predicate, (k) => k[1] as number),
+      () => api.farKindsUsed(channel).catch((e) => (missing(e) ? {} : Promise.reject(e))),
+    ),
+  };
+};
 /** Caller's recent non-role launch snapshots (local & linked nodes) with exact model, effort,
  *  preset, start key and avatar. channel: another node's channel: as that node keeps them. */
-export const recentKindsQ = (v: number, channel?: string) => ({
-  queryKey: ["roles", v, "used", "recent", ...(channel ? [catalogScope(channel)] : [])],
-  staleTime: 30_000,
-  ...keptQuery(`roles:used:recent${channel ? `:${catalogScope(channel)}` : ""}`, () => api.recentKindsUsed(channel).catch((e) => (missing(e) ? [] : Promise.reject(e)))),
-});
+export const recentKindsQ = (v: number, channel?: string) => {
+  const scope = channel ? catalogScope(channel) : "";
+  const predicate = ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey.length === (channel ? 5 : 4) && typeof queryKey[1] === "number" && queryKey[2] === "used" && queryKey[3] === "recent" && (!channel || queryKey[4] === scope);
+  return {
+    queryKey: ["roles", v, "used", "recent", ...(channel ? [scope] : [])],
+    staleTime: 30_000,
+    ...keptRoleQuery(
+      `roles:used:recent${channel ? `:${scope}` : ""}`,
+      () => latestRoleCache<KindUse[]>(predicate, (k) => k[1] as number),
+      () => api.recentKindsUsed(channel).catch((e) => (missing(e) ? [] : Promise.reject(e))),
+    ),
+  };
+};
 
 /** The roles asked for ahead (kumo, 2026-11-16: a row that comes after the "+" opened pushes
  *  the popover; docs/前端设计规范.md "后到的不撑开"): once the page is idle, and as the "+"

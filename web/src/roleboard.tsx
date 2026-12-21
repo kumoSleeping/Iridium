@@ -937,8 +937,8 @@ function Editor({ role, hue, node, readOnly, kinds, kindName, folders }: { role:
   const remove = async () => {
     try {
       await (node ? api.deleteRole(role.id, node) : api.deleteRole(role.id));
-      showRole("");
       qc.setQueriesData<Role[]>(lists, (old) => old?.filter((r) => r.id !== role.id));
+      showRole("");
     } catch (e) {
       toast(t("err.action"), { error: true, description: errText(e) });
     }

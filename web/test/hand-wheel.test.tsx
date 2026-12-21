@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, queryClient } from "../src/api/client";
+import type { Role } from "../src/api/types.gen";
+import { keepQuery, setQueryShelf } from "../src/data";
 import { t } from "../src/i18n";
 import { Hand } from "../src/chat/channel/hand";
 import { dropPicks, takePicks } from "../src/chat/channel/picks";
@@ -540,6 +542,102 @@ test("clicking a bare harness card expands selectable models with provider filte
     expect(takePicks("ch-model-expand")[0]!.body).toMatchObject({ agent: "pi", model: "deepseek/v4.1-flash" });
   } finally {
     dropPicks("ch-model-expand");
+    globalThis.ResizeObserver = RO;
+  }
+});
+
+test("deleting a hand role card never flashes back from stale persisted roles and keeps exiting card in viewport coords", async () => {
+  const RO = globalThis.ResizeObserver;
+  const emptyShelf = () => ({ all: async () => [], put: async () => {} });
+  setQueryShelf(emptyShelf());
+  globalThis.ResizeObserver = class {
+    cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) { this.cb = cb; }
+    observe(el: Element) {
+      Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 500 });
+      this.cb([], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+
+  try {
+    const list: Role[] = [
+      { id: "r1", name: "RoleA", agent: "claude", used: 50 },
+      { id: "r2", name: "RoleB", agent: "codex", used: 40 },
+      { id: "r3", name: "RoleC", agent: "pi", used: 30 },
+      { id: "r4", name: "RoleD", agent: "dsh", used: 20 },
+      { id: "r5", name: "RoleE", agent: "claude", used: 10 },
+    ];
+    keepQuery("roles", list);
+    setCarried("roles", 0);
+    queryClient.setQueryData(["me"], { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, admin: true, bash: true, usedToday: 0 });
+    queryClient.setQueryData(["apps"], { ownName: "Kumo-2", apps: [{ id: "h1", name: "Kumo-2", host: true, online: true, usedToday: 0 }], logins: [], invites: [] });
+    queryClient.setQueryData(["agents"], [
+      { agent: "claude", name: "Claude" },
+      { agent: "codex", name: "Codex" },
+      { agent: "pi", name: "Pi" },
+      { agent: "dsh", name: "DeepSeek" },
+    ]);
+    queryClient.setQueryData(["roles", 0], list);
+    setCarried("list", [{ id: "ch-del-jitter", title: "", cwd: "/home/kumo/Iridium", updatedAt: 1, agent: "claude", status: "idle", hosted: false, live: false, channel: true } as never]);
+
+    let resolveRefetch!: (v: typeof list) => void;
+    vi.spyOn(api, "roles").mockImplementation(() => new Promise((r) => (resolveRefetch = r)));
+    vi.spyOn(api, "deleteRole").mockResolvedValue({ ok: true });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Hand channel="ch-del-jitter" show />
+        </QueryClientProvider>,
+      );
+    });
+
+    const strip = host.querySelector<HTMLDivElement>("[data-hand-left-strip]")!;
+    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
+    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 500 });
+    strip.scrollLeft = 200;
+    act(() => strip.dispatchEvent(new Event("scroll")));
+
+    const card = host.querySelector<HTMLButtonElement>('[data-card-pick][aria-label="Claude · RoleA"]')!;
+    const slot = card.closest<HTMLDivElement>(".will-change-transform")!;
+    const beforeX = Number(/translate3d\(([-\d.]+)px/.exec(slot.style.transform)?.[1] ?? "NaN");
+    act(() => {
+      card.parentElement!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }));
+    });
+    const delItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("role.delete")))!;
+    act(() => delItem.click());
+    const confirmItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("role.deleteSure")))!;
+    await act(async () => confirmItem.click());
+
+    // Exiting card is rendered outside the scrolling strip at viewport-relative x (beforeX - 200).
+    const exiting = host.querySelector<HTMLDivElement>("[data-card-exiting]")!;
+    expect(exiting).not.toBeNull();
+    expect(strip.contains(exiting)).toBe(false);
+    const exitX = Number(/translate3d\(([-\d.]+)px/.exec(exiting.style.transform)?.[1] ?? "NaN");
+    expect(exitX).toBeCloseTo(beforeX - 200, 1);
+
+    // Deleted card disappears immediately and does NOT come back when SSE bumps roles to 1.
+    const labels = () => [...host.querySelectorAll<HTMLButtonElement>("[data-card-pick]")].map((b) => b.getAttribute("aria-label"));
+    expect(labels()).not.toContain("Claude · RoleA");
+    act(() => setCarried("roles", 1));
+    expect(labels()).not.toContain("Claude · RoleA");
+
+    await act(async () => resolveRefetch(list.slice(1)));
+    expect(labels()).not.toContain("Claude · RoleA");
+
+    // Pre-delete stale persisted snapshots in recentKindsQ / farKindsUsedQ are also shadowed.
+    const staleRecent = [{ agent: "claude" as const, model: "opus", used: 10 }];
+    keepQuery("roles:used:recent", staleRecent);
+    queryClient.setQueryData(["roles", 1, "used", "recent"], []);
+    expect(recentKindsQ(2).initialData()).toEqual([]);
+    keepQuery("roles:used:kinds", { "n1/claude": 1 });
+    queryClient.setQueryData(["roles", 1, "used", "kinds"], { "n1/claude": 2 });
+    expect(farKindsUsedQ(2).initialData()).toEqual({ "n1/claude": 2 });
+  } finally {
+    setCarried("roles", 0);
+    setQueryShelf(emptyShelf());
     globalThis.ResizeObserver = RO;
   }
 });

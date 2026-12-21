@@ -1032,6 +1032,7 @@ export function wear(c: Card, p: Card, g: Role | undefined, id: { nick?: string;
 }
 
 type ExitingCard = {
+  id: string;
   key: string;
   card: Card;
   hue: number;
@@ -1054,7 +1055,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
   const [naming, setNaming] = useState<NamingState | null>(null);
   const [decorView, setDecorView] = useState<DecorStageState>(() => ({ seed: Math.floor(Math.random() * 1e6), tab: "" }));
   const [fading, setFading] = useState<ExitingCard[]>([]);
-  const exitTimer = useRef(0);
+  const exitTimers = useRef(new Set<number>());
   const { cards, roles, servers, kindName, activeServer, drillChoices, loading } = useHandData(phone, channel, where, drill, drillPreset, drillAttach);
   const { roles: localRoles } = useRoleCatalog(undefined);
   // All local decor cards (universal across local and linked-node channels/servers).
@@ -1136,7 +1137,13 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
     return () => window.removeEventListener("keydown", onKey);
   }, [naming]);
 
-  useEffect(() => () => clearTimeout(exitTimer.current), []);
+  useEffect(
+    () => () => {
+      for (const id of exitTimers.current) clearTimeout(id);
+      exitTimers.current.clear();
+    },
+    [],
+  );
 
   // Each card its face's colour, a mark's its agent's (BRAND), only nudged apart from one alike.
   const hueSources = useMemo<[string, string | undefined, number | undefined][]>(() => {
@@ -1371,6 +1378,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
   const leftAnimatingRef = useRef(false);
   const rightAnimatingRef = useRef(false);
   const ignoreLeftScrollRef = useRef(false);
+  const lastLeftScrollRef = useRef(0);
   const ignoreRightScrollRef = useRef(false);
   const scrollingUntil = useRef(0);
   const prevKeysRef = useRef("");
@@ -1440,7 +1448,8 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
     const el = strip.current;
     if (!el || el.scrollLeft === left) return;
     ignoreLeftScrollRef.current = true;
-    el.scrollLeft = left;
+    lastLeftScrollRef.current = left;
+    el.scrollTo({ left, behavior: "instant" });
   }, []);
 
   const setRightScrollProgrammatic = useCallback((left: number) => {
@@ -1556,6 +1565,8 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
   }, [inStage, stage, stageDecors]);
 
   const onStripScroll = useCallback(() => {
+    const el = strip.current;
+    if (el) lastLeftScrollRef.current = el.scrollLeft;
     if (ignoreLeftScrollRef.current) {
       ignoreLeftScrollRef.current = false;
       return;
@@ -1602,8 +1613,8 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
   useLayoutEffect(() => {
     const el = strip.current;
     if (!el || !w || expand) return;
-    el.scrollTo({ left: inStage ? 0 : fan.rest, behavior: "instant" });
-  }, [fan.rest, w, there, drillKey]);
+    setLeftScrollProgrammatic(inStage ? 0 : fan.rest);
+  }, [fan.rest, w, there, drillKey, setLeftScrollProgrammatic]);
 
   // Keep wheel angles aligned synchronously after layout/card-list/drill/expand/stage updates,
   // driving pure-GPU FLIP glides on the left pane and staggered decor push-outs on the right pane
@@ -1617,7 +1628,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
     const prevMode = prevModeRef.current;
     const enteringExpand = expand && prevExpandKeyRef.current !== expandId;
     if (enteringExpand && el) {
-      el.scrollLeft = expand.anchorScrollLeft;
+      setLeftScrollProgrammatic(expand.anchorScrollLeft);
     }
     const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const enteringStage = curMode === "stage" && prevMode !== "stage";
@@ -1641,6 +1652,12 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
     prevStageSigRef.current = stageSig;
 
     if (!el || !w) return;
+    // Track shrinking (e.g. after deleting a card) can clamp scrollLeft during layout; ignore that
+    // browser-emitted scroll event so it does not cancel the glide mid-flight.
+    if (leftKeysChanged && el.scrollLeft !== lastLeftScrollRef.current) {
+      ignoreLeftScrollRef.current = true;
+      lastLeftScrollRef.current = el.scrollLeft;
+    }
 
     // 1. Entering split stage: double-rAF GPU FLIP glides left cards smoothly along the exact same
     //    original fan arc while right decor cards cascade out along the right half of that arc.
@@ -1821,7 +1838,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
         const to = fan.slot(i, sl);
         node.style.transition = "none";
         if (prev) {
-          node.style.transform = `translate3d(${prev.x.toFixed(1)}px, ${prev.y.toFixed(1)}px, 0) rotate(${prev.r.toFixed(2)}deg)`;
+          node.style.transform = `translate3d(${(prev.x + sl).toFixed(1)}px, ${prev.y.toFixed(1)}px, 0) rotate(${prev.r.toFixed(2)}deg)`;
         } else {
           node.style.opacity = "0";
           node.style.transform = `translate3d(${to.x.toFixed(1)}px, ${to.y.toFixed(1)}px, 0) rotate(${to.r.toFixed(2)}deg) scale(0.96)`;
@@ -2028,21 +2045,33 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
     if (pointer) keysToComposer(channel);
   };
 
-  const startRemoveAnim = (c: Card) => {
+  const startRemoveAnim = (c: Card, shown?: Card) => {
     if (naming?.cardKey === c.key) setNaming(null);
     const el = slots.current.get(c.key);
     if (!el || !el.style.transform) return;
-    clearTimeout(exitTimer.current);
-    setFading([
+    const m = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px/.exec(el.style.transform);
+    const rot = /rotate\(([-\d.]+)deg\)/.exec(el.style.transform);
+    const sl = strip.current?.scrollLeft ?? 0;
+    const transform = m
+      ? `translate3d(${(Number(m[1]) - sl).toFixed(1)}px, ${Number(m[2]).toFixed(1)}px, 0)${rot ? ` rotate(${rot[1]}deg)` : ""}`
+      : el.style.transform;
+    const id = `${c.key}:${Date.now()}:${Math.random()}`;
+    setFading((cur) => [
+      ...cur,
       {
+        id,
         key: c.key,
-        card: c,
+        card: shown ?? c,
         hue: hues.get(c.key) ?? 250,
-        transform: el.style.transform,
+        transform,
         zIndex: Number(el.style.zIndex || 1),
       },
     ]);
-    exitTimer.current = window.setTimeout(() => setFading([]), 220);
+    const timer = window.setTimeout(() => {
+      exitTimers.current.delete(timer);
+      setFading((cur) => cur.filter((x) => x.id !== id));
+    }, 220);
+    exitTimers.current.add(timer);
   };
 
   if (!there) return null;
@@ -2089,6 +2118,44 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
         {/* Card strip row: full-width wheel in fan/expand mode; two completely independent horizontal
             scroll panes (left capability hand + right decor hand) in split stage (kumo #38, #40). */}
         <div className="relative flex w-full shrink-0 items-end" style={{ height: stripH, marginTop: phone ? 0 : 8 }}>
+          {fading.length > 0 && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0 left-0 z-30 overflow-hidden"
+              style={{ width: inStage && stage ? stage.leftW : "100%" }}
+            >
+              {fading.map((exiting) => {
+                const face = exiting.card.decor?.avatar || exiting.card.avatar;
+                const title = exiting.card.body.nick || exiting.card.name;
+                return (
+                  <div
+                    key={exiting.id}
+                    data-card-exiting=""
+                    style={{ position: "absolute", left: 0, bottom: foot, zIndex: exiting.zIndex, transform: exiting.transform }}
+                    className="pointer-events-none"
+                  >
+                    <div
+                      style={{
+                        "--tint": cardTint(exiting.hue, exiting.card.body.color || exiting.card.decor?.color || exiting.card.role?.color),
+                        "--pop-from": "scale(0.9) translateY(12px)",
+                        animation: "g-pop-out 180ms var(--ease-out) forwards",
+                      } as CSSProperties}
+                      className={cn(
+                        "relative flex shrink-0 flex-col overflow-hidden rounded-[16px] bg-paper text-left text-ink shadow-[0_3px_10px_rgba(0,0,0,0.12),0_0_0_0.5px_var(--edge)]",
+                        CARD_BOX[phone ? 1 : 0],
+                      )}
+                    >
+                      <span className={cn(CARD_BAND, "bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))]")} />
+                      <span className={cn(FACE_RING, "grid place-items-center overflow-hidden rounded-face bg-paper text-ink", CARD_FACE[phone ? 1 : 0])}>
+                        {face ? <img src={face} alt="" draggable={false} className="size-full object-cover" /> : <Logo agent={exiting.card.agent} size={phone ? 22 : 32} />}
+                      </span>
+                      <span className={cn("relative block shrink-0 truncate font-semibold", CARD_TITLE[phone ? 1 : 0])}>{title}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div
             ref={strip}
             data-hand-left-strip=""
@@ -2097,33 +2164,6 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
             style={{ width: inStage && stage ? stage.leftW : "100%", ...leftEdgeMask }}
           >
             <div key={drillKey} className={cn("g-fade relative h-full overflow-hidden", phone && !leftActiveOverflow && !expand && !inStage && "g-drift", picked.length > 0 && "[animation-play-state:paused]")} style={{ width: leftActiveTrack, "--drift-amp": "6px" } as CSSProperties}>
-              {fading.map((exiting) => (
-                <div
-                  key={`fade:${exiting.key}`}
-                  aria-hidden
-                  data-card-exiting=""
-                  style={{ position: "absolute", left: 0, bottom: foot, zIndex: exiting.zIndex, transform: exiting.transform }}
-                  className="pointer-events-none"
-                >
-                  <div
-                    style={{
-                      "--tint": cardTint(exiting.hue, exiting.card.body.color || exiting.card.decor?.color || exiting.card.role?.color),
-                      "--pop-from": "scale(0.9) translateY(12px)",
-                      animation: "g-pop-out 180ms var(--ease-out) forwards",
-                    } as CSSProperties}
-                    className={cn(
-                      "relative flex shrink-0 flex-col overflow-hidden rounded-[16px] bg-paper text-left text-ink shadow-[0_3px_10px_rgba(0,0,0,0.12),0_0_0_0.5px_var(--edge)]",
-                      CARD_BOX[phone ? 1 : 0],
-                    )}
-                  >
-                    <span className={cn(CARD_BAND, "bg-[color-mix(in_srgb,var(--tint)_22%,var(--paper))]")} />
-                    <span className={cn(FACE_RING, "grid place-items-center overflow-hidden rounded-face bg-paper text-ink", CARD_FACE[phone ? 1 : 0])}>
-                      {exiting.card.avatar ? <img src={exiting.card.avatar} alt="" draggable={false} className="size-full object-cover" /> : <Logo agent={exiting.card.agent} size={phone ? 22 : 32} />}
-                    </span>
-                    <span className={cn("relative block shrink-0 truncate font-semibold", CARD_TITLE[phone ? 1 : 0])}>{exiting.card.name}</span>
-                  </div>
-                </div>
-              ))}
               {prefixCards.map((c, i) => {
                 const pCard = picked.find((x) => x.key === c.key);
                 const isEditingName = naming?.cardKey === c.key;
@@ -2154,7 +2194,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
                       retune={(as) => repick(channel, as)}
                       onPickName={() => openNamingFor(c, i)}
                       onReroll={() => reroll(c)}
-                      onBeforeRemove={() => startRemoveAnim(c)}
+                      onBeforeRemove={() => startRemoveAnim(c, pCard)}
                     />
                   </div>
                 );
@@ -2571,6 +2611,7 @@ export function CardKey({
     const prev = qc.getQueriesData<Role[]>(localRoleLists);
     onBeforeRemove?.();
     if (on) toggle(channel, c);
+    void qc.cancelQueries(localRoleLists);
     qc.setQueriesData<Role[]>(localRoleLists, (old) => old?.filter((r) => r.id !== roleId));
     try {
       await api.deleteRole(roleId);
@@ -2585,6 +2626,7 @@ export function CardKey({
     const modelVal = roleId ? undefined : (c.body.model || undefined);
     onBeforeRemove?.();
     if (on) toggle(channel, c);
+    void qc.cancelQueries(recentKindLists);
     qc.setQueriesData<KindUse[]>(recentKindLists, (old) => {
       let maxUsed = Math.max(Date.now(), (c.role?.used ?? 0) + 1);
       for (const u of old ?? []) {

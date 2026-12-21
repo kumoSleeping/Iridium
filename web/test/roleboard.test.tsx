@@ -6,12 +6,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, ApiError, queryClient } from "../src/api/client";
 import type { AgentChoices, AgentInfo, Role } from "../src/api/types.gen";
+import { keepQuery, setQueryShelf } from "../src/data";
 import { setLang, t } from "../src/i18n";
 import { SettingsWindow } from "../src/manage";
 import { RoleBoard } from "../src/roleboard";
 import { farKindsUsedQ, farRolesQ, picked } from "../src/roles";
 import { openRoles, roleShown, showRole } from "../src/rolesopen";
 import { go, openSettings, route } from "../src/route";
+import { setCarried } from "../src/store";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
 const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
@@ -499,4 +501,57 @@ test("decor cards stack directly below role cards on the same page (no tab toggl
   });
   await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("role.create"))!.click());
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ kind: "decor", agentName: "Chihaya", agent: "", name: "" }));
+});
+
+test("deleting a role never resurrects the stale persisted snapshot when the carried roles count advances", async () => {
+  const emptyShelf = () => ({ all: async () => [], put: async () => {} });
+  setQueryShelf(emptyShelf());
+  try {
+    keepQuery("roles", roles);
+    setCarried("roles", 0);
+    let resolveRefetch!: (v: Role[]) => void;
+    vi.spyOn(api, "roles").mockImplementation(() => new Promise<Role[]>((r) => (resolveRefetch = r)));
+    vi.spyOn(api, "deleteRole").mockResolvedValue({ ok: true });
+    const host = draw(<RoleBoard />);
+    const roleCards = () => [...host.querySelectorAll(".role-grid:not([data-decor-grid]) .role-card > button")].map((b) => b.getAttribute("aria-label"));
+    expect(roleCards()).toEqual(["Claude · Tester", "Claude · Reviewer", "Codex · Planner"]);
+
+    // Open Tester in the editor and confirm delete (two clicks).
+    press(host.querySelector('.role-card > button[aria-label="Claude · Tester"]')!);
+    const delBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === t("role.delete"))!;
+    press(delBtn);
+    await act(async () => delBtn.click());
+    expect(roleShown()).toBe("");
+    expect(roleCards()).toEqual(["Claude · Reviewer", "Codex · Planner"]);
+
+    // Server broadcasts roles: 1 while GET /v1/internal/roles is still pending.
+    // The deleted role must NOT flash back from the stale persisted snapshot.
+    act(() => setCarried("roles", 1));
+    expect(roleCards()).toEqual(["Claude · Reviewer", "Codex · Planner"]);
+
+    await act(async () => resolveRefetch(roles.slice(1)));
+    expect(roleCards()).toEqual(["Claude · Reviewer", "Codex · Planner"]);
+  } finally {
+    setCarried("roles", 0);
+    setQueryShelf(emptyShelf());
+  }
+});
+
+test("farRolesQ prefers the latest in-memory list over a stale persisted snapshot on version advance or reset", () => {
+  const emptyShelf = () => ({ all: async () => [], put: async () => {} });
+  setQueryShelf(emptyShelf());
+  try {
+    const stale = [
+      { id: "r1", name: "Old", agent: "claude" },
+      { id: "r2", name: "Keep", agent: "codex" },
+    ] as Role[];
+    keepQuery("roles:at:peer", stale);
+    queryClient.setQueryData(["roles", 10, "at", "peer"], stale.slice(1));
+    // Version advances 10 -> 11: keeps [r2] instead of reverting to [r1, r2].
+    expect(farRolesQ("peer", undefined, 11).initialData()).toEqual(stale.slice(1));
+    // Server restarts and version resets 10 -> 1: still prefers the newer in-memory entry.
+    expect(farRolesQ("peer", undefined, 1).initialData()).toEqual(stale.slice(1));
+  } finally {
+    setQueryShelf(emptyShelf());
+  }
 });
