@@ -139,7 +139,7 @@ A 给 B 后，A 上对该 Link 有 `Admin` 的登录可以进入 B 上有 A 的 
 - C 下挂的轻量 Bash 电脑属于 C 自身设备，不计为第 4 跳。
 - 第 4 台 Iridium 节点（`D`）硬性拦截，返回 `403 fourth_hop_refused`，须经公网认证另建直连。
 - 新旧混跑：旧版节点省略 `Iridium-Link-Hops` 时，接收方按第 1 跳计；三节点中转需要目标节点 C 也升至支持本版本后生效（旧版 C 仍拒绝第三跳）。
-- 回合权限并集与自撤销：运行中回合有 `Member` / `Master` 插话时自动并入活跃持有方（`SessionState.turnHolders`），`Restricted` 插话不增加权限并在提示中附带当前权限线说明；所有按资源（主机、个人电脑、Link 转发、凭据）的并集判权统一经单入口 `Server.turnMay` 实时核对当前未撤销持有人（不沿用请求开始时的陈旧身份），本机级单身份路由经 `actsAs` 优先取活跃的 `Member` / `Master`（`originOf` 始终返回发起人以维持归属不变）；回合多输入与撤销记录随 `turnstate:<id>` 持久化并在回合结束时清理，跨节点托管 Agent（频道在 B、Agent 在 A）撤销时同步通知执行节点 `RevokeTurn`，成员降级或移除时实时推送 `SessionState`；顶栏工作键底部以 2px 分段细条展示（单人使用本人颜色），展开后每个 Agent 为两行（任务行 + 无框权限行），仅当前查看者自己且持有方多于 1 人时显示 `×` 撤销键。
+- 回合权限并集与自撤销：运行中回合有 `Member` / `Master` 插话时自动并入活跃持有方（`SessionState.turnHolders`），`Restricted` 插话不增加权限并在提示中附带当前权限线说明；所有按资源（主机、个人电脑、Link 转发、凭据）的并集判权统一经单入口 `Server.turnMay` 实时核对当前未撤销持有人（不沿用请求开始时的陈旧身份），本机级单身份路由经 `actsAs` 优先取活跃的 `Member` / `Master`（`originOf` 始终返回发起人以维持归属不变）；回合多输入与撤销记录随 `turnstate:<id>` 持久化并在回合结束时清理，跨节点托管 Agent（频道在 B、Agent 在 A）撤销时同步通知执行节点 `RevokeTurn`，成员降级或移除时实时推送 `SessionState`；顶栏工作键展开后每个 Agent 为两行（任务行 + 无框权限行），仅当前查看者自己且持有方多于 1 人时显示 `×` 撤销键。
 
 ## 设置与撤权
 

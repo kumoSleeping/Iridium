@@ -80,6 +80,7 @@ test("WorkKey offers only the viewer a way to revoke their permission", async ()
   const revoke = vi.spyOn(api, "revokeTurnPermission").mockResolvedValue({ ok: true, changed: true, turnHolders: holders.slice(1), turnRevoked: false });
 
   const el = await draw(<WorkKey id={CH} />);
+  expect(el.querySelector('[data-testid="work-perm-bar"]')).toBeNull();
 
   // Open popup and verify Line 2 shows all holders, only viewer's own chip has the revoke button.
   const trigger = el.querySelector<HTMLButtonElement>("button")!;

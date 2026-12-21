@@ -17,7 +17,6 @@ import { api } from "../../api/client";
 import { revokeTurnPermission } from "../../chats";
 import type { Bind, ChannelMembers, Me, Session, SessionState, Status, TurnHolder } from "../../api/types.gen";
 import { useMe } from "../../data";
-import { useHues } from "../../hues";
 import { t } from "../../i18n";
 import { setCapsulePulse } from "../../mobilecapsule";
 import { isFar } from "../../node";
@@ -221,36 +220,14 @@ export function useChannelWork(id: string, members: ChannelMembers | undefined, 
 
   useEffect(() => () => setCapsulePulse(id, null), [id]);
 
-  const { uniqueHolders, anyRevoked } = useMemo(() => {
-    const seen = new Set<string>();
-    const listHolders: TurnHolder[] = [];
-    let revoked = false;
-    if (l) {
-      for (const w of ws) {
-        if (w.phase !== "reply") continue;
-        const st = l.stateAt(recordOf(w.a));
-        if (st?.turnRevoked) revoked = true;
-        for (const h of st?.turnHolders ?? []) {
-          const key = oneID(h.who);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          listHolders.push(h);
-        }
-      }
-    }
-    return { uniqueHolders: listHolders, anyRevoked: revoked };
-  }, [l, ws]);
-  const hueInput = useMemo(() => uniqueHolders.map((h): [string, string | undefined] => [h.who, h.avatar]), [uniqueHolders]);
-  const hues = useHues(hueInput);
   const label = t("bar.label");
-  const showBar = uniqueHolders.length > 0 || anyRevoked;
 
-  return { l, ws, since, on: !!(l && on), switched, now, uniqueHolders, anyRevoked, hues, me, binds, list, label, showBar };
+  return { l, ws, since, on: !!(l && on), switched, now, me, binds, list, label };
 }
 
 export type ChannelWorkView = ReturnType<typeof useChannelWork>;
 
-/** Compact working-agent face stack + count + bottom permission bar (shared by desktop WorkKey & phone 3A pill). */
+/** Compact working-agent face stack + count (shared by desktop WorkKey & phone 3A pill). */
 export function WorkFaces({ work, phone }: { work: ChannelWorkView; phone: boolean }) {
   const { shown: faces } = folded(work.ws, phone ? 2 : 3);
   return (
@@ -273,27 +250,6 @@ export function WorkFaces({ work, phone }: { work: ChannelWorkView; phone: boole
         ))}
       </span>
       <span className="text-xs tabular-nums">{work.ws.length}</span>
-      {work.showBar && (
-        <span aria-hidden="true" data-testid="work-perm-bar" className="pointer-events-none absolute right-1.5 bottom-0.5 left-1.5 flex h-[2px] gap-0.5 overflow-hidden rounded-full">
-          {work.uniqueHolders.length === 0 ? (
-            <span className="flex-1 rounded-full bg-ink-4/35" />
-          ) : work.uniqueHolders.length === 1 ? (
-            (() => {
-              const h = work.uniqueHolders[0]!;
-              if (h.role === "restricted") return <span className="flex-1 rounded-full bg-ink-4/45" />;
-              return <span className="flex-1 rounded-full" style={{ backgroundColor: work.hues.get(h.who), opacity: 0.72 }} />;
-            })()
-          ) : (
-            work.uniqueHolders.map((h) =>
-              h.role === "restricted" ? (
-                <span key={h.who} className="flex-1 rounded-full bg-ink-4/40" />
-              ) : (
-                <span key={h.who} className="flex-1 rounded-full" style={{ backgroundColor: work.hues.get(h.who), opacity: 0.72 }} />
-              ),
-            )
-          )}
-        </span>
-      )}
     </>
   );
 }
@@ -347,7 +303,7 @@ export function WorkKey({ id, members }: { id: string; members?: ChannelMembers 
             aria-label={`${work.label} ${work.ws.length}`}
             className={cn(
               !work.switched && "g-fade",
-              "g-press relative flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
+              "g-press flex h-8 items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:h-10",
               phone ? "gap-0.5 px-1" : "gap-1 px-2",
             )}
           >
