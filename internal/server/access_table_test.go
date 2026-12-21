@@ -316,7 +316,7 @@ var accessTable = map[string]accessRow{
 	"POST internal/harness":                             {who: "HMS"},
 	"GET internal/settings":                             {who: "HMS"},
 	"PUT internal/settings":                             {who: "HMS", skip: true},
-	"GET internal/utils/names":                          {who: "HMSL"},
+	"GET internal/utils/names":                          {who: "HMSLK"}, // K can start an offered agent and see occupied names.
 	"POST internal/utils/names":                         {who: "HMSL", body: `{"names":["TestPoolName"]}`},
 	"DELETE internal/utils/names":                       {who: "HMSL", body: `{"names":["TestPoolName"]}`},
 	"GET internal/public":                               {who: "HMS"},                                                     // the host's Master and Admin[Bash], from anywhere

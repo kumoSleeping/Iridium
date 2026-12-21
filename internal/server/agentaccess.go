@@ -31,6 +31,24 @@ func offeredHarness(l serverlink.Link, grant store.Access) []string {
 	return kinds
 }
 
+// hasOfferedLinkAgent reports whether a current holder can use an agent
+// offered by the Link through which the request arrived.
+func (s *Server) hasOfferedLinkAgent(c caller) bool {
+	hs, revoked := s.holders(c)
+	if revoked {
+		return false
+	}
+	for _, h := range hs {
+		if l, _, ok := s.turnLink(h); ok {
+			grant, _ := s.rights(h, store.Host)
+			if hasOfferedHarness(l, grant) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // harnessOf is the grant whose Harness and ShareLink say what h may use and offer here.
 func (s *Server) harnessOf(h caller) store.Access {
 	switch {

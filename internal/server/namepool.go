@@ -19,14 +19,16 @@ const namePoolLowWater = 5
 
 func (s *Server) namePoolRoutes(mux *http.ServeMux) {
 	poolPath := func(*http.Request) string { return "/v1/internal/utils/names" }
-	canRead := func(c caller) bool { return s.may(c, store.Host, access.NeedUser) == nil }
+	canRead := func(c caller) bool {
+		return s.may(c, store.Host, access.NeedUser) == nil || s.hasOfferedLinkAgent(c)
+	}
 	mux.HandleFunc("GET /v1/internal/utils/names", s.nodeGuard(poolPath, nil, canRead, s.getNamePool))
 	mux.HandleFunc("POST /v1/internal/utils/names", s.nodeGuard(poolPath, nil, s.canAdmin, s.addNamePool))
 	mux.HandleFunc("DELETE /v1/internal/utils/names", s.nodeGuard(poolPath, nil, s.canAdmin, s.removeNamePool))
 }
 
-// namePoolView is the pool with who goes by each name now. Free: neither active nor reserved.
-func (s *Server) namePoolView() (api.NamePool, error) {
+// namePoolView marks occupied names. Only the full view identifies their holders.
+func (s *Server) namePoolView(full bool) (api.NamePool, error) {
 	entries, err := s.st.NamePool()
 	if err != nil {
 		return api.NamePool{}, err
@@ -51,6 +53,9 @@ func (s *Server) namePoolView() (api.NamePool, error) {
 		}
 		e.Active = true
 		out.Active++
+		if !full {
+			continue
+		}
 		if id, ok := s.sessionOf(member); ok {
 			e.Session = id
 			e.Role = s.st.Profile(store.ChannelProfileKey(id)).Role
@@ -63,7 +68,8 @@ func (s *Server) namePoolView() (api.NamePool, error) {
 }
 
 func (s *Server) getNamePool(w http.ResponseWriter, r *http.Request) {
-	view, err := s.namePoolView()
+	full := s.may(callerOf(r), store.Host, access.NeedUser) == nil
+	view, err := s.namePoolView(full)
 	if err != nil {
 		s.error(w, r, err)
 		return
@@ -96,7 +102,7 @@ func (s *Server) addNamePool(w http.ResponseWriter, r *http.Request) {
 		s.error(w, r, err)
 		return
 	}
-	view, err := s.namePoolView()
+	view, err := s.namePoolView(true)
 	if err != nil {
 		s.error(w, r, err)
 		return
@@ -118,7 +124,7 @@ func (s *Server) removeNamePool(w http.ResponseWriter, r *http.Request) {
 		s.error(w, r, err)
 		return
 	}
-	view, err := s.namePoolView()
+	view, err := s.namePoolView(true)
 	if err != nil {
 		s.error(w, r, err)
 		return

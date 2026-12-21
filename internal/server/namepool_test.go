@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // onlyNames leaves keep alone free in l's pool, every other built-in name reserved by a generic
@@ -176,6 +177,48 @@ func TestRolePoolIdentity(t *testing.T) {
 	}
 	if e := pool.Entries[j]; !e.Active || e.Reserved != "Review" || e.Session != first || e.Role != "Review" {
 		t.Fatalf("reserved name: %+v", e)
+	}
+}
+
+// A linked login that can start an offered agent needs to avoid names in
+// use, including those held by sessions it cannot see.
+func TestNamePoolForLinkedAgent(t *testing.T) {
+	t.Parallel()
+	provider, viewer := start(t), start(t)
+	_, node := pairBoth(t, provider, viewer)
+	link, ok := provider.s.links.Of(viewer.s.self)
+	if !ok {
+		t.Fatal("missing Link")
+	}
+	login := viewer.addGuest("picker")
+	if err := viewer.s.setHostAccess(login, store.Access{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	grant := store.Access{Harness: []string{"claude"}}
+	if err := provider.s.st.ChangeAccess("link:"+link, viewer.s.personID(login), "", &grant); err != nil {
+		t.Fatal(err)
+	}
+	provider.create(200, "web", api.NewSession{Agent: api.AgentCodex, Cwd: atHost(provider.work), Nick: "Hina"})
+	path := "/v1/internal/utils/names?node=" + url.QueryEscape(node)
+	var pool api.NamePool
+	if code := viewer.asLogin(viewer.s.webToken, login, "GET", path, nil, &pool); code != 200 {
+		t.Fatalf("offered agent: GET names = %d", code)
+	}
+	i := slices.IndexFunc(pool.Entries, func(e api.NamePoolEntry) bool { return e.Name == "Hina" })
+	if i < 0 || !pool.Entries[i].Active {
+		t.Fatal("the private session's name was available")
+	}
+	e := pool.Entries[i]
+	if e.Session != "" || e.Agent != "" || e.Model != "" || e.ActiveColor != "" || e.Role != "" {
+		t.Fatalf("private session disclosed: %+v", e)
+	}
+
+	// Keep the login's Harness, but withdraw the offer.
+	if err := provider.s.links.SetScope(link, api.ServerLinkPatch{Offered: &[]api.ServerLinkOffer{}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := viewer.asLogin(viewer.s.webToken, login, "GET", path, nil, nil); code != 403 {
+		t.Fatalf("no offered agent: GET names = %d, want 403", code)
 	}
 }
 
