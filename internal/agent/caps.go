@@ -11,6 +11,9 @@ import (
 // registry row (agents.Info.Caps). The host reads these, never the driver's type: a driver
 // answers ErrUnsupported (Base's) for what its caps leave out.
 type Caps struct {
+	// MidTurnInput: the driver can handle follow-up prompts while a turn runs.
+	// Otherwise the host starts one queued prompt per turn.
+	MidTurnInput bool
 	// Modes are its approval modes, as SetMode and SpawnOptions.Mode take them; DefaultMode is
 	// the one an empty mode means: for every agent the one that approves by itself (Claude auto,
 	// Codex auto, pi auto without the approval extension).

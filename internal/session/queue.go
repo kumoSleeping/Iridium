@@ -19,8 +19,8 @@ import (
 )
 
 // The queue (Rhodium §6.1 "网页的待发队列"): a message sent while a turn runs waits for it to end,
-// then goes as the next turn, all waiting ones together. Each can be steered into the running
-// turn, edited or deleted meanwhile. An interrupt, a stop, or the agent's exit or crash pauses the
+// then goes as the next turn. Drivers with MidTurnInput can also take an input during a turn.
+// Waiting inputs can be edited or deleted. An interrupt, a stop, or the agent's exit or crash pauses the
 // queue: what waits then goes only on continue, or by its own steer. The queue is in the store
 // (inputs not sent).
 
@@ -97,6 +97,20 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 	if terminal == api.SourceIridium || call.Pays {
 		in.Payer = call.Who // Iridium's own, or one paid for: whom its turn is counted to (payer)
 	}
+	// Concurrent prompts can finish together without an answer to the later one.
+	// Decide at the receiving host, for both local and linked sessions.
+	resume := false
+	if !h.midTurnInput() {
+		steer = false
+		h.mu.Lock()
+		resume = len(h.queue) > 0 && (!h.live || h.turn == agent.Idle)
+		h.mu.Unlock()
+		if resume {
+			if err := h.resumeLocked(); err != nil {
+				return "", false, err
+			}
+		}
+	}
 	if !steer && h.busy() {
 		in.State = "queued"
 		if err := m.o.Store.AddInput(in); err != nil {
@@ -109,6 +123,9 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 		}
 		h.mu.Unlock()
 		h.publish()
+		if resume {
+			h.releaseLocked(ctx, false)
+		}
 		return in.ID, true, nil
 	}
 	// You went on: what an interrupt or a stop left paused goes first, in its order (no key
@@ -116,7 +133,7 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 	h.mu.Lock()
 	idle := !(h.live && h.turn != agent.Idle)
 	h.mu.Unlock()
-	if idle {
+	if idle && h.midTurnInput() {
 		h.releaseLocked(ctx, true)
 	}
 	if err := m.o.Store.AddInput(in); err != nil {
@@ -175,6 +192,11 @@ func (m *Manager) SendIfRunning(ctx context.Context, id, want string, line assem
 	}
 	h.m.given(h.id, msgID, line)
 	return true, nil
+}
+
+func (h *Hosted) midTurnInput() bool {
+	info, ok := agents.Get(h.meta.Agent)
+	return ok && info.Caps.MidTurnInput
 }
 
 // busy: a message now would join a running turn, or wait behind others.
@@ -294,6 +316,9 @@ func (h *Hosted) releaseLocked(ctx context.Context, all bool) {
 		if err := h.m.o.Store.SetInputState(q.ID, "sent"); err != nil {
 			h.logf("queue: %v", err)
 		}
+		if !h.midTurnInput() {
+			break
+		}
 	}
 	if len(due) > 0 {
 		h.publish()
@@ -406,11 +431,21 @@ func (m *Manager) Continue(ctx context.Context, id string) error {
 	h.mu.Lock()
 	running := h.live && h.turn != agent.Idle
 	h.mu.Unlock()
-	if !running {
+	if !running && h.midTurnInput() {
 		h.releaseLocked(ctx, true)
 		return nil
 	}
-	if err := m.o.Store.MoveQueue(id, "paused", "queued"); err != nil {
+	if err := h.resumeLocked(); err != nil {
+		return err
+	}
+	if !running {
+		h.releaseLocked(ctx, false)
+	}
+	return nil
+}
+
+func (h *Hosted) resumeLocked() error {
+	if err := h.m.o.Store.MoveQueue(h.id, "paused", "queued"); err != nil {
 		return err
 	}
 	h.mu.Lock()
@@ -434,6 +469,10 @@ func (m *Manager) Steer(ctx context.Context, id, input string) error {
 	i := slices.IndexFunc(h.queue, func(q api.Queued) bool { return q.ID == input })
 	var q api.Queued
 	if i >= 0 {
+		if !h.midTurnInput() && h.live && h.turn != agent.Idle {
+			h.mu.Unlock()
+			return fmt.Errorf("%w: this driver handles queued messages after the current turn", ErrBadRequest)
+		}
 		q = h.queue[i]
 	}
 	h.mu.Unlock()

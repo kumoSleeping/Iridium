@@ -97,8 +97,9 @@ var all = []Info{
 		// claude --help (2.1.318); "default" is still taken as manual's old name. New sessions
 		// start in auto (the user's choice, 2026-11-05): Claude decides what to ask.
 		Caps: agent.Caps{
-			Modes:       []string{"manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"},
-			DefaultMode: "auto", ModeSwitch: "now", ContextBreakdown: true, Quota: true,
+			MidTurnInput: true,
+			Modes:        []string{"manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"},
+			DefaultMode:  "auto", ModeSwitch: "now", ContextBreakdown: true, Quota: true,
 			Efforts: []string{"low", "medium", "high", "xhigh", "max"},
 			Effort:  true, Ultracode: true, Applied: true, StopTask: true,
 		},
@@ -114,7 +115,8 @@ var all = []Info{
 	{
 		Agent: api.AgentCodex, Name: "Codex", ProbeModels: true, ProbeQuota: true,
 		Caps: agent.Caps{
-			Modes: codex.Modes, DefaultMode: codex.DefaultMode, ModeSwitch: "next turn", Quota: true,
+			MidTurnInput: true,
+			Modes:        codex.Modes, DefaultMode: codex.DefaultMode, ModeSwitch: "next turn", Quota: true,
 			ModelEfforts: true, Effort: true,
 		},
 		OwnID: true, KeepsPrompt: true,
@@ -137,7 +139,8 @@ var all = []Info{
 		Agent: api.AgentPi, Name: "pi", ProbeModels: true,
 		QuotaByProvider: true,
 		Caps: agent.Caps{
-			Modes: pi.Modes, DefaultMode: pi.DefaultMode, ModeSwitch: "restart", Efforts: pi.Levels, ModelEfforts: true,
+			MidTurnInput: true,
+			Modes:        pi.Modes, DefaultMode: pi.DefaultMode, ModeSwitch: "restart", Efforts: pi.Levels, ModelEfforts: true,
 			Effort: true,
 		},
 		New: func(_ string, emit func(agent.Event), logf func(string, ...any)) agent.Driver {
@@ -155,7 +158,8 @@ var all = []Info{
 		Agent: api.AgentDsh, Name: "DeepSeek Harness",
 		QuotaByProvider: true, BalanceProvider: dsh.DefaultProvider,
 		Caps: agent.Caps{
-			Modes: dsh.Modes, DefaultMode: dsh.DefaultMode, ModeSwitch: "now", ModelEfforts: true,
+			MidTurnInput: true,
+			Modes:        dsh.Modes, DefaultMode: dsh.DefaultMode, ModeSwitch: "now", ModelEfforts: true,
 			Effort: true, Balance: true,
 		},
 		Presets: true,
@@ -173,7 +177,8 @@ var all = []Info{
 		// (session/set_config_option). Only subagents are read from its SQLite store.
 		Agent: api.AgentAgy, Name: "Antigravity",
 		Caps: agent.Caps{
-			Modes: agy.Modes, DefaultMode: agy.DefaultMode, ModeSwitch: "now", Efforts: agy.Efforts, ModelEfforts: true,
+			MidTurnInput: true,
+			Modes:        agy.Modes, DefaultMode: agy.DefaultMode, ModeSwitch: "now", Efforts: agy.Efforts, ModelEfforts: true,
 			Quota: true, Effort: true, ReplayInput: true,
 		},
 		OwnID: true, OwnRecord: true, ModelNamed: true, KeepsPrompt: true,
