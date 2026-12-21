@@ -99,19 +99,15 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 	}
 	// Concurrent prompts can finish together without an answer to the later one.
 	// Decide at the receiving host, for both local and linked sessions.
-	resume := false
 	if !h.midTurnInput() {
 		steer = false
-		h.mu.Lock()
-		resume = len(h.queue) > 0 && (!h.live || h.turn == agent.Idle)
-		h.mu.Unlock()
-		if resume {
-			if err := h.resumeLocked(); err != nil {
-				return "", false, err
-			}
-		}
 	}
-	if !steer && h.busy() {
+	h.mu.Lock()
+	hasQueue := len(h.queue) > 0
+	hasPaused := slices.ContainsFunc(h.queue, func(q api.Queued) bool { return q.Paused })
+	idle := !(h.live && (h.turn != agent.Idle || (!h.midTurnInput() && h.awaitingTurn)))
+	h.mu.Unlock()
+	if !steer && (h.busy() || (!h.midTurnInput() && hasQueue)) {
 		in.State = "queued"
 		if err := m.o.Store.AddInput(in); err != nil {
 			return "", false, err
@@ -122,17 +118,21 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 			h.qimages[in.ID] = images
 		}
 		h.mu.Unlock()
-		h.publish()
-		if resume {
+		if !h.midTurnInput() && idle && hasPaused {
+			if err := h.resumeLocked(); err != nil {
+				h.publish()
+				return in.ID, true, err
+			}
+		} else {
+			h.publish()
+		}
+		if !h.midTurnInput() && idle {
 			h.releaseLocked(ctx, false)
 		}
 		return in.ID, true, nil
 	}
-	// You went on: what an interrupt or a stop left paused goes first, in its order (no key
-	// continues a queue any more: kumo, 2026-11-19).
-	h.mu.Lock()
-	idle := !(h.live && h.turn != agent.Idle)
-	h.mu.Unlock()
+	// You went on: what an interrupt or a stop left paused goes first, in its order (Continue
+	// also resumes paused queues explicitly).
 	if idle && h.midTurnInput() {
 		h.releaseLocked(ctx, true)
 	}
@@ -161,6 +161,9 @@ func (m *Manager) SendIfRunning(ctx context.Context, id, want string, line assem
 	}
 	h, err := m.get(id)
 	if err != nil {
+		return false, nil
+	}
+	if !h.midTurnInput() {
 		return false, nil
 	}
 	h.qmu.Lock()
@@ -206,7 +209,7 @@ func (h *Hosted) busy() bool {
 	if slices.ContainsFunc(h.queue, func(q api.Queued) bool { return !q.Paused }) {
 		return true
 	}
-	return h.live && h.turn != agent.Idle
+	return h.live && (h.turn != agent.Idle || (!h.midTurnInput() && h.awaitingTurn))
 }
 
 // write gives the agent an input already in the store, starting the agent if need be: its
@@ -269,10 +272,19 @@ func (h *Hosted) writeLine(ctx context.Context, in store.Input, line assemble.In
 	// again once givenFor has passed, should its agent begin no turn for it.
 	h.mu.Lock()
 	h.givenAt = time.Now()
+	setAwaiting := !h.midTurnInput() && h.turn == agent.Idle
+	if setAwaiting {
+		h.awaitingTurn = true
+	}
 	h.mu.Unlock()
 	h.tellIdle()
 	time.AfterFunc(givenFor, h.tellIdle)
 	if err := h.drv.Send(ctx, agent.Message{ID: in.ID, Text: line, Human: true, Images: images}); err != nil {
+		if setAwaiting {
+			h.mu.Lock()
+			h.awaitingTurn = false
+			h.mu.Unlock()
+		}
 		return err
 	}
 	h.m.given(h.id, in.ID, line)
@@ -292,7 +304,7 @@ func (h *Hosted) releaseLocked(ctx context.Context, all bool) {
 	// The queue goes as a turn of its own: a release asked while the agent was idle (its Hello, a
 	// turn's end) that runs once a turn has begun meanwhile waits for that turn's end, else what
 	// waited would join it.
-	if !all && h.live && h.turn != agent.Idle {
+	if !all && h.live && (h.turn != agent.Idle || (!h.midTurnInput() && h.awaitingTurn)) {
 		h.mu.Unlock()
 		return
 	}
@@ -430,13 +442,16 @@ func (m *Manager) Continue(ctx context.Context, id string) error {
 	defer h.qmu.Unlock()
 	h.mu.Lock()
 	running := h.live && h.turn != agent.Idle
+	hasPaused := slices.ContainsFunc(h.queue, func(q api.Queued) bool { return q.Paused })
 	h.mu.Unlock()
 	if !running && h.midTurnInput() {
 		h.releaseLocked(ctx, true)
 		return nil
 	}
-	if err := h.resumeLocked(); err != nil {
-		return err
+	if hasPaused {
+		if err := h.resumeLocked(); err != nil {
+			return err
+		}
 	}
 	if !running {
 		h.releaseLocked(ctx, false)
@@ -469,7 +484,7 @@ func (m *Manager) Steer(ctx context.Context, id, input string) error {
 	i := slices.IndexFunc(h.queue, func(q api.Queued) bool { return q.ID == input })
 	var q api.Queued
 	if i >= 0 {
-		if !h.midTurnInput() && h.live && h.turn != agent.Idle {
+		if !h.midTurnInput() && h.live && (h.turn != agent.Idle || h.awaitingTurn) {
 			h.mu.Unlock()
 			return fmt.Errorf("%w: this driver handles queued messages after the current turn", ErrBadRequest)
 		}

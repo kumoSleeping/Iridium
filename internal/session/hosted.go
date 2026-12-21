@@ -245,8 +245,9 @@ type Hosted struct {
 	internalIDs   map[string]struct{}
 	internalTexts map[string]int
 
-	hadTurn  bool // the agent has the running turn: its end is told when the process ends
-	turnSeen bool // a turn began since this process started
+	hadTurn      bool // the agent has the running turn: its end is told when the process ends
+	turnSeen     bool // a turn began since this process started
+	awaitingTurn bool // a prompt was sent while Idle on a !MidTurnInput driver; awaiting non-Idle/end
 
 	// idleSaid: its launcher was last told the agent idles between turns (tellIdle), since
 	// idleAt; givenAt: when it was last given a message (writeLine).
@@ -873,7 +874,7 @@ func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	asked := h.stopAsked || err == nil || idleEnd
 	h.live, h.starting, h.stopAsked = false, false, false
 	hadTasks := len(h.tasks) > 0
-	h.turn, h.asks, h.tasks, h.goesOn = agent.Idle, nil, nil, ""
+	h.turn, h.asks, h.tasks, h.goesOn, h.awaitingTurn = agent.Idle, nil, nil, "", false
 	if !h.restarting {
 		if h.modelWait != "" {
 			h.model = h.meta.Model
@@ -1246,6 +1247,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		if !replay {
 			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
+			h.awaitingTurn = false
 		}
 		h.hadTurn, h.turnSeen, h.unborn = true, true, false
 		if !replay && h.pick != "" {
@@ -1255,7 +1257,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		}
 		if !replay {
 			h.turnAt = time.Now()
-			h.turnFailed, h.deniedTold = "", false
+			h.turnFailed, h.deniedTold, h.awaitingTurn = "", false, false
 		}
 		if hid := h.hidProc.Load(); !replay && (hid == 0 || hid != int64(proc)) {
 			h.shownLater() // activity: out of the archive
@@ -1297,11 +1299,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 		case e.State != agent.Idle:
 			h.takenLocked(note)
 			h.givenAt = time.Time{} // what it was given, it took: idle again at its turn's end
+			h.awaitingTurn = false
 		}
 		h.turn = e.State
 		if !replay {
 			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
+			h.awaitingTurn = false
 		}
 		list = true
 	case agent.TurnEnd:
@@ -1313,6 +1317,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		if !replay {
 			h.lastActive = time.Now()
 			h.shownAt = h.lastActive
+			h.awaitingTurn = false
 		}
 		h.hadTurn = false
 		h.internalIDs, h.internalTexts = nil, nil
@@ -1357,6 +1362,9 @@ func (h *Hosted) onEvent(e agent.Event) {
 	case agent.TurnFailed:
 		h.logf("turn failed: %s", e.Why)
 		h.turnFailed = failedWords(e.Why)
+		if !replay {
+			h.awaitingTurn = false
+		}
 	case agent.AskOpen:
 		e.Ask = restoreAskShadow(e.Ask)
 		if !replay && e.Ask.Kind == "permission" && h.allowedLocked(e.Ask) {
