@@ -45,7 +45,7 @@ func runPiPLoop(ctx context.Context, sessionDir string, dispID uint32, mainBound
 
 	pool0 := objc.Send[objc.ID](objc.Send[objc.ID](objc.ID(clsPool), selAlloc), selInit)
 
-	app := objc.Send[objc.ID](objc.ID(clsApp), objc.RegisterName("sharedApplication"))
+	app := ensureAccessoryApp()
 	if app == 0 {
 		if pool0 != 0 {
 			pool0.Send(selDrain)
@@ -53,8 +53,6 @@ func runPiPLoop(ctx context.Context, sessionDir string, dispID uint32, mainBound
 		<-ctx.Done()
 		return
 	}
-	// NSApplicationActivationPolicyAccessory (1): no Dock icon, never steals foreground focus.
-	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), int64(1))
 	app.Send(objc.RegisterName("finishLaunching"))
 
 	const pipW, pipH = 320.0, 200.0

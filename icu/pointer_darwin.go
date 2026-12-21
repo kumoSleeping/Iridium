@@ -91,11 +91,10 @@ func RunPointer() {
 	class := func(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
 	pool := class("NSAutoreleasePool").Send(sel("new"))
 	defer pool.Send(sel("drain"))
-	app := class("NSApplication").Send(sel("sharedApplication"))
+	app := ensureAccessoryApp()
 	if app == 0 {
 		return
 	}
-	objc.Send[bool](app, sel("setActivationPolicy:"), int64(1))
 	app.Send(sel("finishLaunching"))
 	r := cgRect{W: pointerSizePt, H: pointerSizePt}
 	// Borderless NSPanel with NSWindowStyleMaskNonactivatingPanel.
