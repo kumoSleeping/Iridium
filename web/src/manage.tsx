@@ -79,9 +79,9 @@ import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
 import { AGENTS, agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, PHONE, ServerFace, SureKey, Switch, Tip, useLongPress, useMedia, useSure } from "./ui";
 import { useQuery } from "./api/query";
-import { AccessPopover, BindPicker, type BindTo, canEditAccess, GroupChip, LinkGroupStrip, LoginAccess, tierLabel, useShownGroups } from "./guest";
+import { AccessPopover, BindPicker, type BindTo, canEditAccess, GroupChip, LoginAccess, tierLabel, useShownGroups } from "./guest";
 import { actorsQ } from "./actors";
-import { FoldCard, KindChip, LinkMembers, LocalMembers, Rights, rowOf, RunPill, Summary, type Row } from "./members";
+import { FoldCard, KindChip, LinkMembers, LocalMembers, Rights, RunPill, type Row } from "./members";
 import { ComputerFace, LINK_COLOR } from "./machines";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
@@ -2783,9 +2783,6 @@ function LinkFoldCard({
   }
 
   const [as, setAs] = useState(l?.as ?? "");
-  const [latest, setLatest] = useState<{ source: ServerLink; value: ServerLink }>();
-  const pendingPatch = useRef(0);
-  const scope = l ? (latest?.source === l ? latest.value : l) : undefined;
   const peerName = peer?.name || l?.name || entry.name;
 
   useEffect(() => {
@@ -2808,26 +2805,6 @@ function LinkFoldCard({
     if (l) removeOutgoing();
     else if (peer) void revoke(qc, peer.id, peer.name);
   });
-  const patch = (p: Parameters<typeof api.patchLink>[1]) => {
-    if (!l || !scope) return;
-    const prev = latest;
-    setLatest({ source: l, value: { ...scope, ...p } as ServerLink });
-    pendingPatch.current += 1;
-    void api.patchLink(l.id, p).then(
-      (value) => {
-        pendingPatch.current -= 1;
-        if (pendingPatch.current === 0) {
-          setLatest({ source: l, value });
-          return qc.invalidateQueries({ queryKey: ["apps"] });
-        }
-      },
-      (e) => {
-        pendingPatch.current -= 1;
-        if (pendingPatch.current === 0) setLatest(prev);
-        toast(t("guest.failed"), { error: true, description: errText(e) });
-      },
-    );
-  };
 
   // Permission request drawer state (kumo #954, #987, #990).
   const [asking, setAsking] = useState(false);
@@ -2923,12 +2900,10 @@ function LinkFoldCard({
 
   const ended = !!l?.pairing && l.pairing !== "pending" && l.pairing !== "asking";
   const nameConflict = l?.pairing === "refused" && (l.refusal === "name_taken" || l.refusal === "bad_name");
-  const received = peer?.received;
-  const on = scope?.on !== false;
   const activePath = entry.online ? (l?.path || peer?.path) : undefined;
   const activeVia = activePath === "direct" ? (l?.path === "direct" ? l.via : peer?.path === "direct" ? peer.via : undefined) : undefined;
   const isInboundUnshared = !l && !!peer;
-  const askKindChoices = (received?.offered?.length ? received.offered : AGENTS) as Agent[];
+  const askKindChoices = (peer?.received?.offered?.length ? peer.received.offered : AGENTS) as Agent[];
   const avatarNode = (
     <LinkPeerAvatar id={entry.peerId} avatar={entry.avatar} name={peerName} dir={entry.dir} online={!!entry.online} size={FACE} />
   );
@@ -3038,12 +3013,6 @@ function LinkFoldCard({
         </Unfold>
       )}
 
-      {l && !l.pairing && (
-        <Field label={t("machines.on")}>
-          {bash ? <Switch label={t("machines.on")} on={on} onChange={(v) => patch({ on: v })} /> : <span className="text-xs text-ink-3">{on ? t("manage.on") : t("manage.off")}</span>}
-        </Field>
-      )}
-
       {isInboundUnshared && (
         <Field label={t("link.back")}>
           {peer?.pendingOffer ? (
@@ -3063,23 +3032,6 @@ function LinkFoldCard({
             <span className="text-xs text-ink-3">{t("link.notOpened")}</span>
           )}
         </Field>
-      )}
-
-      {peer && received && (
-        <>
-          <Field label={t("link.dirIn", { name: peerName })}>
-            <Summary
-              row={{ admin: false, all: !!received.all, guilds: received.groups ?? [], harness: received.offered ?? [], shareLink: false }}
-              kinds={AGENTS}
-              groups={Math.max(received.folders?.length ?? 0, received.groups?.length ?? 0)}
-            />
-          </Field>
-          {!received.all && (received.folders?.length ?? 0) > 0 && (
-            <div className="pb-1">
-              <LinkGroupStrip all={false} folders={received.folders} />
-            </div>
-          )}
-        </>
       )}
 
       {peer && bash && !!source && <SyncSwitch app={peer.id} />}
@@ -3152,14 +3104,8 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
   const me = useMe().data;
   const bash = adminBash(me);
   const qc = useQueryClient();
-  const appsData = useApps().data;
-  const logins = appsData?.logins ?? [];
-  const allApps = appsData?.apps ?? [];
   const source = useUpdate().data?.source;
   const [as, setAs] = useState(l?.as ?? "");
-  const [latest, setLatest] = useState<{ source: ServerLink; value: ServerLink }>();
-  const pendingPatch = useRef(0);
-  const scope = l ? (latest?.source === l ? latest.value : l) : undefined;
   const face = useFacePick((b) => (peer ? api.profile({ avatar: b }, peer.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })) : Promise.resolve()));
   const again = () =>
     l &&
@@ -3173,42 +3119,12 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
       () => qc.invalidateQueries({ queryKey: ["apps"] }),
       (e) => toast(t("apps.delete"), { error: true, description: errText(e) }),
     );
-  const patch = (p: Parameters<typeof api.patchLink>[1]) => {
-    if (!l || !scope) return;
-    const prev = latest;
-    setLatest({ source: l, value: { ...scope, ...p } as ServerLink });
-    pendingPatch.current += 1;
-    void api.patchLink(l.id, p).then(
-      (value) => {
-        pendingPatch.current -= 1;
-        if (pendingPatch.current === 0) {
-          setLatest({ source: l, value });
-          return qc.invalidateQueries({ queryKey: ["apps"] });
-        }
-      },
-      (e) => {
-        pendingPatch.current -= 1;
-        if (pendingPatch.current === 0) setLatest(prev);
-        toast(t("guest.failed"), { error: true, description: errText(e) });
-      },
-    );
-  };
-  const peerHasRoles = !!peer && rolePeers(allApps).some((p) => p.id === peer.id);
   useEffect(() => {
     if (l?.confirm) ask("confirm-link", l.id);
   }, [l?.confirm, l?.id]);
   const ended = !!l?.pairing && l.pairing !== "pending" && l.pairing !== "asking";
   const nameConflict = l?.pairing === "refused" && (l.refusal === "name_taken" || l.refusal === "bad_name");
-  const received = peer?.received;
-  const people = logins.filter(ofWeb);
-  const localLabel = (id: string) => {
-    if (!me) return id;
-    if (id === me.node + "/*") return t("link.localEveryone");
-    return people.find((x) => me.node + "/" + x.id === id)?.name ?? id;
-  };
-  const shared = !!scope && !l?.pairing;
-  const on = !!scope?.on;
-  const connected = l ? on && (!!l.connected || !!peer?.online) : !!peer?.online;
+  const connected = l ? l.on !== false && (!!l.connected || !!peer?.online) : !!peer?.online;
 
   return (
     <div className="flex flex-1 flex-col">
@@ -3286,11 +3202,6 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
               )}
             </Field>
           )}
-          {l && scope && shared && (
-            <Field label={t("machines.on")}>
-              {bash ? <Switch label={t("machines.on")} on={on} onChange={(v) => patch({ on: v })} /> : <span className="text-[11px] text-ink-3">{on ? t("manage.on") : t("manage.off")}</span>}
-            </Field>
-          )}
           {l && (
             <Unfold open={ended}>
               <Field label={t("manage.pairing")}>
@@ -3313,34 +3224,6 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
         </Block>
       )}
 
-      {peer && received && (
-        <Block title={<LinkWay text={t("link.dirIn", { name: peer.name })} mark={t("link.sharedHere")} />}>
-          <div className={cn("flex flex-col transition-[opacity,filter] duration-(--dur-2)", !connected && "opacity-55 grayscale")}>
-            <PartLabel label="Harness" />
-            <div className="flex flex-wrap gap-1.5 px-2.5 pb-1">
-              {(received.offered ?? []).length ? (received.offered ?? []).map((k) => <KindChip key={k} kind={k} on />) : <span className="text-sm text-ink-3">{t("manage.none")}</span>}
-            </div>
-            <PartLabel label={t("link.groups")} />
-            <LinkGroupStrip all={received.all} folders={received.folders} />
-            {peerHasRoles && nav.jump && (
-              <Field label={t("link.sharedRoles")} onClick={() => nav.jump?.(`r:${peer.id}`)}>
-                <span className="truncate text-ink-3">{t("link.viewRoles")}</span>
-              </Field>
-            )}
-            <PartLabel label={t("link.localUsers")} />
-            {received.users.length > 0 ? (
-              received.users.map((r) => (
-                <Field key={r.who} label={localLabel(r.who)}>
-                  <Summary row={{ ...rowOf(r)!, harness: r.harness ?? (received.offered ?? []), all: !!(r.all || (r.harness == null && r.admin)) }} kinds={(received.offered ?? []) as string[]} groups={received.folders?.length ?? 0} lead={r.admin ? t("members.manage") : undefined} />
-                </Field>
-              ))
-            ) : (
-              <div className="px-2.5 py-2 text-sm text-ink-3">{t("manage.none")}</div>
-            )}
-          </div>
-        </Block>
-      )}
-
       {l ? (
         bash && (
           <div className={cn(l.pairing && "mt-2 shadow-[inset_0_1px_0_var(--edge)]")}>
@@ -3351,16 +3234,6 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
         peer && me?.admin && <SureFoot label={t("apps.delete")} sure={t("term.revokeSure")} run={() => void revoke(qc, peer.id, peer.name)} />
       )}
     </div>
-  );
-}
-
-/** A Link part's title: its way (本机 → otae), what it is faint after it. */
-function LinkWay({ text, mark }: { text: string; mark: string }) {
-  return (
-    <>
-      <span className="min-w-0 truncate">{text}</span>
-      <span className="shrink-0 font-normal text-ink-4">{mark}</span>
-    </>
   );
 }
 

@@ -178,12 +178,13 @@ describe("Settings v3 (S2)", () => {
     expect(linkSection.querySelector(`[aria-label="${t("link.dirBoth", { name: "StarFX-GServ" })}"]`)).not.toBeNull();
     expect(el.textContent).not.toContain(OUT_LINK.url);
 
-    // Unfold card -> clean connection controls (address, on/off switch, inbound summary, request access, delete; no outbound scope row).
+    // Unfold card -> clean connection controls (address, route, sync update, request access, delete; no sharing toggle or inbound scope summary).
     await click(card.querySelector<HTMLElement>('[role="button"]'));
     expect(el.textContent).toContain(OUT_LINK.url);
-    expect(el.textContent).toContain("Iridium 开发");
     expect(el.textContent).toContain(t("link.askAccess"));
     expect(el.textContent).not.toContain(t("link.dirOut", { name: "StarFX-GServ" }));
+    expect(el.textContent).not.toContain(t("link.dirIn", { name: "StarFX-GServ" }));
+    expect(el.textContent).not.toContain("Iridium 开发");
     expect(el.textContent).not.toContain("/*");
 
     // Members › StarFX-GServ configures per-person rows directly with no ceiling card.
@@ -268,13 +269,13 @@ describe("Settings v3 (S2)", () => {
     expect(revokeSpy).toHaveBeenCalledWith("g1");
   });
 
-  test("incoming-only Link renders read-only bottom block without outgoing controls", async () => {
+  test("incoming-only Link omits sharing toggle and inbound scope summary", async () => {
     const el = await draw(<LinkDetail peer={PEER} />);
+    expect(el.textContent).toContain("StarFX-GServ");
     expect(el.textContent).not.toContain(t("link.dirOut", { name: "StarFX-GServ" }));
-    expect(el.textContent).toContain(t("link.dirIn", { name: "StarFX-GServ" }));
-    expect(el.textContent).toContain("Claude");
-    expect(el.textContent).toContain("Iridium 开发");
-    expect(el.querySelector(`button[role="switch"][aria-label="${t("machines.on")}"]`)).toBeNull();
+    expect(el.textContent).not.toContain(t("link.dirIn", { name: "StarFX-GServ" }));
+    expect(el.textContent).not.toContain("Iridium 开发");
+    expect(el.querySelectorAll('button[role="switch"]')).toHaveLength(0);
   });
 
   test("deleting a personal computer works in two clicks, LinksPage supports 申请权限 & 开放给对方, and Bot/Scripts show live RunPill holder without static permissions", async () => {

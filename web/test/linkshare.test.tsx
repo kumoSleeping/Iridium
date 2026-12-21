@@ -129,13 +129,13 @@ describe("per-person Link sharing without ceiling", () => {
     expect(el.textContent).not.toContain("Iridium");
   });
 
-  test("received groups carry their avatar and folder colour", async () => {
+  test("LinkDetail omits the removed sharing toggle and inbound scope summary", async () => {
     const peer = { ...BEE, received: { offered: ["codex"], on: true, all: false, groups: [7, 8], folders: [{ id: 7, name: "far", avatar: "/v1/internal/nodes/ir_bee/avatar?src=x" }, { id: 8, name: "tinted", color: "green" }], users: [] } } as App;
-    const el = await draw(<LinkDetail peer={peer} />);
-    const far = [...el.querySelectorAll("span")].find((x) => x.textContent === "far" && x.querySelector("img"));
-    expect(far?.querySelector("img")?.getAttribute("src")).toBe("/v1/internal/nodes/ir_bee/avatar?src=x");
-    const tinted = [...el.querySelectorAll("span")].find((x) => x.textContent === "tinted" && x.querySelector(".g-swap"));
-    expect(tinted?.querySelector<HTMLElement>(".g-swap")?.style.color).toBe("var(--tag-green)");
+    const el = await draw(<LinkDetail l={LINK} peer={peer} />);
+    expect(el.textContent).not.toContain(t("link.dirIn", { name: "bee" }));
+    expect(el.textContent).not.toContain("far");
+    expect(el.textContent).not.toContain("tinted");
+    expect(el.querySelectorAll('button[role="switch"]')).toHaveLength(0);
   });
 });
 
