@@ -1026,7 +1026,11 @@ func (u *ui) local(p *mygo.Page, verb, arg string) {
 		mygo.Clipboard.WriteText(arg)
 	case "hello":
 		c, _ := loadConfig()
-		reply(p, state(c))
+		if u.nameOf(p) == homeName {
+			reply(p, u.homeHello(p.Window(), c))
+		} else {
+			reply(p, state(c))
+		}
 		u.tellChrome(p)
 		go u.upd.check(false)
 		go func() {

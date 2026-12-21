@@ -36,8 +36,9 @@ type mainWin struct {
 	shown string           // the Iridium shown; "": the home
 	// lastShown is the server shown before opening the home pane (#console/#prefs), so clicking
 	// the rail button again returns straight to it.
-	lastShown string
-	view      string // the home's part: who, add, console
+	lastShown   string
+	view        string // the home's part: who, add, console, prefs
+	focusServer string // server detail requested before the home page's first hello
 	// hiddenAt, lastURL, evictTimer: background server WebView LRU eviction (u.mu's).
 	hiddenAt   map[string]time.Time
 	lastURL    map[string]string
@@ -161,6 +162,7 @@ func (u *ui) newMain(f Frame) *mainWin {
 		return nil
 	}
 	m.home = &pane{name: homeName, win: w}
+	m.home.loading.Store(true)
 	m.home.view.Store(hv)
 	u.guard(hv.Page(), "")
 	u.named(hv.Page(), homeName)
@@ -533,6 +535,10 @@ func (u *ui) showHomeWith(m *mainWin, view, focusServer string) {
 	m.seq++ // a switch still waiting is overtaken
 	prev := m.shown
 	m.shown, m.view = "", view
+	waiting := m.home.loading.Load()
+	if waiting {
+		m.focusServer = focusServer
+	}
 	if prev != "" {
 		m.lastShown = prev
 		u.markHiddenLocked(m, prev)
@@ -540,25 +546,45 @@ func (u *ui) showHomeWith(m *mainWin, view, focusServer string) {
 	u.mu.Unlock()
 	u.evictHiddenPanes(m)
 	go u.keepWindows()
-	c, _ := loadConfig()
-	msg := map[string]any{"view": view, "theme": c.Theme, "lang": c.Lang}
-	isConsole := view == "console" || view == "prefs"
-	if isConsole {
-		msg["console"] = u.consoleState(c)
-		if focusServer != "" {
-			msg["focusServer"] = focusServer
-		}
+	if !waiting {
+		c, _ := loadConfig()
+		reply(m.home.page(), u.homeView(c, view, focusServer))
 	}
-	reply(m.home.page(), msg)
 	m.win.SetTitle("Iridium")
 	u.railRefresh()
 	m.win.Restore()
 	m.win.Show()
 	m.win.Focus()
 	m.home.view.Load().Focus()
-	if !isConsole {
-		reply(m.home.page(), u.pageState(c))
+}
+
+// homeHello restores this window's view if the rail was pressed before the
+// page subscribed or a reload landed on the original login URL.
+func (u *ui) homeHello(w *mygo.Window, c Config) map[string]any {
+	if m := u.mainOf(w); m != nil {
+		u.mu.Lock()
+		m.home.loading.Store(false)
+		shown, view, focus := m.shown, m.view, m.focusServer
+		m.focusServer = ""
+		u.mu.Unlock()
+		if shown == "" {
+			return u.homeView(c, view, focus)
+		}
 	}
+	return u.pageState(c)
+}
+
+func (u *ui) homeView(c Config, view, focusServer string) map[string]any {
+	if view != "console" && view != "prefs" {
+		msg := u.pageState(c)
+		msg["view"] = view
+		return msg
+	}
+	msg := map[string]any{"view": view, "theme": c.Theme, "lang": c.Lang, "console": u.consoleState(c)}
+	if focusServer != "" {
+		msg["focusServer"] = focusServer
+	}
+	return msg
 }
 
 const (

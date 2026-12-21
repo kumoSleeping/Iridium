@@ -1,6 +1,6 @@
 // The desktop app's own page (app/, docs/app.md "登录"): built apart (vite.app.config.ts) into
 // app/assets/ui, with the web app's own parts and look.
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { textPaste } from "../editmenu";
 import { FieldMenu } from "../fieldmenu";
@@ -51,7 +51,8 @@ export function HomeRoot({ initialMode }: { initialMode?: HomeMode } = {}) {
   const [chrome, setChrome] = useState<{ keys: string; inset: number } | null>(null);
   const [full, setFull] = useState(false);
 
-  useEffect(() => {
+  // Subscribe before Login or ConsolePage sends its greeting from a passive effect.
+  useLayoutEffect(() => {
     const onHash = () => setMode(initialHomeMode());
     window.addEventListener("hashchange", onHash);
     const stop = onAnswer((d) => {
@@ -87,6 +88,10 @@ export function HomeRoot({ initialMode }: { initialMode?: HomeMode } = {}) {
       stop();
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (location.hash !== "#" + mode) history.replaceState(null, "", "#" + mode);
+  }, [mode]);
 
   useEffect(() => {
     if (mode === "prefs" && !consoleData) {

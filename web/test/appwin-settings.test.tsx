@@ -130,18 +130,21 @@ describe("local #console + #prefs & web Settings desktop injection removal", () 
   test("local #console opens per-server detail via focusServer and dispatches server actions", async () => {
     const calls: string[] = [];
     (window as unknown as { _wails: { invoke: (m: string) => void } })._wails = {
-      invoke: (m) => calls.push(m),
+      invoke: (m) => {
+        calls.push(m);
+        if (m === "ir:hello") {
+          tell({ view: "console", console: sampleConsoleState(), focusServer: "https://beta.example" });
+        }
+      },
     };
-    window.location.hash = "#console";
+    window.history.replaceState(null, "", "#add");
 
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => root.render(<HomeRoot />));
-    await act(async () => {
-      tell({ view: "console", console: sampleConsoleState(), focusServer: "https://beta.example" });
-    });
 
+    expect(window.location.hash).toBe("#console");
     // Console header & capsule rendered
     expect(host.textContent).toContain("workstation");
     expect(host.textContent).toContain("终端与文件");
@@ -239,6 +242,11 @@ describe("local #console + #prefs & web Settings desktop injection removal", () 
     expect(prefsBtn).toBeTruthy();
     await act(async () => prefsBtn.click());
 
+    expect(window.location.hash).toBe("#prefs");
+    await act(async () => root.render(<HomeRoot key="reload" />));
+    expect(calls.at(-1)).toBe("ir:console:hello");
+    await act(async () => tell({ console: sampleConsoleState() }));
+
     // Three flat sections in #prefs
     expect(host.textContent).toContain("外观与窗口栏");
     expect(host.textContent).toContain("系统栏、勿扰与更新");
@@ -278,6 +286,7 @@ describe("local #console + #prefs & web Settings desktop injection removal", () 
     // Back button returns 0ms to #console
     const backBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("本机控制台"))!;
     await act(async () => backBtn.click());
+    expect(window.location.hash).toBe("#console");
     expect(host.textContent).toContain("终端与文件");
 
     await act(async () => root.unmount());

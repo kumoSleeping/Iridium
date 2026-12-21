@@ -22,7 +22,8 @@ type pane struct {
 	name string                       // w1, w2…: its Iridium is u.shows[name]
 	win  *mygo.Window                 // the window it is in
 	view atomic.Pointer[mygo.WebView] // its page, once made
-	// loading: its page not drawn yet (made, not "painted"): the main window covers it (cover).
+	// loading: a server pane waits for "painted" behind its cover. The home pane waits
+	// for its first "hello" before the window can send it view changes.
 	loading atomic.Bool
 	// stuck: loading still after loadPatience: the cover offers 重试 (retry). loads counts its
 	// loads, each one's patience its own.

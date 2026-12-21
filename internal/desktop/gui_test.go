@@ -144,6 +144,33 @@ func TestPaneIn(t *testing.T) {
 	}
 }
 
+func TestHomeHelloRestoresConsoleInItsWindow(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	t.Setenv("IR_APP_CONFIG", filepath.Join(home, "app.json"))
+	const target = "https://beta.example"
+	c := Config{Theme: "dark", Lang: "en", Servers: []Server{{URL: target}}}
+	front := &mainWin{win: &mygo.Window{}, home: &pane{}, shown: target, view: "console"}
+	m := &mainWin{win: &mygo.Window{}, home: &pane{}, view: "console", focusServer: target}
+	m.home.loading.Store(true)
+	u := &ui{main: front, mains: []*mainWin{front, m}, upd: &selfUpdate{}}
+
+	msg := u.homeHello(m.win, c)
+	st, ok := msg["console"].(ConsoleState)
+	if !ok || msg["view"] != "console" || msg["focusServer"] != target || len(st.Peers) != 1 || st.Peers[0].URL != target {
+		t.Fatalf("missing console or requested peer on first load: %v", msg)
+	}
+	m.view = "prefs"
+	if msg := u.homeHello(m.win, c); msg["view"] != "prefs" || msg["console"] == nil || msg["focusServer"] != nil {
+		t.Fatalf("reload must restore preferences without reopening the peer: %v", msg)
+	}
+	if msg := u.homeHello(front.win, c); msg["view"] != nil || msg["console"] != nil {
+		t.Fatalf("hidden home page reopened the console: %v", msg)
+	}
+}
+
 func findMenuItem(items []*mygo.MenuItem, accel string) *mygo.MenuItem {
 	for _, it := range items {
 		if it.Accelerator == accel {
