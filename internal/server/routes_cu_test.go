@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -783,4 +784,69 @@ func TestCULiveStreamNeverSeedsMarkedSnapshotAcrossTiers(t *testing.T) {
 	scr.setPatch(image.Rect(0, 0, 640, 400), color.RGBA{20, 210, 80, 255})
 	l.s.cu.host.NotifyProducers()
 	checkAllTiers("green", func(c color.RGBA) bool { return c.G > 160 && c.R < 80 })
+}
+
+
+type multiDisplayScreen struct {
+	displays []cu.Display
+	colors   map[uint32]color.RGBA
+}
+
+func (m *multiDisplayScreen) Permissions() cu.Permissions {
+	return cu.Permissions{ScreenRecording: true, Accessibility: true}
+}
+func (m *multiDisplayScreen) Displays() ([]cu.Display, error) { return m.displays, nil }
+func (m *multiDisplayScreen) Capture(_ context.Context, d cu.Display) (image.Image, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	draw.Draw(img, img.Bounds(), &image.Uniform{C: m.colors[d.ID]}, image.Point{}, draw.Src)
+	return img, nil
+}
+func (m *multiDisplayScreen) Input(cu.Window, bool) (cu.Input, error) {
+	return nil, errors.New("unsupported")
+}
+
+func TestCUStreamInheritsChannelDisplayID(t *testing.T) {
+	t.Parallel()
+	scr := &multiDisplayScreen{
+		displays: []cu.Display{
+			{Index: 0, ID: 1, Main: true, LogicalW: 1440, LogicalH: 900, PixelW: 1440, PixelH: 900, Scale: 1},
+			{Index: 1, ID: 42, Main: false, OriginX: 1440, LogicalW: 1600, LogicalH: 1000, PixelW: 1600, PixelH: 1000, Scale: 1},
+		},
+		colors: map[uint32]color.RGBA{
+			1:  {R: 230, G: 30, B: 30, A: 255},
+			42: {R: 30, G: 210, B: 70, A: 255},
+		},
+	}
+	l := startWith(t, func(s *Server, _ config.Config, _ string) {
+		s.cu.host = cuhost.NewWith(func() (cu.Backend, error) { return scr, nil }, nil)
+	})
+	if err := l.s.ch.Create(store.Channel{ID: "ch-vd"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.s.ch.Join("ch-vd", "sess-vd", nil, "Agent", false); err != nil {
+		t.Fatal(err)
+	}
+	l.s.recordCUActivity(caller{session: "sess-vd"}, api.CURun{Script: "shot --vdisplay"}, place.At(place.Host, l.s.ownName()), api.CUResult{
+		OK:        true,
+		Target:    "Display 2",
+		DisplayID: 42,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", l.base+"/v1/internal/cu/stream?channel=ch-vd&tier=large", nil)
+	req.Header.Set("Cookie", pageCookie(l.s))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("stream err=%v resp=%v", err, resp)
+	}
+	defer resp.Body.Close()
+	hdr, patches := readOneCUPacket(t, resp.Body)
+	if hdr.DisplayID != 42 || len(patches) != 1 {
+		t.Fatalf("expected displayId=42 packet, got %+v", hdr)
+	}
+	rgb := decodePatchRGB(t, patches[0])
+	if rgb.G < 160 || rgb.R > 80 {
+		t.Fatalf("expected virtual display green frame, got %+v", rgb)
+	}
 }

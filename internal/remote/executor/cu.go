@@ -111,7 +111,7 @@ func (e *Executor) cuCall(ctx context.Context, method string, params json.RawMes
 			delete(e.cuStreams, req.Stream)
 		}
 		sctx, cancel := context.WithCancel(context.Background())
-		sub, unsub := h.Subscribe("", req.WindowID, cuhost.Tier(req.Tier))
+		sub, unsub := h.Subscribe("", req.WindowID, req.DisplayID, cuhost.Tier(req.Tier))
 		st := &cuStream{conn: conn, stop: cancel, unsub: unsub}
 		e.cuStreams[req.Stream] = st
 		e.mu.Unlock()

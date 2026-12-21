@@ -466,11 +466,12 @@ type Grant struct {
 	Roots []string `json:"roots"`
 }
 
-// CUStreamOpen is cu.stream.open: subscribe to dirty-tile live screen preview Stream for WindowID.
+// CUStreamOpen is cu.stream.open: subscribe to dirty-tile live screen preview Stream for WindowID/DisplayID.
 type CUStreamOpen struct {
-	Stream   string `json:"stream"`
-	WindowID uint32 `json:"windowId,omitempty"`
-	Tier     string `json:"tier,omitempty"`
+	Stream    string `json:"stream"`
+	WindowID  uint32 `json:"windowId,omitempty"`
+	DisplayID uint32 `json:"displayId,omitempty"`
+	Tier      string `json:"tier,omitempty"`
 }
 
 // CUStreamClose is cu.stream.close: end live preview Stream.

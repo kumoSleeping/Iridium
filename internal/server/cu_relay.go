@@ -31,12 +31,13 @@ const (
 )
 
 type cuRelayKey struct {
-	nodeID   string
-	loginKey string
-	computer string
-	channel  string
-	windowID uint32
-	tier     string
+	nodeID    string
+	loginKey  string
+	computer  string
+	channel   string
+	windowID  uint32
+	displayID uint32
+	tier      string
 }
 
 type cuRelayPacket struct {
@@ -557,13 +558,20 @@ func (s *Server) serveLinkedCUStream(
 		_, _ = fmt.Sscanf(raw, "%d", &parsed)
 		winID = uint32(parsed)
 	}
+	var dispID uint32
+	if raw := query.Get("display"); raw != "" {
+		var parsed uint64
+		_, _ = fmt.Sscanf(raw, "%d", &parsed)
+		dispID = uint32(parsed)
+	}
 	key := cuRelayKey{
-		nodeID:   appID,
-		loginKey: cuLoginKey(as),
-		computer: query.Get("computer"),
-		channel:  query.Get("channel"),
-		windowID: winID,
-		tier:     query.Get("tier"),
+		nodeID:    appID,
+		loginKey:  cuLoginKey(as),
+		computer:  query.Get("computer"),
+		channel:   query.Get("channel"),
+		windowID:  winID,
+		displayID: dispID,
+		tier:      query.Get("tier"),
 	}
 
 	relay, sub := s.cu.live.subscribeRelay(s, key, linkID, as, query)

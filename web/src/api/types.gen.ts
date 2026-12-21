@@ -2916,6 +2916,7 @@ export interface CUStreamHeader {
   os?: string;
   target?: string;
   windowId?: number /* uint32 */;
+  displayId?: number /* uint32 */;
   fps?: number /* float64 */;
   bytes?: number /* int */;
   patches?: CUStreamPatch[];
@@ -2949,6 +2950,7 @@ export interface CUInput {
   computer?: string;
   kind: string; // "click", "down", "move", "up", "scroll", "key", "type", "paste", "copy"
   windowId?: number /* uint32 */;
+  displayId?: number /* uint32 */;
   x?: number /* float64 */; // normalized 0..1 across target display/window
   y?: number /* float64 */; // normalized 0..1 across target display/window
   button?: string; // "left" (default), "right", "middle"

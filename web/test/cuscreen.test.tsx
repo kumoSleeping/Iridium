@@ -397,4 +397,86 @@ describe("CUScreenOverlay v3 preview, cross-Link, and phone control", () => {
       host.remove();
     }
   });
+
+  test("passes displayId to stream/input and keeps canvas frame when window/display changes on same host", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const qc = makeClient();
+    const hosts: CUHostInfo[] = [
+      { host: "host@otae", name: "otae", os: "linux", supported: true },
+      { host: "kumodeMac@Kumo-2", name: "kumodeMac", os: "darwin", supported: true },
+    ];
+    qc.setQueryData(["cuHosts"], hosts);
+
+    const streamURLs: string[] = [];
+    const clearRect = vi.fn();
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      clearRect,
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/v1/internal/cu/hosts")) return Response.json(hosts);
+      if (url.includes("/v1/internal/cu/stream")) {
+        streamURLs.push(url);
+        return new Response(new ReadableStream({ start() {} }), { status: 200 });
+      }
+      return Response.json({});
+    });
+
+    try {
+      setCarried("cu:ch-1", {
+        active: true,
+        host: "host@otae",
+        windowId: 100,
+        displayId: 42,
+        liveCap: true,
+        seq: 1,
+      });
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <div className="relative h-[800px] w-[1000px]">
+              <CUScreenOverlay id="ch-1" />
+            </div>
+          </QueryClientProvider>,
+        );
+      });
+      expect(streamURLs.some((u) => u.includes("window=100") && u.includes("display=42"))).toBe(true);
+      clearRect.mockClear();
+
+      // Changing windowId/displayId on the same host must reconnect to the new target without wiping the canvas.
+      await act(async () => {
+        setCarried("cu:ch-1", {
+          active: true,
+          host: "host@otae",
+          windowId: 0,
+          displayId: 99,
+          liveCap: true,
+          seq: 2,
+        });
+      });
+      expect(streamURLs.some((u) => !u.includes("window=") && u.includes("display=99"))).toBe(true);
+      expect(clearRect).not.toHaveBeenCalled();
+
+      // Switching to a different host clears the previous host's canvas.
+      await act(async () => {
+        setCarried("cu:ch-1", {
+          active: true,
+          host: "kumodeMac@Kumo-2",
+          windowId: 0,
+          displayId: 0,
+          liveCap: true,
+          seq: 3,
+        });
+      });
+      expect(clearRect).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 });

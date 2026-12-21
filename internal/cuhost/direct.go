@@ -18,20 +18,22 @@ import (
 const directHoldMax = 15 * time.Second
 
 type directHeld struct {
-	backend  cu.Backend
-	in       cu.Input
-	btn      cu.Button
-	at       cu.FloatPoint
-	windowID uint32
-	ox, oy   float64
-	lw, lh   float64
-	timer    *time.Timer
+	backend   cu.Backend
+	in        cu.Input
+	btn       cu.Button
+	at        cu.FloatPoint
+	windowID  uint32
+	displayID uint32
+	ox, oy    float64
+	lw, lh    float64
+	timer     *time.Timer
 }
 
 type directFocus struct {
-	hasPt    bool
-	x, y     float64
-	windowID uint32
+	hasPt     bool
+	x, y      float64
+	windowID  uint32
+	displayID uint32
 }
 
 func (h *Host) recordWinPixels(winID uint32, w, hh int) {
@@ -154,7 +156,7 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 			Y: d.oy + clampUnit(req.Y)*d.lh,
 		}
 		d.at = pt
-		h.lastDirect = directFocus{hasPt: true, x: clampUnit(req.X), y: clampUnit(req.Y), windowID: d.windowID}
+		h.lastDirect = directFocus{hasPt: true, x: clampUnit(req.X), y: clampUnit(req.Y), windowID: d.windowID, displayID: d.displayID}
 		if kind == "move" {
 			if d.timer != nil {
 				d.timer.Reset(directHoldMax)
@@ -214,8 +216,9 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 
 	nx, ny := req.X, req.Y
 	winID := req.WindowID
+	dispID := req.DisplayID
 	if (kind == "key" || kind == "type" || kind == "paste") && nx == 0 && ny == 0 {
-		if h.lastDirect.hasPt && (winID == 0 || h.lastDirect.windowID == winID) {
+		if h.lastDirect.hasPt && (winID == 0 || h.lastDirect.windowID == winID) && (dispID == 0 || h.lastDirect.displayID == dispID) {
 			nx, ny = h.lastDirect.x, h.lastDirect.y
 		} else {
 			nx, ny = 0.5, 0.5
@@ -223,7 +226,7 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 	}
 	nx, ny = clampUnit(nx), clampUnit(ny)
 
-	boundWin, ox, oy, lw, lh, hasBound, err := h.resolveDirectSpace(backend, winID)
+	boundWin, ox, oy, lw, lh, hasBound, err := h.resolveDirectSpace(backend, winID, dispID)
 	if err != nil {
 		return api.CUInputResult{OK: false, Error: err.Error()}, nil
 	}
@@ -262,7 +265,7 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 			return api.CUInputResult{OK: false, Error: err.Error()}, nil
 		}
 		defer in.Done()
-		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID}
+		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID, displayID: dispID}
 		_ = in.Move(pt)
 		in.Hold(mods)
 		defer in.Hold(nil)
@@ -299,10 +302,10 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 			return api.CUInputResult{OK: false, Error: err.Error()}, nil
 		}
 		keepBackend = true
-		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID}
+		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID, displayID: dispID}
 		dh := &directHeld{
 			backend: backend, in: in, btn: btn, at: pt,
-			windowID: winID, ox: ox, oy: oy, lw: lw, lh: lh,
+			windowID: winID, displayID: dispID, ox: ox, oy: oy, lw: lw, lh: lh,
 		}
 		dh.timer = time.AfterFunc(directHoldMax, func() {
 			h.runMu.Lock()
@@ -321,7 +324,7 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 			return api.CUInputResult{OK: false, Error: err.Error()}, nil
 		}
 		defer in.Done()
-		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID}
+		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID, displayID: dispID}
 		if err := in.Move(pt); err != nil {
 			return api.CUInputResult{OK: false, Error: err.Error()}, nil
 		}
@@ -339,7 +342,7 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 			return api.CUInputResult{OK: false, Error: err.Error()}, nil
 		}
 		defer in.Done()
-		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID}
+		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID, displayID: dispID}
 		_ = in.Move(pt)
 		if err := in.Scroll(pt, dx, dy); err != nil {
 			return api.CUInputResult{OK: false, Error: err.Error()}, nil
@@ -422,33 +425,15 @@ func (h *Host) Input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 	}
 }
 
-func (h *Host) resolveDirectSpace(backend cu.Backend, windowID uint32) (cu.Window, float64, float64, float64, float64, bool, error) {
-	displays, err := backend.Displays()
+func (h *Host) resolveDirectSpace(backend cu.Backend, windowID, displayID uint32) (cu.Window, float64, float64, float64, float64, bool, error) {
+	win, disp, err := resolveTarget(backend, windowID, displayID)
 	if err != nil {
 		return cu.Window{}, 0, 0, 0, 0, false, err
 	}
-	if len(displays) == 0 {
-		return cu.Window{}, 0, 0, 0, 0, false, errors.New("no display available")
-	}
-	disp := displays[0]
-	for _, d := range displays {
-		if d.Main {
-			disp = d
-			break
-		}
-	}
-	if windowID != 0 {
-		if wb, ok := backend.(cu.WindowBackend); ok {
-			if wins, werr := wb.Windows(); werr == nil {
-				for _, w := range wins {
-					if w.ID == windowID && w.LogicalW > 0 && w.LogicalH > 0 {
-						px := h.lookupWinPixels(w.ID)
-						ox, oy, lw, lh := cu.WindowCaptureBounds(w, disp, px.W, px.H)
-						return w, ox, oy, lw, lh, true, nil
-					}
-				}
-			}
-		}
+	if win != nil && win.LogicalW > 0 && win.LogicalH > 0 {
+		px := h.lookupWinPixels(win.ID)
+		ox, oy, lw, lh := cu.WindowCaptureBounds(*win, disp, px.W, px.H)
+		return *win, ox, oy, lw, lh, true, nil
 	}
 	if disp.LogicalW <= 0 || disp.LogicalH <= 0 {
 		return cu.Window{}, 0, 0, 0, 0, false, errors.New("invalid display dimensions")

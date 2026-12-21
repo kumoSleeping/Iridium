@@ -880,11 +880,12 @@ export const api = {
   // --- ICU live screen preview & interactive control ---
   cuHosts: () => get<CUHostInfo[]>("/v1/internal/cu/hosts"),
   cuInput: (body: CUInput) => write<CUInputResult>("POST", "/v1/internal/cu/input", body),
-  cuStreamURL: (opts: { computer?: string; channel?: string; window?: number; tier?: "mini" | "large" | "high" }) => {
+  cuStreamURL: (opts: { computer?: string; channel?: string; window?: number; display?: number; tier?: "mini" | "large" | "high" }) => {
     const p = new URLSearchParams();
     if (opts.computer) p.set("computer", opts.computer);
     if (opts.channel) p.set("channel", opts.channel);
     if (opts.window) p.set("window", String(opts.window));
+    if (opts.display) p.set("display", String(opts.display));
     if (opts.tier) p.set("tier", opts.tier);
     const qs = p.toString();
     return qs ? `/v1/internal/cu/stream?${qs}` : "/v1/internal/cu/stream";

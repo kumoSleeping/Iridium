@@ -415,6 +415,13 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	explicitWin := windowID != 0
+	var displayID uint32
+	if rawDisp := strings.TrimSpace(q.Get("display")); rawDisp != "" {
+		if n, err := strconv.ParseUint(rawDisp, 10, 32); err == nil {
+			displayID = uint32(n)
+		}
+	}
+	explicitDisp := displayID != 0
 
 	var (
 		cachedState api.CULiveState
@@ -464,6 +471,9 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 	if !explicitWin && hasCached && cachedState.WindowID != 0 && (!explicitRef || hostMatchesChannel) {
 		windowID = cachedState.WindowID
 	}
+	if !explicitDisp && hasCached && cachedState.DisplayID != 0 && (!explicitRef || hostMatchesChannel) {
+		displayID = cachedState.DisplayID
+	}
 
 	switch at.Kind {
 	case placeNode:
@@ -486,6 +496,9 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 		if windowID != 0 {
 			fq.Set("window", strconv.FormatUint(uint64(windowID), 10))
 		}
+		if displayID != 0 {
+			fq.Set("display", strconv.FormatUint(uint64(displayID), 10))
+		}
 		s.serveLinkedCUStream(w, r, c, at.ID, fq)
 
 	case placeComputer:
@@ -507,7 +520,7 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.beginCUStreamHeaders(w)
-		s.serveRemoteCUStream(w, r, mc, windowID, tier.Name)
+		s.serveRemoteCUStream(w, r, mc, windowID, displayID, tier.Name)
 
 	case placeHere:
 		ctx, cancel := context.WithCancel(r.Context())
@@ -525,7 +538,7 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.beginCUStreamHeaders(w)
-		s.serveLocalCUStream(w, r, place.At(place.Host, s.ownName()), windowID, tier)
+		s.serveLocalCUStream(w, r, place.At(place.Host, s.ownName()), windowID, displayID, tier)
 
 	default:
 		s.cuUnsupportedComputer(w, c)
@@ -542,8 +555,8 @@ func (s *Server) beginCUStreamHeaders(w http.ResponseWriter) {
 	}
 }
 
-func (s *Server) serveLocalCUStream(w http.ResponseWriter, r *http.Request, hostName string, windowID uint32, spec cuhost.TierSpec) {
-	sub, unsub := s.cu.host.Subscribe(hostName, windowID, spec)
+func (s *Server) serveLocalCUStream(w http.ResponseWriter, r *http.Request, hostName string, windowID, displayID uint32, spec cuhost.TierSpec) {
+	sub, unsub := s.cu.host.Subscribe(hostName, windowID, displayID, spec)
 	defer unsub()
 
 	fl, _ := w.(http.Flusher)
@@ -582,7 +595,7 @@ func (s *Server) serveLocalCUStream(w http.ResponseWriter, r *http.Request, host
 	}
 }
 
-func (s *Server) serveRemoteCUStream(w http.ResponseWriter, r *http.Request, mc *remote.Machine, windowID uint32, tier string) {
+func (s *Server) serveRemoteCUStream(w http.ResponseWriter, r *http.Request, mc *remote.Machine, windowID, displayID uint32, tier string) {
 	fl, _ := w.(http.Flusher)
 	var writeMu sync.Mutex
 	writePacket := func(pkt []byte) error {
@@ -617,5 +630,5 @@ func (s *Server) serveRemoteCUStream(w http.ResponseWriter, r *http.Request, mc 
 		}
 	}()
 
-	_ = mc.StreamCU(r.Context(), windowID, tier, writePacket)
+	_ = mc.StreamCU(r.Context(), windowID, displayID, tier, writePacket)
 }

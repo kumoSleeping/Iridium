@@ -160,8 +160,8 @@ POST internal/sessions/{id}/continue - -> {ok}  resume a paused queue
 # cu
 GET internal/cu/cap - -> CUCap check whether this host has native screen controls and report its OS
 GET internal/cu/hosts - -> []CUHostInfo list local and online Link hosts available for live screen preview
-GET internal/cu/stream ?computer&channel&window&tier -> binary stream low-fps dirty-tile JPEG preview stream of a host display or window (tier=mini|large|high, Bash access required)
-POST internal/cu/input {computer?, kind, windowId?, x?, y?, button?, count?, dx?, dy?, key?, mods?, text?} -> CUInputResult send low-latency interactive pointer/keyboard input or clipboard paste/copy to a host display or window (Bash access required)
+GET internal/cu/stream ?computer&channel&window&display&tier -> binary stream low-fps dirty-tile JPEG preview stream of a host display or window (tier=mini|large|high, Bash access required)
+POST internal/cu/input {computer?, kind, windowId?, displayId?, x?, y?, button?, count?, dx?, dy?, key?, mods?, text?} -> CUInputResult send low-latency interactive pointer/keyboard input or clipboard paste/copy to a host display or window (Bash access required)
 POST internal/cu/run {computer?, script, input?, session?, format?, maxWidth?, quality?, raw?, noZones?, noOverlay?, force?} -> CUResult run one ir cu command per line on this host or host@<linked node> (macOS or Linux X11, Bash access required). Prefer input=window (default); input=system takes the physical pointer and keyboard for this call. Reuse session to act on the last capture. Returns the marked image, marks and optional raw image in the response.
 POST internal/sessions/inject-image {tag?, text?, images} -> InjectImagesResult steer 1..8 images into the calling hosted session's running turn (used by agy icu/read MCP tools)
 

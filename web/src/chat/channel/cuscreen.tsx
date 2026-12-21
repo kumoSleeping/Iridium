@@ -84,21 +84,23 @@ function useDocVisible(): boolean {
 
 function useCUStream(
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
-  opts: { enabled: boolean; computer?: string; channel?: string; windowId?: number; tier: StreamTier },
+  opts: { enabled: boolean; computer?: string; channel?: string; windowId?: number; displayId?: number; tier: StreamTier },
 ): StreamStats {
   const visible = useDocVisible();
   const hasTarget = !!(opts.computer || opts.channel);
   const active = opts.enabled && visible && hasTarget;
-  const targetKey = `${opts.channel ?? ""}\0${opts.computer ?? ""}\0${opts.windowId ?? 0}`;
-  const prevTargetRef = useRef(targetKey);
+  // Only clear the canvas when switching channel or host; window/display/tier transitions on
+  // the same host keep the previous frame visible until the new full frame decodes atomically.
+  const hostKey = `${opts.channel ?? ""}\0${opts.computer ?? ""}`;
+  const prevHostRef = useRef(hostKey);
   const [stats, setStats] = useState<StreamStats>(() => ({
     ...EMPTY_STATS,
     status: !hasTarget ? "error" : opts.enabled ? "connecting" : "paused",
   }));
 
   useEffect(() => {
-    if (prevTargetRef.current !== targetKey) {
-      prevTargetRef.current = targetKey;
+    if (prevHostRef.current !== hostKey) {
+      prevHostRef.current = hostKey;
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext("2d");
@@ -110,7 +112,7 @@ function useCUStream(
         status: !hasTarget ? "error" : active ? "connecting" : "paused",
       });
     }
-  }, [targetKey, hasTarget, active, opts.computer, canvasRef]);
+  }, [hostKey, hasTarget, active, opts.computer, canvasRef]);
 
   useEffect(() => {
     if (!hasTarget) {
@@ -143,6 +145,7 @@ function useCUStream(
         computer: opts.computer,
         channel: opts.channel,
         window: opts.windowId,
+        display: opts.displayId,
         tier: opts.tier,
       });
 
@@ -216,7 +219,7 @@ function useCUStream(
       clearTimeout(idleTimer);
       ac.abort();
     };
-  }, [active, hasTarget, opts.enabled, opts.computer, opts.channel, opts.windowId, opts.tier, canvasRef]);
+  }, [active, hasTarget, opts.enabled, opts.computer, opts.channel, opts.windowId, opts.displayId, opts.tier, canvasRef]);
 
   return stats;
 }
@@ -508,7 +511,9 @@ export function CUScreenOverlay({ id }: { id: string }) {
     hosts.find((h) => h.supported)?.host ||
     "";
   const effectiveHost = effectivePicked || defaultHost;
-  const effectiveWindow = !effectivePicked && (!live?.host || effectiveHost === live.host) ? (live?.windowId ?? 0) : 0;
+  const followChannelTarget = !effectivePicked && (!live?.host || effectiveHost === live.host);
+  const effectiveWindow = followChannelTarget ? (live?.windowId ?? 0) : 0;
+  const effectiveDisplay = followChannelTarget ? (live?.displayId ?? 0) : 0;
   const streamChannel = !effectivePicked && !!live?.host ? id : undefined;
   const hasTarget = !!(effectiveHost || streamChannel);
 
@@ -518,6 +523,7 @@ export function CUScreenOverlay({ id }: { id: string }) {
     computer: effectiveHost || undefined,
     channel: streamChannel,
     windowId: effectiveWindow,
+    displayId: effectiveDisplay,
     tier,
   });
 
@@ -537,11 +543,12 @@ export function CUScreenOverlay({ id }: { id: string }) {
   }, [visible, expanded, controlling]);
 
   const sendInput = useCallback(
-    async (payload: Omit<CUInput, "computer" | "windowId">) => {
+    async (payload: Omit<CUInput, "computer" | "windowId" | "displayId">) => {
       try {
         const res = await api.cuInput({
           computer: effectiveHost || undefined,
           windowId: effectiveWindow || undefined,
+          displayId: effectiveDisplay || undefined,
           ...payload,
         });
         if (!res.ok && res.error) {
@@ -557,7 +564,7 @@ export function CUScreenOverlay({ id }: { id: string }) {
         return null;
       }
     },
-    [effectiveHost, effectiveWindow, flashNotice],
+    [effectiveHost, effectiveWindow, effectiveDisplay, flashNotice],
   );
 
   const toggleControl = useCallback(

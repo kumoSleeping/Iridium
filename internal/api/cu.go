@@ -108,8 +108,9 @@ type CUStreamHeader struct {
 	Host     string          `json:"host,omitempty"`
 	OS       string          `json:"os,omitempty"`
 	Target   string          `json:"target,omitempty"`
-	WindowID uint32          `json:"windowId,omitempty"`
-	FPS      float64         `json:"fps,omitempty"`
+	WindowID  uint32          `json:"windowId,omitempty"`
+	DisplayID uint32          `json:"displayId,omitempty"`
+	FPS       float64         `json:"fps,omitempty"`
 	Bytes    int             `json:"bytes,omitempty"`
 	Patches  []CUStreamPatch `json:"patches,omitempty"`
 	Error    string          `json:"error,omitempty"`
@@ -140,8 +141,9 @@ type CUBox struct {
 // bypassing uimark detection and settle waits for direct human remote control.
 type CUInput struct {
 	Computer string   `json:"computer,omitempty"`
-	Kind     string   `json:"kind"` // "click", "down", "move", "up", "scroll", "key", "type", "paste", "copy"
-	WindowID uint32   `json:"windowId,omitempty"`
+	Kind      string   `json:"kind"` // "click", "down", "move", "up", "scroll", "key", "type", "paste", "copy"
+	WindowID  uint32   `json:"windowId,omitempty"`
+	DisplayID uint32   `json:"displayId,omitempty"`
 	X        float64  `json:"x,omitempty"`      // normalized 0..1 across target display/window
 	Y        float64  `json:"y,omitempty"`      // normalized 0..1 across target display/window
 	Button   string   `json:"button,omitempty"` // "left" (default), "right", "middle"

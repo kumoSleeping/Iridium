@@ -86,8 +86,9 @@ type sessionEntry struct {
 }
 
 type streamKey struct {
-	windowID uint32
-	tier     string
+	windowID  uint32
+	displayID uint32
+	tier      string
 }
 
 // EncodedPacket is one binary live-stream frame ([uint32 headerLen][JSON header][patch bytes]).
@@ -158,7 +159,7 @@ type Host struct {
 
 	enabled  atomic.Bool
 	scriptMu sync.Mutex // serializes concurrent CU scripts (distinct from preview frame captures)
-	runMu    sync.Mutex // serializes backend input/capture operations across scripts, direct input, and preview frames
+	runMu    sync.Mutex // serializes backend script and direct input operations (preview producers capture concurrently with their own backend)
 
 	stateMu    sync.Mutex
 	recent     []sessionEntry
@@ -498,13 +499,13 @@ func EncodePacket(hdr api.CUStreamHeader, patches ...cu.DeltaPatch) ([]byte, err
 	return buf, nil
 }
 
-// Subscribe attaches a live preview viewer to windowID (0 = primary display).
-func (h *Host) Subscribe(hostName string, windowID uint32, spec TierSpec) (*StreamSub, func()) {
+// Subscribe attaches a live preview viewer to windowID and/or displayID (0 = primary display).
+func (h *Host) Subscribe(hostName string, windowID, displayID uint32, spec TierSpec) (*StreamSub, func()) {
 	sub := &StreamSub{
 		needFull: true,
 		notify:   make(chan struct{}, 1),
 	}
-	key := streamKey{windowID: windowID, tier: spec.Name}
+	key := streamKey{windowID: windowID, displayID: displayID, tier: spec.Name}
 
 	h.stateMu.Lock()
 	if h.idleTimer != nil {
@@ -575,12 +576,13 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 	defer closeBackend()
 
 	var (
-		prevRGBA  *image.RGBA
-		prevWinID uint32
-		seq       int64
-		idleTicks int
-		lastEmit  time.Time
-		interval  = prod.spec.ActiveInterval
+		prevRGBA   *image.RGBA
+		prevWinID  uint32
+		prevDispID uint32
+		seq        int64
+		idleTicks  int
+		lastEmit   time.Time
+		interval   = prod.spec.ActiveInterval
 	)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -598,15 +600,10 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 		if !h.Enabled() {
 			return
 		}
-		if !h.runMu.TryLock() {
-			timer.Reset(180 * time.Millisecond)
-			continue
-		}
 
 		if backend == nil {
 			b, err := open()
 			if err != nil {
-				h.runMu.Unlock()
 				h.broadcastError(prod, &seq, err.Error())
 				timer.Reset(2 * time.Second)
 				continue
@@ -615,9 +612,8 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 		}
 
 		capCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		rawImg, targetName, actualWinID, capErr := captureLiveTarget(capCtx, backend, prod.key.windowID)
+		rawImg, targetName, actualWinID, actualDispID, capErr := captureLiveTarget(capCtx, backend, prod.key.windowID, prod.key.displayID)
 		cancel()
-		h.runMu.Unlock()
 
 		if capErr != nil {
 			closeBackend()
@@ -643,7 +639,7 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 
 		currRGBA := cu.EncodePreviewRGBA(rawImg, prod.spec.MaxWidth)
 		anyNeedFull := prod.anySubscriberNeedsFull()
-		forceFull := prevRGBA == nil || actualWinID != prevWinID
+		forceFull := prevRGBA == nil || actualWinID != prevWinID || actualDispID != prevDispID
 		delta, err := cu.EncodeDeltaFrame(prevRGBA, currRGBA, prod.spec.Quality, forceFull)
 		if err != nil {
 			timer.Reset(interval)
@@ -656,7 +652,7 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 				full, ferr := cu.EncodeDeltaFrame(nil, currRGBA, prod.spec.Quality, true)
 				if ferr == nil && full.Changed {
 					seq++
-					pkt, perr := buildStreamPacket(seq, full, prod.host, targetName, actualWinID, 0)
+					pkt, perr := buildStreamPacket(seq, full, prod.host, targetName, actualWinID, actualDispID, 0)
 					if perr == nil {
 						prod.deliverToNeedFull(pkt)
 					}
@@ -681,7 +677,7 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 		lastEmit = now
 		seq++
 
-		deltaPkt, err := buildStreamPacket(seq, delta, prod.host, targetName, actualWinID, fps)
+		deltaPkt, err := buildStreamPacket(seq, delta, prod.host, targetName, actualWinID, actualDispID, fps)
 		if err != nil {
 			timer.Reset(interval)
 			continue
@@ -692,33 +688,35 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 			fullPkt = deltaPkt
 		} else if anyNeedFull {
 			if full, ferr := cu.EncodeDeltaFrame(nil, currRGBA, prod.spec.Quality, true); ferr == nil && full.Changed {
-				fullPkt, _ = buildStreamPacket(seq, full, prod.host, targetName, actualWinID, fps)
+				fullPkt, _ = buildStreamPacket(seq, full, prod.host, targetName, actualWinID, actualDispID, fps)
 			}
 		}
 
 		prod.broadcast(deltaPkt, fullPkt)
 		prevRGBA = currRGBA
 		prevWinID = actualWinID
+		prevDispID = actualDispID
 		timer.Reset(interval)
 	}
 }
 
-func buildStreamPacket(seq int64, f cu.DeltaFrame, host, target string, winID uint32, fps float64) (*EncodedPacket, error) {
+func buildStreamPacket(seq int64, f cu.DeltaFrame, host, target string, winID, dispID uint32, fps float64) (*EncodedPacket, error) {
 	kind := "patch"
 	if f.Full {
 		kind = "full"
 	}
 	wire, err := EncodePacket(api.CUStreamHeader{
-		Seq:      seq,
-		Kind:     kind,
-		MIME:     f.MIME,
-		W:        f.W,
-		H:        f.H,
-		Host:     host,
-		OS:       runtime.GOOS,
-		Target:   target,
-		WindowID: winID,
-		FPS:      fps,
+		Seq:       seq,
+		Kind:      kind,
+		MIME:      f.MIME,
+		W:         f.W,
+		H:         f.H,
+		Host:      host,
+		OS:        runtime.GOOS,
+		Target:    target,
+		WindowID:  winID,
+		DisplayID: dispID,
+		FPS:       fps,
 	}, f.Patches...)
 	if err != nil {
 		return nil, err
@@ -797,28 +795,16 @@ func (h *Host) broadcastError(prod *streamProducer, seq *int64, msg string) {
 	prod.mu.Unlock()
 }
 
-func captureLiveTarget(ctx context.Context, backend cu.Backend, windowID uint32) (image.Image, string, uint32, error) {
-	if windowID != 0 {
-		if wb, ok := backend.(cu.WindowBackend); ok {
-			wins, err := wb.Windows()
-			if err == nil {
-				for _, w := range wins {
-					if w.ID == windowID {
-						if img, cerr := wb.CaptureWindow(ctx, w); cerr == nil && img != nil {
-							return img, TargetLabel(&w, cu.Display{}), w.ID, nil
-						}
-						break
-					}
-				}
-			}
-		}
-	}
+// resolveTarget resolves windowID (checking onscreen Windows first, then AllWindows for windows on
+// other Spaces/desktops) and displayID (falling back to the window's display or the main display).
+// Shared by live preview capture and interactive direct input so both resolve identical targets.
+func resolveTarget(backend cu.Backend, windowID, displayID uint32) (*cu.Window, cu.Display, error) {
 	displays, err := backend.Displays()
 	if err != nil {
-		return nil, "", 0, err
+		return nil, cu.Display{}, err
 	}
 	if len(displays) == 0 {
-		return nil, "", 0, fmt.Errorf("no display available")
+		return nil, cu.Display{}, errors.New("no display available")
 	}
 	disp := displays[0]
 	for _, d := range displays {
@@ -827,11 +813,76 @@ func captureLiveTarget(ctx context.Context, backend cu.Backend, windowID uint32)
 			break
 		}
 	}
+	hasExplicitDisp := false
+	if displayID != 0 {
+		for _, d := range displays {
+			if d.ID == displayID {
+				disp = d
+				hasExplicitDisp = true
+				break
+			}
+		}
+	}
+	if windowID != 0 {
+		if wb, ok := backend.(cu.WindowBackend); ok {
+			var found *cu.Window
+			if wins, werr := wb.Windows(); werr == nil {
+				for i := range wins {
+					if wins[i].ID == windowID {
+						w := wins[i]
+						found = &w
+						break
+					}
+				}
+			}
+			if found == nil {
+				if awb, ok := backend.(interface{ AllWindows() ([]cu.Window, error) }); ok {
+					if all, aerr := awb.AllWindows(); aerr == nil {
+						for i := range all {
+							if all[i].ID == windowID {
+								w := all[i]
+								found = &w
+								break
+							}
+						}
+					}
+				}
+			}
+			if found != nil {
+				if !hasExplicitDisp {
+					cx := found.OriginX + found.LogicalW/2
+					cy := found.OriginY + found.LogicalH/2
+					for _, d := range displays {
+						if cx >= d.OriginX && cx < d.OriginX+d.LogicalW && cy >= d.OriginY && cy < d.OriginY+d.LogicalH {
+							disp = d
+							break
+						}
+					}
+				}
+				return found, disp, nil
+			}
+		}
+	}
+	return nil, disp, nil
+}
+
+func captureLiveTarget(ctx context.Context, backend cu.Backend, windowID, displayID uint32) (image.Image, string, uint32, uint32, error) {
+	win, disp, err := resolveTarget(backend, windowID, displayID)
+	if err != nil {
+		return nil, "", 0, 0, err
+	}
+	if win != nil {
+		if wb, ok := backend.(cu.WindowBackend); ok {
+			if img, cerr := wb.CaptureWindow(ctx, *win); cerr == nil && img != nil {
+				return img, TargetLabel(win, disp), win.ID, disp.ID, nil
+			}
+		}
+	}
 	img, err := backend.Capture(ctx, disp)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, 0, err
 	}
-	return img, TargetLabel(nil, disp), 0, nil
+	return img, TargetLabel(nil, disp), 0, disp.ID, nil
 }
 
 // TargetLabel formats a short human-readable window or display name.
