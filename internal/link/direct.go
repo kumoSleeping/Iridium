@@ -40,14 +40,17 @@ const DirectPath = "/v1/internal/link/direct"
 const DirectVersion = 1
 
 const (
-	directExporterLabel = "iridium link direct"
-	directDefaultTTL    = 60
-	directMaxAddrs      = 8
-	directMaxOffers     = 256
-	directMaxLine       = 1024
-	directMaxHandshakes = 32
-	directRateWindow    = 10 * time.Second
-	directRateLimit     = 5
+	directExporterLabel   = "iridium link direct"
+	directDefaultTTL      = 60
+	directMaxAddrs        = 8
+	directMaxOffers       = 256
+	directMaxLine         = 1024
+	directMaxHandshakes   = 32
+	directMaxDialsPerPeer = 2
+	directMaxDialsGlobal  = 16
+	directSeenIDTTL       = 2 * time.Minute
+	directRateWindow      = 10 * time.Second
+	directRateLimit       = 5
 )
 
 var (
@@ -118,6 +121,9 @@ type directManager struct {
 	listeners    map[netip.Addr]net.Listener
 	boundAddrs   []string
 	offers       map[string]*directOffer
+	seenOffers   map[string]time.Time
+	activeDials  map[string]int
+	totalDials   int
 	askAt        map[string]time.Time
 	reofferAt    map[string]time.Time
 	backoff      map[string]time.Duration
@@ -142,6 +148,8 @@ func (m *Manager) ensureDirect() *directManager {
 			m:           m,
 			listeners:   map[netip.Addr]net.Listener{},
 			offers:      map[string]*directOffer{},
+			seenOffers:  map[string]time.Time{},
+			activeDials: map[string]int{},
 			askAt:       map[string]time.Time{},
 			reofferAt:   map[string]time.Time{},
 			backoff:     map[string]time.Duration{},
@@ -153,6 +161,9 @@ func (m *Manager) ensureDirect() *directManager {
 			return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1}), netip.IPv6Loopback()}
 		}
 		d.dialCandidate = func(ctx context.Context, addr string) (net.Conn, error) {
+			if !validDirectCandidate(addr) {
+				return nil, errors.New("candidate outside loopback/private ranges")
+			}
 			return (&net.Dialer{Timeout: directDialTimeout}).DialContext(ctx, "tcp", addr)
 		}
 		d.publicPing = func(s *yamux.Session) (time.Duration, error) { return s.Ping() }
@@ -228,6 +239,7 @@ func (d *directManager) resetActiveLocked() (context.CancelFunc, []net.Listener,
 	}
 	d.pendingConns = nil
 	clear(d.offers)
+	clear(d.seenOffers)
 	for app, tm := range d.retryTimers {
 		tm.Stop()
 		delete(d.retryTimers, app)
@@ -641,11 +653,64 @@ func (m *Manager) HandleDirect(app string, msg DirectMsg) error {
 	if err != nil || len(rawCert) != sha256.Size {
 		return errors.New("invalid direct link cert")
 	}
+	addrs := make([]string, 0, len(msg.Addrs))
+	for _, addr := range msg.Addrs {
+		if validDirectCandidate(addr) {
+			addrs = append(addrs, addr)
+		}
+	}
+	if len(addrs) == 0 {
+		return errors.New("no valid direct link candidate addresses")
+	}
+	msg.Addrs = addrs
 	if up, path, _, _ := m.PeerInfo(app); !up || path == "direct" {
 		return nil
 	}
-	go d.dialOffer(app, msg, rawKey, rawCert)
+	now := time.Now()
+	d.mu.Lock()
+	if !d.on || d.closed {
+		d.mu.Unlock()
+		return ErrDirectOff
+	}
+	d.pruneSeenOffersLocked(now)
+	if _, dup := d.seenOffers[msg.ID]; dup {
+		d.mu.Unlock()
+		return nil
+	}
+	if d.activeDials[app] >= directMaxDialsPerPeer || d.totalDials >= directMaxDialsGlobal {
+		d.mu.Unlock()
+		return nil
+	}
+	if len(d.seenOffers) >= directMaxOffers {
+		d.pruneSeenOffersOldestLocked()
+	}
+	d.seenOffers[msg.ID] = now.Add(directSeenIDTTL)
+	d.activeDials[app]++
+	d.totalDials++
+	d.mu.Unlock()
+	go func() {
+		defer func() {
+			d.mu.Lock()
+			if d.activeDials[app] <= 1 {
+				delete(d.activeDials, app)
+			} else {
+				d.activeDials[app]--
+			}
+			d.totalDials--
+			d.mu.Unlock()
+		}()
+		d.dialOffer(app, msg, rawKey, rawCert)
+	}()
 	return nil
+}
+
+func validDirectCandidate(addr string) bool {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil || ap.Port() == 0 {
+		return false
+	}
+	ip := ap.Addr().Unmap()
+	return ip.IsLoopback() || isDirectPrivate(ip)
 }
 
 func (d *directManager) sendOffer(app string, ignoreBackoff bool) {
@@ -724,7 +789,13 @@ func (d *directManager) postDirect(app string, msg DirectMsg) int {
 	if err != nil {
 		return 0
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+app+peerAppHost+DirectPath, bytes.NewReader(b))
+	d.mu.Lock()
+	ctx := d.activeCtx
+	d.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+app+peerAppHost+DirectPath, bytes.NewReader(b))
 	if err != nil {
 		return 0
 	}
@@ -1028,8 +1099,39 @@ func (d *directManager) pruneOffersLocked(now time.Time) {
 			delete(d.offers, id)
 		}
 	}
-	if len(d.offers) >= directMaxOffers {
-		clear(d.offers)
+	for len(d.offers) >= directMaxOffers {
+		var oldestID string
+		var oldestAt time.Time
+		for id, o := range d.offers {
+			if oldestID == "" || o.expires.Before(oldestAt) {
+				oldestID, oldestAt = id, o.expires
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(d.offers, oldestID)
+	}
+}
+
+func (d *directManager) pruneSeenOffersLocked(now time.Time) {
+	for id, exp := range d.seenOffers {
+		if !now.Before(exp) {
+			delete(d.seenOffers, id)
+		}
+	}
+}
+
+func (d *directManager) pruneSeenOffersOldestLocked() {
+	var oldestID string
+	var oldestAt time.Time
+	for id, exp := range d.seenOffers {
+		if oldestID == "" || exp.Before(oldestAt) {
+			oldestID, oldestAt = id, exp
+		}
+	}
+	if oldestID != "" {
+		delete(d.seenOffers, oldestID)
 	}
 }
 

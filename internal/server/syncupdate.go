@@ -76,7 +76,7 @@ func (s *Server) syncPut(w http.ResponseWriter, r *http.Request) {
 		s.error(w, r, err)
 		return
 	}
-	reply(w, http.StatusOK, s.settings())
+	reply(w, http.StatusOK, s.settingsFor(c))
 }
 
 // syncThere asks Iridium app to set its half of 同步更新 with this one, as this Iridium itself.

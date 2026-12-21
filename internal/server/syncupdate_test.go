@@ -28,7 +28,7 @@ func TestSyncUpdate(t *testing.T) {
 	a, b := start(t), start(t)
 	pairBoth(t, a, b)
 	at := func(l *live, other *live) bool {
-		return slices.Contains(l.s.settings().Sync, other.s.self)
+		return slices.Contains(l.s.settingsFor(caller{}).Sync, other.s.self)
 	}
 	set := func(code int, on bool) {
 		t.Helper()
@@ -247,10 +247,10 @@ func TestSyncUpdateDialedSide(t *testing.T) {
 			t.Fatal("A's sessions connection gone with B's link")
 		}
 	}
-	at := func(l *live, other string) bool { return slices.Contains(l.s.settings().Sync, other) }
+	at := func(l *live, other string) bool { return slices.Contains(l.s.settingsFor(caller{}).Sync, other) }
 	b.want(200, "web", "PUT", "/v1/internal/apps/"+rm.App+"/sync", api.SyncSet{On: true}, nil)
 	if !at(b, rm.App) || !at(a, b.s.self) {
-		t.Fatalf("on: at B %v, at A %v (%v)", at(b, rm.App), at(a, b.s.self), a.s.settings().Sync)
+		t.Fatalf("on: at B %v, at A %v (%v)", at(b, rm.App), at(a, b.s.self), a.s.settingsFor(caller{}).Sync)
 	}
 	b.want(200, "web", "PUT", "/v1/internal/apps/"+rm.App+"/sync", api.SyncSet{On: false}, nil)
 	if at(b, rm.App) || at(a, b.s.self) {

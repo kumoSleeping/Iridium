@@ -10,6 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // startDelayedProxy forwards TCP to targetURL with delay added per chunk on both directions so
@@ -165,4 +166,56 @@ func TestLinkDirectEndToEnd(t *testing.T) {
 	b.want(200, "socket", "PUT", "/v1/internal/settings", api.SettingsPatch{LinkDirect: &api.LinkDirectPatch{On: &off}}, &stB)
 	v = waitLink("fallback to public", func(v serverlink.View) bool { return v.Connected && v.Path == "public" })
 	t.Logf("fell back: A.path=%s A.lat=%dms", v.Path, v.Latency)
+}
+
+func TestLinkDirectSettingsAuthAndValidation(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	on := true
+	var adminSt api.Settings
+	l.want(200, "socket", "PUT", "/v1/internal/settings", api.SettingsPatch{
+		LinkDirect: &api.LinkDirectPatch{
+			On:   &on,
+			Nets: &[]api.DirectNet{{GW: "aa:bb:cc:dd:ee:ff", Name: "Office"}},
+		},
+	}, &adminSt)
+	if !adminSt.LinkDirect.On || len(adminSt.LinkDirect.Nets) != 1 || adminSt.LinkDirect.Port == 0 {
+		t.Fatalf("admin should see linkDirect settings: %+v", adminSt.LinkDirect)
+	}
+
+	// Non-admin with harness (bash=true, admin=false) must not read or mutate linkDirect.
+	worker := l.addGuest("worker")
+	if err := l.s.setHostAccess(worker, store.Access{Harness: []string{"claude"}, All: true}); err != nil {
+		t.Fatal(err)
+	}
+	var workerSt api.Settings
+	if code := l.asLogin(l.s.webToken, worker, "GET", "/v1/internal/settings", nil, &workerSt); code != 200 {
+		t.Fatalf("worker GET settings: %d", code)
+	}
+	if workerSt.LinkDirect.On || workerSt.LinkDirect.Port != 0 || workerSt.LinkDirect.AnyNet || len(workerSt.LinkDirect.Nets) != 0 || len(workerSt.LinkDirect.Current) != 0 {
+		t.Fatalf("worker saw linkDirect details: %+v", workerSt.LinkDirect)
+	}
+	if code := l.asLogin(l.s.webToken, worker, "PUT", "/v1/internal/settings", api.SettingsPatch{
+		LinkDirect: &api.LinkDirectPatch{AnyNet: &on},
+	}, nil); code != 403 {
+		t.Fatalf("worker PUT linkDirect: %d, want 403", code)
+	}
+	reap := "30m"
+	if code := l.asLogin(l.s.webToken, worker, "PUT", "/v1/internal/settings", api.SettingsPatch{IdleReap: &reap}, nil); code != 200 {
+		t.Fatalf("worker PUT non-linkDirect settings: %d, want 200", code)
+	}
+
+	// Admin sending invalid gateway IDs gets 400.
+	for _, badGW := range []string{"not-a-mac", "if:", "if:bad name", "aa:bb:cc"} {
+		l.want(400, "socket", "PUT", "/v1/internal/settings", api.SettingsPatch{
+			LinkDirect: &api.LinkDirectPatch{Nets: &[]api.DirectNet{{GW: badGW}}},
+		}, nil)
+	}
+	// Valid "if:<name>" is accepted.
+	l.want(200, "socket", "PUT", "/v1/internal/settings", api.SettingsPatch{
+		LinkDirect: &api.LinkDirectPatch{Nets: &[]api.DirectNet{{GW: "if:eth0", Name: "LAN"}}},
+	}, &adminSt)
+	if len(adminSt.LinkDirect.Nets) != 1 || adminSt.LinkDirect.Nets[0].GW != "if:eth0" {
+		t.Fatalf("expected if:eth0 kept, got %+v", adminSt.LinkDirect.Nets)
+	}
 }

@@ -90,7 +90,6 @@ func (pc *peerConn) decStream() {
 }
 
 func (pc *peerConn) drain(stop <-chan struct{}) {
-	_ = pc.s.GoAway()
 	pc.mu.Lock()
 	if pc.draining {
 		pc.mu.Unlock()
@@ -99,6 +98,7 @@ func (pc *peerConn) drain(stop <-chan struct{}) {
 	pc.draining = true
 	empty := pc.streams == 0
 	pc.mu.Unlock()
+	_ = pc.s.GoAway()
 	if !empty {
 		timer := time.NewTimer(peerDrainWait)
 		select {
@@ -440,6 +440,12 @@ func (m *Manager) PeerDial(ctx context.Context, app string) (net.Conn, error) {
 		c, err := pc.s.Open()
 		if err != nil {
 			pc.decStream()
+			m.peers.mu.Lock()
+			replaced := m.peers.conns[app] != pc
+			m.peers.mu.Unlock()
+			if replaced {
+				continue
+			}
 			return nil, fmt.Errorf("%w: %w", ErrOffline, err)
 		}
 		return &trackedStream{Conn: c, pc: pc}, nil

@@ -173,7 +173,8 @@ func winNeighbors() map[winNeighKey]string {
 	}
 	defer procFreeMibTable.Call(uintptr(table))
 	count := *(*uint32)(table)
-	rowOffset := unsafe.Alignof(mibIPNetRow2{})
+	// MSVC /Zp8 aligns MIB_IPNET_ROW2 at offset 8 inside MIB_IPNET_TABLE2 on both 386 and amd64/arm64.
+	const rowOffset = 8
 	rowSize := unsafe.Sizeof(mibIPNetRow2{})
 	for i := range count {
 		row := (*mibIPNetRow2)(unsafe.Add(table, rowOffset+uintptr(i)*rowSize))

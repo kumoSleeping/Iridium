@@ -2568,17 +2568,18 @@ function LinkDirectBlock({ ld }: { ld: LinkDirectSettings }) {
       </Field>
       {current.map((n) => {
         const trusted = ld.nets.some((x) => x.gw === n.gw);
+        const netLabel = n.name || n.gw;
         return (
           <Field key={n.gw} label={t("link.allowNet")}>
             {n.auto ? (
-              <span className="truncate text-xs text-ink-3">{`${n.name || n.gw} · ${t("link.privateNet")}`}</span>
+              <span className="truncate text-xs text-ink-3">{`${netLabel} ${t("link.privateNet")}`}</span>
             ) : (
               <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-xs text-ink-3">{n.name || n.gw}</span>
+                <span className="truncate text-xs text-ink-3">{netLabel}</span>
                 <Switch
                   on={trusted}
                   disabled={busy}
-                  label={t("link.allowNet")}
+                  label={`${t("link.allowNet")} ${netLabel}`}
                   onChange={(on) => {
                     const rest = ld.nets.filter((x) => x.gw !== n.gw);
                     save({ nets: on ? [...rest, { gw: n.gw, ...(n.name ? { name: n.name } : {}) }] : rest });

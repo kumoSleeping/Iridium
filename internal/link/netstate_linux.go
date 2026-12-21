@@ -75,13 +75,21 @@ func linuxDefaultGateways() map[string][]netip.Addr {
 			if len(fields) < 8 || fields[1] != "00000000" || fields[7] != "00000000" {
 				continue
 			}
+			flags, _ := strconv.ParseUint(fields[3], 16, 32)
+			const (
+				rtfUp      = 0x1
+				rtfGateway = 0x2
+			)
+			if flags&(rtfUp|rtfGateway) != rtfUp|rtfGateway {
+				continue
+			}
 			b, err := hex.DecodeString(fields[2])
 			if err != nil || len(b) != 4 {
 				continue
 			}
-			// /proc/net/route stores IPv4 in little-endian host order on x86/arm64.
+			// /proc/net/route stores IPv4 in host byte order.
 			var v [4]byte
-			binary.LittleEndian.PutUint32(v[:], binary.BigEndian.Uint32(b))
+			binary.NativeEndian.PutUint32(v[:], binary.BigEndian.Uint32(b))
 			gw := netip.AddrFrom4(v)
 			if !gw.IsUnspecified() {
 				out[fields[0]] = append(out[fields[0]], gw)
@@ -121,7 +129,8 @@ func linuxNeighbors() map[neighborKey]string {
 				continue
 			}
 			flags, _ := strconv.ParseUint(strings.TrimPrefix(fields[2], "0x"), 16, 32)
-			if flags == 0 || fields[3] == "00:00:00:00:00:00" {
+			const atfCom = 0x2
+			if flags&atfCom == 0 || fields[3] == "00:00:00:00:00:00" {
 				continue
 			}
 			ip, err := netip.ParseAddr(fields[0])

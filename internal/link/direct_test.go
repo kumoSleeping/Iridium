@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -220,15 +221,7 @@ func TestDirectUpgradeThresholdAnd404(t *testing.T) {
 	<-lNext
 	<-cNext
 
-	if _, err := lMgr.EnableDirect(0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cMgr.EnableDirect(0); err != nil {
-		t.Fatal(err)
-	}
-	cDirect := cMgr.directMgr()
-	lDirect := lMgr.directMgr()
-
+	cDirect := cMgr.ensureDirect()
 	var allowDirect atomic.Bool
 	declined := make(chan struct{}, 1)
 	cDirect.mu.Lock()
@@ -244,12 +237,31 @@ func TestDirectUpgradeThresholdAnd404(t *testing.T) {
 	}
 	cDirect.mu.Unlock()
 
+	if _, err := lMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+	lDirect := lMgr.directMgr()
+
 	// 1. >= 80% threshold rejects upgrade and stays public.
 	lDirect.sendOffer("peerc", true)
 	select {
 	case <-declined:
 	case <-time.After(5 * time.Second):
 		t.Fatal("offer did not reach publicPing")
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		cDirect.mu.Lock()
+		active := cDirect.totalDials
+		cDirect.mu.Unlock()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("declined offer did not finish: active=%d", active)
+		}
 	}
 	if up, path, _, _ := cMgr.PeerInfo("peerl"); !up || path != "public" {
 		t.Fatalf("expected public when >=80%%, got up=%v path=%q", up, path)
@@ -299,16 +311,19 @@ func TestDirectUpgradeThresholdAnd404(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("expected 404 offer to reach peer handler")
 	}
+	var leftOffers int
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		m3.directMgr().mu.Lock()
+		leftOffers = len(m3.directMgr().offers)
+		m3.directMgr().mu.Unlock()
+		if m3.isDirect404("peerc") && leftOffers == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected 404 recorded and offer removed: is404=%v leftOffers=%d", m3.isDirect404("peerc"), leftOffers)
+		}
+	}
 	m3.directMgr().sendOffer("peerc", true)
-	if !m3.isDirect404("peerc") {
-		t.Fatal("expected 404 to be recorded on public peerConn")
-	}
-	m3.directMgr().mu.Lock()
-	leftOffers := len(m3.directMgr().offers)
-	m3.directMgr().mu.Unlock()
-	if leftOffers != 0 {
-		t.Fatalf("expected failed/404 offer credential removed, got %d", leftOffers)
-	}
 	afterFirst := offerHits.Load()
 	m3.directMgr().sendOffer("peerc", true)
 	if offerHits.Load() != afterFirst || afterFirst <= before {
@@ -420,19 +435,12 @@ func TestDirectSlowPublicPingStillUpgrades(t *testing.T) {
 		t.Fatal("in-flight stream did not reach server")
 	}
 
-	if _, err := lMgr.EnableDirect(0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cMgr.EnableDirect(0); err != nil {
-		t.Fatal(err)
-	}
-
 	pingStarted := make(chan struct{}, 1)
 	pingRelease := make(chan struct{})
 	budgetReady := make(chan context.CancelFunc, 1)
 	t.Cleanup(func() { close(pingRelease) })
 
-	cDirect := cMgr.directMgr()
+	cDirect := cMgr.ensureDirect()
 	cDirect.mu.Lock()
 	cDirect.publicPing = func(*yamux.Session) (time.Duration, error) {
 		select {
@@ -451,6 +459,13 @@ func TestDirectSlowPublicPingStillUpgrades(t *testing.T) {
 		return ctx, cancel
 	}
 	cDirect.mu.Unlock()
+
+	if _, err := lMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cMgr.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
 
 	lNext = lMgr.peerNext()
 	cNext = cMgr.peerNext()
@@ -581,7 +596,7 @@ func TestDirectFastPublicPingRejectsAfterDialCancel(t *testing.T) {
 	cDirect := cMgr.directMgr()
 	cDirect.mu.Lock()
 	cDirect.dialCandidate = func(ctx context.Context, addr string) (net.Conn, error) {
-		if addr == "slow.invalid:1" {
+		if addr == "10.255.255.1:1" {
 			<-ctx.Done()
 			close(dialCanceled)
 			return nil, ctx.Err()
@@ -611,7 +626,7 @@ func TestDirectFastPublicPingRejectsAfterDialCancel(t *testing.T) {
 	msg := DirectMsg{
 		V:     DirectVersion,
 		ID:    id,
-		Addrs: []string{realAddr, "slow.invalid:1"},
+		Addrs: []string{realAddr, "10.255.255.1:1"},
 		Cert:  certFP,
 		Key:   base64.RawURLEncoding.EncodeToString(keyBytes),
 		TTL:   directDefaultTTL,
@@ -803,5 +818,147 @@ func TestDirectDisableDuringHandshake(t *testing.T) {
 	case <-readDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("serveConn unhanded connection was not closed promptly on DisableDirect")
+	}
+}
+
+func TestDirectOfferValidationAndLimits(t *testing.T) {
+	m, err := New("", fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+
+	pL, pC := net.Pipe()
+	srv, err := yamux.Server(pC, yamuxConfig(t.Logf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	next := m.peerNext()
+	go func() { _ = m.attachPeer("peerl", "nodel", pL, true, false) }()
+	<-next
+
+	d := m.ensureDirect()
+	var calls atomic.Int32
+	block := make(chan struct{})
+	started := make(chan struct{}, 8)
+	d.mu.Lock()
+	d.dialCandidate = func(ctx context.Context, addr string) (net.Conn, error) {
+		calls.Add(1)
+		started <- struct{}{}
+		select {
+		case <-block:
+		case <-ctx.Done():
+		}
+		return nil, errors.New("blocked")
+	}
+	d.mu.Unlock()
+
+	if _, err := m.EnableDirect(0); err != nil {
+		t.Fatal(err)
+	}
+	key := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	cert := base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))
+
+	// Non-IP, public IP, link-local, and port-0 candidates are rejected.
+	for _, bad := range []string{"example.com:8080", "8.8.8.8:8080", "169.254.169.254:80", "127.0.0.1:0"} {
+		if err := m.HandleDirect("peerl", DirectMsg{V: DirectVersion, ID: "bad-" + bad, Addrs: []string{bad}, Key: key, Cert: cert}); err == nil {
+			t.Fatalf("expected invalid candidate %q to be rejected", bad)
+		}
+	}
+
+	// Valid offers respect dedupe and per-peer concurrency cap (directMaxDialsPerPeer = 2).
+	for _, id := range []string{"o1", "o1", "o2", "o3"} {
+		if err := m.HandleDirect("peerl", DirectMsg{V: DirectVersion, ID: id, Addrs: []string{"127.0.0.1:1"}, Key: key, Cert: cert}); err != nil {
+			t.Fatalf("HandleDirect(%s): %v", id, err)
+		}
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected 2 concurrent dials to start")
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected dedupe and per-peer cap to allow 2 dials, got %d", got)
+	}
+	close(block)
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		d.mu.Lock()
+		active := d.totalDials
+		d.mu.Unlock()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("active dials leaked: %d", active)
+		}
+	}
+}
+
+func TestPeerDrainSetsDrainingAndRetriesReplacedConn(t *testing.T) {
+	noopLog := func(string, ...any) {}
+	m, err := New("", fakeLocal{}, noopLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+
+	// Verify draining is set before GoAway closes the session.
+	p1, p2 := net.Pipe()
+	s1, err := yamux.Client(p1, yamuxConfig(noopLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := yamux.Server(p2, yamuxConfig(noopLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	go func() { _, _ = s2.Accept() }()
+	old := newPeerConn(s1, "n1", false, netip.Addr{})
+	stop := make(chan struct{})
+	old.drain(stop)
+	old.mu.Lock()
+	draining := old.draining
+	old.mu.Unlock()
+	if !draining || !s1.IsClosed() {
+		t.Fatalf("expected draining=true and closed session, got draining=%v closed=%v", draining, s1.IsClosed())
+	}
+
+	// Verify PeerDial retries on replacement if old.s.Open() fails right after swap.
+	p3, p4 := net.Pipe()
+	s3, err := yamux.Client(p3, yamuxConfig(noopLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s3.Close()
+	s4, err := yamux.Server(p4, yamuxConfig(noopLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s4.Close()
+	go func() {
+		if c, aerr := s4.Accept(); aerr == nil {
+			defer c.Close()
+			_, _ = io.WriteString(c, "ok")
+		}
+	}()
+	next := newPeerConn(s3, "n1", true, netip.Addr{})
+	m.peers.mu.Lock()
+	if m.peers.conns == nil {
+		m.peers.conns = map[string]*peerConn{}
+	}
+	m.peers.conns["app1"] = next
+	m.peers.mu.Unlock()
+	conn, err := m.PeerDial(t.Context(), "app1")
+	if err != nil {
+		t.Fatalf("PeerDial: %v", err)
+	}
+	defer conn.Close()
+	if b, rerr := io.ReadAll(conn); rerr != nil || string(b) != "ok" {
+		t.Fatalf("PeerDial stream: %q %v", b, rerr)
 	}
 }
