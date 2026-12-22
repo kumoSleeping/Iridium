@@ -161,7 +161,8 @@ describe("Unified StageKey & StageOverlay (ICU + interactive web pages)", () => 
     await act(async () => {
       maxBtn!.click();
     });
-    expect(box.querySelector("aside")?.className).toContain("max-w-6xl");
+    expect(box.querySelector("aside")?.className).toContain("w-[calc(100%-1.5rem)]");
+    expect(box.querySelector("aside")?.className).toContain("right-3");
 
     // Close via StageKey and reopen -> still maximized!
     const trigger = box.querySelector<HTMLButtonElement>("[data-stage-trigger]")!;
@@ -173,7 +174,7 @@ describe("Unified StageKey & StageOverlay (ICU + interactive web pages)", () => 
     await act(async () => {
       trigger.click();
     });
-    expect(box.querySelector("aside")?.className).toContain("max-w-6xl");
+    expect(box.querySelector("aside")?.className).toContain("w-[calc(100%-1.5rem)]");
 
     // Opening an inline HTML card switches stage directly to it while keeping remembered size.
     await act(async () => {
@@ -182,7 +183,7 @@ describe("Unified StageKey & StageOverlay (ICU + interactive web pages)", () => 
     const iframe2 = box.querySelector("iframe");
     expect(iframe2?.getAttribute("title")).toBe("交互图表");
     expect(iframe2?.getAttribute("src")).toContain("ref1");
-    expect(box.querySelector("aside")?.className).toContain("max-w-6xl");
+    expect(box.querySelector("aside")?.className).toContain("w-[calc(100%-1.5rem)]");
   });
 
   test("a closed panel stays closed after a reload, and shows again only for a newer update", async () => {
@@ -222,7 +223,64 @@ describe("Unified StageKey & StageOverlay (ICU + interactive web pages)", () => 
     await act(async () => {
       qc.setQueryData(["webpages", "ch-stage"], newer);
       await qc.invalidateQueries({ queryKey: ["webpages", "ch-stage"] });
+      // The query tells its readers in a later task.
+      await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+      await new Promise((r) => setTimeout(r, 20));
     });
     expect(box.querySelector("aside")).not.toBeNull();
+  });
+
+  test("dragging the corner sizes the panel, the size outlives a reload and Maximize, and a double click clears it", async () => {
+    setViewport(false);
+    const qc = makeQC();
+    const page: WebPage = {
+      id: "wp_board",
+      scope: "channel",
+      target: "ch-stage",
+      title: "任务面板",
+      kind: "static",
+      access: "all",
+      allowed: true,
+      serve_url: "/w/tok_static/",
+      created_at: 1000,
+      updated_at: 3000,
+    };
+    vi.spyOn(api, "webpages").mockResolvedValue({ pages: [page] });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(400);
+    qc.setQueryData(["webpages", "ch-stage"], { pages: [page] });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <StageOverlay id="ch-stage" />
+        </QueryClientProvider>,
+      );
+    });
+    const aside = () => box.querySelector("aside")!;
+    const corner = () => box.querySelector<HTMLElement>('[data-stage-edge="corner"]')!;
+    const at = (type: string, x: number, y: number) =>
+      act(async () => void corner().dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y })));
+
+    // Pressed and let go without a move: nothing changes.
+    await at("pointerdown", 300, 300);
+    await at("pointerup", 300, 300);
+    expect(aside().style.width).toBe("");
+
+    await at("pointerdown", 300, 300);
+    await at("pointermove", 200, 350);
+    await at("pointerup", 200, 350);
+    expect([aside().style.width, aside().style.height]).toEqual(["600px", "450px"]);
+
+    await act(async () => reloadStageStateForTest());
+    expect(aside().style.width).toBe("600px");
+
+    const press = (label: string) => act(async () => box.querySelector<HTMLButtonElement>(label)!.click());
+    await press('button[aria-label="放大"], button[aria-label="Maximize"]');
+    expect(aside().style.width).toBe("");
+    await press('button[aria-label="还原大小"], button[aria-label="Restore size"]');
+    expect(aside().style.width).toBe("600px");
+
+    await act(async () => void corner().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(aside().style.width).toBe("");
   });
 });

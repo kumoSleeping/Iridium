@@ -14,7 +14,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "../../api/client";
 import type { WebPage } from "../../api/types.gen";
 import { Choose, type ChooseOption } from "../../choose";
@@ -29,11 +29,13 @@ import {
   collapseStageOutside,
   hideStage,
   setStageExpanded,
+  setStageSize,
   setStageTab,
   toggleStage,
   useResolvedStage,
   webpagesQ,
   type InlineStagePage,
+  type StageSize,
 } from "./stagestate";
 
 const KEY_BAR = "g-press grid size-6 shrink-0 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink disabled:opacity-40 pointer-coarse:size-7";
@@ -305,10 +307,82 @@ type PageSwitchItem = {
   kindLabel: string;
 };
 
+const STAGE_MIN = { w: 384, h: 320 };
+/** What the pane keeps around the panel: right-3 on both sides, top-12 and as much as bottom-3. */
+const STAGE_ROOM = { w: 24, h: 60 };
+const EDGES = [
+  { id: "left", x: 1, y: 0, at: "inset-y-0 left-0 w-1.5 cursor-ew-resize pointer-coarse:w-4" },
+  { id: "bottom", x: 0, y: 1, at: "inset-x-0 bottom-0 h-1.5 cursor-ns-resize pointer-coarse:h-4" },
+  { id: "corner", x: 1, y: 1, at: "bottom-0 left-0 size-4 cursor-nesw-resize pointer-coarse:size-7" },
+] as const;
+
+/** The panel's left edge, bottom edge and the corner between, dragged to size it (its top right
+ *  corner stays); a double click puts the default size back; the arrows by a step. */
+function StageEdges({
+  panel,
+  onDrag,
+  onSize,
+}: {
+  panel: RefObject<HTMLElement | null>;
+  onDrag: (s: StageSize | null) => void;
+  onSize: (s: StageSize | null) => void;
+}) {
+  const from = useRef<{ x: number; y: number; w: number; h: number; to: StageSize | null } | null>(null);
+  const sized = (w: number, h: number): StageSize => {
+    const pane = panel.current?.offsetParent;
+    const fit = (v: number, min: number, max: number) => Math.round(Math.max(min, Math.min(v, max)));
+    return {
+      w: fit(w, STAGE_MIN.w, (pane?.clientWidth ?? innerWidth) - STAGE_ROOM.w),
+      h: fit(h, STAGE_MIN.h, (pane?.clientHeight ?? innerHeight) - STAGE_ROOM.h),
+    };
+  };
+  const end = (keep: boolean) => {
+    const to = from.current?.to;
+    from.current = null;
+    if (to && keep) onSize(to);
+    onDrag(null);
+  };
+  return EDGES.map((edge) => (
+    <div
+      key={edge.id}
+      role="separator"
+      aria-orientation={edge.x ? "vertical" : "horizontal"}
+      aria-label={t("stage.resize")}
+      data-stage-edge={edge.id}
+      tabIndex={edge.id === "corner" ? -1 : 0}
+      onPointerDown={(e) => {
+        const el = panel.current;
+        if (e.button !== 0 || !el) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        from.current = { x: e.clientX, y: e.clientY, w: el.offsetWidth, h: el.offsetHeight, to: null };
+      }}
+      onPointerMove={(e) => {
+        const f = from.current;
+        if (!f || (!f.to && e.clientX === f.x && e.clientY === f.y)) return;
+        f.to = sized(f.w + edge.x * (f.x - e.clientX), f.h + edge.y * (e.clientY - f.y));
+        onDrag(f.to);
+      }}
+      onPointerUp={() => end(true)}
+      onPointerCancel={() => end(false)}
+      onDoubleClick={() => onSize(null)}
+      onKeyDown={(e) => {
+        const el = panel.current;
+        const dx = edge.x * ({ ArrowLeft: 16, ArrowRight: -16 }[e.key] ?? 0);
+        const dy = edge.y * ({ ArrowDown: 16, ArrowUp: -16 }[e.key] ?? 0);
+        if (!el || (!dx && !dy)) return;
+        e.preventDefault();
+        onSize(sized(el.offsetWidth + dx, el.offsetHeight + dy));
+      }}
+      className={cn("absolute z-10 touch-none outline-none focus-visible:bg-ink-4/40", edge.at)}
+    />
+  ));
+}
+
 /** Standalone interactive pages overlay inside ChannelPage:
  *  - Phone: full-pane direct open (zero mini-strip), single-line horizontal pill strip + full-width grouped drawer.
  *  - Desktop: right-anchored floating panel by default (matching ProcsWindow's crisp white floating aesthetic),
- *    with a per-channel remembered Maximize / Restore button. Zero collapsed stub card. */
+ *    sized by its edges, with a Maximize / Restore button; both remembered per channel. */
 export function StageOverlay({ id }: { id: string }) {
   useLang();
   const qc = useQueryClient();
@@ -317,6 +391,8 @@ export function StageOverlay({ id }: { id: string }) {
   const [reloadRev, setReloadRev] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
+  const [drag, setDrag] = useState<StageSize | null>(null);
+  const size = drag ?? (stage.expanded ? null : stage.size);
 
   const isOpen = stage.shown && !!stage.activeTab;
   const latestAt = stage.latestAt;
@@ -424,10 +500,14 @@ export function StageOverlay({ id }: { id: string }) {
         "g-fade absolute flex flex-col overflow-hidden bg-paper shadow-[0_0_0_0.5px_var(--edge),var(--shadow-float)] select-none",
         phone
           ? "inset-x-2 top-11.5 bottom-[var(--phone-stage-foot)] z-45 rounded-xl"
-          : stage.expanded
-            ? "inset-x-3 top-12.5 bottom-3 z-30 mx-auto max-w-6xl rounded-xl"
-            : "top-12 right-3 z-30 h-[min(68dvh,calc(100%-3.75rem))] min-h-80 w-[min(44rem,56vw)] min-w-96 max-w-[calc(100%-1.5rem)] rounded-xl",
+          : cn(
+              // One top right corner at both sizes: it grows left and down from where it is.
+              "top-12 right-3 z-30 max-h-[calc(100%-3.75rem)] min-h-80 min-w-96 max-w-[calc(100%-1.5rem)] rounded-xl",
+              drag ? "[&_iframe]:pointer-events-none" : "transition-[width,height] duration-(--dur-2) ease-(--ease-out) motion-reduce:transition-none",
+              !size && (stage.expanded ? "h-[calc(100%-3.75rem)] w-[calc(100%-1.5rem)]" : "h-[68dvh] w-[min(44rem,56vw)]"),
+            ),
       )}
+      style={!phone && size ? { width: size.w, height: size.h } : undefined}
     >
       {/* Header Bar */}
       <div className={cn("relative flex shrink-0 items-center gap-1.5 border-b border-edge bg-paper px-2 text-xs text-ink-2", phone ? "h-10" : "h-10")}>
@@ -676,6 +756,7 @@ export function StageOverlay({ id }: { id: string }) {
       ) : (
         <div className="flex flex-1 items-center justify-center p-6 text-sm text-ink-3">—</div>
       )}
+      {!phone && <StageEdges panel={asideRef} onDrag={setDrag} onSize={(s) => setStageSize(id, s)} />}
     </aside>
   );
 }

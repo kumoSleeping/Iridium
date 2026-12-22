@@ -20,6 +20,7 @@ export const zh = {
   "stage.static": "静态页",
   "stage.service": "服务",
   "stage.open": "打开",
+  "stage.resize": "调整大小",
   "stage.expand": "放大",
   "stage.collapse": "还原大小",
   "stage.hide": "隐藏",

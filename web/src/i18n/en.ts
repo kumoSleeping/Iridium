@@ -20,6 +20,7 @@ export const en: Dict = {
   "stage.static": "Static",
   "stage.service": "Service",
   "stage.open": "Open",
+  "stage.resize": "Resize",
   "stage.expand": "Maximize",
   "stage.collapse": "Restore size",
   "stage.hide": "Hide",
