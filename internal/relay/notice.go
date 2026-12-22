@@ -189,6 +189,8 @@ func (r *Relay) handle(n session.Notice) {
 		r.written(n.Session, origin)
 	case session.NoticeThinking:
 		r.thinking(n.Session, r.turnOf(n.Session, n.Turn, origin), n.Text, origin)
+	case noticeSaid:
+		r.stillAt(n.Session, origin)
 	case noticeThought:
 		r.thought(n.Session, origin)
 	case session.NoticeMessage:

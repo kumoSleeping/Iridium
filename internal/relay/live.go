@@ -36,6 +36,13 @@ const thinkEvery = time.Second
 // told now.
 const noticeThought session.NoticeKind = "relay:thought"
 
+// noticeSaid: the relay's own, to itself: what an agent said has been whole for goesOnAfter.
+const noticeSaid session.NoticeKind = "relay:said"
+
+// goesOnAfter: a turn still going this long after its agent's last words is at work again, though
+// nothing is told of it yet (a long call is told only once it is written whole).
+const goesOnAfter = time.Second
+
 // thoughtMax: how much of what an agent thinks is told, in runes.
 const thoughtMax = 160
 
@@ -54,8 +61,9 @@ type saying struct {
 	// no words), 0 none yet.
 	carrier int64
 	resumed int64 // carrier whose steps may have continued during a restart
-	// last: the words of the last message it said in this turn.
-	last string
+	// last: the words of the last message it said in this turn; saidAt, when it was whole.
+	last   string
+	saidAt time.Time
 	// A tool can close the draft before its whole-message notice arrives.
 	toolDraft bool
 	// TurnEnd is a fallback. Codex may report an earlier final answer after
@@ -540,8 +548,9 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 	key := sha256.Sum256([]byte(strings.TrimSpace(text)))
 	repeated := st.said[key] || resumed
 	st.said[key] = true
-	st.seq, st.carrier, st.last = 0, m.Seq, text
+	st.seq, st.carrier, st.last, st.saidAt = 0, m.Seq, text, time.Now()
 	st.text.Reset()
+	time.AfterFunc(goesOnAfter, func() { r.queue(session.Notice{Session: id, Kind: noticeSaid}) })
 	r.flush(id, "progress", origin)
 	r.mu.Lock()
 	r.held[id] = held{m, st.turn}
@@ -636,6 +645,22 @@ func (r *Relay) thinking(id string, st *saying, piece, origin string) {
 		st.thoughtDue = true
 		time.AfterFunc(thinkEvery, func() { r.queue(session.Notice{Session: id, Kind: noticeThought}) })
 	}
+}
+
+// stillAt: id's agent said its last words a while ago and its turn is not over: the message says it
+// is at work (thinking, as nothing else is known), so its line and stop key are there while it
+// writes a long call (kumo, 2026-12-22: no stop key for 37 seconds).
+func (r *Relay) stillAt(id, origin string) {
+	r.mu.Lock()
+	st := r.live[id]
+	r.mu.Unlock()
+	if st == nil || r.log == nil || st.seq != 0 || st.carrier == 0 || st.thinking || time.Since(st.saidAt) < goesOnAfter {
+		return
+	}
+	if m, ok := r.log.Get(st.ch, st.carrier); !ok || m.D.Work != nil {
+		return
+	}
+	r.thinking(id, st, "", origin)
 }
 
 // thought tells what id's agent is thinking now, on the message that carries its work.

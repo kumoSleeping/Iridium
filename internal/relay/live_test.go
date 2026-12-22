@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -296,6 +297,36 @@ func TestLiveThinking(t *testing.T) {
 	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnEnd, Text: "Done."})
 	if w := work(); w.Running || w.Thinking != 0 {
 		t.Fatalf("its turn's end: %+v", w)
+	}
+}
+
+// Words said and the turn not over, nothing told since (its agent writes a long call): a moment
+// after, the message says it is at work; the call is its first step. A turn over in that moment
+// leaves its reply without work.
+func TestLiveGoesOnAfterWords(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 2, "s1")
+	g.called("s1", "t1", "c1", 2)
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnStart, From: "app1"})
+	work := func(seq int64) *channel.Work {
+		m, _ := g.log.Get("c1", seq)
+		return m.D.Work
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "I will draw six."})
+	if w := work(3); w != nil {
+		t.Fatalf("at work as it said it: %+v", w)
+	}
+	g.wait("at work a moment after", func() bool { w := work(3); return w != nil && w.Running && w.Thinking != 0 && w.Steps == 0 })
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})
+	if w := work(3); !w.Running || w.Steps != 1 || w.Tool != "Bash" || w.Thinking != 0 {
+		t.Fatalf("its call: %+v", w)
+	}
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Done."})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnEnd, Text: "Done."})
+	time.Sleep(goesOnAfter + 200*time.Millisecond)
+	g.r.Settled(3 * time.Second)
+	if w := work(4); w != nil {
+		t.Fatalf("its reply, the turn over: %+v", w)
 	}
 }
 
