@@ -2,6 +2,7 @@ package prochost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -57,6 +58,49 @@ func probeHealth(ctx context.Context, port int, health string) string {
 		return "unhealthy"
 	}
 	return ""
+}
+
+// askWeb learns once per start whether a service's port serves a page: a port alone may be a
+// game server or a database. A port not open yet is asked at the next poll, a slow one at the
+// idle health cadence.
+func (m *Manager) askWeb(ctx context.Context, ss *serviceState, now time.Time) {
+	m.mu.Lock()
+	port := ss.meta.Port
+	due := port > 0 && ss.webPort != port && now.Sub(ss.webAsked) >= m.o.IdleHealthInterval
+	m.mu.Unlock()
+	if !due || probeHealth(ctx, port, "port") != "healthy" {
+		return
+	}
+	web, answered := servesPage(ctx, port)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ss.webAsked = now
+	if answered {
+		ss.web, ss.webPort = web, port
+	}
+}
+
+// servesPage asks a loopback port for / and tells whether it is a page (HTML, or a redirect to
+// one). answered is false when it took too long to say.
+func servesPage(ctx context.Context, port int) (web, answered bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+	if err != nil {
+		return false, true
+	}
+	req.Header.Set("Accept", "text/html")
+	req.Close = true
+	client := &http.Client{
+		Timeout:       1200 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		var ne net.Error
+		return false, !(errors.As(err, &ne) && ne.Timeout()) && ctx.Err() == nil
+	}
+	_ = resp.Body.Close()
+	redirect := resp.StatusCode >= 300 && resp.StatusCode < 400
+	return redirect || strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html"), true
 }
 
 // SendStdin writes a single command line to a running managed process's hold input channel.

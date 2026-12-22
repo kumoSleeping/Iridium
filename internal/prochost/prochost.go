@@ -186,6 +186,7 @@ type Entry struct {
 	StopCmd         string            `json:"stopCmd,omitempty"`
 	Restart         RestartPolicy     `json:"restart,omitempty"`
 	Port            int               `json:"port,omitempty"`
+	Web             bool              `json:"web,omitempty"` // the port answers / with a page
 	RestartRequired bool              `json:"restartRequired,omitempty"`
 	PID             int               `json:"pid,omitempty"`
 	ExitCode        *int              `json:"exitCode,omitempty"`
@@ -236,6 +237,9 @@ type serviceState struct {
 	fails           int
 	healthFails     int
 	lastProbe       time.Time
+	web             bool      // what the port last answered: a page or not
+	webPort         int       // the port that answer is of; 0 asks again (each start)
+	webAsked        time.Time // when a port that was slow to answer was last asked
 	nextRestart     time.Time
 	opMu            sync.Mutex // serializes start/stop/restart/delete for this service
 }
@@ -1040,6 +1044,8 @@ func (m *Manager) startServiceLocked(ctx context.Context, ss *serviceState) erro
 	}
 	ss.healthFails = 0
 	ss.lastProbe = time.Time{}
+	ss.webPort = 0
+	ss.webAsked = time.Time{}
 	ss.exitCode = nil
 	ss.signal = ""
 	m.mu.Unlock()
@@ -1262,7 +1268,9 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, ss *serviceState, now 
 			if err := m.startServiceLocked(ctx, ss); err != nil && m.o.Logf != nil {
 				m.o.Logf("prochost: restart unhealthy %s: %v", ss.meta.ID, err)
 			}
+			return
 		}
+		m.askWeb(ctx, ss, now)
 		return
 	}
 
@@ -1328,6 +1336,7 @@ func (m *Manager) entryOfService(ss *serviceState) Entry {
 	meta := ss.meta
 	st := ss.state
 	hs := ss.healthState
+	web := ss.web
 	dirty := ss.restartRequired
 	code := ss.exitCode
 	sig := ss.signal
@@ -1377,6 +1386,7 @@ func (m *Manager) entryOfService(ss *serviceState) Entry {
 		StopCmd:         meta.StopCmd,
 		Restart:         meta.Restart,
 		Port:            meta.Port,
+		Web:             web && meta.Port > 0,
 		RestartRequired: dirty && st == "running",
 		PID:             pid,
 		ExitCode:        code,

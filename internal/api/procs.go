@@ -38,6 +38,7 @@ type ManagedProc struct {
 	StopCmd         string            `json:"stopCmd,omitempty"`
 	Restart         string            `json:"restart,omitempty"` // "no" | "on-failure" | "always"
 	Port            int               `json:"port,omitempty"`
+	Web             bool              `json:"web,omitempty"` // the port answers / with a page
 	RestartRequired bool              `json:"restartRequired,omitempty"`
 	Ready           *bool             `json:"ready,omitempty"`
 	StartupLogs     string            `json:"startupLogs,omitempty"`

@@ -281,6 +281,7 @@ func convertProcEntry(e prochost.Entry) api.ManagedProc {
 		StopCmd:         e.StopCmd,
 		Restart:         string(e.Restart),
 		Port:            e.Port,
+		Web:             e.Web,
 		RestartRequired: e.RestartRequired,
 		PID:             e.PID,
 		ExitCode:        e.ExitCode,

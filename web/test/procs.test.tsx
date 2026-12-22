@@ -42,6 +42,7 @@ function makeSnap(): ProcsSnapshot {
         state: "running",
         healthState: "healthy",
         port: 5173,
+        web: true,
         pid: 202,
         argv: ["npm", "run", "dev"],
         cwd: "/tmp/demo",
@@ -84,6 +85,29 @@ afterEach(() => {
   closeProcs();
   box.remove();
   vi.restoreAllMocks();
+});
+
+describe("open page", () => {
+  test("only a service whose port answers with a page offers it", async () => {
+    const snap = makeSnap();
+    const web = snap.procs[1];
+    if (!web) throw new Error("no service");
+    snap.procs.push({ ...web, id: "mc", name: "MC", mode: "console", port: 25565, web: undefined });
+    const qc = makeQC();
+    qc.setQueryData(procsQ.queryKey, snap);
+    vi.spyOn(api, "procs").mockResolvedValue(snap);
+    openProcs();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <ProcsWindow />
+        </QueryClientProvider>,
+      );
+    });
+    const text = document.body.textContent ?? "";
+    expect(text).toContain(":25565");
+    expect(text.match(/打开网页|Open page/g)).toHaveLength(1);
+  });
 });
 
 describe("parseArgv", () => {

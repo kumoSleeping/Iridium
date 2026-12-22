@@ -3790,6 +3790,7 @@ export interface ManagedProc {
   stopCmd?: string;
   restart?: string; // "no" | "on-failure" | "always"
   port?: number /* int */;
+  web?: boolean; // the port answers / with a page
   restartRequired?: boolean;
   ready?: boolean;
   startupLogs?: string;

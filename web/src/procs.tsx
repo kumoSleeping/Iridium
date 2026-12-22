@@ -392,7 +392,7 @@ export default function ProcsWindow() {
                 setView({ kind: "grid" });
               })
             }
-            onOpenWeb={selectedProc.port ? () => void openServiceWeb(selectedProc) : undefined}
+            onOpenWeb={selectedProc.web ? () => void openServiceWeb(selectedProc) : undefined}
             onHandToChat={currentChannel ? () => handToChat(selectedProc) : undefined}
             onSaved={refresh}
           />
@@ -543,7 +543,7 @@ export default function ProcsWindow() {
                       p={p}
                       busy={busyID === p.id}
                       onInspect={() => setView({ kind: "detail", id: p.id, tab: "console" })}
-                      onOpenWeb={p.kind === "service" && p.port ? () => void openServiceWeb(p) : undefined}
+                      onOpenWeb={p.kind === "service" && p.web ? () => void openServiceWeb(p) : undefined}
                     />
                   ))}
                 </div>
@@ -558,7 +558,7 @@ export default function ProcsWindow() {
                       onStart={p.kind === "service" ? () => void runAction(p.id, () => api.startProc(p.id)) : undefined}
                       onStop={p.kind === "service" || p.kind === "agent" ? () => void runAction(p.id, () => api.stopProc(p.id)) : undefined}
                       onRestart={p.kind === "service" ? () => void runAction(p.id, () => api.restartProc(p.id)) : undefined}
-                      onOpenWeb={p.kind === "service" && p.port ? () => void openServiceWeb(p) : undefined}
+                      onOpenWeb={p.kind === "service" && p.web ? () => void openServiceWeb(p) : undefined}
                       onHandToChat={currentChannel ? () => handToChat(p) : undefined}
                       onOpenChannel={(chID) => {
                         closeProcs();
@@ -597,7 +597,7 @@ function ProcCompactRow({
     p.kind === "self"
       ? [p.version, p.pid ? `#${p.pid}` : "", uptime].filter(Boolean).join(" · ")
       : p.kind === "service"
-        ? [p.mode === "console" ? t("procs.preset.console") : p.port ? t("procs.preset.web") : t("procs.preset.script"), rLabel, uptime].filter(Boolean).join(" · ")
+        ? [p.mode === "console" ? t("procs.preset.console") : p.web ? t("procs.preset.web") : p.port ? "" : t("procs.preset.script"), rLabel, uptime].filter(Boolean).join(" · ")
         : p.kind === "agent"
           ? [p.busy ? t("procs.busy") : t("procs.running"), p.channels?.[0]?.name || (p.pid ? `#${p.pid}` : ""), uptime].filter(Boolean).join(" · ")
           : [p.pid ? `#${p.pid}` : "", uptime].filter(Boolean).join(" · ");
@@ -614,7 +614,7 @@ function ProcCompactRow({
             <IrMark size={16} className="text-ink" />
           ) : p.kind === "agent" && p.session ? (
             <Face id={p.session} agent={(p.agent as Agent) || "claude"} size={24} />
-          ) : p.port ? (
+          ) : p.web ? (
             <MonitorCodeIcon size={15} />
           ) : (
             <TerminalIcon size={15} />
@@ -691,7 +691,7 @@ function ContainerCard({
     p.kind === "self"
       ? [p.version, p.pid ? `#${p.pid}` : "", uptime].filter(Boolean).join(" · ")
       : p.kind === "service"
-        ? [p.mode === "console" ? t("procs.preset.console") : p.port ? t("procs.preset.web") : t("procs.preset.script"), rLabel, uptime].filter(Boolean).join(" · ")
+        ? [p.mode === "console" ? t("procs.preset.console") : p.web ? t("procs.preset.web") : p.port ? "" : t("procs.preset.script"), rLabel, uptime].filter(Boolean).join(" · ")
         : p.kind === "agent"
           ? [p.busy ? t("procs.busy") : t("procs.running"), p.pid ? `#${p.pid}` : "", uptime].filter(Boolean).join(" · ")
           : [p.pid ? `#${p.pid}` : "", uptime].filter(Boolean).join(" · ");
@@ -729,7 +729,7 @@ function ContainerCard({
             <IrMark size={16} className="text-ink" />
           ) : p.kind === "agent" && p.session ? (
             <Face id={p.session} agent={(p.agent as Agent) || "claude"} size={22} />
-          ) : p.port ? (
+          ) : p.web ? (
             <MonitorCodeIcon size={15} />
           ) : (
             <TerminalIcon size={15} />
