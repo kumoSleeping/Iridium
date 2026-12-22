@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
+<meta name="ir-starting" content="1">
 <meta name="theme-color" content="#fdfdfd" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <title>Iridium</title>
@@ -53,23 +54,36 @@ if (/^zh\b/i.test(navigator.language || '')) {
   document.documentElement.dataset.zh = '';
   document.documentElement.lang = 'zh-CN';
 }
-// The daemon is starting: /_ir/health is asked every half second; once anything but "starting"
-// answers (a 5xx a tunnel gives is not an answer), the same address is loaded again, its hash kept.
-async function poll() {
+// The daemon is starting: wait until /_ir/health answers 200 twice 350ms apart and / serves the
+// real app HTML (no X-Iridium-Starting header) before reloading, so chained restarts never reload
+// into another starting page or a brief socket handoff.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function ask(u, headers) {
   const ac = new AbortController();
   const late = setTimeout(() => ac.abort(), 4000);
   try {
-    const r = await fetch('/_ir/health', { cache: 'no-store', signal: ac.signal });
-    let starting = false;
-    if (r.status === 503) starting = await r.json().then((b) => !!(b && b.starting), () => false);
-    if (!starting && r.status < 500) {
+    return await fetch(u, { cache: 'no-store', headers, signal: ac.signal });
+  } finally {
+    clearTimeout(late);
+  }
+}
+async function ready() {
+  const h1 = await ask('/_ir/health');
+  if (h1.status !== 200) return false;
+  await wait(350);
+  const h2 = await ask('/_ir/health');
+  if (h2.status !== 200) return false;
+  const doc = await ask('/', { Accept: 'text/html' });
+  return doc.status === 200 && !doc.headers.get('X-Iridium-Starting');
+}
+async function poll() {
+  try {
+    if (await ready()) {
       document.documentElement.classList.add('out');
       setTimeout(() => location.reload(), 320);
       return;
     }
-  } catch { /* not there yet */ } finally {
-    clearTimeout(late);
-  }
+  } catch { /* not there yet */ }
   setTimeout(poll, 500);
 }
 setTimeout(poll, 500);

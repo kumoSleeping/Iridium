@@ -389,19 +389,20 @@ const coverDelay = 150 * time.Millisecond
 func coverView(c *mui.Context, d mainDraw, g, o float32, p railPalette, tall bool, inset float32) {
 	it := d.cover
 	ground := p.paper.Alpha(g)
+	animate := !d.stuck && !d.unfocused && o >= 0.01
 	if tall {
 		mui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(ground).AlignItems(mui.Stretch).Children(func() {
 			coverBar(c, inset, o, p)
 			mui.Column(c).Grow(1).MinHeight(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
-				coverMain(c, d, o, p, p.paper.Alpha(o))
+				coverMain(c, d, o, p, p.paper.Alpha(o), animate)
 			})
 		})
 		return
 	}
 	mui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(ground).AlignItems(mui.Stretch).Children(func() {
-		coverSide(c, it, o, d.sideW, p)
+		coverSide(c, it, o, d.sideW, p, animate)
 		mui.Column(c).Grow(1).MinWidth(0).AlignItems(mui.Center).Justify(mui.Center).Children(func() {
-			coverMain(c, d, o, p, p.paper.Alpha(o))
+			coverMain(c, d, o, p, p.paper.Alpha(o), animate)
 		})
 	})
 }
@@ -441,10 +442,13 @@ func coverBar(c *mui.Context, inset, o float32, p railPalette) {
 }
 
 // coverSide is the sidebar's sketch: its head (the face, the name, two buttons), two groups of
-// rows (a face, two lines), and the one signed in at its foot; the rows breathe.
-func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette) {
+// rows (a face, two lines), and the one signed in at its foot; the rows breathe while connecting.
+func coverSide(c *mui.Context, it *railItem, o, sideW float32, p railPalette, animate bool) {
 	col := mui.Column(c).Width(sideW).Shrink(0).Padding(0, 14, 14, 14).BorderEndWidth(1).BorderColor(p.edge.Alpha(o))
-	breath := 0.6 + 0.4*col.Loop("breath", 1800*time.Millisecond, mui.Bounce(mui.EaseInOut))
+	breath := float32(0.85)
+	if animate {
+		breath = 0.6 + 0.4*col.Loop("breath", 1800*time.Millisecond, mui.Bounce(mui.EaseInOut))
+	}
 	bar := p.ink.Alpha(0.06 * o * breath)
 	col.Children(func() {
 		// The head as the page has it (web/src/sidebar.tsx head): Iridium's mark, the name the app
@@ -495,89 +499,106 @@ const (
 	bandRow      = float32(16.5)              // a row's height
 )
 
-// coverBandGlyphs are the home page's code band's (web/src/splash/engine.ts GLYPHS, WORDS).
-const coverBandGlyphs = "abcdefghijklmnopqrstuvwxyz0123456789{}[]()<>=+-*/&|!?:;.,_#$%@~^"
+type coverBandSeg struct {
+	x, w float32
+}
 
-var coverBandWords = []string{"mygo", "satori", "iridium"}
+type coverBandRow struct {
+	segs   []coverBandSeg
+	period float32
+	speed  float32 // DIPs per second
+}
 
-// coverBand is each row's text (twice its length, it loops) and speed (cells a second, the sign
-// its way), made once.
-var coverBand = sync.OnceValue(func() (rows []struct {
-	text  []string
-	speed float32
-}) {
+// coverBand precomputes lightweight vector token segments per row so coverMain draws with zero
+// CoreText / RichText calls on the AppKit main thread.
+var coverBand = sync.OnceValue(func() (rows []coverBandRow) {
 	r := rand.New(rand.NewPCG(7, 11))
 	n := int(math.Ceil(float64(bandH / bandRow)))
 	for i := range n {
-		var t []string
-		for len(t) < 72 {
-			if r.IntN(9) == 0 {
-				for _, ch := range coverBandWords[r.IntN(len(coverBandWords))] {
-					t = append(t, string(ch))
-				}
-				continue
+		var segs []coverBandSeg
+		x := float32(0)
+		for x < bandW+96 {
+			w := float32(6 + r.IntN(22))
+			if r.IntN(5) == 0 {
+				w = float32(24 + r.IntN(18))
 			}
-			t = append(t, string(coverBandGlyphs[r.IntN(len(coverBandGlyphs))]))
+			segs = append(segs, coverBandSeg{x: x, w: w})
+			x += w + float32(6+r.IntN(7))
 		}
 		sign := float32(1)
 		if i%2 == 1 {
 			sign = -1
 		}
-		rows = append(rows, struct {
-			text  []string
-			speed float32
-		}{t, sign * (0.9 + r.Float32()*2.1)})
+		rows = append(rows, coverBandRow{
+			segs:   segs,
+			period: x,
+			speed:  sign * (10 + r.Float32()*20),
+		})
 	}
 	return rows
 })
 
 // coverMain is the rest of the cover: the face in the code band, the name, address, and the
-// light going along its line (连接中), or 重试.
-func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette, ground mui.Color) {
+// light going along its line (连接中), or 重试. When stuck or unfocused, animations pause completely
+// so disconnected windows consume 0% idle CPU.
+func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette, ground mui.Color, animate bool) {
 	it := d.cover
 	box := mui.Box(c).Size(bandW, bandH).Clip()
-	t := box.Loop("flow", 10*time.Minute, mui.Linear) * 600 // seconds
-	cx, cy := bandW/2, bandH/2-36                           // the face's middle; the words go below it
+	var t float32
+	if animate {
+		t = box.Loop("flow", 10*time.Minute, mui.Linear) * 600 // seconds
+	}
+	cx, cy := bandW/2, bandH/2-36 // the face's middle; the words go below it
 	ink := p.ink
 	box.Draw(func(pt *mui.Painter, r mui.Rect) {
-		if o < 0.01 {
+		if o < 0.01 || r.W <= 0 {
 			return // the ground alone, so far
 		}
-		ten, _ := pt.MeasureText(0, mui.Span{Text: "0000000000", Font: "monospace", Size: 12, LetterSpacing: 3.6})
-		cell := ten / 10
-		if cell <= 0 {
-			return
+		if animate {
+			pt.AnimationFrameRate(30)
 		}
-		cols := int(r.W/cell) + 2
-		spans := make([]mui.Span, cols)
+		const pillH = float32(2.4)
 		for i, row := range coverBand() {
-			y := float32(i)*bandRow + 2
-			off := row.speed * t
-			start := int(math.Floor(float64(off)))
-			frac := off - float32(start)
-			x0 := r.X - frac*cell
-			n := len(row.text)
-			for k := range cols {
-				x := x0 + float32(k)*cell + cell/2 - r.X
-				dx, dy := x-cx, (y+bandRow/2-cy)*1.3
-				dist := float32(math.Hypot(float64(dx), float64(dy)))
-				a := 1 - (dist-bandHole)/(bandW/2-bandHole)
-				a = min(max(a, 0), 1)
-				a = a * a * 0.17
-				// Fainter under the words below the face, so they read: softly, out to an ellipse
-				// round them, no edge to it (otae-c #654: a box's edges looked a filter laid on).
-				ex, ey := dx/150, (y+bandRow/2-(cy+bandHole+50))/62
-				if e := float32(math.Sqrt(float64(ex*ex + ey*ey))); e < 1 {
-					k := min(max((e-0.3)/0.7, 0), 1)
-					a *= 0.25 + 0.75*k*k*(3-2*k)
-				}
-				col, g := ink.Alpha(a*o), row.text[((start+k)%n+n)%n]
-				if col.A == 0 {
-					g = " " // a span whose color is clear is in the theme's text color: white at night (otae-c #647)
-				}
-				spans[k] = mui.Span{Text: g, Font: "monospace", Size: 12, LetterSpacing: 3.6, Color: col}
+			if row.period <= 0 {
+				continue
 			}
-			pt.RichText(x0, r.Y+y, 0, spans...)
+			y := float32(i)*bandRow + (bandRow-pillH)*0.5
+			yc := y + pillH*0.5
+			dy := (yc - cy) * 1.3
+			ey := (yc - (cy + bandHole + 50)) / 62
+			shift := float32(math.Mod(float64(row.speed*t), float64(row.period)))
+			if shift < 0 {
+				shift += row.period
+			}
+			for base := -shift; base < r.W; base += row.period {
+				for _, seg := range row.segs {
+					x0 := max(base+seg.x, 0)
+					x1 := min(base+seg.x+seg.w, r.W)
+					if x1-x0 < 1.5 {
+						continue
+					}
+					mx := (x0 + x1) * 0.5
+					dx := mx - cx
+					dist := float32(math.Hypot(float64(dx), float64(dy)))
+					a := 1 - (dist-bandHole)/(bandW/2-bandHole)
+					a = min(max(a, 0), 1)
+					a = a * a * 0.17
+					if a <= 0.001 {
+						continue
+					}
+					// Fainter under the words below the face, so they read softly with no box edge.
+					ex := dx / 150
+					if e := float32(math.Sqrt(float64(ex*ex + ey*ey))); e < 1 {
+						k := min(max((e-0.3)/0.7, 0), 1)
+						a *= 0.25 + 0.75*k*k*(3-2*k)
+					}
+					col := ink.Alpha(a * o)
+					if col.A == 0 {
+						continue
+					}
+					pt.Fill(mui.Rect{X: r.X + x0, Y: r.Y + y, W: x1 - x0, H: pillH}, col, pillH*0.5)
+				}
+			}
 		}
 	})
 	box.Children(func() {
@@ -606,7 +627,10 @@ func coverMain(c *mui.Context, d mainDraw, o float32, p railPalette, ground mui.
 			}
 			const w, glint = float32(128), float32(44)
 			line := mui.Box(c).Size(w, 2).Radius(1).Background(p.ink.Alpha(0.08 * o)).Clip()
-			at := line.Loop("glint", 1400*time.Millisecond, mui.EaseInOut)
+			at := float32(0.5)
+			if animate {
+				at = line.Loop("glint", 1400*time.Millisecond, mui.EaseInOut)
+			}
 			line.Children(func() {
 				mui.Box(c).Absolute().Top(0).Left(-glint+(w+glint)*at).Size(glint, 2).LinearGradient(mui.LinearGradient{
 					Angle: 90, Stops: []mui.GradientStop{{Color: p.ink.Alpha(0), At: 0}, {Color: p.ink.Alpha(0.6 * o), At: 0.5}, {Color: p.ink.Alpha(0), At: 1}},
@@ -644,6 +668,9 @@ func (m *mainWin) content(u *ui) mygo.Content {
 func (m *mainWin) drawIn(c *mui.Context, u *ui) {
 	{
 		d := m.draw
+		if m.win != nil {
+			d.unfocused = !m.win.IsFocused() || m.win.IsMinimized() || !m.win.IsVisible()
+		}
 		if d.rail != nil {
 			// The rail's menus and its popovers in the pages' look, not the theme's blue.
 			c.SetTheme(d.rail.pal.theme())

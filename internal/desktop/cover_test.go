@@ -89,3 +89,40 @@ func TestCoverStartingShowsUpdateLabel(t *testing.T) {
 	}, 1100, 700)
 	tt.Frame()
 }
+
+func TestCoverStuckAndUnfocusedRenderStaticCalmFrame(t *testing.T) {
+	it := &railItem{url: "https://ir.example", label: "example", letter: "E"}
+	for _, tc := range []struct {
+		name string
+		draw mainDraw
+	}{
+		{"stuck", mainDraw{cover: it, loading: true, stuck: true, sideW: 292}},
+		{"unfocused", mainDraw{cover: it, loading: true, unfocused: true, sideW: 292}},
+	} {
+		tt := mui.NewTester(func(c *mui.Context) {
+			mui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Children(func() {
+				coverView(c, tc.draw, 1, 1, railNight, false, 0)
+			})
+		}, 1100, 700)
+		tt.SetDark(true)
+		tt.Frame()
+		img1 := tt.Image()
+		tt.Frame()
+		img2 := tt.Image()
+		if !bytesEqualRGBA(img1.Pix, img2.Pix) {
+			t.Fatalf("%s cover kept animating across frames", tc.name)
+		}
+	}
+}
+
+func bytesEqualRGBA(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

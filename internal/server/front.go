@@ -25,18 +25,26 @@ import (
 // 503 {"code":"starting"}; the unix socket (the local ir) holds each request till the server is
 // there. One http.Server per socket for the whole run: the handler is swapped, nothing listens
 // twice.
+type runScope struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
 type Front struct {
-	mu        sync.Mutex
-	tcp, unix net.Listener
-	tcpGen    atomic.Uint64
-	h         [2]atomic.Pointer[http.Handler] // tcp, unix; nil: starting
-	ready     chan struct{}                   // closed by Use
-	gone      chan struct{}                   // closed by Close
-	servers   [2]*http.Server
-	cancel    context.CancelFunc
-	errs      chan error
-	useOnce   sync.Once
-	closeOnce sync.Once
+	mu         sync.Mutex
+	tcp, unix  net.Listener
+	tcpGen     atomic.Uint64
+	h          [2]atomic.Pointer[http.Handler] // tcp, unix; nil: starting
+	run        atomic.Pointer[runScope]
+	parkOnExit atomic.Bool
+	base       context.Context
+	ready      chan struct{} // closed by Use
+	gone       chan struct{} // closed by Close
+	servers    [2]*http.Server
+	cancel     context.CancelFunc
+	errs       chan error
+	useOnce    sync.Once
+	closeOnce  sync.Once
 }
 
 // NewFront serves tcp and unix, starting till Use.
@@ -45,7 +53,7 @@ func NewFront(tcp, unix net.Listener) *Front { return newFront(tcp, unix, nil, n
 // newFront is NewFront, Use(tcpH, unixH) from the first request when they are given.
 func newFront(tcp, unix net.Listener, tcpH, unixH http.Handler) *Front {
 	base, cancel := context.WithCancel(context.Background())
-	f := &Front{tcp: tcp, unix: unix, ready: make(chan struct{}), gone: make(chan struct{}), cancel: cancel, errs: make(chan error, 2)}
+	f := &Front{tcp: tcp, unix: unix, base: base, ready: make(chan struct{}), gone: make(chan struct{}), cancel: cancel, errs: make(chan error, 2)}
 	if tcpH != nil {
 		f.Use(tcpH, unixH)
 	}
@@ -142,15 +150,45 @@ func (f *Front) RebindTCP(addr string) error {
 
 // Use puts the server's handlers in place of starting's, at once for every request after.
 func (f *Front) Use(tcp, unix http.Handler) {
+	base := f.base
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithCancel(base)
+	if old := f.run.Swap(&runScope{ctx: ctx, cancel: cancel}); old != nil {
+		old.cancel()
+	}
 	f.h[0].Store(&tcp)
 	f.h[1].Store(&unix)
 	f.useOnce.Do(func() { close(f.ready) })
 }
 
+// SetParkOnExit controls whether ServeOn parks Front back into starting mode on exit instead of
+// closing its HTTP servers (used across graceful restart teardown so listeners keep accepting).
+func (f *Front) SetParkOnExit(park bool) { f.parkOnExit.Store(park) }
+
+// ParkOnExit reports whether ServeOn should park rather than close Front on exit.
+func (f *Front) ParkOnExit() bool { return f.parkOnExit.Load() }
+
+// Park detaches the live server handlers and cancels in-flight handler contexts (such as SSE and
+// WebSocket event streams) while keeping the HTTP servers and listeners alive so incoming requests
+// during daemon teardown receive starting responses instead of connection resets.
+func (f *Front) Park() {
+	f.h[0].Store(nil)
+	f.h[1].Store(nil)
+	if old := f.run.Swap(nil); old != nil {
+		old.cancel()
+	}
+}
+
+// ResetToStarting is an alias for Park.
+func (f *Front) ResetToStarting() { f.Park() }
+
 // Close ends the requests and stops accepting on both; the sockets themselves are closed as their
 // listeners' Close does (a handoff.Kept leaves them open to hand over).
 func (f *Front) Close() {
 	f.closeOnce.Do(func() {
+		f.Park()
 		close(f.gone)
 		f.cancel()
 		shut, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -161,20 +199,38 @@ func (f *Front) Close() {
 	})
 }
 
+func (f *Front) serveWithRun(h http.Handler, w http.ResponseWriter, r *http.Request) {
+	if rs := f.run.Load(); rs != nil {
+		ctx, cancel := context.WithCancel(r.Context())
+		stop := context.AfterFunc(rs.ctx, cancel)
+		defer func() {
+			stop()
+			cancel()
+		}()
+		r = r.WithContext(ctx)
+	}
+	h.ServeHTTP(w, r)
+}
+
 func (f *Front) handler(i int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h := f.h[i].Load(); h != nil {
-			(*h).ServeHTTP(w, r)
+			f.serveWithRun(*h, w, r)
 			return
 		}
 		if i == 0 {
 			serveStarting(w, r)
 			return
 		}
-		// The local ir waits, as it did in the kernel's queue before.
+		// The local ir waits, as it did in the kernel's queue before; once parked for restart
+		// teardown (ready already closed, handler nil), answer starting at once.
 		select {
 		case <-f.ready:
-			(*f.h[i].Load()).ServeHTTP(w, r)
+			if h := f.h[i].Load(); h != nil {
+				f.serveWithRun(*h, w, r)
+				return
+			}
+			startingJSON(w)
 		case <-f.gone:
 			startingJSON(w)
 		case <-r.Context().Done():
@@ -182,22 +238,31 @@ func (f *Front) handler(i int) http.Handler {
 	})
 }
 
-// serveStarting answers on the TCP address while the daemon starts. It holds nothing of this
-// Iridium: the same page and answers for anyone, whatever the Host.
+func isStartingNonDocPath(p string) bool {
+	return p == "/v1" || strings.HasPrefix(p, "/v1/") ||
+		p == "/_ir" || strings.HasPrefix(p, "/_ir/") ||
+		p == "/assets" || strings.HasPrefix(p, "/assets/")
+}
+
+// serveStarting answers on the TCP address while the daemon starts or tears down for restart. It
+// holds nothing of this Iridium: the same page and answers for anyone, whatever the Host. Document
+// navigations receive 200 OK with X-Iridium-Starting: 1 so reverse proxies (Cloudflare) and
+// WebViews never substitute a gateway 503 error page.
 func serveStarting(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Retry-After", "1")
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
 	case r.URL.Path == "/_ir/health" && get:
+		w.Header().Set("Retry-After", "1")
 		reply(w, http.StatusServiceUnavailable, map[string]bool{"ok": false, "starting": true})
-	case get && r.Header.Get("Upgrade") == "" && r.Header.Get("Authorization") == "" && strings.Contains(r.Header.Get("Accept"), "text/html"):
+	case get && !isStartingNonDocPath(r.URL.Path) && r.Header.Get("Upgrade") == "" && r.Header.Get("Authorization") == "" && strings.Contains(r.Header.Get("Accept"), "text/html"):
 		h := w.Header()
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Cache-Control", "no-store")
+		h.Set("X-Iridium-Starting", "1")
 		h.Set("Content-Security-Policy", startingCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		w.WriteHeader(http.StatusServiceUnavailable)
+		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(startingPage)
 		}

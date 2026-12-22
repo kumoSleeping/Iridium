@@ -695,7 +695,11 @@ func keepPrev(exe string) error {
 	prev := Prev(exe)
 	tmp := prev + ".tmp"
 	os.Remove(tmp)
-	if err := link(exe, tmp); err != nil {
+	isSymlink := false
+	if fi, err := os.Lstat(exe); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		isSymlink = true
+	}
+	if isSymlink || link(exe, tmp) != nil {
 		if err := copyFile(exe, tmp); err != nil {
 			os.Remove(tmp)
 			return err
@@ -731,13 +735,9 @@ func copyFile(from, to string) error {
 
 func (u *Updater) exe() (string, error) {
 	if u.o.Exe != "" {
-		return u.o.Exe, nil
+		return resolveExe(u.o.Exe)
 	}
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
-	return exe, err
+	return OwnExe()
 }
 
 // stage gives the path of m's binary next to the executable, checked and run once: downloaded

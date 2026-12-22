@@ -60,6 +60,49 @@ const IME_END = 100;
 /** The words' box, as MentionMarks draws them under it too. */
 const BOX = "px-0.5 py-1 text-md leading-5.25";
 export const draftKey = (id: string) => `draft:${id}`;
+const DRAFT_DEBOUNCE_MS = 350;
+const pendingDrafts = new Map<string, { value: string | null; timer: ReturnType<typeof setTimeout> }>();
+
+/** Flushes all pending debounced composer drafts to localStorage immediately (unmount, pagehide, saveOver). */
+export function flushDrafts() {
+  for (const [id, entry] of [...pendingDrafts]) {
+    clearTimeout(entry.timer);
+    pendingDrafts.delete(id);
+    keep(draftKey(id), entry.value);
+  }
+}
+
+function readDraft(id: string): string {
+  if (pendingDrafts.has(id)) return pendingDrafts.get(id)!.value ?? "";
+  return kept(draftKey(id)) ?? "";
+}
+
+function scheduleDraftSave(id: string, value: string | null) {
+  if (!value) {
+    const prev = pendingDrafts.get(id);
+    if (prev) {
+      clearTimeout(prev.timer);
+      pendingDrafts.delete(id);
+    }
+    keep(draftKey(id), null);
+    return;
+  }
+  const prev = pendingDrafts.get(id);
+  if (prev) clearTimeout(prev.timer);
+  const timer = setTimeout(() => {
+    pendingDrafts.delete(id);
+    keep(draftKey(id), value);
+  }, DRAFT_DEBOUNCE_MS);
+  pendingDrafts.set(id, { value, timer });
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushDrafts);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushDrafts();
+  });
+}
+keepOver("__flush_drafts", () => (flushDrafts(), undefined));
 
 
 /** The commands for what was typed after the /: names that start with it first, then names that
@@ -251,7 +294,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const beforeEdit = useRef<string | null>(over<string>(`before:${s.id}`) ?? null);
   const beforeEditProcs = useRef<ProcRefItem[] | null>(null);
   useEffect(() => (takeOver(`before:${s.id}`), keepOver(`before:${s.id}`, () => beforeEdit.current)), [s.id]);
-  const [text, setText] = useState(() => kept(draftKey(s.id)) ?? "");
+  useEffect(() => () => flushDrafts(), [s.id]);
+  const [text, setText] = useState(() => readDraft(s.id));
   const atts = useSyncExternalStore(subscribeUnsent, () => unsent.get(s.id) ?? NO_ATTS);
   const handed = useSyncExternalStore(subscribeHanded, () => loadHanded(s.id));
   const lastHanded = useRef(handed);
@@ -314,10 +358,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     box.current?.setSelectionRange(at, at);
   });
 
-  const type = (v: string) => {
+  const type = (v: string, debounce = false) => {
     setPicked(null);
     setText(v);
-    keep(draftKey(s.id), v || null);
+    if (debounce) scheduleDraftSave(s.id, v || null);
+    else {
+      const prev = pendingDrafts.get(s.id);
+      if (prev) {
+        clearTimeout(prev.timer);
+        pendingDrafts.delete(s.id);
+      }
+      keep(draftKey(s.id), v || null);
+    }
     setAt(null);
     setShut(null);
   };
@@ -839,7 +891,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             const ime = composing || ne.isComposing || /Composition/.test(ne.inputType ?? "") || imeEnd(ne.timeStamp);
             const r = edited(text, el.value, el.selectionStart, names, ime);
             const want = boxed(r.words, names).value;
-            type(r.words);
+            type(r.words, true);
             selWas.current = r.caret;
             setCaret(wordsAt(boxed(r.words, names), r.caret));
             // A link taken whole, or letters typed inside one: the box then differs from what it

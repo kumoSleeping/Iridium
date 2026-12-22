@@ -197,8 +197,9 @@ func (l *localState) takeOver(ctx context.Context, address string, logf func(str
 		// A runtime of before, which says no binary: where ir start puts it.
 		service = defaultServiceExe()
 	}
-	if service == "" {
-		// None there either: ir start, as before.
+	if service == "" || install.InBundle(service) {
+		// None there, or a legacy runtime still pointing inside an .app bundle: run ir start so
+		// the binary is copied standalone into ~/.local/opt/iridium and the LaunchAgent updated.
 		logf("local: this computer's Iridium runs %s, the app %s: ir start from %s", v, version.Version, self)
 		cmd := exec.CommandContext(ctx, self, "start", "--headless", "--as-is", "-config", localPath())
 		quiet(cmd)

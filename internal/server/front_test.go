@@ -68,7 +68,7 @@ func TestFrontStarting(t *testing.T) {
 	page := map[string]string{"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
 	res, body = frontAsk(t, c, "GET", base+"/c/some-session?x=1", page)
 	csp := res.Header.Get("Content-Security-Policy")
-	if res.StatusCode != 503 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") || res.Header.Get("Cache-Control") != "no-store" || !strings.Contains(body, "<svg") || !strings.Contains(body, "/_ir/health") {
+	if res.StatusCode != 200 || res.Header.Get("X-Iridium-Starting") != "1" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") || res.Header.Get("Cache-Control") != "no-store" || !strings.Contains(body, `name="ir-starting"`) || !strings.Contains(body, "<svg") || !strings.Contains(body, "/_ir/health") {
 		t.Fatalf("page: %d %v", res.StatusCode, res.Header)
 	}
 	if strings.Contains(csp, "unsafe") || !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "connect-src 'self'") {
@@ -86,12 +86,15 @@ func TestFrontStarting(t *testing.T) {
 		t.Error("the page loads or holds more than its one style and script")
 	}
 
-	// Anything else: 503 {"code":"starting"}, a WebSocket and a Bearer caller too.
+	// Anything else: 503 {"code":"starting"}, including API/gate/asset paths even with Accept: text/html.
 	for _, r := range []struct {
 		method, path string
 		hdr          map[string]string
 	}{
 		{"GET", "/v1/internal/sessions", nil},
+		{"GET", "/v1/internal/sessions", page},
+		{"GET", "/_ir/login", page},
+		{"GET", "/assets/index-abc.js", page},
 		{"POST", "/v1/meta", page},
 		{"GET", "/v1/events", map[string]string{"Accept": "text/html", "Connection": "Upgrade", "Upgrade": "websocket"}},
 		{"GET", "/", map[string]string{"Accept": "text/html", "Authorization": "Bearer x"}},
@@ -149,5 +152,69 @@ func TestFrontRebindTCP(t *testing.T) {
 	}
 	if res, body := frontAsk(t, http.DefaultClient, "GET", base+"/_ir/health", nil); res.StatusCode != 200 || body != "ok" {
 		t.Fatalf("after rebind 127.0.0.1: %d %q", res.StatusCode, body)
+	}
+}
+
+func TestFrontParkKeepsAcceptingDuringTeardown(t *testing.T) {
+	f, base, unix := frontFor(t)
+	streamStarted := make(chan struct{})
+	streamCanceled := make(chan struct{})
+	f.Use(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/events" {
+				close(streamStarted)
+				<-r.Context().Done()
+				close(streamCanceled)
+				return
+			}
+			io.WriteString(w, "live")
+		}),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "unix-live")
+		}),
+	)
+
+	// Reuse a dedicated HTTP client to verify keep-alive connections survive Park().
+	hc := &http.Client{Transport: &http.Transport{}}
+	defer hc.CloseIdleConnections()
+	if res, body := frontAsk(t, hc, "GET", base+"/", map[string]string{"Accept": "text/html"}); res.StatusCode != 200 || body != "live" || res.Header.Get("X-Iridium-Starting") != "" {
+		t.Fatalf("before park: %d %q", res.StatusCode, body)
+	}
+
+	go func() {
+		req, _ := http.NewRequest("GET", base+"/v1/events", nil)
+		res, err := hc.Do(req)
+		if err == nil {
+			res.Body.Close()
+		}
+	}()
+	select {
+	case <-streamStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not start")
+	}
+
+	f.SetParkOnExit(true)
+	f.Park()
+
+	select {
+	case <-streamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Park did not cancel in-flight stream context")
+	}
+
+	// While parked (simulating multi-second srv/session/store teardown), TCP keeps accepting and
+	// serves 200 OK starting.html on HTML navigations and 503 starting on /_ir/health and unix.
+	res, body := frontAsk(t, hc, "GET", base+"/c/chan1", map[string]string{"Accept": "text/html"})
+	if res.StatusCode != 200 || res.Header.Get("X-Iridium-Starting") != "1" || !strings.Contains(body, `name="ir-starting"`) {
+		t.Fatalf("parked HTML: %d hdr=%v", res.StatusCode, res.Header)
+	}
+	res, body = frontAsk(t, hc, "GET", base+"/_ir/health", nil)
+	if res.StatusCode != 503 || !strings.Contains(body, `"starting":true`) {
+		t.Fatalf("parked health: %d %s", res.StatusCode, body)
+	}
+	res, body = frontAsk(t, unix, "GET", "http://ir/v1/internal/sessions", nil)
+	if res.StatusCode != 503 || !strings.Contains(body, `"starting"`) {
+		t.Fatalf("parked unix: %d %s", res.StatusCode, body)
 	}
 }

@@ -906,11 +906,15 @@ export function kept(key: string, storage: () => Storage = () => localStorage): 
     return null;
   }
 }
-/** Keeps value under key; null, none. */
+/** Keeps value under key; null, none. Skips redundant writes so WebKit's localStorage WAL does not grow on no-ops. */
 export function keep(key: string, value: string | null, storage: () => Storage = () => localStorage) {
   try {
-    if (value === null) storage().removeItem(key);
-    else storage().setItem(key, value);
+    const s = storage();
+    if (value === null) {
+      if (s.getItem(key) !== null) s.removeItem(key);
+    } else if (s.getItem(key) !== value) {
+      s.setItem(key, value);
+    }
   } catch {}
 }
 

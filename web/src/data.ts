@@ -94,7 +94,8 @@ function kept<T>(key: string): T | undefined {
 }
 function keep<T>(key: string, v: T): T {
   try {
-    localStorage.setItem(key, JSON.stringify(v));
+    const raw = JSON.stringify(v);
+    if (localStorage.getItem(key) !== raw) localStorage.setItem(key, raw);
   } catch {
     // A full or closed store: not kept.
   }
@@ -118,9 +119,21 @@ export function setQueryShelf(s: QueryShelf) {
   answers.clear();
 }
 
+const LEGACY_WHO_KEYS = ["ir:who1", "ir:who2", "ir:who3"] as const;
+export function dropLegacyWhoKeys() {
+  if (typeof localStorage === "undefined") return;
+  for (const k of LEGACY_WHO_KEYS) {
+    try {
+      localStorage.removeItem(k);
+    } catch {}
+  }
+}
+dropLegacyWhoKeys();
+
 /** Reads what is kept (main.tsx, before the first frame), an older build's copies moved in; an
  *  answer kept here meanwhile is left. */
 export async function loadQueries() {
+  dropLegacyWhoKeys();
   const legacy: [string, string][] = [];
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {

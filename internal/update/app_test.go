@@ -150,3 +150,91 @@ func TestUnzipAppOutside(t *testing.T) {
 		t.Fatal("written outside")
 	}
 }
+
+func TestDaemonSymlinkToAppUpdatesStandaloneWithoutTouchingBundle(t *testing.T) {
+	was, wasCache := appsHere, cacheDir
+	appsHere = true
+	cache := t.TempDir()
+	cacheDir = func() (string, error) { return cache, nil }
+	t.Cleanup(func() { appsHere, cacheDir = was, wasCache })
+
+	dir := t.TempDir()
+	bundleExe := appAt(t, dir, map[string]string{
+		"MacOS/iridium":                "bundle-old",
+		"Info.plist":                   "plist-untouched",
+		"_CodeSignature/CodeResources": "seal-untouched",
+	})
+	optDir := filepath.Join(dir, ".local", "opt", "iridium")
+	if err := os.MkdirAll(optDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	optExe := filepath.Join(optDir, binName)
+	if err := os.Symlink(bundleExe, optExe); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Also verify ~/.local/bin/ir -> ~/.local/opt/iridium/iridium -> Iridium.app stops at optExe!
+	binDir := filepath.Join(dir, ".local", "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	irLink := filepath.Join(binDir, "ir")
+	_ = os.Symlink(optExe, irLink)
+	if got, err := resolveExe(irLink); err != nil || got != optExe {
+		t.Fatalf("resolveExe(%q) = %q, %v; want %q", irLink, got, err, optExe)
+	}
+
+	app := zipApp(t, map[string]string{
+		"MacOS/iridium":                string(script("v1.3.0")),
+		"Info.plist":                   "plist-mutated",
+		"_CodeSignature/CodeResources": "seal-mutated",
+	})
+	archiveBytes := []byte("#!/bin/sh\necho iridium v1.3.0\n# standalone-daemon\n")
+	archive := tarGz(t, "iridium", archiveBytes)
+	appName, name := "iridium-app-"+platform()+".zip", "iridium-"+platform()+".tar.gz"
+	var srv *httptest.Server
+	latest := func() string {
+		return fmt.Sprintf(`{"tag_name":"v1.3.0","body":"notes","assets":[
+				{"name":"%s","browser_download_url":"%s/dl/%s","size":%d},
+				{"name":"%s","browser_download_url":"%s/dl/%s","size":%d},
+				{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS","size":1}]}`,
+			name, srv.URL, name, len(archive), appName, srv.URL, appName, len(app), srv.URL)
+	}
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			fmt.Fprint(w, "["+latest()+"]")
+		case "/repos/o/r/releases/latest":
+			fmt.Fprint(w, latest())
+		case "/dl/SHA256SUMS":
+			fmt.Fprintf(w, "%s  %s\n%s  %s\n", sum(archive), name, sum(app), appName)
+		case "/dl/" + name:
+			w.Write(archive)
+		case "/dl/" + appName:
+			t.Errorf("daemon update downloaded .app zip instead of standalone archive")
+			w.Write(app)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	u := New(Options{Source: "github:o/r", GitHubAPI: srv.URL, Current: "v1.2.0", Exe: optExe, Logf: t.Logf})
+	if st, err := u.Apply(context.Background(), false); err != nil || st.Phase != "restarting" {
+		t.Fatalf("apply: %+v %v", st, err)
+	}
+
+	// optExe must now be a standalone regular file (symlink broken atomically), and Prev(optExe) a regular backup file.
+	if fi, err := os.Lstat(optExe); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("optExe is still a symlink or missing: mode=%v err=%v", fi.Mode(), err)
+	}
+	if got := read(optExe); got != string(archiveBytes) {
+		t.Fatalf("optExe = %q, want standalone archive binary", got)
+	}
+	if fi, err := os.Lstat(Prev(optExe)); err != nil || fi.Mode()&os.ModeSymlink != 0 || read(Prev(optExe)) != "bundle-old" {
+		t.Fatalf("Prev(optExe) should be a standalone regular copy of bundle-old")
+	}
+
+	// Iridium.app must remain 100% untouched!
+	contents := filepath.Dir(filepath.Dir(bundleExe))
+	if read(bundleExe) != "bundle-old" || read(filepath.Join(contents, "Info.plist")) != "plist-untouched" || read(filepath.Join(contents, "_CodeSignature", "CodeResources")) != "seal-untouched" {
+		t.Fatalf("Iridium.app bundle was mutated during daemon update!")
+	}
+}

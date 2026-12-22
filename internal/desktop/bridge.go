@@ -141,11 +141,19 @@ func css(style string) string {
 		`if(!put()){var o=new MutationObserver(function(){if(put())o.disconnect()});o.observe(document,{childList:true})}})();`
 }
 
-// replies go to the pages in order, one at a time, off the main thread: a page's Eval waits for
-// it, and the main thread must not.
+const perPageReplyCap = 64
+
+type pageReplyWorker struct {
+	pending []string
+}
+
+// replies go to each target page on its own bounded non-blocking worker off the main thread so one
+// frozen or disconnected WebView timing out on EvalContext never stalls #console, #hub, #tray, or
+// other healthy server panes.
 type replyQueue struct {
-	once sync.Once
-	ch   chan func()
+	mu     sync.Mutex
+	pages  map[*mygo.Page]*pageReplyWorker
+	evalFn func(p *mygo.Page, js string)
 }
 
 var replies replyQueue
@@ -153,25 +161,60 @@ var replies replyQueue
 // reply hands the page an "ir-app" event with v as its detail.
 func reply(p *mygo.Page, v any) { replies.send(p, v) }
 
-// Notifications run on a separate queue so an unresponsive server page cannot delay them.
-func (replies *replyQueue) send(p *mygo.Page, v any) {
+func evalPageJS(p *mygo.Page, js string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = p.EvalContext(ctx, js)
+}
+
+func (q *replyQueue) send(p *mygo.Page, v any) {
 	if p == nil {
 		return
 	}
 	b, _ := json.Marshal(v)
 	js := fmt.Sprintf(`window.dispatchEvent(new CustomEvent("ir-app",{detail:%s}))`, b)
-	replies.once.Do(func() {
-		replies.ch = make(chan func(), 256)
-		go func() {
-			for f := range replies.ch {
-				f()
-			}
-		}()
-	})
-	replies.ch <- func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, _ = p.EvalContext(ctx, js)
+
+	q.mu.Lock()
+	if q.pages == nil {
+		q.pages = make(map[*mygo.Page]*pageReplyWorker)
+	}
+	w := q.pages[p]
+	if w == nil {
+		w = &pageReplyWorker{pending: []string{js}}
+		q.pages[p] = w
+		q.mu.Unlock()
+		go q.drain(p, w)
+		return
+	}
+	if len(w.pending) >= perPageReplyCap {
+		copy(w.pending, w.pending[1:])
+		w.pending[len(w.pending)-1] = js
+	} else {
+		w.pending = append(w.pending, js)
+	}
+	q.mu.Unlock()
+}
+
+func (q *replyQueue) drain(p *mygo.Page, w *pageReplyWorker) {
+	for {
+		q.mu.Lock()
+		if len(w.pending) == 0 {
+			delete(q.pages, p)
+			q.mu.Unlock()
+			return
+		}
+		js := w.pending[0]
+		copy(w.pending, w.pending[1:])
+		w.pending[len(w.pending)-1] = ""
+		w.pending = w.pending[:len(w.pending)-1]
+		eval := q.evalFn
+		q.mu.Unlock()
+
+		if eval != nil {
+			eval(p, js)
+		} else {
+			evalPageJS(p, js)
+		}
 	}
 }
 

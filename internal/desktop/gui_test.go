@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,6 +260,40 @@ func TestWindowKeys(t *testing.T) {
 		}
 		if railWidth(goos) != 60 {
 			t.Fatalf("%s rail %v", goos, railWidth(goos))
+		}
+	}
+}
+
+func TestAppLogBoundedRotationAndGatewayDetectionJS(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	logf, closer := openAppLog(logPath)
+	if closer == nil {
+		t.Fatal("expected bounded writer closer")
+	}
+	defer closer.Close()
+
+	// Write > 5 MiB across many calls: disk usage of app.log + app.log.1 must stay <= 8 MiB.
+	chunk := strings.Repeat("x", 64<<10)
+	for range 96 {
+		logf("%s", chunk)
+	}
+	st0, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatalf("stat app.log: %v", err)
+	}
+	st1, err := os.Stat(logPath + ".1")
+	if err != nil {
+		t.Fatalf("expected rotated app.log.1: %v", err)
+	}
+	if st0.Size() > appLogMaxBytes || st1.Size() > appLogMaxBytes || st0.Size()+st1.Size() > 2*appLogMaxBytes {
+		t.Fatalf("unbounded log sizes: app.log=%d app.log.1=%d", st0.Size(), st1.Size())
+	}
+
+	// Verify pageJS detects missing #root (gateway 502/503 HTML) while respecting ir-starting and /_ir/ or /v1/.
+	for _, want := range []string{`meta[name="ir-starting"]`, `!r){`, `/^\/(_ir|v1)(\/|$)/`, `empty page: `} {
+		if !strings.Contains(pageJS, want) {
+			t.Errorf("pageJS missing %q", want)
 		}
 	}
 }

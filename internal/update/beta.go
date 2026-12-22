@@ -429,13 +429,14 @@ func InstallNext(exe, current string) (string, error) {
 	return n.Version, nil
 }
 
-// OwnExe is this program's binary, links resolved.
+// OwnExe is this program's binary, links resolved (stopping before a legacy macOS symlink from
+// ~/.local/opt/iridium/iridium into an .app bundle so daemon updates break the symlink cleanly).
 func OwnExe() (string, error) {
 	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", err
 	}
-	return exe, err
+	return resolveExe(exe)
 }
 
 func readJSON(path string, v any) error {

@@ -654,7 +654,13 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 	if f.h[0].Load() == nil {
 		f.Use(s.Handler(false), s.Handler(true))
 	}
-	defer f.Close()
+	defer func() {
+		if f.ParkOnExit() {
+			f.Park()
+			return
+		}
+		f.Close()
+	}()
 	select {
 	case <-ctx.Done():
 	case err := <-f.errs:

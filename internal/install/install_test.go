@@ -83,3 +83,41 @@ func TestPlace(t *testing.T) {
 		t.Fatalf("again: %q %v", again, err)
 	}
 }
+
+func TestPlaceBreaksLegacyAppSymlink(t *testing.T) {
+	dir := t.TempDir()
+	appExe := filepath.Join(dir, "Iridium.app", "Contents", "MacOS", exeName)
+	if err := os.MkdirAll(filepath.Dir(appExe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(appExe, []byte("bundle-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prefix, bin := filepath.Join(dir, "opt"), filepath.Join(dir, "bin")
+	if err := os.MkdirAll(prefix, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(prefix, exeName)
+	// Simulate a legacy symlink ~/.local/opt/iridium/iridium -> /Applications/Iridium.app/Contents/MacOS/iridium.
+	if err := os.Symlink(appExe, dst); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	got, err := Place(appExe, prefix, bin)
+	if err != nil || got != dst {
+		t.Fatalf("Place(%q) = %q, %v; want %q", appExe, got, err, dst)
+	}
+	fi, err := os.Lstat(dst)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("expected standalone regular file at %s, got mode %v err %v", dst, fi.Mode(), err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "bundle-binary" {
+		t.Fatalf("standalone binary content = %q", b)
+	}
+	// Mutating dst must never touch appExe inside Iridium.app.
+	if err := os.WriteFile(dst, []byte("daemon-updated"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(appExe); string(b) != "bundle-binary" {
+		t.Fatalf("app bundle binary was mutated through symlink: %q", b)
+	}
+}

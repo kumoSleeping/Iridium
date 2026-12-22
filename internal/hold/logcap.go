@@ -6,8 +6,15 @@ import (
 	"sync"
 )
 
-// boundedWriter appends to path and rotates path -> path+".1" once size exceeds
+// BoundedWriter appends to path and rotates path -> path+".1" once size exceeds
 // maxBytes, keeping total disk usage per stream bounded to at most 2*maxBytes.
+type BoundedWriter = boundedWriter
+
+// NewBoundedWriter opens path for bounded append-and-rotate logging capped at 2*maxBytes on disk.
+func NewBoundedWriter(path string, maxBytes int64) (*BoundedWriter, error) {
+	return newBoundedWriter(path, maxBytes)
+}
+
 type boundedWriter struct {
 	mu       sync.Mutex
 	path     string

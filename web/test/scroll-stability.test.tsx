@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { knowMe, queryClient } from "../src/api/client";
 import { NickLink, Nicks, type Named } from "../src/chat/channel/nick";
 import { boxes } from "../src/chat/channel/lazyrows";
-import { persistedRowHeights, rememberRowHeight, rememberedWorkRows, resetRowHeights } from "../src/chat/channel/rowheights";
+import { loadRowHeights, persistedRowHeights, rememberRowHeight, rememberedWorkRows, resetRowHeights, setRowHeightsShelves } from "../src/chat/channel/rowheights";
 import { knownPicDims, rememberPicDims, resetPicDims } from "../src/chat/picdims";
 import { WorkLine } from "../src/chat/work";
 import { resetSpans, seedSpans } from "../src/chat/spans";
@@ -25,10 +25,19 @@ function draw(node: ReactNode): HTMLDivElement {
   return host;
 }
 
+const memShelf = () => {
+  let raw: string | undefined;
+  return {
+    get: async () => raw,
+    put: async (v: string) => { raw = v; },
+    drop: async () => { raw = undefined; },
+  };
+};
+
 beforeEach(() => {
   localStorage.clear();
   resetPicDims();
-  resetRowHeights();
+  setRowHeightsShelves(memShelf(), memShelf());
   queryClient.setQueryData(["me"], LOCAL_ME);
   knowMe({ id: "home/o1", app: "home", login: "o1" });
 });
@@ -53,12 +62,13 @@ test("cached image dimensions survive a reload and ignore the retry parameter", 
 });
 
 describe("per-channel row heights and WorkLine scaling", () => {
-  test("persists per-channel row heights and matches them in boxes() after reload", () => {
+  test("persists per-channel row heights and matches them in boxes() after reload", async () => {
     const lkey = "1.0000:1.0000";
     const rows = Array.from({ length: 12 }, (_, i) => ({ key: `m${i + 1}`, sig: `sig-${i + 1}` }));
     for (const r of rows) rememberRowHeight("ch-a", lkey, 680, r.key, 320, r.sig);
     window.dispatchEvent(new Event("pagehide"));
     resetRowHeights();
+    await loadRowHeights();
     const loaded = persistedRowHeights("ch-a", lkey);
     expect(loaded?.w).toBe(680);
     const seen = new Map(Object.entries(loaded!.rows).map(([k, [h, sig]]) => [k, { sig, h, w: loaded!.w }]));

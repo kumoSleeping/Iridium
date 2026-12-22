@@ -78,11 +78,12 @@ type mainDraw struct {
 	rail *railState    // nil: no rail (no Iridium in the list)
 	// cover: the Iridium shown, as the rail has it, over its page while that loads (loading),
 	// faded out once it has drawn; nil: the app's own page.
-	cover    *railItem
-	loading  bool
-	starting bool    // the Iridium shown answered 503 starting (update restart)
-	stuck    bool    // the page shown still loading after loadPatience: the cover offers retry
-	retry   func()  // loads it again (main thread)
+	cover     *railItem
+	loading   bool
+	starting  bool    // the Iridium shown answered 503 starting (update restart)
+	stuck     bool    // the page shown still loading after loadPatience: the cover offers retry
+	unfocused bool    // window is unfocused/minimized/hidden: pause cover animations
+	retry     func()  // loads it again (main thread)
 	sideW   float32 // the pages' sidebar, in the window's points: its skeleton on the cover
 	// under: the page coming in (incoming), drawn beneath the one shown so that it draws.
 	under *mygo.WebView

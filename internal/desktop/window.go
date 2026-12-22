@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/kumoSleeping/iridium/internal/macapp"
 )
 
 // follow draws the tray again when what the runtime says changes (its joins' states, this
@@ -45,11 +48,74 @@ func (u *ui) updateChanged() {
 	u.tellAppState(c)
 }
 
+// darwinRelaunchScript waits for the old GUI PID ($1) to exit completely (force-killing it at
+// tick $4 if wedged, up to $5 ticks of $6 seconds each) so singleInstance.lock is released before
+// launching the new bundle/binary ($2) via $7 (default /usr/bin/open, without -n).
+const darwinRelaunchScript = `
+pid="$1"
+target="$2"
+mode="$3"
+kill_at="$4"
+max_ticks="$5"
+tick_s="$6"
+open_bin="$7"
+i=0
+while kill -0 "$pid" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -eq "$kill_at" ]; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  if [ "$i" -ge "$max_ticks" ]; then
+    break
+  fi
+  sleep "$tick_s"
+done
+if [ "$mode" = "app" ]; then
+  exec "$open_bin" "$target"
+else
+  exec "$target" window
+fi
+`
+
+func spawnDarwinRelaunchHelper(pid int, target, mode string, killAt, maxTicks int, tickSec, openBin string) error {
+	if openBin == "" {
+		openBin = "/usr/bin/open"
+	}
+	cmd := exec.Command(
+		"/bin/sh", "-c", darwinRelaunchScript, "iridium-relaunch",
+		strconv.Itoa(pid), target, mode,
+		strconv.Itoa(killAt), strconv.Itoa(maxTicks), tickSec, openBin,
+	)
+	Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Process.Release()
+	return nil
+}
+
 // restartApp starts the window again on the binary on disk and quits this one; the runtime is
-// another process and runs on. mygo's Relaunch starts the new one once this one has ended (its
-// single-instance lock), as IRIDIUM_WAIT_PID did; on a Mac through Launch Services, the app's
-// bundle as updated.
-func (u *ui) restartApp() { mygo.App.Relaunch() }
+// another process and runs on. On macOS, mygo.App.Relaunch runs `open -n` before the old PID exits
+// and releases singleInstance.lock, causing the new instance to exit or leaving a zombie process;
+// instead we spawn a detached helper that waits for our PID to exit (force-killing past 4s if
+// wedged) and then opens the bundle without -n.
+func (u *ui) restartApp() {
+	if runtime.GOOS == "darwin" {
+		if exe, err := ownExe(); err == nil && exe != "" {
+			target, mode := exe, "bin"
+			if app := macapp.Of(exe); app != "" {
+				target, mode = app, "app"
+			}
+			// 50 ticks * 0.1s = 5.0s max wait; force-kill at tick 40 (4.0s).
+			if err := spawnDarwinRelaunchHelper(os.Getpid(), target, mode, 40, 50, "0.1", "/usr/bin/open"); err == nil {
+				time.AfterFunc(2500*time.Millisecond, func() { os.Exit(0) })
+				mygo.App.Quit()
+				return
+			}
+		}
+	}
+	mygo.App.Relaunch()
+}
 
 // syncRuntime keeps ir's service as the settings need it (kumo, 2026-11-22): started once
 // something needs it (an Iridium joined here; this computer's own is started by startLocal),

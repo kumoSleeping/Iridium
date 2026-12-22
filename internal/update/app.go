@@ -54,6 +54,53 @@ var (
 	cacheDir = os.UserCacheDir
 )
 
+// resolveExe resolves symlinks on raw EXCEPT when a standalone daemon path named binName (such as
+// ~/.local/opt/iridium/iridium) is a legacy symlink pointing inside a macOS .app bundle: stopping
+// at the symlink path ensures daemon updates atomically replace ~/.local/opt/iridium/iridium as a
+// standalone binary file rather than writing through the symlink into /Applications/Iridium.app.
+func resolveExe(raw string) (string, error) {
+	p, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	if !appsHere || macapp.Of(p) != "" {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r, nil
+		}
+		return p, nil
+	}
+	cur := p
+	for range 32 {
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(cur)); err == nil {
+			cur = filepath.Join(dir, filepath.Base(cur))
+		}
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return cur, nil
+		}
+		target, err := os.Readlink(cur)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(cur), target)
+		}
+		target = filepath.Clean(target)
+		resolvedTarget := target
+		if r, err := filepath.EvalSymlinks(target); err == nil {
+			resolvedTarget = r
+		}
+		if filepath.Base(cur) == binName && (macapp.Of(target) != "" || macapp.Of(resolvedTarget) != "") {
+			return cur, nil
+		}
+		cur = target
+	}
+	return filepath.EvalSymlinks(p)
+}
+
 // appAsset is m's app zip for this platform, when exe is in a Mac's app (and false otherwise:
 // the binary, signed again in place, as before the release had its certificate).
 func (m Manifest) appAsset(exe string) (Asset, bool) {

@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -100,6 +101,7 @@ func (u *ui) sideSync() {
 		return
 	}
 	for _, addr := range removed {
+		invalidatePageCookies(addr)
 		u.mentions.forget(addr)
 		u.dropNotices(addr, true)
 	}
@@ -109,6 +111,7 @@ func (u *ui) sideSync() {
 
 // sideRestart opens address's stream again at once (its cookies changed: it read as another).
 func (u *ui) sideRestart(address string) {
+	invalidatePageCookies(address)
 	u.side.Lock()
 	u.side.init()
 	delete(u.side.cookies, address)
@@ -163,9 +166,51 @@ func (u *ui) sideRun(ctx context.Context, address string) {
 	}
 }
 
-// defaultPageCookies reads the cookie header address's pages send it from mygo's cookie store.
+const pageCookieTTL = 25 * time.Second
+
+type cachedCookieEntry struct {
+	raw   string
+	until time.Time
+}
+
+var pageCookieCache = struct {
+	mu      sync.Mutex
+	entries map[string]cachedCookieEntry
+	list    func(mygo.CookieFilter) ([]mygo.Cookie, error)
+	now     func() time.Time
+}{
+	list: func(f mygo.CookieFilter) ([]mygo.Cookie, error) { return mygo.Cookies.List(f) },
+	now:  time.Now,
+}
+
+func cookieCacheKey(address string) string {
+	return cmp.Or(originOf(address), address)
+}
+
+func invalidatePageCookies(address string) {
+	pageCookieCache.mu.Lock()
+	defer pageCookieCache.mu.Unlock()
+	if address == "" {
+		clear(pageCookieCache.entries)
+		return
+	}
+	delete(pageCookieCache.entries, cookieCacheKey(address))
+}
+
+// defaultPageCookies reads the cookie header address's pages send it from mygo's cookie store,
+// cached briefly per origin so multi-server reconnects do not repeatedly block on AppKit/WebKit.
 func defaultPageCookies(address string) string {
-	list, err := mygo.Cookies.List(mygo.CookieFilter{URL: address})
+	key := cookieCacheKey(address)
+	pageCookieCache.mu.Lock()
+	now := pageCookieCache.now()
+	if e, ok := pageCookieCache.entries[key]; ok && now.Before(e.until) {
+		pageCookieCache.mu.Unlock()
+		return e.raw
+	}
+	listFn := pageCookieCache.list
+	pageCookieCache.mu.Unlock()
+
+	list, err := listFn(mygo.CookieFilter{URL: address})
 	if err != nil {
 		return ""
 	}
@@ -173,7 +218,15 @@ func defaultPageCookies(address string) string {
 	for _, c := range list {
 		parts = append(parts, c.Name+"="+c.Value)
 	}
-	return strings.Join(parts, "; ")
+	raw := strings.Join(parts, "; ")
+
+	pageCookieCache.mu.Lock()
+	if pageCookieCache.entries == nil {
+		pageCookieCache.entries = make(map[string]cachedCookieEntry)
+	}
+	pageCookieCache.entries[key] = cachedCookieEntry{raw: raw, until: pageCookieCache.now().Add(pageCookieTTL)}
+	pageCookieCache.mu.Unlock()
+	return raw
 }
 
 // cookies overlays only the session cookie. The WebView manages its own
@@ -204,6 +257,7 @@ func (u *ui) cookies(address string) string {
 // renewSideCookie proves the device to its own origin without following
 // redirects. A refused key must not exhaust the server's login attempts.
 func (u *ui) renewSideCookie(ctx context.Context, address string) bool {
+	invalidatePageCookies(address)
 	u.side.Lock()
 	u.side.init()
 	if ctx.Err() != nil || u.side.denied[address] {

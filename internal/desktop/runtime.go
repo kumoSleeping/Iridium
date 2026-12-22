@@ -18,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/cuhost"
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
+	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -40,10 +41,7 @@ type RuntimeOptions struct {
 // Runtime runs till ctx ends.
 func Runtime(ctx context.Context, o RuntimeOptions) int {
 	logf := o.Logf
-	self, err := os.Executable()
-	if err == nil {
-		self, err = filepath.EvalSymlinks(self)
-	}
+	self, err := update.OwnExe()
 	if err != nil {
 		logf("runtime: %v", err)
 		return 1
@@ -76,15 +74,17 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		srv.next = filepath.Join(d, "server.next")
 	}
 	endRuntimes(logf)
+	handoverFor := func(pid int) func() bool {
+		if !c.serverOn() || !version.Tagged() {
+			return nil
+		}
+		return func() bool { return requestHandover(ctx, o.Config, pid) }
+	}
 	if v := os.Getenv(serverEnv); v != "" {
 		_ = os.Unsetenv(serverEnv) // not the next children's
 		if pid, err := strconv.Atoi(v); err == nil {
 			srv.adopt = pid
-			var handover func() bool
-			if c.serverOn() && version.Tagged() {
-				handover = func() bool { return requestHandover(ctx, o.Config, pid) }
-			}
-			go srv.checkVersion(askUpdate(o.Config), handover, func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
+			go srv.checkVersion(askUpdate(o.Config), handoverFor(pid), func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
 		}
 	} else if pid := leftServer(askUpdate(o.Config)); pid != 0 {
 		// The runtime before this one ended without a word (the service restarted: schtasks /End
@@ -93,7 +93,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		// hours, the app's version never came).
 		logf("runtime: server %d of a runtime that ended taken over", pid)
 		srv.adopt = pid
-		go srv.checkVersion(askUpdate(o.Config), nil, func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
+		go srv.checkVersion(askUpdate(o.Config), handoverFor(pid), func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
 	}
 	defer srv.stop()
 	defer j.Stop()

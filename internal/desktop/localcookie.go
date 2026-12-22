@@ -104,5 +104,6 @@ func windowCookie(address string, logf func(string, ...any)) (changed bool) {
 		localCookies.set = map[string]string{}
 	}
 	localCookies.set[address] = ck.Value
+	invalidatePageCookies(address)
 	return true
 }

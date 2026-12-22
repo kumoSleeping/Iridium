@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/macapp"
 	"github.com/kumoSleeping/iridium/internal/procmon"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
@@ -150,11 +152,20 @@ func gui(o Options) int {
 		u.mu.Lock()
 		u.quitting = true
 		u.mu.Unlock()
-		if u.procStop != nil {
-			u.procStop()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if u.procStop != nil {
+				u.procStop()
+			}
+			u.joins.Stop()
+			u.sideSync()
+		}()
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+			logf("quit: cleanup timed out after 1.5s")
 		}
-		u.joins.Stop()
-		u.sideSync()
 	}) // the window's record; the runtime runs on
 
 	// Link needs the local server even on upgrades from remote-only or stopped
@@ -1172,6 +1183,7 @@ func (u *ui) login(p *mygo.Page, arg string) {
 		}
 		if ok {
 			stopLogins()
+			invalidatePageCookies(a)
 			c, _ := loadConfig()
 			st := state(c)
 			st["done"] = a
@@ -1198,6 +1210,7 @@ func (u *ui) login(p *mygo.Page, arg string) {
 			}
 			c.Current = a
 		})
+		invalidatePageCookies(a)
 		go u.syncFaces() // its face in the rail now, not at the next start (otae-c #577)
 		// The page's wait is over: its spinner and its code go (kumo, 2026-11-22: it spun
 		// on after the login, and the next 添加服务器 began spinning at once).
@@ -1762,18 +1775,27 @@ func hostOf(address string) string {
 	return address
 }
 
-// appLog is the app's log: a file beside its config (no terminal to print to).
-func appLog() func(string, ...any) {
-	p, err := configPath()
-	if err == nil {
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
-			if f, err := os.OpenFile(filepath.Join(filepath.Dir(p), "app.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-				return log.New(f, "", log.LstdFlags).Printf
-			}
+const appLogMaxBytes = 4 << 20 // 4 MiB active + 4 MiB .1 = <= 8 MiB total
+
+func openAppLog(path string) (func(string, ...any), io.Closer) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		if w, err := hold.NewBoundedWriter(path, appLogMaxBytes); err == nil {
+			return log.New(w, "", log.LstdFlags).Printf, w
 		}
 	}
-	return log.Printf
+	return log.Printf, nil
 }
+
+var appLogOnce = sync.OnceValue(func() func(string, ...any) {
+	if p, err := configPath(); err == nil {
+		fn, _ := openAppLog(filepath.Join(filepath.Dir(p), "app.log"))
+		return fn
+	}
+	return log.Printf
+})
+
+// appLog is the app's log: one bounded file descriptor beside its config (<= 8 MiB on disk).
+func appLog() func(string, ...any) { return appLogOnce() }
 
 // brief is a join's last word as the tray's menu says it: a state, short; the whole line is in
 // the log.
@@ -1816,7 +1838,8 @@ addEventListener("error",function(e){var t=e.target;if(t&&t!==window&&t.tagName)
 var m=e.message||"";if(m==="Script error."||/^ResizeObserver loop/.test(m))return;send((e.message||"error")+" @ "+(e.filename||"")+":"+(e.lineno||"")+(e.error&&e.error.stack?"\n"+e.error.stack:""))},true);
 addEventListener("unhandledrejection",function(e){var r=e.reason;send("unhandled: "+(r&&(r.stack||r.message)||r))});
 var ce=console.error;console.error=function(){try{send("console.error: "+Array.prototype.map.call(arguments,String).join(" "))}catch(e){}return ce.apply(console,arguments)};
-addEventListener("load",function(){setTimeout(function(){var r=document.getElementById("root");if(r&&!r.children.length)send("empty page: "+location.href)},6000)});
+function checkDoc(now){if(/^\/(_ir|v1)(\/|$)/.test(location.pathname))return;if(document.querySelector('meta[name="ir-starting"]'))return;var r=document.getElementById("root");if(!r){if(document.querySelector("header svg")&&document.querySelector("circle.arc"))return;send("empty page: "+location.href);return}if(!now&&!r.children.length)send("empty page: "+location.href)}
+addEventListener("load",function(){setTimeout(function(){checkDoc(true)},100);setTimeout(function(){checkDoc(false)},6000)});
 })();`
 
 // probe does what IRIDIUM_APP_PROBE lists, 3 seconds apart, for looking at the app's windows from

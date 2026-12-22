@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/egoist/mygo"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/update"
@@ -272,5 +273,50 @@ func TestTodoCountSkipsNonTargetChannelNeeds(t *testing.T) {
 	}
 	if got := u.todoCount(); got != 3 {
 		t.Fatalf("todoCount() = %d, want 3 (1 ask + c1 + c3, skipping c2)", got)
+	}
+}
+
+func TestPageCookieCacheAndInvalidation(t *testing.T) {
+	pageCookieCache.mu.Lock()
+	oldList, oldNow := pageCookieCache.list, pageCookieCache.now
+	pageCookieCache.mu.Unlock()
+	t.Cleanup(func() {
+		pageCookieCache.mu.Lock()
+		pageCookieCache.list, pageCookieCache.now = oldList, oldNow
+		clear(pageCookieCache.entries)
+		pageCookieCache.mu.Unlock()
+	})
+
+	now := time.Now()
+	calls := 0
+	val := "v1"
+	pageCookieCache.mu.Lock()
+	clear(pageCookieCache.entries)
+	pageCookieCache.now = func() time.Time { return now }
+	pageCookieCache.list = func(mygo.CookieFilter) ([]mygo.Cookie, error) {
+		calls++
+		return []mygo.Cookie{{Name: "ir_session", Value: val}}, nil
+	}
+	pageCookieCache.mu.Unlock()
+
+	if got := defaultPageCookies("https://ir.example/v1/events"); got != "ir_session=v1" || calls != 1 {
+		t.Fatalf("first read: got=%q calls=%d", got, calls)
+	}
+	if got := defaultPageCookies("https://ir.example/avatar/1"); got != "ir_session=v1" || calls != 1 {
+		t.Fatalf("cached read on same origin should not call mygo.Cookies.List again: got=%q calls=%d", got, calls)
+	}
+
+	// Explicit invalidation forces a fresh lookup.
+	val = "v2"
+	invalidatePageCookies("https://ir.example/anything")
+	if got := defaultPageCookies("https://ir.example"); got != "ir_session=v2" || calls != 2 {
+		t.Fatalf("after invalidation: got=%q calls=%d", got, calls)
+	}
+
+	// TTL expiry also refreshes.
+	val = "v3"
+	now = now.Add(pageCookieTTL + time.Second)
+	if got := defaultPageCookies("https://ir.example"); got != "ir_session=v3" || calls != 3 {
+		t.Fatalf("after TTL expiry: got=%q calls=%d", got, calls)
 	}
 }

@@ -54,7 +54,7 @@ import { usePickableGroups } from "./newchannel";
 import { useNodeRows } from "./noderows";
 import { usePlaces } from "./reorder";
 import { SESSION_DROP } from "./chat/refs";
-import { reloadAgain } from "./upgrade";
+import { onChunkLoadFailure, shouldHoldChunkReload, useUpgrading } from "./upgrade";
 import { cn, kept, keep, params, PHONE, Tip, useEver, useMedia, useMinute, usePresence, DialogPortal, MenuPortal } from "./ui";
 import TermWindow from "./tty/frame";
 import { loadTermWindow, termsQ, useTermOpen } from "./tty/open";
@@ -81,7 +81,12 @@ function part<P extends object>(get: () => Promise<ComponentType<P>>) {
       try {
         return await get();
       } catch (e) {
-        if (i >= 4) throw (reloadAgain(), e);
+        if (shouldHoldChunkReload()) {
+          onChunkLoadFailure();
+          await new Promise((r) => setTimeout(r, 1_000));
+          continue;
+        }
+        if (i >= 4) throw (onChunkLoadFailure(), e);
         await new Promise((r) => setTimeout(r, 400 * 2 ** i));
       }
     }
@@ -850,9 +855,47 @@ export function App() {
             <ToastList onJump={(id) => openChat(id)} />
           </Toast.Viewport>
         </Toast.Portal>
+        <UpgradeCurtain />
         </FileBrowserHandle.Provider>
       </Tooltip.Provider>
     </Toast.Provider>
+  );
+}
+
+/** Full-screen upgrade curtain matching starting.html's calm ring aesthetic while keeping the live
+ *  React DOM mounted underneath until the new server build is verified ready to reload. */
+function UpgradeCurtain() {
+  const upgrading = useUpgrading();
+  if (!upgrading) return null;
+  return (
+    <div
+      data-upgrade-curtain=""
+      role="status"
+      aria-live="polite"
+      className="g-fade fixed inset-0 z-100 grid place-items-center bg-paper text-ink select-none"
+    >
+      <div className="fixed top-[max(20px,env(safe-area-inset-top))] left-[max(24px,env(safe-area-inset-left))] flex items-center gap-2.25 text-[15px] font-semibold tracking-[-0.01em]">
+        <svg viewBox="0 0 64 64" aria-hidden="true" className="size-5.5">
+          <rect width="64" height="64" rx="14" fill="currentColor" />
+          <path d="M20 18h6v28h-6zM32 28h5.6v3.2c1.4-2.4 3.6-3.6 6.4-3.6v5.8c-3.8 0-6.2 1.6-6.2 6V46H32z" fill="var(--paper)" />
+        </svg>
+        <span>Iridium</span>
+      </div>
+      <div className="flex flex-col items-center gap-4">
+        <div className="relative grid size-[min(76vw,64dvh,420px)] place-items-center">
+          <svg viewBox="0 0 120 120" aria-hidden="true" className="size-full overflow-visible fill-none stroke-ink [stroke-linecap:round] [stroke-linejoin:round]">
+            <circle cx="60" cy="60" r="50.5" className="stroke-edge [stroke-width:0.6]" />
+            <g className="origin-[60px_60px] animate-[spin_2.4s_cubic-bezier(0.55,0.1,0.35,0.9)_infinite] motion-reduce:animate-[spin_6s_linear_infinite]">
+              <circle cx="60" cy="60" r="50.5" className="stroke-(--run) opacity-90 [stroke-dasharray:57.1_260.2] [stroke-width:1.4]" />
+            </g>
+            <path d="M52 68l8-6 8 6" className="opacity-35 [stroke-width:1.3] animate-pulse motion-reduce:animate-none" />
+            <path d="M52 61l8-6 8 6" className="opacity-55 [stroke-width:1.3] animate-pulse [animation-delay:220ms] motion-reduce:animate-none" />
+            <path d="M52 54l8-6 8 6" className="opacity-80 [stroke-width:1.3] animate-pulse [animation-delay:440ms] motion-reduce:animate-none" />
+          </svg>
+        </div>
+        <p className="m-0 text-sm font-medium text-ink-3">{t("top.updating")}</p>
+      </div>
+    </div>
   );
 }
 

@@ -231,8 +231,8 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 		front = server.NewFront(nil, ku)
 	}
 	defer func() {
+		front.Close()
 		if socks == nil {
-			front.Close()
 			if ft := front.TCP(); ft != nil {
 				if k, ok := ft.(*handoff.Kept); ok {
 					k.Release()
@@ -320,6 +320,8 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	go func() {
 		select {
 		case <-restartAsk:
+			front.SetParkOnExit(true)
+			front.Park()
 			srv.PrepareLinkRestart()
 			log.Print("update: restarting on the new binary, its sockets kept")
 			restarting.Store(true)
