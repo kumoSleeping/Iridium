@@ -15,6 +15,7 @@ import { phaseOf } from "./workstate";
 export const StageHost = createContext("");
 
 const EXPANDED_KEY_PREFIX = "ir.stage.expanded:";
+const DISMISSED_KEY_PREFIX = "ir.stage.dismissed:";
 
 export interface InlineStagePage {
   id: string;
@@ -24,20 +25,20 @@ export interface InlineStagePage {
 }
 
 export interface ChannelStageState {
-  /** User explicitly toggled pages overlay open/closed (null = follow auto-show rules). */
-  open: boolean | null;
+  /** Opened by the user; false = shown only for pages newer than dismissedAt. */
+  open: boolean;
   /** Desktop size preference remembered per channel (false = right-side floating panel, true = maximized). */
   expanded: boolean;
   /** Active page tab: a mounted WebPage.id or "inline:<ref>". */
   activeTab: string;
-  /** Timestamp of latest webpage update dismissed by user so auto-show doesn't re-pop until a newer update. */
+  /** Latest webpage update the user closed (kept on this device): only a newer one shows by itself. */
   dismissedAt: number;
   /** Ephemeral inline HTML links opened from chat messages in this channel. */
   inlines: InlineStagePage[];
 }
 
 const DEFAULT_STATE: ChannelStageState = {
-  open: null,
+  open: false,
   expanded: false,
   activeTab: "",
   dismissedAt: 0,
@@ -67,13 +68,27 @@ function writeExpandedPref(id: string, expanded: boolean) {
   }
 }
 
+function readDismissed(id: string): number {
+  try {
+    return Number(window.localStorage.getItem(`${DISMISSED_KEY_PREFIX}${id}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeDismissed(id: string, at: number) {
+  try {
+    window.localStorage.setItem(`${DISMISSED_KEY_PREFIX}${id}`, String(at));
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+}
+
 function getState(id: string): ChannelStageState {
   if (!id) return DEFAULT_STATE;
   let st = states.get(id);
   if (!st) {
-    const savedExpanded = readExpandedPref(id);
-    if (!savedExpanded) return DEFAULT_STATE;
-    st = { ...DEFAULT_STATE, expanded: true };
+    st = { ...DEFAULT_STATE, expanded: readExpandedPref(id), dismissedAt: readDismissed(id) };
     states.set(id, st);
   }
   return st;
@@ -86,6 +101,7 @@ function patchState(id: string, patch: Partial<ChannelStageState>) {
   if (patch.expanded !== undefined) {
     writeExpandedPref(id, patch.expanded);
   }
+  if (next.dismissedAt !== prev.dismissedAt) writeDismissed(id, next.dismissedAt);
   emit();
 }
 
@@ -204,13 +220,19 @@ export function toggleStage(id: string, currentlyShown: boolean, defaultTab: str
   }
 }
 
+/** As a page reload: what was in memory goes, what is stored stays. */
+export function reloadStageStateForTest() {
+  states.clear();
+  emit();
+}
+
 export function resetStageStateForTest() {
   states.clear();
   try {
     const keys: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
-      if (k && k.startsWith(EXPANDED_KEY_PREFIX)) keys.push(k);
+      if (k && (k.startsWith(EXPANDED_KEY_PREFIX) || k.startsWith(DISMISSED_KEY_PREFIX))) keys.push(k);
     }
     for (const k of keys) window.localStorage.removeItem(k);
   } catch {
@@ -267,9 +289,8 @@ export function useResolvedStage(id: string) {
   const hasChannelPages = channelPages.length > 0 || inlines.length > 0;
   const hasOnlyGuildPages = !hasChannelPages && guildPages.length > 0;
 
-  // Auto-open directly when new pages arrive (unless user dismissed this version or closed manually).
-  const webAutoShown = pages.length > 0 && latestAt > st.dismissedAt && st.open !== false;
-  const shown = hasWebPages && (st.open === true ? true : st.open === false ? false : webAutoShown || inlines.length > 0);
+  // Shown by itself only for a page put up or updated since the user last closed it.
+  const shown = hasWebPages && (st.open || (pages.length > 0 && latestAt > st.dismissedAt));
 
   const validTab = (tab: string): boolean => {
     if (!tab) return false;

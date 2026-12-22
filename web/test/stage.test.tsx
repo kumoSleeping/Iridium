@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../src/api/client";
 import type { WebPage } from "../src/api/types.gen";
 import { StageKey, StageOverlay } from "../src/chat/channel/stage";
-import { openInlineWebPage, resetStageStateForTest } from "../src/chat/channel/stagestate";
+import { openInlineWebPage, reloadStageStateForTest, resetStageStateForTest } from "../src/chat/channel/stagestate";
 import { resetCUScreenMemoryForTest } from "../src/chat/channel/custream";
 import { setCarried } from "../src/store";
 
@@ -183,5 +183,46 @@ describe("Unified StageKey & StageOverlay (ICU + interactive web pages)", () => 
     expect(iframe2?.getAttribute("title")).toBe("交互图表");
     expect(iframe2?.getAttribute("src")).toContain("ref1");
     expect(box.querySelector("aside")?.className).toContain("max-w-6xl");
+  });
+
+  test("a closed panel stays closed after a reload, and shows again only for a newer update", async () => {
+    setViewport(false);
+    const qc = makeQC();
+    const page: WebPage = {
+      id: "wp_board",
+      scope: "channel",
+      target: "ch-stage",
+      title: "任务面板",
+      kind: "static",
+      access: "all",
+      allowed: true,
+      serve_url: "/w/tok_static/",
+      created_at: 1000,
+      updated_at: 3000,
+    };
+    const spy = vi.spyOn(api, "webpages").mockResolvedValue({ pages: [page] });
+    qc.setQueryData(["webpages", "ch-stage"], { pages: [page] });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <StageKey id="ch-stage" />
+          <StageOverlay id="ch-stage" />
+        </QueryClientProvider>,
+      );
+    });
+    expect(box.querySelector("aside")).not.toBeNull();
+    await act(async () => box.querySelector<HTMLButtonElement>("[data-stage-trigger]")!.click());
+    expect(box.querySelector("aside")).toBeNull();
+
+    await act(async () => reloadStageStateForTest());
+    expect(box.querySelector("aside")).toBeNull();
+
+    const newer = { pages: [{ ...page, updated_at: 4000 }] };
+    spy.mockResolvedValue(newer);
+    await act(async () => {
+      qc.setQueryData(["webpages", "ch-stage"], newer);
+      await qc.invalidateQueries({ queryKey: ["webpages", "ch-stage"] });
+    });
+    expect(box.querySelector("aside")).not.toBeNull();
   });
 });
