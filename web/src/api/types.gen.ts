@@ -4935,6 +4935,7 @@ export interface HomeDay {
 export interface HomeWindow {
   agent: Agent;
   provider?: string;
+  node?: string;
   group: string;
   model?: string;
   percent: number /* float64 */;

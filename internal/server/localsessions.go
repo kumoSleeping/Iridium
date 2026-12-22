@@ -261,21 +261,24 @@ func (l localSessions) sendLinked(ctx context.Context, id, want, text string, ca
 	return input, queued, err
 }
 
-// Quota is the account session id's agent runs under here: the one of its kind given, the
-// account it is logged in to now (Manager.Quota).
+// Quota is the account session id's agent runs under here: session-isolated (Manager.QuotaOf),
+// nil when id ran at another computer.
 func (l localSessions) Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error) {
 	st, err := l.State(id)
 	if err != nil {
 		return nil, err
 	}
+	if st.Computer != "" {
+		return nil, nil
+	}
 	if refresh {
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		if err := l.RefreshQuota(ctx, st.Agent); err != nil && ctx.Err() == nil {
-			l.s.logf("server: quota of %s: %v", st.Agent, err)
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		if err := l.Manager.RefreshSessionQuota(rctx, id); err != nil && rctx.Err() == nil {
+			l.s.logf("server: quota of %s (%s): %v", st.Agent, id, err)
 		}
 		cancel()
 	}
-	return l.Manager.QuotaFor(st.Agent, st.Model), nil
+	return l.Manager.QuotaOf(id)
 }
 
 // Usage is the tokens used here where session id's agent runs: for one run for another Iridium

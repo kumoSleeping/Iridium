@@ -206,7 +206,9 @@ type Driver struct {
 	tasks       []api.Task // as last told
 	reply       string
 	run         agent.Tokens
+	runModels   map[string]agent.Tokens
 	after       agent.Tokens // subagents' tokens while no turn runs here
+	afterModels map[string]agent.Tokens
 	context     int
 	window      int
 	compact     bool     // a compaction began while idle: it is the turn
@@ -232,6 +234,7 @@ func (d *Driver) reset() {
 	// The window is kept: dsh tells it (request/context) only when it changes from what the
 	// session recorded, so a resumed session's requests say nothing of it.
 	d.reply, d.run, d.after, d.context, d.compact = "", agent.Tokens{}, agent.Tokens{}, 0, false
+	d.runModels, d.afterModels = map[string]agent.Tokens{}, map[string]agent.Tokens{}
 	d.model, d.effort, d.version, d.perm, d.plan, d.planKnown = "", "", "", "", false, false
 	d.failed, d.ending, d.turnErr = nil, false, ""
 }
@@ -598,6 +601,12 @@ func (d *Driver) waitReady(ctx context.Context) error {
 
 func (d *Driver) Detach() {
 	d.mu.Lock()
+	d.flushAfter()
+	if u, ok := buildTurnUsage(d.run, d.runModels, d.model, d.context); ok {
+		d.EmitLocked(u)
+		d.run = agent.Tokens{}
+		clear(d.runModels)
+	}
 	d.resetLocked()
 	d.w = nil
 	close(d.gone)
@@ -1253,6 +1262,7 @@ func (d *Driver) notification(f *frame) {
 			}
 			d.starting, d.started = false, ""
 			d.run = agent.Tokens{}
+			clear(d.runModels)
 			d.flushAfter()
 			d.move(agent.Running, input)
 		case "idle":
@@ -1540,13 +1550,21 @@ func (d *Driver) usage(raw json.RawMessage, own bool) {
 	if json.Unmarshal(raw, &v) != nil {
 		return
 	}
+	stepModel := cmp.Or(route(v.Message.Source.Provider, v.Message.Source.Model), d.model)
 	if u := v.Usage; u != nil {
 		// A subagent working on after the turn: its tokens are counted by themselves (flushAfter).
 		to := &d.run
+		byModel := &d.runModels
 		if !own && d.state == agent.Idle {
 			to = &d.after
+			byModel = &d.afterModels
 		}
 		*to = agent.Tokens{Input: to.Input + u.Input, Output: to.Output + u.Output, CacheRead: to.CacheRead + u.CacheRead, CacheWrite: to.CacheWrite + u.CacheWrite}
+		if *byModel == nil {
+			*byModel = map[string]agent.Tokens{}
+		}
+		cur := (*byModel)[stepModel]
+		(*byModel)[stepModel] = agent.Tokens{Input: cur.Input + u.Input, Output: cur.Output + u.Output, CacheRead: cur.CacheRead + u.CacheRead, CacheWrite: cur.CacheWrite + u.CacheWrite}
 		if own {
 			d.context = u.Input + u.CacheRead + u.CacheWrite
 		}
@@ -1687,6 +1705,34 @@ func (d *Driver) tellTasks() {
 	d.EmitLocked(agent.Tasks{Tasks: slices.Clone(t)})
 }
 
+func buildTurnUsage(total agent.Tokens, byModel map[string]agent.Tokens, fallbackModel string, ctxTokens int) (agent.TurnUsage, bool) {
+	if total == (agent.Tokens{}) {
+		return agent.TurnUsage{}, false
+	}
+	u := agent.TurnUsage{Tokens: total, Context: ctxTokens}
+	if len(byModel) > 0 {
+		multi := len(byModel) > 1
+		if !multi {
+			for m := range byModel {
+				if m != "" && m != fallbackModel {
+					multi = true
+				}
+			}
+		}
+		if multi {
+			models := make(map[string]agent.ModelUsage, len(byModel))
+			for m, tok := range byModel {
+				key := cmp.Or(m, fallbackModel)
+				cur := models[key]
+				cur.Tokens = agent.Tokens{Input: cur.Input + tok.Input, Output: cur.Output + tok.Output, CacheRead: cur.CacheRead + tok.CacheRead, CacheWrite: cur.CacheWrite + tok.CacheWrite}
+				models[key] = cur
+			}
+			u.Models = models
+		}
+	}
+	return u, true
+}
+
 // settled: the run is over. What it still asks is void.
 func (d *Driver) settled() {
 	d.withdraw(func(*ask) bool { return true })
@@ -1700,19 +1746,21 @@ func (d *Driver) settled() {
 	}
 	d.tellTasks()
 	d.starting, d.started = false, ""
-	if d.run != (agent.Tokens{}) {
-		d.EmitLocked(agent.TurnUsage{Tokens: d.run, Context: d.context})
+	if u, ok := buildTurnUsage(d.run, d.runModels, d.model, d.context); ok {
+		d.EmitLocked(u)
 	}
 	d.run = agent.Tokens{}
+	clear(d.runModels)
 	d.end(false)
 }
 
 // flushAfter counts what subagents spent while no turn ran here: as a turn's of their own, before
 // the next turn begins (or once one finished).
 func (d *Driver) flushAfter() {
-	if d.after != (agent.Tokens{}) {
-		d.EmitLocked(agent.TurnUsage{Tokens: d.after, Context: d.context})
+	if u, ok := buildTurnUsage(d.after, d.afterModels, d.model, d.context); ok {
+		d.EmitLocked(u)
 		d.after = agent.Tokens{}
+		clear(d.afterModels)
 	}
 }
 

@@ -412,6 +412,47 @@ func apiModels(ms []agent.Model) []api.Model {
 // quotaProbeEvery: an agent's quota is not asked again by a process of its own sooner than this.
 const quotaProbeEvery = time.Minute
 
+// RefreshSessionQuota refreshes the quota for session id: directly through id's live local
+// process when it is running, nil without spawning a local host CLI when id ran at another
+// computer, or via balance / RefreshQuota when idle locally.
+func (m *Manager) RefreshSessionQuota(ctx context.Context, id string) error {
+	h, err := m.get(id)
+	if err != nil {
+		if m.o.Store != nil {
+			if st, ferr := m.foreignState(id, nil); ferr == nil {
+				if st.Computer != "" || st.Agent == "" {
+					return nil
+				}
+				return m.RefreshQuota(ctx, st.Agent)
+			}
+		}
+		return err
+	}
+	h.mu.Lock()
+	machine, a, live := h.meta.Machine, h.meta.Agent, h.live && !h.starting
+	h.mu.Unlock()
+	if machine != "" {
+		return nil
+	}
+	if live {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.refreshQuota()
+		}()
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if h.refreshBalance(ctx) {
+		return nil
+	}
+	return m.RefreshQuota(ctx, a)
+}
+
 // RefreshQuota reads the quota of agent a now, asked for by someone looking at it (kumo,
 // 2026-12-04: the bars were as old as the last process): through a running process of each
 // login, as quotaLoop does; none running, a balance through a session's driver (dsh: no process

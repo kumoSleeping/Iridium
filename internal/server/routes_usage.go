@@ -153,8 +153,8 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	// Of people alone (one's own, or each person's for a manager): Only a person's whole ID, never
 	// an app's, whose rows a peer counts by the node (Via).
-	if used && (keep != nil || of.Channel != "" || of.ByChannel || r.URL.Query().Has("app")) {
-		refuse(w, fault.BadRequest, "scope=used is by day, hour or weekhour, with no node, channel or app")
+	if used && (keep != nil || of.Channel != "" || r.URL.Query().Has("app")) {
+		refuse(w, fault.BadRequest, "scope=used is by day, hour, weekhour or channel, with no node, channel or app")
 		return
 	}
 	var out api.Usage
@@ -255,11 +255,33 @@ func usageClock(r *http.Request) (*time.Location, int, error) {
 // (askedUsage). One not connected, or not answering in remoteWait, is in Missing, named in
 // Terminals.
 func (s *Server) usedUsage(ctx context.Context, ask sessions.UsageAsk) (api.Usage, error) {
-	out, err := s.askedUsage(ask, store.UsageOf{Terminals: s.ownUsage})
+	byChannel := ask.By == "channel"
+	localAsk := ask
+	if byChannel {
+		localAsk.By = ""
+	}
+	out, err := s.askedUsage(localAsk, store.UsageOf{Terminals: s.ownUsage, ByChannel: byChannel})
 	if err != nil {
 		return api.Usage{}, err
 	}
-	s.withFar(ctx, &out, s.linkedNodes(nil), ask, nil)
+	var may func(*sessions.Remote) bool
+	if byChannel {
+		ask.AllChannels = true
+		may = func(rm *sessions.Remote) bool { return rm.Gives(sessions.GivesChannelUsage) }
+	}
+	s.withFar(ctx, &out, s.linkedNodes(nil), ask, may)
+	if byChannel {
+		if out.Channels == nil {
+			out.Channels = map[string]string{}
+		}
+		for _, r := range out.Rows {
+			if _, done := out.Channels[r.Day]; !done && r.Day != "" {
+				if name := s.channelName(r.Day); name != "" {
+					out.Channels[r.Day] = name
+				}
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -323,6 +345,16 @@ func (s *Server) withFar(ctx context.Context, out *api.Usage, apps []string, ask
 			}
 			for id, w := range got[i].Terminals {
 				name(id, w, true)
+			}
+			if len(got[i].Channels) > 0 {
+				if out.Channels == nil {
+					out.Channels = map[string]string{}
+				}
+				for ch, title := range got[i].Channels {
+					if _, done := out.Channels[ch]; !done && title != "" {
+						out.Channels[ch] = title
+					}
+				}
 			}
 		}
 		w, ok := s.usageWho(app) // its rows' Node, or Missing

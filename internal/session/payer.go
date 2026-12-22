@@ -1,7 +1,10 @@
 package session
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
+	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -146,28 +149,170 @@ func (h *Hosted) tasksLocked(tasks []api.Task, replay bool) {
 // them. login: the login of from's the input said it came from (store.Input.Login), where Owner
 // knows none: counted to it, by from (another Iridium's caller there, of the link from:
 // docs/link.md "用量").
+// isAgentIdentity reports whether id is an agent's ("agent:<uuid>" or "<node>/agent:<uuid>"),
+// which must never be recorded as a terminal payer.
+func isAgentIdentity(id string) bool {
+	if strings.HasPrefix(id, ident.AgentPrefix) || ident.IsAgent(id) {
+		return true
+	}
+	_, rest, ok := ident.Split(id)
+	return ok && strings.HasPrefix(rest, ident.AgentPrefix)
+}
+
+func agentSessionID(self, id string) string {
+	if strings.HasPrefix(id, ident.AgentPrefix) {
+		return strings.TrimPrefix(id, ident.AgentPrefix)
+	}
+	if self != "" {
+		if sid, ok := ident.LocalSession(self, id); ok {
+			return sid
+		}
+	}
+	if _, sid, ok := ident.Session(id); ok {
+		return sid
+	}
+	return ""
+}
+
+// canonicalPayer unwraps multi-hop "<peerA>/<peerB>/<login>" identities so an already
+// node-qualified "<peerB>/<login>" is never double-prefixed, recording via = <peerA> instead.
+func (m *Manager) canonicalPayer(who, via string) (string, string) {
+	self := ""
+	if m.o.Store != nil {
+		self = m.o.Store.Node()
+	}
+	for {
+		first, rest, ok := ident.Split(who)
+		if !ok || !ident.ValidNode(first) || first == self {
+			break
+		}
+		second, tail, ok2 := ident.Split(rest)
+		if !ok2 || !ident.ValidNode(second) || tail == "" {
+			break
+		}
+		if via == "" {
+			via = first
+		}
+		who = rest
+	}
+	if via == "" {
+		via = m.usageVia(who)
+	}
+	return who, via
+}
+
+// traceHumanPayer traces an agent caller back to its human session/input initiator or api.SystemID.
+func (m *Manager) traceHumanPayer(id, from, login, input string) (string, string) {
+	self := ""
+	if m.o.Store != nil {
+		self = m.o.Store.Node()
+	}
+	if input != "" && m.o.Store != nil {
+		if p := m.o.Store.Payer(input); p != "" && !isAgentIdentity(p) {
+			return m.canonicalPayer(p, "")
+		}
+	}
+	visited := map[string]bool{}
+	trySession := func(sid string) (string, string, bool) {
+		for depth := 0; depth < 4 && sid != "" && !visited[sid]; depth++ {
+			visited[sid] = true
+			if m.o.Owner != nil {
+				if w, v := m.o.Owner(sid); w != "" && !isAgentIdentity(w) {
+					cw, cv := m.canonicalPayer(w, v)
+					return cw, cv, true
+				} else if isAgentIdentity(w) {
+					if next := agentSessionID(self, w); next != "" && !visited[next] {
+						sid = next
+						continue
+					}
+				}
+			}
+			if m.o.Store != nil {
+				if op := m.o.Store.Opener(sid); op != "" && !isAgentIdentity(op) {
+					cw, cv := m.canonicalPayer(op, "")
+					return cw, cv, true
+				}
+				if f, l, _, ok := m.o.Store.LastSource(sid); ok {
+					cand := api.Sender(f, l)
+					if cand != "" && !isAgentIdentity(cand) && cand != api.HostID && cand != api.SourceIridium && cand != "Iridium" {
+						cw, cv := m.canonicalPayer(cand, "")
+						return cw, cv, true
+					}
+					if next := agentSessionID(self, cand); next != "" && !visited[next] {
+						sid = next
+						continue
+					}
+				}
+			}
+			break
+		}
+		return "", "", false
+	}
+	if w, v, ok := trySession(id); ok {
+		return w, v
+	}
+	for _, cand := range []string{from, api.Sender(from, login)} {
+		if sid := agentSessionID(self, cand); sid != "" {
+			if w, v, ok := trySession(sid); ok {
+				return w, v
+			}
+		}
+	}
+	return api.SystemID, ""
+}
+
 func (m *Manager) payer(id, from, login, input string) (who, via string) {
+	if isAgentIdentity(from) || strings.HasPrefix(login, ident.AgentPrefix) || isAgentIdentity(api.Sender(from, login)) {
+		return m.traceHumanPayer(id, from, login, input)
+	}
 	iridium := from == api.HostID || from == api.SourceIridium || from == "Iridium" || from == ""
 	if input != "" && m.o.Store != nil && (iridium || m.paidFrom(input, from)) {
 		if p := m.o.Store.Payer(input); p != "" {
-			return p, m.usageVia(p)
+			if isAgentIdentity(p) {
+				return m.traceHumanPayer(id, p, "", input)
+			}
+			return m.canonicalPayer(p, "")
+		}
+	}
+	// Avoid double-prefixing an already node-qualified login ("<node>/<user>") arriving over Link
+	// peer `from` ("<peer>"): record terminal = "<node>/<user>", via = "<peer>".
+	if !iridium && login != "" {
+		if first, rest, ok := ident.Split(login); ok && ident.ValidNode(first) && rest != "" {
+			if first == from {
+				return ident.PersonOf(from, rest), m.usageVia(ident.PersonOf(from, rest))
+			}
+			w, v := m.canonicalPayer(login, from)
+			if isAgentIdentity(w) {
+				return m.traceHumanPayer(id, w, "", input)
+			}
+			return w, v
 		}
 	}
 	if m.o.Owner == nil {
-		return from, ""
+		w, v := m.canonicalPayer(api.Sender(from, login), "")
+		if isAgentIdentity(w) {
+			return api.SystemID, ""
+		}
+		return w, v
 	}
 	if !iridium {
-		if w, v := m.o.Owner(id); v != "" && (w == from || v == from) {
-			return w, v
+		if w, v := m.o.Owner(id); v != "" && (w == from || v == from) && !isAgentIdentity(w) {
+			return m.canonicalPayer(w, v)
 		}
 		who := api.Sender(from, login)
-		return who, m.usageVia(who)
+		if isAgentIdentity(who) {
+			return m.traceHumanPayer(id, who, "", input)
+		}
+		return m.canonicalPayer(who, "")
 	}
 	w, v := m.o.Owner(id)
+	if isAgentIdentity(w) {
+		return m.traceHumanPayer(id, w, "", input)
+	}
 	if w == "" {
 		return from, ""
 	}
-	return w, v
+	return m.canonicalPayer(w, v)
 }
 
 // usageVia is the app who (a whole ID) is counted by in usage, by its ID: another node (its
@@ -225,8 +370,34 @@ func (h *Hosted) recordUsage(e agent.TurnUsage, from, login, model, input string
 	var rows []row
 	if e.Before != nil && e.Total != nil {
 		for name, d := range e.Total.Since(e.Before) {
-			cost := d.CostUSD
-			rows = append(rows, row{name, d.Tokens, &cost})
+			var cost *float64
+			if d.CostUSD > 0 {
+				c := d.CostUSD
+				cost = &c
+			}
+			rows = append(rows, row{name, d.Tokens, cost})
+		}
+	} else if len(e.Models) > 0 {
+		names := make([]string, 0, len(e.Models))
+		for name := range e.Models {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			d := e.Models[name]
+			if d.Tokens == (agent.Tokens{}) {
+				continue
+			}
+			m := cmp.Or(name, model)
+			if m == "" && h.m.o.Store != nil {
+				m = h.m.o.Store.LastModel(h.id)
+			}
+			var cost *float64
+			if d.CostUSD > 0 {
+				c := d.CostUSD
+				cost = &c
+			}
+			rows = append(rows, row{m, d.Tokens, cost})
 		}
 	} else if e.Tokens != (agent.Tokens{}) {
 		if model == "" && h.m.o.Store != nil {

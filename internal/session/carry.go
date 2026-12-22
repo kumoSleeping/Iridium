@@ -504,6 +504,9 @@ func (m *Manager) Quota() api.Quota {
 		}
 		// A window kept from an earlier read, its reset time passed since, as it stands now.
 		a.Windows = agent.SettleQuota(a.Windows, a.PlanType != "" || a.Plan != "", now)
+		if agent.StaleDeadQuota(a, now) {
+			continue
+		}
 		if a.Windows == nil {
 			a.Windows = []api.QuotaWindow{} // a balance alone (dsh): none, not null
 		}
@@ -544,19 +547,61 @@ func (m *Manager) QuotaFor(a api.Agent, model string) *api.AgentQuota {
 	return nil
 }
 
-// QuotaOf is the windows of the session's agent and account, nil if none were read or another
-// account of its agent's is the one shown (Quota).
+// QuotaOf is the windows of the session's agent and account, nil if it ran at another computer,
+// none were read, or an idle session belongs to another account of its agent.
 func (m *Manager) QuotaOf(id string) (*api.AgentQuota, error) {
 	h, err := m.get(id)
 	if err != nil {
+		if m.o.Store != nil {
+			if st, ferr := m.foreignState(id, nil); ferr == nil {
+				if st.Computer != "" {
+					return nil, nil
+				}
+				return m.QuotaFor(st.Agent, st.Model), nil
+			}
+		} else if s, _, ok := m.found(id); ok {
+			if s.Computer != "" {
+				return nil, nil
+			}
+			return m.QuotaFor(s.Agent, ""), nil
+		}
 		return nil, err
 	}
 	h.mu.Lock()
-	k := h.quotaKeyLocked()
-	a, model := h.meta.Agent, h.model
+	machine := h.meta.Machine
+	a, model := h.meta.Agent, cmp.Or(h.model, h.meta.Model)
+	account, live := h.account, h.live
 	h.mu.Unlock()
+	if machine != "" {
+		return nil, nil
+	}
+	provider := ""
+	if info, _ := agents.Get(a); info.QuotaByProvider {
+		var ok bool
+		provider, _, ok = strings.Cut(model, "/")
+		if !ok || provider == "" {
+			return nil, nil
+		}
+	}
+	if live && account != "" {
+		m.quotaMu.Lock()
+		kept, ok := m.quota[quotaKey(a, provider, account)]
+		m.quotaMu.Unlock()
+		if ok {
+			out := kept.AgentQuota
+			out.Live = true
+			out.Windows = agent.SettleQuota(out.Windows, out.PlanType != "" || out.Plan != "", time.Now())
+			if out.Windows == nil {
+				out.Windows = []api.QuotaWindow{}
+			}
+			return &out, nil
+		}
+	}
 	q := m.QuotaFor(a, model)
-	if q == nil || quotaKey(q.Agent, "", q.Account) != k {
+	if q == nil {
+		return nil, nil
+	}
+	if account != "" && q.Account != "" && q.Account != account {
 		return nil, nil
 	}
 	return q, nil

@@ -5,21 +5,21 @@ import (
 	"time"
 )
 
-// QuotaUsage holds the tokens consumed on this executor in one hour by one source and model.
+// QuotaUsage holds the tokens consumed on this executor in one minute bucket by one source and model.
 type QuotaUsage struct {
 	At                          int64
 	Terminal, Via, Agent, Model string
 	Tokens                      int64
 }
 
-// QuotaUsageBetween groups one bounded read into hours aligned to the first bucket in the viewer's
-// time zone. Both hourly and daily quota windows can then use it without rounding a bucket twice.
+// QuotaUsageBetween groups one bounded read into 1-minute buckets aligned to start so exact
+// ResetsAt - span window boundaries never bleed pre-reset usage from earlier in the same hour.
 func (s *Store) QuotaUsageBetween(ctx context.Context, start, end int64) ([]QuotaUsage, error) {
-	hour := time.Hour.Milliseconds()
+	step := time.Minute.Milliseconds()
 	rows, err := s.db.QueryContext(ctx, `SELECT (at - ?) / ? AS bucket, terminal, via, agent, model,
 		SUM(input + output + cache_read + cache_write) FROM usage
 		WHERE at >= ? AND at <= ? AND IFNULL(machine, '') = ''
-		GROUP BY bucket, terminal, via, agent, model`, start, hour, start, end)
+		GROUP BY bucket, terminal, via, agent, model`, start, step, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +31,7 @@ func (s *Store) QuotaUsageBetween(ctx context.Context, start, end int64) ([]Quot
 		if err := rows.Scan(&bucket, &r.Terminal, &r.Via, &r.Agent, &r.Model, &r.Tokens); err != nil {
 			return nil, err
 		}
-		r.At = start + bucket*hour
+		r.At = start + bucket*step
 		out = append(out, r)
 	}
 	return out, rows.Err()

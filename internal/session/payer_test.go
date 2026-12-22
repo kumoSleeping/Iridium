@@ -187,3 +187,64 @@ func TestRecordUsageFallbackModel(t *testing.T) {
 		t.Fatalf("fallback model = %q, want gpt-6.2-astra", u[1].Model)
 	}
 }
+
+func TestPayerRejectsAgentTerminalAndUnwrapsMultiHop(t *testing.T) {
+	t.Parallel()
+	const (
+		peerA = "aaaaaaaaaaaaaaaa"
+		peerB = "bbbbbbbbbbbbbbbb"
+	)
+	m := &Manager{o: Options{Owner: func(id string) (string, string) {
+		switch id {
+		case "human-owned":
+			return "kumo", ""
+		case "agent-owned":
+			return "agent:12345678-1234-1234-1234-1234567890ab", ""
+		case "multihop-owned":
+			return peerA + "/" + peerB + "/alice", ""
+		}
+		return "", ""
+	}}}
+
+	// 1. Direct or owner agent:<uuid> never lands in terminal: falls back to human owner or SystemID.
+	if got, via := m.payer("human-owned", "agent:11111111-2222-3333-4444-555555555555", "", ""); got != "kumo" || via != "" {
+		t.Fatalf("agent caller on human session: got (%q, %q), want (kumo, \"\")", got, via)
+	}
+	if got, via := m.payer("agent-owned", peerA+"/agent:11111111-2222-3333-4444-555555555555", "", ""); got != api.SystemID || via != "" {
+		t.Fatalf("qualified agent caller with agent owner: got (%q, %q), want (%q, \"\")", got, via, api.SystemID)
+	}
+
+	// 2. Multi-hop <peerA>/<peerB>/<login> unwraps to terminal=<peerB>/<login>, via=<peerA>.
+	if got, via := m.payer("s-any", peerA, peerB+"/alice", ""); got != peerB+"/alice" || via != peerA {
+		t.Fatalf("multi-hop login via peerA: got (%q, %q), want (%q, %q)", got, via, peerB+"/alice", peerA)
+	}
+	if got, via := m.payer("multihop-owned", "", "", ""); got != peerB+"/alice" || via != peerA {
+		t.Fatalf("multi-hop owner: got (%q, %q), want (%q, %q)", got, via, peerB+"/alice", peerA)
+	}
+
+	// 3. Per-model TurnUsage.Models writes distinct usage rows per subagent model instead of parent model.
+	r := newRig(t, nil)
+	id, err := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd}, api.SourceIridium)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.m.mu.Lock()
+	h := r.m.hosted[id]
+	h.model = "claude-opus-4-6"
+	r.m.mu.Unlock()
+	h.recordUsage(agent.TurnUsage{
+		Tokens: agent.Tokens{Input: 1100, Output: 250},
+		Models: map[string]agent.ModelUsage{
+			"claude-opus-4-6":   {Tokens: agent.Tokens{Input: 1000, Output: 200}},
+			"claude-haiku-4-5":  {Tokens: agent.Tokens{Input: 100, Output: 50}},
+		},
+	}, "kumo", "", "", "")
+	rows := r.usageOf(2)
+	gotModels := map[string]int{}
+	for _, row := range rows {
+		gotModels[row.Model] = row.Input + row.Output
+	}
+	if gotModels["claude-opus-4-6"] != 1200 || gotModels["claude-haiku-4-5"] != 150 {
+		t.Fatalf("per-model usage rows = %+v", gotModels)
+	}
+}

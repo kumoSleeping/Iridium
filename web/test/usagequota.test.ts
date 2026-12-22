@@ -43,6 +43,22 @@ describe("shares", () => {
     expect(shares("claude", window, u, known, [], now, "jp")).toEqual([["phone", 20], [OTHER, 40]]);
     expect(shares("claude", window, u, known, [], now, "idle")).toEqual([[OTHER, 60]]);
   });
+
+  test("weights shares by costUsd when priced and matches Orchestrator to Gemini", () => {
+    const u: Usage = {
+      days: ["2026-12-08T12"],
+      terminals: {},
+      rows: [
+        // kumo: 100k cheap cached tokens costing $0.20; phone: 20k output-heavy tokens costing $1.80.
+        { day: "2026-12-08T12", terminal: "kumo", agent: "agy", model: "Orchestrator (Neon)", turns: 1, input: 1000, output: 0, cacheRead: 99000, cacheWrite: 0, costUsd: 0.2 },
+        { day: "2026-12-08T12", terminal: "phone", agent: "agy", model: "gemini-3.1-pro", turns: 1, input: 10000, output: 10000, cacheRead: 0, cacheWrite: 0, costUsd: 1.8 },
+      ],
+    };
+    const got = shares("agy", { group: "daily", model: "Gemini", percent: 50, resetsAt: now + 6 * H }, u, known, ["kumo", "phone"], now);
+    expect(got.map(([id]) => id)).toEqual(["kumo", "phone"]);
+    expect(got[0]![1]).toBeCloseTo(5, 5);
+    expect(got[1]![1]).toBeCloseTo(45, 5);
+  });
 });
 
 describe("showCreditsInline", () => {

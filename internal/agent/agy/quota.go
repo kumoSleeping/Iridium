@@ -207,9 +207,44 @@ func windowsOf(sum quotaSummary) []api.QuotaWindow {
 			out = append(out, w)
 		}
 	}
-	// By group, the five hours ("session") before the week, as Claude's.
+	// Native primary family ("Gemini") first, then active 3P families, then unactivated 0%
+	// zero-reset 3P buckets; within each family, short window ("session") before "weekly".
+	activeFamily := map[string]bool{}
+	for _, w := range out {
+		if w.Percent > 0 || w.ResetsAt > 0 {
+			activeFamily[w.Model] = true
+		}
+	}
+	familyRank := func(m string) int {
+		if m == "Gemini" || strings.HasPrefix(m, "Gemini ") {
+			return 0
+		}
+		if activeFamily[m] {
+			return 1
+		}
+		return 2
+	}
+	groupRank := func(g string) int {
+		switch g {
+		case "session":
+			return 0
+		case "daily":
+			return 1
+		case "weekly":
+			return 2
+		case "monthly":
+			return 3
+		default:
+			return 4
+		}
+	}
 	slices.SortStableFunc(out, func(a, b api.QuotaWindow) int {
-		return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.Group, b.Group))
+		return cmp.Or(
+			cmp.Compare(familyRank(a.Model), familyRank(b.Model)),
+			cmp.Compare(a.Model, b.Model),
+			cmp.Compare(groupRank(a.Group), groupRank(b.Group)),
+			cmp.Compare(a.Group, b.Group),
+		)
 	})
 	return out
 }

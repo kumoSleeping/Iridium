@@ -131,13 +131,14 @@ type Driver struct {
 	waiting []string
 	asks    []api.Ask
 	tools   map[string]string // started, not ended: their names
-	reply   string
-	turnErr string // why the run's last model call failed (stopReason error); "" it did not
-	run     agent.Tokens
-	cost    float64
-	priced  bool
-	context int
-	compact bool // a compaction began while idle: it is the turn
+	reply     string
+	turnErr   string // why the run's last model call failed (stopReason error); "" it did not
+	run       agent.Tokens
+	runModels map[string]agent.ModelUsage
+	cost      float64
+	priced    bool
+	context   int
+	compact   bool // a compaction began while idle: it is the turn
 }
 
 func New(o Options) *Driver {
@@ -154,6 +155,7 @@ func (d *Driver) reset() {
 	d.state = agent.Idle
 	d.starting, d.startedBy, d.waiting, d.asks = false, "", nil, nil
 	d.reply, d.run, d.cost, d.priced, d.context, d.compact, d.turnErr = "", agent.Tokens{}, 0, false, 0, false, ""
+	d.runModels = map[string]agent.ModelUsage{}
 	d.effort, d.model, d.session = "", "", ""
 }
 
@@ -308,6 +310,9 @@ func (d *Driver) modeNow() string {
 
 func (d *Driver) Detach() {
 	d.mu.Lock()
+	if u, ok := d.takeTurnUsageLocked(); ok {
+		d.EmitLocked(u)
+	}
 	d.resetLocked()
 	d.w = nil
 	d.DrainLocked()
@@ -764,6 +769,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 			return nil
 		}
 		d.run, d.cost, d.priced = agent.Tokens{}, 0, false
+		clear(d.runModels)
 		d.move(agent.Running, input)
 	case "message_start":
 		// Your message joins the conversation, in the order written. One fed again joined before.
@@ -911,19 +917,30 @@ func (d *Driver) message(m *record) {
 	default:
 		d.turnErr = ""
 	}
+	stepModel := d.model
 	if msg.Provider != "" && msg.Model != "" {
-		if model := msg.Provider + "/" + msg.Model; model != d.model {
-			d.model = model
-			d.EmitLocked(agent.Started{Session: d.session, Model: model})
+		stepModel = msg.Provider + "/" + msg.Model
+		if stepModel != d.model {
+			d.model = stepModel
+			d.EmitLocked(agent.Started{Session: d.session, Model: stepModel})
 		}
 	}
 	if u := msg.Usage; u != nil {
 		d.run = agent.Tokens{Input: d.run.Input + u.Input, Output: d.run.Output + u.Output, CacheRead: d.run.CacheRead + u.CacheRead, CacheWrite: d.run.CacheWrite + u.CacheWrite}
 		d.context = u.Input + u.CacheRead + u.CacheWrite
+		var stepCost float64
 		if u.Cost != nil {
-			d.cost += u.Cost.Total
+			stepCost = u.Cost.Total
+			d.cost += stepCost
 			d.priced = true
 		}
+		if d.runModels == nil {
+			d.runModels = map[string]agent.ModelUsage{}
+		}
+		cur := d.runModels[stepModel]
+		cur.Tokens = agent.Tokens{Input: cur.Input + u.Input, Output: cur.Output + u.Output, CacheRead: cur.CacheRead + u.CacheRead, CacheWrite: cur.CacheWrite + u.CacheWrite}
+		cur.CostUSD += stepCost
+		d.runModels[stepModel] = cur
 	}
 	var items []struct {
 		Type string `json:"type"`
@@ -942,6 +959,29 @@ func (d *Driver) message(m *record) {
 	}
 }
 
+func (d *Driver) takeTurnUsageLocked() (agent.TurnUsage, bool) {
+	if d.run == (agent.Tokens{}) {
+		d.cost, d.priced = 0, false
+		clear(d.runModels)
+		return agent.TurnUsage{}, false
+	}
+	u := agent.TurnUsage{Tokens: d.run, Context: d.context}
+	if d.priced {
+		c := d.cost
+		u.CostUSD = &c
+	}
+	if len(d.runModels) > 1 {
+		models := make(map[string]agent.ModelUsage, len(d.runModels))
+		for k, v := range d.runModels {
+			models[cmp.Or(k, d.model)] = v
+		}
+		u.Models = models
+	}
+	d.run, d.cost, d.priced = agent.Tokens{}, 0, false
+	clear(d.runModels)
+	return u, true
+}
+
 // settled: the turn ends only here. pi withdraws nothing when a run is aborted: what it still
 // asks is void.
 func (d *Driver) settled() {
@@ -954,15 +994,9 @@ func (d *Driver) settled() {
 	}
 	d.tools = map[string]string{}
 	d.starting = false
-	if d.run != (agent.Tokens{}) {
-		u := agent.TurnUsage{Tokens: d.run, Context: d.context}
-		if d.priced {
-			c := d.cost
-			u.CostUSD = &c
-		}
+	if u, ok := d.takeTurnUsageLocked(); ok {
 		d.EmitLocked(u)
 	}
-	d.run, d.cost, d.priced = agent.Tokens{}, 0, false
 	d.end(false)
 }
 

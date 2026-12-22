@@ -818,3 +818,88 @@ func TestSendImages(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeSkipsThreadStartAndDetachFlushesInFlightUsage(t *testing.T) {
+	var mu sync.Mutex
+	var events []agent.Event
+	writes := make(chan map[string]any, 16)
+	d := New(Options{
+		Emit:     func(e agent.Event) { mu.Lock(); events = append(events, e); mu.Unlock() },
+		IDPrefix: "probe-",
+		Logf:     t.Logf,
+	})
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
+	if _, err := d.Spawn(agent.SpawnOptions{Session: "p1", Cwd: "/w", Env: []string{"PATH=" + bin, "CODEX_HOME=" + bin}, Program: "codex", Probe: true}); err != nil {
+		t.Fatal(err)
+	}
+	var methods []string
+	d.Attach(func(b []byte) error {
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		if s, _ := m["method"].(string); s != "" {
+			mu.Lock()
+			methods = append(methods, s)
+			mu.Unlock()
+		}
+		writes <- m
+		return nil
+	}, 1)
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case req := <-writes:
+				method, _ := req["method"].(string)
+				id, _ := req["id"].(string)
+				switch method {
+				case "initialize":
+					d.Feed([]byte(`{"id":"`+id+`","result":{}}`), false)
+				case "model/list":
+					d.Feed([]byte(`{"id":"`+id+`","result":{"data":[{"id":"gpt-5.3-codex","displayName":"GPT-5.3-Codex","isDefault":true}]}}`), false)
+				case "account/rateLimits/read":
+					d.Feed([]byte(`{"id":"`+id+`","result":{"rateLimits":{"planType":"pro","primary":{"usedPercent":42,"windowDurationMins":10080,"resetsAt":1890000000}}}}`), false)
+				}
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	u, err := d.Quota(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Answer Quota's fresh account/rateLimits/read call if issued.
+	mu.Lock()
+	sawThreadStart := slices.Contains(methods, "thread/start")
+	mu.Unlock()
+	if sawThreadStart {
+		t.Fatalf("probe unexpectedly called thread/start: methods=%v", methods)
+	}
+	if u.Plan != "pro" || len(u.Windows) != 1 || u.Windows[0].Percent != 42 {
+		t.Fatalf("probe quota = %+v", u)
+	}
+
+	// Simulate in-flight turn usage before Detach(): must flush non-zero TurnUsage.
+	d.mu.Lock()
+	d.run = agent.Tokens{Input: 900, Output: 150, CacheRead: 300}
+	d.runByModel = map[string]agent.Tokens{"gpt-5.3-codex-spark": {Input: 900, Output: 150, CacheRead: 300}}
+	d.mu.Unlock()
+	d.Detach()
+	mu.Lock()
+	defer mu.Unlock()
+	var flushed []agent.TurnUsage
+	for _, ev := range events {
+		if tu, ok := ev.(agent.TurnUsage); ok {
+			flushed = append(flushed, tu)
+		}
+	}
+	if len(flushed) != 1 || flushed[0].Tokens.Input != 900 || flushed[0].Models["gpt-5.3-codex-spark"].Tokens.Output != 150 {
+		t.Fatalf("detach flushed TurnUsage = %+v", flushed)
+	}
+}

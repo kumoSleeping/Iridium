@@ -309,27 +309,17 @@ export const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : 
 /** using: what the session names the model it uses (chat.tsx): a window of one model shows only
  *  where that model is in use. machine: one that ran at another computer (before 2026-12-04):
  *  no account's bars are its own. */
-/** The small bars' rows: always two, so every agent's picture is as high (kumo, 2026-12-08: as
- *  Claude's); a row of several windows splits its width into shorter bars side by side. The
- *  agent's own windows (no model) a row, each model's windows a row (Claude's 5 小时 and 7 天,
- *  then its Fable week; Antigravity's two families, each its 5 小时 and week); more than two such,
- *  the first a row and the rest the other; one only, its windows halved. Every window shown. */
-export function barRows<W extends { group: string; model?: string }>(windows: W[]): W[][] {
-  // Keep the short window separate even if only part of a monthly plan was reported.
-  if (windows.some((w) => w.group === "monthly")) {
-    return [windows.filter((w) => w.group === "session"), windows.filter((w) => w.group !== "session")];
-  }
-  if (windows.length === 1) return windows[0]!.group === "session" ? [windows, []] : [[], windows];
-  if (windows.length <= 2) return [windows.slice(0, 1), windows.slice(1, 2)];
-  const by = new Map<string, W[]>();
-  for (const w of windows) by.set(w.model ?? "", [...(by.get(w.model ?? "") ?? []), w]);
-  // The agent's own first, then the models in their order.
-  const groups = [...by.entries()].sort(([a], [b]) => Number(a !== "") - Number(b !== "")).map(([, ws]) => ws);
-  if (groups.length === 1) {
-    const half = Math.ceil(windows.length / 2);
-    return [windows.slice(0, half), windows.slice(half)];
-  }
-  return [groups[0]!, groups.slice(1).flat()];
+const SHORT_QUOTA_GROUPS = new Set(["session", "daily", "five_hour", "5h", "1d"]);
+
+/** The small bars' rows (docs/前端设计规范.md:14): at most two stacked full-width bars — row 0 for
+ *  short windows (5-hour / daily) and row 1 for long windows (weekly / monthly), each taking the
+ *  most-used window of its duration across model families (never a split 2×2 grid). */
+export function barRows<W extends { group: string; model?: string; percent?: number }>(windows: readonly W[]): [W[], W[]] {
+  const short: W[] = [];
+  const long: W[] = [];
+  for (const w of windows) (SHORT_QUOTA_GROUPS.has(w.group) ? short : long).push(w);
+  const peak = (ws: W[]): W[] => (ws.length ? [ws.reduce((best, w) => ((w.percent ?? 0) > (best.percent ?? 0) ? w : best))] : []);
+  return [peak(short), peak(long)];
 }
 
 /** The small bars of windows (the phone's row under the composer, a computer's row in the usage,
@@ -491,8 +481,9 @@ export function QuotaBars({ agent, machine, session, usageAt, live, using, open,
   // Pressed (a hold or the right button begins so): the usage it opens asked for ahead.
   const usageAhead = () => void (quota && usage && import("../usage").then((m) => m.usageAhead(usageAt)).catch(() => {}));
   const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), usageAhead(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
-  const q = machine ? undefined : quota?.agents[0];
-  const windows = (q ? currentWindows(q) : []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
+  const q = machine || !quota ? undefined : quotaFor(quota.agents, agent, using);
+  const allWindows = q ? currentWindows(q) : [];
+  const windows = allWindows.filter((w) => windowFor(w, using, allWindows)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
   const balance = q?.balance ?? [];
   const credits = q?.credits && q.credits.remaining > 0 ? q.credits : undefined;
@@ -562,7 +553,7 @@ export function CardQuotaBars({ agent, using, local, picked, phone }: { agent: A
   useMinute();
   const q = quotaFor(quotaRead(useQuota(undefined, undefined, local)), agent, using);
   if (!local || !q) return null;
-  const windows = q.windows.filter((w) => windowFor(w, using));
+  const windows = q.windows.filter((w) => windowFor(w, using, q.windows));
   const balance = q.balance ?? [];
   if (!windows.length && !balance.length) return null;
   const { stale } = quotaAge(q, false);
@@ -633,11 +624,12 @@ export function useSessionQuota(agent: Agent, machine: string | undefined, sessi
   const qc = useQueryClient();
   // Only subscribe when already cached or in flight (same pattern as AgentCard's self-wake row:
   // never fetch fresh from inside a popup).
-  const entry = qc.getQueryCache().find({ queryKey: sessionQuotaQ(session, model).queryKey, exact: true });
+  const entry = qc.getQueryCache().find({ queryKey: sessionQuotaQ(session).queryKey, exact: true });
   const ready = !!entry && (entry.state.data !== undefined || entry.state.fetchStatus === "fetching");
   const quota = useQuota(session, model, !machine && ready);
   const q = machine || !quota ? undefined : quotaFor(quota.agents, agent, using);
-  const windows = (q ? currentWindows(q) : []).filter((w) => windowFor(w, using));
+  const allWindows = q ? currentWindows(q) : [];
+  const windows = allWindows.filter((w) => windowFor(w, using, allWindows));
   const balance = q?.balance ?? [];
   const credits = q?.credits && q.credits.remaining > 0 ? q.credits : undefined;
   if (!q || (!windows.length && !balance.length && !credits)) return undefined;
@@ -752,7 +744,7 @@ export function AccountsQuota({ className, agent }: { className?: string; agent?
 }
 
 /** An amount in its currency: ¥9.83, $1.20. */
-const money = (currency: string, n: number) => {
+export const money = (currency: string, n: number) => {
   try {
     return n.toLocaleString(document.documentElement.lang || undefined, { style: "currency", currency, currencyDisplay: "narrowSymbol" });
   } catch {

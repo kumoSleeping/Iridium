@@ -118,6 +118,7 @@ type HomeDay struct {
 type HomeWindow struct {
 	Agent    Agent   `json:"agent"`
 	Provider string  `json:"provider,omitempty"`
+	Node     string  `json:"node,omitempty"`
 	Group    string  `json:"group"`
 	Model    string  `json:"model,omitempty"`
 	Percent  float64 `json:"percent"`

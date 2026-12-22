@@ -137,7 +137,7 @@ function Quotas({ has }: { has: Has }) {
               {[providerName(q.provider) || agentName(q.agent), q.account].filter(Boolean).join("  ")}
             </span>
           </div>
-          <QuotaDetail q={q} windows={q.windows} live />
+          <QuotaDetail q={q} windows={q.windows} live={q.live} />
         </div>
       ))}
     </>

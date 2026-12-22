@@ -55,10 +55,39 @@ var (
 	dated   = regexp.MustCompile(`-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$`)
 )
 
+// modelAliases normalizes internal/CLI model slugs to their canonical models.dev names.
+var modelAliases = map[string]string{
+	"gemini-4-helium":               "gemini-helium",
+	"gemini-pro-orchestrator-neon":  "gemini-4-neon",
+	"orchestrator-neon":             "gemini-4-neon",
+	"gemini-pro-orchestrator-carbon": "gemini-4-carbon",
+	"gemini-pro-orchestrator":       "gemini-4-carbon",
+	"orchestrator-carbon":           "gemini-4-carbon",
+	"gemini-pro-orchestrator-argon": "gemini-4-argon",
+	"orchestrator-argon":            "gemini-4-argon",
+}
+
 // norm is a name for matching: lower case, words joined by "-" ("DeepSeek V4.1 Flash 1017":
 // deepseek-v4-1-flash-1017).
 func norm(s string) string {
 	return strings.Trim(nonWord.ReplaceAllString(strings.ToLower(s), "-"), "-")
+}
+
+func stripVariant(model string) string {
+	if i := strings.IndexAny(model, "@:"); i >= 0 {
+		model = model[:i]
+	}
+	return model
+}
+
+func canonicalSlug(b string) string {
+	if a, ok := modelAliases[b]; ok {
+		return a
+	}
+	if strings.HasPrefix(b, "gemini-pro-orchestrator-") {
+		return "gemini-4-carbon"
+	}
+	return b
 }
 
 // bare is a model as its maker names it: no route before it, no variant after it
@@ -67,10 +96,7 @@ func bare(model string) string {
 	if i := strings.LastIndexByte(model, '/'); i >= 0 {
 		model = model[i+1:]
 	}
-	if i := strings.IndexAny(model, "@:"); i >= 0 {
-		model = model[:i]
-	}
-	return norm(model)
+	return norm(stripVariant(model))
 }
 
 func maker(b string) string {
@@ -146,24 +172,74 @@ func (c *Catalog) set(s saved) {
 	c.mu.Unlock()
 }
 
-// Rates is the model's maker's list price for it; false when the maker or the model is not known.
+func lookupIn(m map[string]Rates, slug string) (Rates, bool) {
+	if len(m) == 0 || slug == "" {
+		return Rates{}, false
+	}
+	try := func(k string) (Rates, bool) {
+		if r, ok := m[k]; ok {
+			return r, true
+		}
+		if d := dated.ReplaceAllString(k, ""); d != k {
+			if r, ok := m[d]; ok {
+				return r, true
+			}
+		}
+		return Rates{}, false
+	}
+	for _, cand := range []string{slug, canonicalSlug(slug)} {
+		if cand == "" {
+			continue
+		}
+		if r, ok := try(cand); ok {
+			return r, true
+		}
+		base := dated.ReplaceAllString(cand, "")
+		if trimmed, ok := strings.CutSuffix(base, "-spark"); ok && trimmed != "" {
+			if r, ok := try(trimmed); ok {
+				return r, true
+			}
+			if a := canonicalSlug(trimmed); a != trimmed {
+				if r, ok := try(a); ok {
+					return r, true
+				}
+			}
+		}
+	}
+	return Rates{}, false
+}
+
+// Rates is the model's list price: first by explicit provider/model across all models.dev
+// providers, then falling back to the model's own maker; false when neither is known.
 func (c *Catalog) Rates(model string) (Rates, bool) {
 	if c == nil {
 		return Rates{}, false
 	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if prov, rest, ok := strings.Cut(model, "/"); ok && prov != "" && rest != "" {
+		pm := c.index[norm(prov)]
+		if pm == nil {
+			pm = c.index[strings.ToLower(strings.TrimSpace(prov))]
+		}
+		if pm != nil {
+			for _, slug := range []string{norm(stripVariant(rest)), bare(rest)} {
+				if r, ok := lookupIn(pm, slug); ok {
+					return r, true
+				}
+			}
+		}
+	}
 	b := bare(model)
-	p := maker(b)
+	cb := canonicalSlug(b)
+	p := maker(cb)
+	if p == "" {
+		p = maker(b)
+	}
 	if p == "" {
 		return Rates{}, false
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	m := c.index[p]
-	if r, ok := m[b]; ok {
-		return r, true
-	}
-	r, ok := m[dated.ReplaceAllString(b, "")]
-	return r, ok
+	return lookupIn(c.index[p], b)
 }
 
 // Cost is the tokens' cost at the model's list price; false when it has none.
@@ -227,8 +303,8 @@ func (c *Catalog) Fetch(ctx context.Context) error {
 	return nil
 }
 
-// parse reads models.dev's api.json: of each maker its models' base prices (a missing cache
-// price is the input's: the maker bills those tokens as input).
+// parse reads models.dev's api.json across all providers (a missing cache_read defaults to 0.1x
+// input rather than 1.0x input; a missing cache_write defaults to 1.0x input).
 func parse(r io.Reader) (saved, error) {
 	var all map[string]struct {
 		Models map[string]struct {
@@ -245,20 +321,18 @@ func parse(r io.Reader) (saved, error) {
 	if err := json.NewDecoder(r).Decode(&all); err != nil {
 		return saved{}, fmt.Errorf("models.dev: %w", err)
 	}
-	wanted := map[string]bool{}
-	for _, m := range makers {
-		wanted[m.provider] = true
-	}
 	s := saved{Providers: map[string][]entry{}}
 	for p, v := range all {
-		if !wanted[p] {
+		key := norm(p)
+		if key == "" {
 			continue
 		}
 		for id, m := range v.Models {
 			if m.Cost == nil || m.Cost.Input == nil || m.Cost.Output == nil {
 				continue
 			}
-			r := Rates{Input: *m.Cost.Input, Output: *m.Cost.Output, CacheRead: *m.Cost.Input, CacheWrite: *m.Cost.Input}
+			in := *m.Cost.Input
+			r := Rates{Input: in, Output: *m.Cost.Output, CacheRead: 0.1 * in, CacheWrite: in}
 			if m.Cost.CacheRead != nil {
 				r.CacheRead = *m.Cost.CacheRead
 			}
@@ -268,11 +342,11 @@ func parse(r io.Reader) (saved, error) {
 			if m.ID != "" {
 				id = m.ID
 			}
-			s.Providers[p] = append(s.Providers[p], entry{ID: id, Name: m.Name, Rates: r})
+			s.Providers[key] = append(s.Providers[key], entry{ID: id, Name: m.Name, Rates: r})
 		}
 	}
 	if len(s.Providers) == 0 {
-		return saved{}, fmt.Errorf("models.dev: no known maker in the catalogue")
+		return saved{}, fmt.Errorf("models.dev: no priced provider in the catalogue")
 	}
 	return s, nil
 }

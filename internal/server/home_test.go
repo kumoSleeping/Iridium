@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -149,5 +152,99 @@ func TestHomeIncludesFarUsage(t *testing.T) {
 	}
 	if wantE := time.Now().In(time.FixedZone("", 50400)).Format(time.DateOnly); len(hEast.Days) != 7 || hEast.Days[6].Day != wantE {
 		t.Fatalf("offset +14h: %+v, want today %s", hEast.Days, wantE)
+	}
+}
+
+func TestHomeMergesPeerQuotaAndUpgradeNormalizesMultiHop(t *testing.T) {
+	t.Parallel()
+	startQuota := func(qs ...api.AgentQuota) *live {
+		s, cfg, work := setupWith(t, func(o *session.Options) {
+			b, err := json.Marshal(qs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(o.Config.StatePath(), "quota.json"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return serveLive(t, s, cfg, work, nil)
+	}
+	now := time.Now().UnixMilli()
+	future := now + 2*3600_000
+	peerB := startQuota(api.AgentQuota{
+		Agent:    api.AgentCodex,
+		PlanType: "pro",
+		Windows:  []api.QuotaWindow{{Group: "weekly", Percent: 100, ResetsAt: future}},
+		At:       now,
+	})
+	hubNode := startQuota(api.AgentQuota{
+		Agent:    api.AgentCodex,
+		PlanType: "pro",
+		Windows:  []api.QuotaWindow{{Group: "weekly", Percent: 0, ResetsAt: future}},
+		At:       now - 60_000,
+	})
+	_, _ = pairBoth(t, peerB, hubNode)
+
+	var h api.Home
+	hubNode.want(200, "web", "GET", "/v1/internal/home", nil, &h)
+	// Dead local 0% codex must not mask peerB's 100% codex window on Home.
+	var sawPeer100, sawDeadLocal0 bool
+	for _, w := range h.Quota {
+		if w.Agent == api.AgentCodex {
+			if w.Node == peerB.s.self && w.Percent == 100 {
+				sawPeer100 = true
+			}
+			if w.Node == "" && w.Percent == 0 {
+				sawDeadLocal0 = true
+			}
+		}
+	}
+	if !sawPeer100 || sawDeadLocal0 {
+		t.Fatalf("home quota = %+v, want peer 100%% without dead local 0%%", h.Quota)
+	}
+
+	// Local AddUsage invalidates homeCache immediately so the next GET /v1/internal/home sees new tokens.
+	before := h.Days[6].Tokens
+	if err := hubNode.s.st.AddUsage(store.Usage{At: now, Terminal: hubNode.s.personID(hubNode.s.meID()), Agent: "codex", Model: "gpt-5.3-codex", Input: 777}); err != nil {
+		t.Fatal(err)
+	}
+	var hAfter api.Home
+	hubNode.want(200, "web", "GET", "/v1/internal/home", nil, &hAfter)
+	if hAfter.Days[6].Tokens != before+777 {
+		t.Fatalf("home cache stale after AddUsage: got %d, want %d", hAfter.Days[6].Tokens, before+777)
+	}
+
+	// Multi-hop upgrade collapses <peerA>/<peerB>/alice -> terminal=<peerB>/alice, via=<peerA>,
+	// while preserving local Bot logins <self>/<botApp>/<botLogin>.
+	bot := hubNode.newApp("bot")
+	localBotLogin := hubNode.s.self + "/" + bot.App.ID + "/u1"
+	const peerC = "cccccccccccccccc"
+	multiHop := peerB.s.self + "/" + peerC + "/alice"
+	for _, row := range []store.Usage{
+		{At: now, Terminal: multiHop, Agent: "codex", Model: "m-hop", Input: 11},
+		{At: now, Terminal: localBotLogin, Via: bot.App.ID, Agent: "codex", Model: "m-bot", Input: 22},
+	} {
+		if err := hubNode.s.st.AddUsage(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := hubNode.s.upgradeNormalizeMultiHopUsage(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := hubNode.s.st.UsageSince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawNormalized, sawBotPreserved bool
+	for _, r := range rows {
+		if r.Model == "m-hop" && r.Terminal == peerC+"/alice" && r.Via == peerB.s.self {
+			sawNormalized = true
+		}
+		if r.Model == "m-bot" && r.Terminal == localBotLogin {
+			sawBotPreserved = true
+		}
+	}
+	if !sawNormalized || !sawBotPreserved {
+		t.Fatalf("after multi-hop upgrade: normalized=%v botPreserved=%v rows=%+v", sawNormalized, sawBotPreserved, rows)
 	}
 }

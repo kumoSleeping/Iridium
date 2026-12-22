@@ -774,6 +774,8 @@ var schema = []string{
 	ALTER TABLE web_sessions DROP COLUMN fails;
 	ALTER TABLE web_sessions DROP COLUMN renew_locked_until;
 	UPDATE web_sessions SET via = '' WHERE via = 'renew';`,
+	// 110: index usage(session, at) for fast startup per-session token/model queries.
+	`CREATE INDEX IF NOT EXISTS usage_session ON usage(session, at);`,
 }
 
 // steps run in Go after the migration of their version, in the same transaction.
@@ -798,7 +800,8 @@ type Store struct {
 	// faces: the faces as Faces read them at once, kept till one changes (faces.go).
 	faces faceCache
 	// Names can be assigned and released outside the channel service.
-	nameRevision atomic.Uint64
+	nameRevision  atomic.Uint64
+	usageRevision atomic.Uint64
 	// overlay is Overlay's query, parsed once: a session's state asks for it, many times a
 	// request, and its parse was a fifth of the daemon's work in the server's tests.
 	overlay *sql.Stmt
@@ -1413,7 +1416,18 @@ func (s *Store) AddUsage(u Usage) error {
 	}
 	_, err := s.db.Exec(`INSERT INTO usage (at, terminal, via, session, machine, channel, agent, model, input, output, cache_read, cache_write, cost_usd, source, term) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		u.At, u.Terminal, u.Via, u.Session, u.Machine, u.Channel, u.Agent, u.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostUSD, u.Source, u.Term)
+	if err == nil {
+		s.usageRevision.Add(1)
+	}
 	return err
+}
+
+// UsageRevision increments whenever usage rows are added or rewritten locally.
+func (s *Store) UsageRevision() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.usageRevision.Load()
 }
 
 // SessionInput is a session's input tokens over its usage rows: not cached, read from the cache,
@@ -1588,7 +1602,51 @@ func (s *Store) RecountUsage(session, from, to string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return r.RowsAffected()
+	n, err := r.RowsAffected()
+	if n > 0 {
+		s.usageRevision.Add(1)
+	}
+	return n, err
+}
+
+// NormalizeUsageTerminals rewrites multi-hop or malformed terminal IDs in usage using mapFn,
+// which returns (newTerminal, defaultVia, true) when a row's terminal needs canonicalization.
+func (s *Store) NormalizeUsageTerminals(mapFn func(terminal string) (to, via string, ok bool)) (int64, error) {
+	terminals, err := strs(s.db, `SELECT DISTINCT terminal FROM usage WHERE terminal != ''`)
+	if err != nil {
+		return 0, err
+	}
+	type patch struct{ from, to, via string }
+	var patches []patch
+	for _, t := range terminals {
+		if to, via, ok := mapFn(t); ok && to != "" && to != t {
+			patches = append(patches, patch{t, to, via})
+		}
+	}
+	if len(patches) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var total int64
+	for _, p := range patches {
+		r, err := tx.Exec(`UPDATE usage SET terminal = ?, via = CASE WHEN via = '' THEN ? ELSE via END WHERE terminal = ?`, p.to, p.via, p.from)
+		if err != nil {
+			return total, err
+		}
+		n, _ := r.RowsAffected()
+		total += n
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if total > 0 {
+		s.usageRevision.Add(1)
+	}
+	return total, nil
 }
 
 // Price prices a row the agent gave no cost (or a cost of 0): false when it cannot.
@@ -1627,7 +1685,13 @@ func (s *Store) UsageMove(from []string, to string, byOpener bool) (int64, error
 		return 0, err
 	}
 	n, _ := r.RowsAffected()
-	return moved + n, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if moved+n > 0 {
+		s.usageRevision.Add(1)
+	}
+	return moved + n, nil
 }
 
 // UsageByDay sums the usage since at (ms) by local day, terminal, agent and model, oldest day

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -1574,6 +1575,12 @@ func (s *Server) Owner(id string) (who, via string) {
 	// whose input was given to it last.
 	if o, ok := s.remoteLast(id); ok {
 		if o.Login != "" {
+			if first, rest, ok2 := ident.Split(o.Login); ok2 && ident.ValidNode(first) && rest != "" {
+				if first == o.App {
+					return ident.PersonOf(o.App, rest), o.App
+				}
+				return o.Login, o.App
+			}
 			return api.Sender(o.App, o.Login), o.App
 		}
 		return o.App, ""

@@ -256,9 +256,10 @@ type Server struct {
 
 	// The channels' voice (routes_voice.go); voiceNow is the state "voice": the members of each
 	// room with someone in it.
-	voice    *voice.Rooms
-	voiceMu  sync.Mutex
-	voiceNow map[string][]voice.Member
+	voice     *voice.Rooms
+	voiceMu   sync.Mutex
+	voiceNow  map[string][]voice.Member
+	homeCache homeSnapshotCache
 }
 
 // New is the API over m. Apps and logins live in m's store; on the TCP address the web layer (package

@@ -124,16 +124,26 @@ func TestQuotaReadsKept(t *testing.T) {
 		t.Fatalf("reset: %s", got)
 	}
 
-	// The whole read again: as it says.
-	q = read("whole", start.Add(4*time.Hour))
+	// A whole read before 11:00 clears cached flags and restores the endpoint's exact numbers;
+	// a whole read after 11:00 whose payload still carries the expired 11:00 reset settles it to 0%.
+	q = read("whole", start.Add(2*time.Hour))
 	if got := windows(q.Windows); got != "session/ 20, weekly/ 60, weekly/Fable 40" {
-		t.Fatalf("whole again: %s", got)
+		t.Fatalf("whole before reset: %s", got)
+	}
+	q = read("whole", start.Add(4*time.Hour))
+	if got := windows(q.Windows); got != "session/ 0, weekly/ 60, weekly/Fable 40" {
+		t.Fatalf("whole after reset: %s", got)
 	}
 
-	// A Pro plan now: nothing of Max's kept.
-	q = read("pro", start.Add(5*time.Hour))
+	// A Pro plan now: nothing of Max's kept (and before 11:00 its active 5-hour window is 5%;
+	// after 11:00 SettleQuota settles its expired 5-hour window to 0%).
+	q = read("pro", start.Add(2*time.Hour+30*time.Minute))
 	if got := windows(q.Windows); got != "session/ 5, weekly/ 10" || q.PlanType != "pro" {
-		t.Fatalf("pro: %s %q", got, q.PlanType)
+		t.Fatalf("pro before reset: %s %q", got, q.PlanType)
+	}
+	q = read("pro", start.Add(5*time.Hour))
+	if got := windows(q.Windows); got != "session/ 0, weekly/ 10" || q.PlanType != "pro" {
+		t.Fatalf("pro after reset: %s %q", got, q.PlanType)
 	}
 }
 

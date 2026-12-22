@@ -15,6 +15,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/revive"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -359,16 +360,48 @@ func (s *Server) remoteHolder(id string) string {
 func (p linkPeer) From(id string, c session.Call) string {
 	whose := p.whose()
 	// Written whole there ("<B>/<login>", docs/node.md "身份"): the login of B's app here, what
-	// follows its node.
-	who := strings.TrimPrefix(c.Who, whose+"/")
-	if len(who) > 128 || strings.ContainsRune(who, '\x1f') {
+	// follows its node. If c.Who is already node-qualified by a third node ("<A>/<login>"), keep
+	// its name and face under <A>/<login> rather than double-prefixing <B>/<A>/<login>; and never
+	// attribute a turn to an agent identity ("agent:<uuid>").
+	raw := strings.TrimSpace(c.Who)
+	if ident.IsAgent(raw) || strings.HasPrefix(raw, ident.AgentPrefix) {
+		raw = ""
+	}
+	who := strings.TrimPrefix(raw, whose+"/")
+	if strings.HasPrefix(who, ident.AgentPrefix) || len(who) > 128 || strings.ContainsRune(who, '\x1f') {
 		who = ""
 	}
 	if who == "" {
-		return session.FromLogin(whose, p.s.st.LastLogin(id, whose), "link")
+		last := p.s.st.LastLogin(id, whose)
+		if strings.HasPrefix(last, ident.AgentPrefix) || ident.IsAgent(last) {
+			last = ""
+		}
+		return session.FromLogin(whose, last, "link")
 	}
 	name := []rune(c.Name)
-	p.s.keepUsageName(whose, who, string(name[:min(len(name), 64)]))
+	trimmedName := string(name[:min(len(name), 64)])
+	if first, rest, ok := ident.Split(who); ok && ident.ValidNode(first) && rest != "" {
+		// Unwrap any multi-hop chain "<peer>/<node>/<login>" down to "<node>/<login>".
+		node, login := first, rest
+		for {
+			n2, r2, ok2 := ident.Split(login)
+			if !ok2 || !ident.ValidNode(n2) || r2 == "" {
+				break
+			}
+			node, login = n2, r2
+		}
+		if strings.HasPrefix(login, ident.AgentPrefix) {
+			return session.FromLogin(whose, "", "link")
+		}
+		canonical := ident.PersonOf(node, login)
+		p.s.keepUsageName(node, login, trimmedName)
+		p.s.keepCallerFace(p.l.ID, node, login, c.Face)
+		if node == whose {
+			return session.FromLogin(whose, login, "link")
+		}
+		return session.FromLogin(whose, canonical, "link")
+	}
+	p.s.keepUsageName(whose, who, trimmedName)
 	p.s.keepCallerFace(p.l.ID, whose, who, c.Face)
 	return session.FromLogin(whose, who, "link")
 }
@@ -683,13 +716,26 @@ func (p linkPeer) PeerUsage(_ context.Context, ask sessions.UsageAsk) (api.Usage
 		return u, err
 	}
 	rows := u.Rows[:0]
+	var channels map[string]string
+	if ask.AllChannels {
+		channels = map[string]string{}
+	}
 	for _, r := range u.Rows {
 		if ch, ok := strings.CutPrefix(r.Day, pre); ok && ch != "" {
 			r.Day = ch
 			rows = append(rows, r)
+		} else if ask.AllChannels {
+			if r.Day != "" {
+				orig := r.Day
+				r.Day = p.s.self + "/" + orig
+				if title := u.Channels[orig]; title != "" {
+					channels[r.Day] = title
+				}
+			}
+			rows = append(rows, r)
 		}
 	}
-	u.Rows, u.Channels = rows, nil
+	u.Rows, u.Channels = rows, channels
 	return u, nil
 }
 
@@ -707,8 +753,9 @@ func (p linkPeer) PeerGitHub(_ context.Context, login string, withToken bool) (a
 	return res, nil
 }
 
-// PeerQuota answers with the offered agents' cached windows, with the requesting link as the
-// source. Account names, plans and monetary balances belong to the executor.
+// PeerQuota answers with the offered agents' cached windows and balances, with the requesting
+// link as the source. Account login emails stay private to the executor, while plan metadata,
+// credits, balances and live state are preserved so remote balances and settled windows survive.
 func (p linkPeer) PeerQuota(ctx context.Context, offset int) (api.Quota, error) {
 	out := api.Quota{Agents: []api.AgentQuota{}}
 	if offset < -maxOffset || offset > maxOffset {
@@ -719,9 +766,27 @@ func (p linkPeer) PeerQuota(ctx context.Context, offset int) (api.Quota, error) 
 		return out, nil
 	}
 	for _, q := range p.s.m.Quota().Agents {
+		if len(q.Windows) == 0 && len(q.Balance) == 0 && (q.Credits == nil || q.Credits.Remaining <= 0) {
+			continue
+		}
 		for _, offer := range offered {
-			if offer.Agent == q.Agent && len(q.Windows) > 0 && p.allowsKind(offer.Agent) {
-				out.Agents = append(out.Agents, api.AgentQuota{Agent: q.Agent, Provider: q.Provider, Windows: slices.Clone(q.Windows), At: q.At, Live: q.Live})
+			if offer.Agent == q.Agent && p.allowsKind(offer.Agent) {
+				var credits *api.QuotaCredits
+				if q.Credits != nil {
+					c := *q.Credits
+					credits = &c
+				}
+				out.Agents = append(out.Agents, api.AgentQuota{
+					Agent:    q.Agent,
+					Provider: q.Provider,
+					Plan:     q.Plan,
+					PlanType: q.PlanType,
+					Windows:  slices.Clone(q.Windows),
+					Credits:  credits,
+					Balance:  slices.Clone(q.Balance),
+					At:       q.At,
+					Live:     q.Live,
+				})
 				break
 			}
 		}

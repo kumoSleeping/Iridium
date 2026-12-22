@@ -16,6 +16,10 @@ import (
 // compare) or the window has no reset time.
 const QuotaKeep = 6 * time.Hour
 
+// StaleQuotaAge is how long an offline, fully-reset 0% quota entry is kept before it is omitted
+// from summary views as a stale ghost.
+const StaleQuotaAge = 24 * time.Hour
+
 // sameWindow: two reads of a window whose reset times are this close read the same span of it.
 const sameWindow = 10 * time.Minute
 
@@ -40,9 +44,11 @@ func MergeQuota(was *api.AgentQuota, read api.AgentQuota, partial bool, now time
 		read.Windows = ws
 	}
 	if was == nil {
+		read.Windows = SettleQuota(read.Windows, read.PlanType != "" || read.Plan != "", now)
 		return read, ""
 	}
 	if changed, from, to := planChanged(*was, read); changed {
+		read.Windows = SettleQuota(read.Windows, read.PlanType != "" || read.Plan != "", now)
 		return read, "plan " + from + " → " + to + ": the windows kept are dropped"
 	}
 	if read.PlanType == "" {
@@ -52,6 +58,7 @@ func MergeQuota(was *api.AgentQuota, read api.AgentQuota, partial bool, now time
 		read.Plan = was.Plan
 	}
 	if !partial {
+		read.Windows = SettleQuota(read.Windows, read.PlanType != "" || read.Plan != "", now)
 		return read, ""
 	}
 	if read.Credits == nil {
@@ -106,6 +113,25 @@ func SettleQuota(windows []api.QuotaWindow, planKnown bool, now time.Time) []api
 		out = append(out, w)
 	}
 	return out
+}
+
+// StaleDeadQuota reports whether an idle quota entry is a dead ghost: not live, older than
+// StaleQuotaAge, carrying no monetary balance or remaining credits, and every window is at 0%
+// with no future reset.
+func StaleDeadQuota(q api.AgentQuota, now time.Time) bool {
+	if q.Live || len(q.Balance) > 0 || (q.Credits != nil && q.Credits.Remaining > 0) {
+		return false
+	}
+	t := now.UnixMilli()
+	if q.At <= 0 || t-q.At <= StaleQuotaAge.Milliseconds() {
+		return false
+	}
+	for _, w := range q.Windows {
+		if w.Percent > 0 || w.ResetsAt > t {
+			return false
+		}
+	}
+	return true
 }
 
 // planChanged says whether the plan of a read differs from the one kept: by PlanType where both

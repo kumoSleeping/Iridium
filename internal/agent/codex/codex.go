@@ -94,6 +94,7 @@ type Options struct {
 
 // open is what a process just spawned opens: a thread to resume, or a new one.
 type open struct {
+	probe                     bool
 	cwd, thread, instructions string
 	files                     bool
 }
@@ -170,6 +171,7 @@ type Driver struct {
 	want     *open
 	ready    chan struct{} // closed once the thread is open, or failed to (readyErr)
 	readyErr error
+	probe    bool
 	version  string
 	thread   string
 	model    string // the thread's, as Codex said opening it, or the one picked since
@@ -185,13 +187,15 @@ type Driver struct {
 	prompted  chan struct{} // closed once the last turn/start was answered
 	tools     map[string]tool
 	asks      []pendingAsk
-	reply     struct{ final, last string }
-	run       agent.Tokens // the turn's tokens so far
-	usage     *tokenUsage  // the thread's last thread/tokenUsage/updated
-	limits    map[string]map[string]any
-	subagents map[string]api.Task // at work, by thread id
+	reply      struct{ final, last string }
+	run        agent.Tokens              // the turn's tokens so far
+	runByModel map[string]agent.Tokens   // per-model breakdown (main thread vs subagent models)
+	usage      *tokenUsage               // the thread's last thread/tokenUsage/updated
+	limits     map[string]map[string]any
+	subagents  map[string]api.Task // at work, by thread id
 	// subs: the threads of this conversation's subagents (theirs too), each true while it works.
-	subs map[string]bool
+	subs      map[string]bool
+	subModels map[string]string
 	// compact: a /compact went out; the next turn is its own. compactTurn: that turn's id.
 	compact       bool
 	compactTurn   string
@@ -261,7 +265,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		}
 		instructions = string(b)
 	}
-	w := &open{cwd: o.Cwd, instructions: instructions, files: !o.Probe && o.Session != ""}
+	w := &open{probe: o.Probe, cwd: o.Cwd, instructions: instructions, files: !o.Probe && o.Session != ""}
 	if o.Resume {
 		w.thread = o.AgentSession
 	}
@@ -270,7 +274,7 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 		effort = o.Effort
 	}
 	d.mu.Lock()
-	d.want, d.mode = w, mode
+	d.want, d.mode, d.probe = w, mode, o.Probe
 	d.pick.model, d.pick.effort = model, effort
 	d.mu.Unlock()
 	env = agent.SetEnv(env, "IRIDIUM_SESSION", o.Session)
@@ -290,6 +294,7 @@ func (d *Driver) Attach(w agent.Writer, proc int) {
 	d.w, d.proc = w, proc
 	want := d.want
 	d.want = nil
+	d.probe = want != nil && want.probe
 	ready := d.ready
 	if want == nil {
 		select {
@@ -333,6 +338,11 @@ func (d *Driver) open(proc int, w *open, ready chan struct{}) {
 		models, err := d.listModels(ctx)
 		if err != nil {
 			d.Logf("codex: model/list: %v", err)
+		}
+		// A catalog or quota probe needs no thread when model/list succeeds after initialize:
+		// avoid writing an empty rollout file on disk.
+		if w.probe && err == nil {
+			return nil
 		}
 		d.mu.Lock()
 		if want != "" && len(models) > 0 {
@@ -452,6 +462,9 @@ func (d *Driver) listModels(ctx context.Context) ([]modelInfo, error) {
 
 func (d *Driver) Detach() {
 	d.mu.Lock()
+	if u, ok := d.takeTurnUsageLocked(); ok {
+		d.EmitLocked(u)
+	}
 	d.resetLocked()
 	d.w = nil
 	d.DrainLocked()
@@ -466,6 +479,8 @@ func (d *Driver) reset() {
 	d.limits = map[string]map[string]any{}
 	d.subagents = map[string]api.Task{}
 	d.subs = map[string]bool{}
+	d.subModels = map[string]string{}
+	d.runByModel = map[string]agent.Tokens{}
 	d.state = agent.Idle
 }
 
@@ -486,11 +501,13 @@ func (d *Driver) resetLocked() {
 	}
 	d.compact, d.compactTurn, d.compactDone, d.compactedTurn = false, "", nil, false
 	d.readyErr = nil
+	d.probe = false
 	d.thread, d.model, d.effort, d.version = "", "", "", ""
 	d.models, d.usage, d.asks = nil, nil, nil
 	d.turn, d.starting = "", false
 	d.reply.final, d.reply.last = "", ""
 	d.run = agent.Tokens{}
+	d.runByModel = nil
 	d.reset()
 }
 
@@ -524,7 +541,7 @@ func (d *Driver) waitReady(ctx context.Context) error {
 	if d.w == nil {
 		return ErrNotAttached
 	}
-	if d.thread == "" {
+	if d.thread == "" && !d.probe {
 		return errors.New("codex: no thread open")
 	}
 	return nil
@@ -874,10 +891,21 @@ func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error) {
 	u := &agent.Usage{Models: map[string]agent.ModelUsage{}}
 	if r, err := d.call(ctx, "account/rateLimits/read", map[string]any{}); err == nil {
 		u.Windows, u.Credits = d.rateLimits(ctx, r)
+		var planBody struct {
+			Main struct {
+				PlanType string `json:"planType"`
+			} `json:"rateLimits"`
+		}
+		if json.Unmarshal(r, &planBody) == nil && planBody.Main.PlanType != "" {
+			u.Plan = planBody.Main.PlanType
+		}
 	}
 	d.mu.Lock()
 	thread, model, usage := d.thread, d.model, d.usage
 	d.mu.Unlock()
+	if thread == "" {
+		return u, nil
+	}
 	if r, err := d.call(ctx, "account/usage/read", map[string]any{"threadId": thread}); err == nil {
 		var body struct {
 			Thread *struct {
@@ -1128,6 +1156,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 	}
 	var p struct {
 		ThreadID   *string         `json:"threadId"`
+		Thread     json.RawMessage `json:"thread"`
 		Turn       json.RawMessage `json:"turn"`
 		Item       json.RawMessage `json:"item"`
 		Delta      string          `json:"delta"`
@@ -1136,10 +1165,28 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		RateLimits map[string]any  `json:"rateLimits"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	if m.Method == "thread/started" && len(p.Thread) > 0 {
+		var th struct {
+			ID       string  `json:"id"`
+			Model    string  `json:"model"`
+			ParentID *string `json:"parentThreadId"`
+		}
+		if json.Unmarshal(p.Thread, &th) == nil && th.ID != "" && th.ID != d.thread {
+			if th.Model != "" {
+				if d.subModels == nil {
+					d.subModels = map[string]string{}
+				}
+				d.subModels[th.ID] = th.Model
+			}
+			if d.thread != "" && th.ParentID != nil && (*th.ParentID == d.thread || d.subs[*th.ParentID]) {
+				d.subs[th.ID] = true
+			}
+		}
+	}
 	// A subagent's thread is not the conversation: its turns and items are its own; only its
 	// tokens count.
 	if d.thread != "" && p.ThreadID != nil && *p.ThreadID != d.thread {
-		d.subThread(*p.ThreadID, m.Method, p.Item, p.TokenUsage)
+		d.subThread(*p.ThreadID, m.Method, p.Item, p.Turn, p.TokenUsage)
 		return nil
 	}
 	switch m.Method {
@@ -1229,7 +1276,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		d.usage = p.TokenUsage
 		// One model request's tokens; thread/resume sends the last again, outside any turn.
 		if d.turn != "" {
-			d.addRun(p.TokenUsage.Last.tokens())
+			d.addRun(d.model, p.TokenUsage.Last.tokens())
 		}
 	case "serverRequest/resolved":
 		// Settled without you, as by an interrupt: withdrawn. One you answered is gone already.
@@ -1439,7 +1486,7 @@ func (d *Driver) subAgent(it item) {
 // request's each) are the turn's, not the context's; told while no turn runs here, they are
 // counted as its own turn's once its turn ends. Its last ones again outside its turn (resumed)
 // are not counted.
-func (d *Driver) subThread(thread, method string, raw json.RawMessage, usage *tokenUsage) {
+func (d *Driver) subThread(thread, method string, raw, rawTurn json.RawMessage, usage *tokenUsage) {
 	working, ok := d.subs[thread]
 	if !ok {
 		return
@@ -1447,15 +1494,23 @@ func (d *Driver) subThread(thread, method string, raw json.RawMessage, usage *to
 	switch method {
 	case "turn/started":
 		d.subs[thread] = true
+		if len(rawTurn) > 0 {
+			var t struct {
+				Model string `json:"model"`
+			}
+			if json.Unmarshal(rawTurn, &t) == nil && t.Model != "" {
+				if d.subModels == nil {
+					d.subModels = map[string]string{}
+				}
+				d.subModels[thread] = t.Model
+			}
+		}
 	case "turn/completed":
 		d.subs[thread] = false
-		if d.turn == "" && !d.starting && d.run != (agent.Tokens{}) {
-			u := agent.TurnUsage{Tokens: d.run}
-			if d.usage != nil {
-				u.Context = d.usage.Last.Total
+		if d.turn == "" && !d.starting {
+			if u, ok := d.takeTurnUsageLocked(); ok {
+				d.EmitLocked(u)
 			}
-			d.EmitLocked(u)
-			d.run = agent.Tokens{}
 		}
 	case "item/started":
 		// A subagent's own subagent.
@@ -1466,13 +1521,55 @@ func (d *Driver) subThread(thread, method string, raw json.RawMessage, usage *to
 		}
 	case "thread/tokenUsage/updated":
 		if usage != nil && working {
-			d.addRun(usage.Last.tokens())
+			d.addRun(cmp.Or(d.subModels[thread], d.model), usage.Last.tokens())
 		}
 	}
 }
 
-func (d *Driver) addRun(t agent.Tokens) {
+func (d *Driver) addRun(model string, t agent.Tokens) {
+	if t == (agent.Tokens{}) {
+		return
+	}
 	d.run = agent.Tokens{Input: d.run.Input + t.Input, Output: d.run.Output + t.Output, CacheRead: d.run.CacheRead + t.CacheRead, CacheWrite: d.run.CacheWrite + t.CacheWrite}
+	if d.runByModel == nil {
+		d.runByModel = map[string]agent.Tokens{}
+	}
+	cur := d.runByModel[model]
+	d.runByModel[model] = agent.Tokens{Input: cur.Input + t.Input, Output: cur.Output + t.Output, CacheRead: cur.CacheRead + t.CacheRead, CacheWrite: cur.CacheWrite + t.CacheWrite}
+}
+
+func (d *Driver) takeTurnUsageLocked() (agent.TurnUsage, bool) {
+	if d.run == (agent.Tokens{}) {
+		clear(d.runByModel)
+		return agent.TurnUsage{}, false
+	}
+	u := agent.TurnUsage{Tokens: d.run}
+	if d.usage != nil {
+		u.Context = d.usage.Last.Total
+	}
+	if len(d.runByModel) > 0 {
+		multi := len(d.runByModel) > 1
+		if !multi {
+			for m := range d.runByModel {
+				if m != "" && m != d.model {
+					multi = true
+				}
+			}
+		}
+		if multi {
+			models := make(map[string]agent.ModelUsage, len(d.runByModel))
+			for m, tok := range d.runByModel {
+				key := cmp.Or(m, d.model)
+				cur := models[key]
+				cur.Tokens = agent.Tokens{Input: cur.Input + tok.Input, Output: cur.Output + tok.Output, CacheRead: cur.CacheRead + tok.CacheRead, CacheWrite: cur.CacheWrite + tok.CacheWrite}
+				models[key] = cur
+			}
+			u.Models = models
+		}
+	}
+	d.run = agent.Tokens{}
+	clear(d.runByModel)
+	return u, true
 }
 
 // rated merges a bucket of the account's quota into what Codex said of it before: an update
@@ -1546,14 +1643,9 @@ func (d *Driver) completed(raw json.RawMessage) {
 			d.EmitLocked(agent.Compacted{Failed: true})
 		}
 	}
-	u := agent.TurnUsage{Tokens: d.run}
-	if d.usage != nil {
-		u.Context = d.usage.Last.Total
-	}
-	if u.Tokens != (agent.Tokens{}) {
+	if u, ok := d.takeTurnUsageLocked(); ok {
 		d.EmitLocked(u)
 	}
-	d.run = agent.Tokens{}
 	d.turn, d.starting, d.compactedTurn = "", false, false
 	if compact {
 		d.endCompactLocked()

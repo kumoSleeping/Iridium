@@ -263,3 +263,84 @@ func TestOpenCodeQuotaWithoutHolder(t *testing.T) {
 	}
 	m.wg.Wait()
 }
+
+func TestFullReadSettlesExpiredWindowsAndEvictsStaleDeadGhosts(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	past := now.Add(-10 * time.Minute).UnixMilli()
+	future := now.Add(2 * time.Hour).UnixMilli()
+
+	// 1. !partial full read settles expired windows via SettleQuota (0% with plan, omitted without plan).
+	withPlan, _ := agent.MergeQuota(&api.AgentQuota{Agent: api.AgentClaude, At: now.Add(-time.Hour).UnixMilli()}, api.AgentQuota{
+		Agent:    api.AgentClaude,
+		PlanType: "max",
+		Windows: []api.QuotaWindow{
+			{Group: "session", Percent: 84, ResetsAt: past},
+			{Group: "weekly", Percent: 40, ResetsAt: future},
+		},
+		At: now.UnixMilli(),
+	}, false, now)
+	if len(withPlan.Windows) != 2 || withPlan.Windows[0].Percent != 0 || withPlan.Windows[1].Percent != 40 {
+		t.Fatalf("full read with plan did not settle expired window: %+v", withPlan.Windows)
+	}
+	withoutPlan, _ := agent.MergeQuota(&api.AgentQuota{Agent: api.AgentCodex, At: now.Add(-time.Hour).UnixMilli()}, api.AgentQuota{
+		Agent: api.AgentCodex,
+		Windows: []api.QuotaWindow{
+			{Group: "session", Percent: 84, ResetsAt: past},
+		},
+		At: now.UnixMilli(),
+	}, false, now)
+	if len(withoutPlan.Windows) != 0 {
+		t.Fatalf("full read without plan kept expired window: %+v", withoutPlan.Windows)
+	}
+
+	// 2. Offline >24h-old dead 0% reset ghost entries are omitted from Manager.Quota(), while live or
+	// balance-bearing entries remain.
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	m := &Manager{o: Options{Config: cfg, Hub: hub.New(), Logf: t.Logf}, hosted: map[string]*Hosted{}, quota: map[string]keptQuota{}}
+	ghostAt := time.Now().Add(-5 * 24 * time.Hour).UnixMilli()
+	m.quota[quotaKey(api.AgentCodex, "", "old@example.com")] = keptQuota{
+		AgentQuota: api.AgentQuota{
+			Agent:    api.AgentCodex,
+			Account:  "old@example.com",
+			PlanType: "pro",
+			Windows:  []api.QuotaWindow{{Group: "weekly", Percent: 0, ResetsAt: ghostAt + 3600_000}},
+			At:       ghostAt,
+		},
+	}
+	m.quota[quotaKey(api.AgentDsh, "deepseek-official", "")] = keptQuota{
+		AgentQuota: api.AgentQuota{
+			Agent:    api.AgentDsh,
+			Provider: "deepseek-official",
+			Balance:  []api.Balance{{Currency: "CNY", Total: 12.5}},
+			At:       ghostAt,
+		},
+	}
+	got := m.Quota().Agents
+	if len(got) != 1 || got[0].Agent != api.AgentDsh {
+		t.Fatalf("expected 5-day-old dead codex ghost evicted and dsh balance kept, got %+v", got)
+	}
+}
+
+func TestQuotaOfIsolatesMultiAccountLiveSessions(t *testing.T) {
+	t.Parallel()
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	m := &Manager{o: Options{Config: cfg, Hub: hub.New(), Logf: t.Logf}, hosted: map[string]*Hosted{}, quota: map[string]keptQuota{}}
+	hA := &Hosted{m: m, id: "sa", meta: meta{ID: "sa", Agent: api.AgentCodex}, live: true, account: "acct-a"}
+	hB := &Hosted{m: m, id: "sb", meta: meta{ID: "sb", Agent: api.AgentCodex}, live: true, account: "acct-b"}
+	m.hosted["sa"], m.hosted["sb"] = hA, hB
+	hA.setQuota("", &agent.Usage{Plan: "pro", Windows: []api.QuotaWindow{{Group: "weekly", Percent: 15}}}, nil)
+	time.Sleep(2 * time.Millisecond)
+	hB.setQuota("", &agent.Usage{Plan: "pro", Windows: []api.QuotaWindow{{Group: "weekly", Percent: 85}}}, nil)
+
+	qa, err := m.QuotaOf("sa")
+	if err != nil || qa == nil || qa.Account != "acct-a" || qa.Windows[0].Percent != 15 {
+		t.Fatalf("QuotaOf(sa) = %+v, %v; want acct-a 15%%", qa, err)
+	}
+	qb, err := m.QuotaOf("sb")
+	if err != nil || qb == nil || qb.Account != "acct-b" || qb.Windows[0].Percent != 85 {
+		t.Fatalf("QuotaOf(sb) = %+v, %v; want acct-b 85%%", qb, err)
+	}
+}

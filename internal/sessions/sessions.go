@@ -139,11 +139,12 @@ type AgentCard struct {
 // for that channel of the asker's alone, by its ID there; with By channel, the rows' days are the
 // asker's channels' IDs. Asked of one that gives GivesChannelUsage alone.
 type UsageAsk struct {
-	Days    int      `json:"days"`
-	By      string   `json:"by,omitempty"`
-	Offset  int      `json:"offset,omitempty"`
-	Only    []string `json:"only,omitempty"`
-	Channel string   `json:"channel,omitempty"`
+	Days        int      `json:"days"`
+	By          string   `json:"by,omitempty"`
+	Offset      int      `json:"offset,omitempty"`
+	Only        []string `json:"only,omitempty"`
+	Channel     string   `json:"channel,omitempty"`
+	AllChannels bool     `json:"allChannels,omitempty"`
 	// Ir: the Iridium that asks (Peer.Ir), as the one that runs the session answers it: of a
 	// session that one joined, the turns it called alone. Set there, never by the one asking.
 	Ir string `json:"ir,omitempty"`

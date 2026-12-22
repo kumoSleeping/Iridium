@@ -94,6 +94,63 @@ func AgyDispatch(path, parent string) (id, role string) {
 	return string(agyField(call, 1)), cmp.Or(args.Role, args.TypeName)
 }
 
+// AgyModelTokens holds cumulative token counts extracted from an Antigravity subagent's
+// gen_metadata rows for one model.
+type AgyModelTokens struct {
+	Input     int
+	Output    int
+	CacheRead int
+}
+
+// AgyGenUsage sums generation token usage per model from conversations/<id>.db's gen_metadata
+// rows starting at fromIdx, returning the next idx so subsequent reads never double-count.
+func AgyGenUsage(path string, fromIdx int64) (nextIdx int64, byModel map[string]AgyModelTokens, err error) {
+	nextIdx = fromIdx
+	db, err := AgyDB(path)
+	if err != nil {
+		return nextIdx, nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT idx, data FROM gen_metadata WHERE idx >= ? ORDER BY idx", fromIdx)
+	if err != nil {
+		return nextIdx, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var idx int64
+		var raw sql.RawBytes
+		if err := rows.Scan(&idx, &raw); err != nil {
+			return nextIdx, byModel, err
+		}
+		nextIdx = max(nextIdx, idx+1)
+		m1 := agyField(raw, 1)
+		if len(m1) == 0 {
+			continue
+		}
+		u := agyField(m1, 4)
+		if len(u) == 0 {
+			continue
+		}
+		in, out, cr := int(agyInt(u, 2)), int(agyInt(u, 3)), int(agyInt(u, 5))
+		if in <= 0 && out <= 0 && cr <= 0 {
+			continue
+		}
+		model := strings.TrimSpace(string(agyField(m1, 19)))
+		if model == "" {
+			model = strings.TrimSpace(string(agyField(m1, 21)))
+		}
+		if byModel == nil {
+			byModel = map[string]AgyModelTokens{}
+		}
+		cur := byModel[model]
+		cur.Input += in
+		cur.Output += out
+		cur.CacheRead += cr
+		byModel[model] = cur
+	}
+	return nextIdx, byModel, rows.Err()
+}
+
 const (
 	agyUser     = 14
 	agyResponse = 15

@@ -7,9 +7,9 @@
 // colour for is 其他. Pure attribution (shares) for tests; the rows for the page (usage.tsx).
 import type { Agent, AgentQuota, QuotaWindow, Usage, UsageRow } from "./api/types.gen";
 import { t, useLang } from "./i18n";
-import { windowNote } from "./chat/meters";
-import { QUOTA_GROUPS, quotaKey, windowName } from "./quota";
-import { AGENTS, cn, Logo, PeerFace, ServerFace, Tip } from "./ui";
+import { creditsValue, money, windowNote } from "./chat/meters";
+import { modelMatchesWindow, providerName, QUOTA_GROUPS, quotaAccountKey, quotaKey, windowName } from "./quota";
+import { agentName, AGENTS, cn, Logo, PeerFace, ServerFace, Tip } from "./ui";
 
 /** The 其他 part's key: turns no source is known for. */
 export const OTHER = "\u0002other";
@@ -37,24 +37,27 @@ const bucketStart = (key: string, offset?: number) => {
   return offset === undefined ? Date.parse(stamp) : Date.parse(stamp + "Z") - offset;
 };
 
-const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Whether a row's model is the window's: a window of all models, or one whose model (any of
- *  "Claude · GPT") the row's model holds. */
-const ofModel = (w: QuotaWindow, model: string, provider?: string) => {
+ *  "Claude · GPT", or Gemini including Orchestrator) matches the row's model without shorter-prefix
+ *  collisions against more specific sibling windows. */
+const ofModel = (w: QuotaWindow, model: string, provider?: string, all?: readonly QuotaWindow[]) => {
   if (provider) {
     if (!model.startsWith(provider + "/")) return false;
     model = model.slice(provider.length + 1);
   }
-  return !w.model || w.model.split(" · ").some((m) => !!bare(m) && bare(model).includes(bare(m)));
+  return modelMatchesWindow(w, model, all);
 };
 
 const rowTokens = (r: UsageRow) => r.input + r.output + r.cacheRead + r.cacheWrite;
+const weightedTokens = (r: UsageRow) => r.input + 4 * r.output + 0.1 * r.cacheRead + 1.25 * r.cacheWrite;
 
 /** A window's used percent split by source: [source, percent] in the sources' order (order: the
  *  来源 list's), 其他 last; its parts add up to its percent. u: the hourly usage for a 5 小时 window,
- *  the daily for a week or month (each overlapping bucket counted whole). known: a source that has a
- *  name and colour; the rest are 其他. Nothing used in the span: all of it 其他. */
-export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now(), node?: string, provider?: string): [string, number][] {
+ *  the daily for a week or month (each overlapping bucket counted whole). Weighted by costUsd when
+ *  priced (falling back to cost-weighted tokens when unpriced) so cache-heavy turns do not swamp
+ *  output-heavy turns. known: a source that has a name and colour; the rest are 其他. Nothing used
+ *  in the span: all of it 其他. */
+export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known: (id: string) => boolean, order: readonly string[], now = Date.now(), node?: string, provider?: string, allWindows?: readonly QuotaWindow[]): [string, number][] {
   const pct = Math.max(0, Math.min(100, w.percent));
   if (pct <= 0) return [];
   const start = spanStart(w, now);
@@ -62,13 +65,48 @@ export function shares(agent: Agent, w: QuotaWindow, u: Usage | undefined, known
   // A bucket that began before the span but ends in it counts too: a day or hour is not split.
   const step = u.days[0]?.includes("T") ? HOUR : 24 * HOUR;
   const offset = node === undefined ? undefined : -new Date(now).getTimezoneOffset() * 60_000;
-  const by = new Map<string, number>();
-  let all = Math.max(0, w.otherTokens ?? 0);
-  if (all) by.set(OTHER, all);
+  const matched: UsageRow[] = [];
+  let pricedCost = 0;
+  let pricedRaw = 0;
+  let pricedWeighted = 0;
+  let totalRaw = 0;
+  let totalWeighted = 0;
   for (const r of u.rows) {
     if (node !== undefined && (r.machine ?? "") !== node) continue;
-    if (r.agent !== agent || !ofModel(w, r.model, provider) || bucketStart(r.day, offset) + step <= start) continue;
-    const n = rowTokens(r);
+    if (r.agent !== agent || !ofModel(w, r.model, provider, allWindows) || bucketStart(r.day, offset) + step <= start) continue;
+    const raw = rowTokens(r);
+    if (raw <= 0) continue;
+    const wt = weightedTokens(r);
+    matched.push(r);
+    totalRaw += raw;
+    totalWeighted += wt;
+    if ((r.costUsd ?? 0) > 0) {
+      pricedCost += r.costUsd!;
+      pricedRaw += raw;
+      pricedWeighted += wt;
+    }
+  }
+  const priced = pricedCost > 0;
+  const by = new Map<string, number>();
+  const otherRaw = Math.max(0, w.otherTokens ?? 0);
+  let all = 0;
+  if (otherRaw > 0) {
+    const otherWeight = priced
+      ? otherRaw * (pricedRaw > 0 ? pricedCost / pricedRaw : 1)
+      : totalRaw > 0
+        ? otherRaw * (totalWeighted / totalRaw)
+        : otherRaw;
+    if (otherWeight > 0) {
+      by.set(OTHER, otherWeight);
+      all += otherWeight;
+    }
+  }
+  for (const r of matched) {
+    const n = priced
+      ? (r.costUsd ?? 0) > 0
+        ? r.costUsd!
+        : weightedTokens(r) * (pricedWeighted > 0 ? pricedCost / pricedWeighted : 0)
+      : weightedTokens(r);
     if (n <= 0) continue;
     const id = known(r.terminal) ? r.terminal : OTHER;
     by.set(id, (by.get(id) ?? 0) + n);
@@ -110,13 +148,30 @@ function ShareRow({ agent, w, label, parts, color, name }: { agent: Agent; w: Qu
   );
 }
 
+function BalanceRow({ agent, label, note, value }: { agent: Agent; label: string; note?: string; value: string }) {
+  return (
+    <li data-quota-balance="" className="flex flex-col gap-0.5">
+      <span className="flex h-4 min-w-0 items-center gap-2 text-xs">
+        <Logo agent={agent} size={12} />
+        <span className="min-w-0 flex-1 truncate text-ink-2" title={label}>
+          {label}
+        </span>
+        {note && <span className="shrink-0 text-ink-4 tabular-nums">{note}</span>}
+        <span className="shrink-0 text-ink tabular-nums">{value}</span>
+      </span>
+    </li>
+  );
+}
+
 type QuotaNodes = { order: readonly string[]; name: (id: string) => string; avatar: (id: string) => string | undefined };
 
-/** Quota windows for the visible harnesses. The used scope groups them by execution node;
- *  hour, week and month carry the matching scope's login keys. */
+const hasQuotaEntry = (q: AgentQuota) => q.windows.length > 0 || (q.balance?.length ?? 0) > 0 || (q.credits?.remaining ?? 0) > 0;
+
+/** Quota windows and balances for the visible harnesses. The used scope groups them by execution
+ *  node; hour, week and month carry the matching scope's login keys. */
 export function UsageQuota({ qs, hour, week, month, hidden, order, color, name, nodes }: { qs: AgentQuota[]; hour: Usage | undefined; week: Usage | undefined; month?: Usage; hidden: ReadonlySet<Agent>; order: readonly string[]; color: (id: string) => string | undefined; name: (id: string) => string; nodes?: QuotaNodes }) {
   useLang();
-  const shown = AGENTS.flatMap((a) => (hidden.has(a) ? [] : qs.filter((q) => q.agent === a && q.windows.length > 0)));
+  const shown = AGENTS.flatMap((a) => (hidden.has(a) ? [] : qs.filter((q) => q.agent === a && hasQuotaEntry(q))));
   if (!shown.length) return null;
   const known = (id: string) => !!color(id);
   const paint = (id: string) => (id === OTHER ? "var(--ink-4)" : (color(id) ?? "var(--ink-4)"));
@@ -154,11 +209,34 @@ export function UsageQuota({ qs, hour, week, month, hidden, order, color, name, 
               </span>
             )}
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
-              {groups.get(id)!.flatMap((q) => q.windows.map((w) => (
-                <ShareRow key={`${id}\u0000${quotaKey(q, w)}`} agent={q.agent} w={w} label={windowName(q.agent, w, q.provider)}
-                  parts={shares(q.agent, w, usageFor(w), known, order, now, nodes ? id : undefined, q.provider)}
-                  color={paint} name={named} />
-              )))}
+              {groups.get(id)!.flatMap((q) => {
+                const head = providerName(q.provider) || agentName(q.agent);
+                const acct = `${id}\u0000${quotaAccountKey(q)}`;
+                return [
+                  ...q.windows.map((w) => (
+                    <ShareRow key={`${id}\u0000${quotaKey(q, w)}`} agent={q.agent} w={w} label={windowName(q.agent, w, q.provider)}
+                      parts={shares(q.agent, w, usageFor(w), known, order, now, nodes ? id : undefined, q.provider, q.windows)}
+                      color={paint} name={named} />
+                  )),
+                  ...(q.balance ?? []).map((b) => (
+                    <BalanceRow
+                      key={`${acct}\u0000bal:${b.currency}`}
+                      agent={q.agent}
+                      label={`${head} ${t("quota.balance")}`}
+                      note={b.toppedUp > 0 && b.granted > 0 ? t("quota.balanceParts", { paid: money(b.currency, b.toppedUp), given: money(b.currency, b.granted) }) : undefined}
+                      value={money(b.currency, b.total)}
+                    />
+                  )),
+                  ...(q.credits && q.credits.remaining > 0 ? [
+                    <BalanceRow
+                      key={`${acct}\u0000credits`}
+                      agent={q.agent}
+                      label={`${head} ${t("quota.credits")}`}
+                      value={creditsValue(q.credits)}
+                    />,
+                  ] : []),
+                ];
+              })}
             </ul>
           </div>
         );

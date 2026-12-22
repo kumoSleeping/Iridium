@@ -184,8 +184,15 @@ func TestUsedUsage(t *testing.T) {
 			t.Fatalf("at %+d s: %+v %v", off, there, err)
 		}
 	}
-	for _, q := range []string{"scope=all", "scope=used&by=channel", "scope=used&node=" + A, "scope=used&app=me", "peer=" + A + "&scope=used", "peer=" + A + "&by=channel", "peer=" + B} {
+	for _, q := range []string{"scope=all", "scope=used&node=" + A, "scope=used&app=me", "peer=" + A + "&scope=used", "peer=" + A + "&by=channel", "peer=" + B} {
 		b.want(400, "web", "GET", "/v1/internal/usage?"+q, nil, nil)
+	}
+	var byChan api.Usage
+	b.want(200, "web", "GET", "/v1/internal/usage?scope=used&by=channel", nil, &byChan)
+	wantByChan := append(slices.Clone(used), "zoned")
+	slices.Sort(wantByChan)
+	if got := models(byChan); !slices.Equal(got, wantByChan) {
+		t.Fatalf("scope=used&by=channel: got %v, want %v", got, wantByChan)
 	}
 	b.want(200, "web", "GET", "/v1/internal/usage?peer="+A, nil, &u)
 	if got := models(u); !slices.Equal(got, []string{"b-at-a", "bot-at-a", "me-at-a", "zoned"}) {

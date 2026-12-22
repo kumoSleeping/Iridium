@@ -276,10 +276,12 @@ type (
 		Account, Plan string
 	}
 	// TurnUsage is one turn's tokens and, where known, the session totals before and after it.
+	// Models optionally breaks down multi-model turns or subagent calls by their actual model.
 	// CostUSD: the turn's own cost, where the agent prices each answer but keeps no totals by
 	// model (pi); nil if not known.
 	TurnUsage struct {
 		Tokens  Tokens
+		Models  map[string]ModelUsage
 		Context int // tokens the last request carried
 		Before  *Usage
 		Total   *Usage

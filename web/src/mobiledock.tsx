@@ -47,8 +47,10 @@ export function quotaByAgent(wins: readonly HomeWindow[] | undefined) {
     const group = by.get(key);
     if (!group) {
       by.set(key, { key, agent: w.agent, provider: w.provider, wins: [w] });
-    } else if (!group.wins.some((x) => x.group === w.group && (x.model ?? "") === (w.model ?? ""))) {
-      group.wins.push(w);
+    } else {
+      const idx = group.wins.findIndex((x) => x.group === w.group && (x.model ?? "") === (w.model ?? ""));
+      if (idx < 0) group.wins.push(w);
+      else if (w.percent > group.wins[idx]!.percent) group.wins[idx] = w;
     }
   }
   return [...by.values()].sort((a, b) => AGENTS.indexOf(a.agent) - AGENTS.indexOf(b.agent));

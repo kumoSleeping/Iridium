@@ -125,6 +125,7 @@ type reply struct {
 // tool is a call begun and not yet done.
 type tool struct {
 	name     string
+	rawName  string
 	input    any
 	parentID string
 }
@@ -210,6 +211,8 @@ type Driver struct {
 	title   string
 	context int
 	window  int
+	run     agent.Tokens     // cumulative turn tokens from usage_update for cancelled/crashed turns
+	subIdx  map[string]int64 // subagent conversationId -> next gen_metadata idx already accounted
 	// compacting: the /compact sent (its id), from when and the context then: agy says nothing
 	// of a compaction but the prompt's answer (agy 1.5.10), so the turn is one until that.
 	compacting struct {
@@ -264,6 +267,8 @@ func (d *Driver) reset() {
 	d.text.Reset()
 	d.thought.Reset()
 	d.reply = ""
+	d.run = agent.Tokens{}
+	d.subIdx = map[string]int64{}
 }
 
 // resetLocked forgets the process: its requests fail, its asks are gone, the turn is over.
@@ -618,6 +623,13 @@ func (d *Driver) account() string {
 
 func (d *Driver) Detach() {
 	d.mu.Lock()
+	if !d.loading {
+		d.flushSubagentsLocked(true)
+		if d.run != (agent.Tokens{}) {
+			d.EmitLocked(agent.TurnUsage{Tokens: d.run, Context: d.context})
+			d.run = agent.Tokens{}
+		}
+	}
 	d.resetLocked()
 	d.w = nil
 	d.DrainLocked()
@@ -1187,15 +1199,29 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 	return nil
 }
 
+type turnUsage struct {
+	Input      int `json:"inputTokens"`
+	Output     int `json:"outputTokens"`
+	CacheRead  int `json:"cachedReadTokens"`
+	CacheWrite int `json:"cachedWriteTokens"`
+	Total      int `json:"totalTokens"`
+}
+
+func normalizeTokens(u *turnUsage, openCode bool) agent.Tokens {
+	if u == nil {
+		return agent.Tokens{}
+	}
+	in := u.Input
+	if openCode && u.Total > 0 && u.Input+u.Output == u.Total && u.CacheRead > 0 {
+		in = max(0, u.Input-u.CacheRead)
+	}
+	return agent.Tokens{Input: in, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
+}
+
 // stopped is a prompt's answer.
 type stopped struct {
-	StopReason string `json:"stopReason"`
-	Usage      *struct {
-		Input      int `json:"inputTokens"`
-		Output     int `json:"outputTokens"`
-		CacheRead  int `json:"cachedReadTokens"`
-		CacheWrite int `json:"cachedWriteTokens"`
-	} `json:"usage"`
+	StopReason string     `json:"stopReason"`
+	Usage      *turnUsage `json:"usage"`
 }
 
 // ReplayInput matches an earlier daemon's prompts and OpenCode resume/load requests to
@@ -1372,6 +1398,11 @@ func (d *Driver) response(f *frame, replay bool) {
 			// is told (it stayed running before, its words only in the log).
 			if !replay && len(d.outstanding) == 0 && d.state != agent.Idle {
 				d.sealLocked()
+				d.flushSubagentsLocked(!d.loading)
+				if d.run != (agent.Tokens{}) {
+					d.EmitLocked(agent.TurnUsage{Tokens: d.run, Context: d.context})
+					d.run = agent.Tokens{}
+				}
 				d.EmitLocked(agent.TurnFailed{Why: f.Error.Message})
 				d.settled()
 			}
@@ -1405,7 +1436,16 @@ func (d *Driver) response(f *frame, replay bool) {
 		last = len(d.outstanding) == 0 && (s.Usage != nil || s.StopReason != "end_turn")
 	}
 	if u := s.Usage; u != nil {
-		d.EmitLocked(agent.TurnUsage{Tokens: agent.Tokens{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}, Context: d.context})
+		if tok := normalizeTokens(u, d.openCode); tok != (agent.Tokens{}) {
+			d.EmitLocked(agent.TurnUsage{Tokens: tok, Context: d.context})
+		}
+		d.run = agent.Tokens{}
+	} else if last && d.run != (agent.Tokens{}) {
+		d.EmitLocked(agent.TurnUsage{Tokens: d.run, Context: d.context})
+		d.run = agent.Tokens{}
+	}
+	if last {
+		d.flushSubagentsLocked(!replay && !d.loading)
 	}
 	if !last {
 		if compacted && d.state == agent.Compacting {
@@ -1533,8 +1573,14 @@ type update struct {
 		Path string `json:"path"`
 	} `json:"locations"`
 	// usage_update
-	Used int `json:"used"`
-	Size int `json:"size"`
+	Used  int        `json:"used"`
+	Size  int        `json:"size"`
+	Usage *turnUsage `json:"usage"`
+	Meta  *struct {
+		Antigravity *struct {
+			TurnUsage *turnUsage `json:"turnUsage"`
+		} `json:"antigravity"`
+	} `json:"_meta"`
 	// available_commands_update
 	Commands []struct {
 		Name        string `json:"name"`
@@ -1570,6 +1616,11 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 	case "user_message_chunk":
 		var c piece
 		_ = json.Unmarshal(u.Content, &c)
+		if c.Type == "text" {
+			if cid := subagentSenderOf(c.Text); cid != "" {
+				d.readSubagentUsageLocked(cid, live)
+			}
+		}
 		if live {
 			// A prompt's echo: recorded as it went out already; a picture's is not recorded.
 			if c.Type != "text" {
@@ -1630,8 +1681,14 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			d.sealLocked()
 			d.started()
 		}
+		if cid := subagentCallID(u.ToolCallID); cid != "" {
+			d.noteSubagentLocked(cid)
+		}
 		d.toolBegun(u, parentID, live)
 	case "tool_call_update":
+		if cid := subagentCallID(u.ToolCallID); cid != "" {
+			d.noteSubagentLocked(cid)
+		}
 		if _, ok := d.tools[u.ToolCallID]; !ok && u.Name != "" && u.Status != "" {
 			parentID := d.subagentOfToolCall(u.ToolCallID)
 			if parentID == "" {
@@ -1648,8 +1705,8 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			}
 			delete(d.tools, u.ToolCallID)
 			d.withdrawFor(u.ToolCallID)
+			text := resultOf(u)
 			if t.parentID == "" {
-				text := resultOf(u)
 				pic := imagesOf(u)
 				if live && pic == nil && (t.name == passthrough.ToolICU || isSteeredRemoteRead(t, text)) {
 					pic = d.takeToolImagesLocked(t.name)
@@ -1662,6 +1719,13 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 				}
 				d.record(transcript.Entry{Kind: string(api.BlockKindResult), ID: u.ToolCallID, Text: text, Error: u.Status == "failed", Content: pic})
 			}
+			if t.rawName == "invoke_subagent" || t.name == "spawn_agent" || u.Name == "invoke_subagent" {
+				if cid := subagentIDOfResult(u, text); cid != "" {
+					d.readSubagentUsageLocked(cid, live)
+				}
+			} else if cid := subagentCallID(u.ToolCallID); cid != "" {
+				d.readSubagentUsageLocked(cid, live)
+			}
 			if !d.loading {
 				d.EmitLocked(agent.ToolDone{ID: u.ToolCallID, Name: t.name})
 			}
@@ -1671,6 +1735,15 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 	case "usage_update":
 		prev := d.context
 		d.context, d.window = u.Used, u.Size
+		if !d.loading {
+			tu := u.Usage
+			if tu == nil && u.Meta != nil && u.Meta.Antigravity != nil {
+				tu = u.Meta.Antigravity.TurnUsage
+			}
+			if tok := normalizeTokens(tu, d.openCode); tok != (agent.Tokens{}) {
+				d.run = tok
+			}
+		}
 		if live && d.compacting.id == "" && prev >= autoCompactMin && u.Used > 0 && u.Used*10 <= prev*6 {
 			d.record(transcript.Entry{Kind: string(api.BlockKindSystem), Event: string(api.SystemEventCompact),
 				Compact: &api.Compaction{Before: prev, After: u.Used}})
@@ -1727,7 +1800,7 @@ func (d *Driver) started() {
 
 func (d *Driver) toolBegun(u *update, parentID string, live bool) {
 	name, input := toolOf(u)
-	d.tools[u.ToolCallID] = tool{name: name, input: input, parentID: parentID}
+	d.tools[u.ToolCallID] = tool{name: name, rawName: u.Name, input: input, parentID: parentID}
 	if parentID == "" {
 		in, _ := json.Marshal(input)
 		d.record(transcript.Entry{Kind: string(api.BlockKindTool), ID: u.ToolCallID, Name: name, Input: in})
@@ -1765,6 +1838,125 @@ func isUUID(s string) bool {
 		}
 	}
 	return true
+}
+
+func isSubagentID(s string) bool {
+	if s == "" || len(s) > 128 || strings.ContainsAny(s, "/\\ \t\r\n:") {
+		return false
+	}
+	return filepath.Base(s) == s && s != "." && s != ".."
+}
+
+func subagentCallID(toolCallID string) string {
+	id, _, ok := strings.Cut(toolCallID, ":call_")
+	if !ok || !isSubagentID(id) {
+		return ""
+	}
+	return id
+}
+
+func subagentSenderOf(text string) string {
+	_, rest, ok := strings.Cut(text, "sender=")
+	if !ok {
+		return ""
+	}
+	id, _, _ := strings.Cut(rest, " ")
+	id, _, _ = strings.Cut(id, "\n")
+	id = strings.TrimSpace(id)
+	if !isSubagentID(id) {
+		return ""
+	}
+	return id
+}
+
+func subagentIDOfResult(u *update, text string) string {
+	extractMap := func(raw json.RawMessage) string {
+		if len(raw) == 0 {
+			return ""
+		}
+		var m map[string]any
+		if json.Unmarshal(raw, &m) != nil {
+			return ""
+		}
+		for _, k := range []string{"conversationId", "conversation_id", "subagentId", "subagent_id", "trajectoryId", "trajectory_id"} {
+			if s, _ := m[k].(string); isSubagentID(s) {
+				return s
+			}
+		}
+		return ""
+	}
+	if id := extractMap(u.RawOutput); id != "" {
+		return id
+	}
+	for _, prefix := range []string{`"conversationId":"`, `"conversation_id":"`, "conversationId: ", "Conversation ID: ", "conversation_id="} {
+		if _, rest, ok := strings.Cut(text, prefix); ok {
+			end := strings.IndexAny(rest, "\" \t\r\n,}")
+			if end < 0 {
+				end = len(rest)
+			}
+			if id := strings.TrimSpace(rest[:end]); isSubagentID(id) {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func (d *Driver) noteSubagentLocked(cid string) {
+	if d.openCode || d.home == "" || !isSubagentID(cid) || cid == d.session {
+		return
+	}
+	if d.subIdx == nil {
+		d.subIdx = map[string]int64{}
+	}
+	if _, ok := d.subIdx[cid]; !ok {
+		d.subIdx[cid] = 0
+	}
+}
+
+func (d *Driver) readSubagentUsageLocked(cid string, emit bool) {
+	if d.openCode || d.home == "" || !isSubagentID(cid) || cid == d.session {
+		return
+	}
+	if d.subIdx == nil {
+		d.subIdx = map[string]int64{}
+	}
+	from := d.subIdx[cid]
+	path := filepath.Join(d.home, "conversations", cid+".db")
+	next, byModel, err := transcript.AgyGenUsage(path, from)
+	if err != nil {
+		return
+	}
+	d.subIdx[cid] = next
+	if !emit || len(byModel) == 0 {
+		return
+	}
+	models := make(map[string]agent.ModelUsage, len(byModel))
+	var sum agent.Tokens
+	for name, t := range byModel {
+		tok := agent.Tokens{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead}
+		sum.Input += tok.Input
+		sum.Output += tok.Output
+		sum.CacheRead += tok.CacheRead
+		models[name] = agent.ModelUsage{Tokens: tok}
+	}
+	if sum != (agent.Tokens{}) {
+		d.EmitLocked(agent.TurnUsage{Tokens: sum, Models: models, Context: d.context})
+	}
+}
+
+func (d *Driver) flushSubagentsLocked(emit bool) {
+	if len(d.subIdx) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(d.subIdx))
+	for cid := range d.subIdx {
+		ids = append(ids, cid)
+	}
+	slices.Sort(ids)
+	for _, cid := range ids {
+		d.readSubagentUsageLocked(cid, emit)
+	}
 }
 
 // withdrawFor: an ask open for call id is answered (the call runs, or ran).

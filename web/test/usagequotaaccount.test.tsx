@@ -45,3 +45,34 @@ test("one account's windows, no account in their names", () => {
   ]);
   expect(host.textContent).not.toMatch(/账号|Account|example/);
 });
+
+test("renders balance-only dsh and credits accounts in UsageQuota", () => {
+  const qs: AgentQuota[] = [
+    {
+      agent: "dsh",
+      provider: "deepseek-official",
+      windows: [],
+      balance: [{ currency: "CNY", total: 18.5, toppedUp: 10, granted: 8.5 }],
+      at: 1,
+      live: false,
+    },
+    {
+      agent: "codex",
+      windows: [],
+      credits: { remaining: 250 },
+      at: 1,
+      live: true,
+    },
+  ];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => root.render(<UsageQuota qs={qs} hour={undefined} week={undefined} hidden={new Set()} order={[]} color={() => undefined} name={(id) => id} />));
+  const balances = host.querySelectorAll("[data-quota-balance]");
+  expect(balances).toHaveLength(2);
+  expect(host.textContent).toContain(t("quota.balance"));
+  expect(host.textContent).toContain("18.50");
+  expect(host.textContent).toContain(t("quota.credits"));
+  expect(host.textContent).toContain("250");
+});

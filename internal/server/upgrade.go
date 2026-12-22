@@ -97,6 +97,60 @@ var gatedUpgrades = []upgradeStep{
 	{"0.3.0-actor-access", (*Server).upgradeActorAccess},
 	{"0.3.0-clamp-link-members", (*Server).upgradeClampLinkMembers},
 	{"0.3.0-drop-link-ceiling", (*Server).upgradeDropLinkCeiling},
+	{"0.3.0-normalize-multihop-usage", (*Server).upgradeNormalizeMultiHopUsage},
+}
+
+// upgradeNormalizeMultiHopUsage collapses multi-hop "<peerA>/<peerB>/<login>" rows in usage down
+// to terminal = "<peerB>/<login>" (setting via = <peerA> when empty), while leaving local Bot
+// logins ("<self>/<botApp>/<botLogin>") untouched.
+func (s *Server) upgradeNormalizeMultiHopUsage() error {
+	isLocalBot := func(app string) bool {
+		if app == s.self {
+			return false
+		}
+		info, ok := s.gate().Endpoint(app)
+		return ok && info.Type != linkAppType && !info.Host()
+	}
+	n, err := s.st.NormalizeUsageTerminals(func(terminal string) (string, string, bool) {
+		first, rest, ok := ident.Split(terminal)
+		if !ok || !ident.ValidNode(first) || rest == "" {
+			return "", "", false
+		}
+		second, tail, ok2 := ident.Split(rest)
+		if !ok2 || !ident.ValidNode(second) || tail == "" {
+			return "", "", false
+		}
+		if first == s.self && isLocalBot(second) {
+			return "", "", false
+		}
+		via := ""
+		if first != s.self {
+			via = first
+		}
+		cur := rest
+		for {
+			n1, r1, ok3 := ident.Split(cur)
+			if !ok3 || !ident.ValidNode(n1) || r1 == "" {
+				break
+			}
+			n2, r2, ok4 := ident.Split(r1)
+			if !ok4 || !ident.ValidNode(n2) || r2 == "" {
+				break
+			}
+			if n1 == s.self && isLocalBot(n2) {
+				break
+			}
+			cur = r1
+		}
+		return cur, via, cur != terminal
+	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.logf("server: upgrade: %d multi-hop usage rows normalized", n)
+	}
+	return nil
 }
 
 // webUpgrades run once the web is there too: they list the people as the apps' list has them
