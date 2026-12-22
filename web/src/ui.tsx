@@ -8,7 +8,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Bot, Camera, Check, Copy, LoaderCircle, Monitor, Puzzle, ScrollText, UsersRound, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { currentMemberID } from "./api/client";
 import { InPopup } from "./api/inpopup";
 import type { Agent, ChannelNeed, Status } from "./api/types.gen";
@@ -535,6 +535,41 @@ function Placed({ children, side, align, sideOffset, anchor, still, className }:
     <Popover.Positioner side={box ? sure : (side ?? "bottom")} align={align} sideOffset={sideOffset} collisionPadding={8} collisionAvoidance={box ? { side: "none", align: "shift" } : undefined} anchor={at ?? anchor ?? undefined} className={cn("z-50", className)}>
       {children}
     </Popover.Positioner>
+  );
+}
+
+/** A list that scrolls inside a popup: its edges fade where there is more to see; opened, the
+ *  checked item is brought into view. */
+/** bar: its scrollbar seen, thin (the phone's layout: what may be scrolled said so, kumo
+ *  2026-11-25). */
+export function Scrolled({ className, bar, children }: { className?: string; bar?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ top: false, bottom: false });
+  const look = () => {
+    const el = ref.current;
+    if (!el) return;
+    const top = el.scrollTop > 1;
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setEdge((e) => (e.top === top && e.bottom === bottom ? e : { top, bottom }));
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const on = el.querySelector<HTMLElement>("[data-checked]");
+    if (on) el.scrollTop = Math.max(0, on.offsetTop - (el.clientHeight - on.offsetHeight) / 2);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    // Rows come and go in a box already at its full height: only what it holds changes size.
+    if (inner.current) ro.observe(inner.current);
+    return () => ro.disconnect();
+  }, []);
+  const mask = `linear-gradient(to bottom, ${edge.top ? "transparent" : "#000"}, #000 24px, #000 calc(100% - 24px), ${edge.bottom ? "transparent" : "#000"})`;
+  return (
+    <div ref={ref} onScroll={look} className={cn("relative overflow-y-auto overscroll-contain", bar ? "thin-bar" : "no-bar", className)} style={{ maskImage: mask, WebkitMaskImage: mask }}>
+      <div ref={inner}>{children}</div>
+    </div>
   );
 }
 

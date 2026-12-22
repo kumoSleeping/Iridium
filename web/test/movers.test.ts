@@ -38,7 +38,6 @@ test("a conversation's scroll place written only by its follow, and where a thin
     "chat/channel/wakelist.tsx", // 唤醒's own list: a Bot's logins, unfolded, into sight
     "chat/composer.tsx", // the composer's own lists
     "chat/mention.tsx", // the composer's backdrop with its text
-    "chat/meters.tsx", // the model list's own rows
     "chat/said.tsx", // a fold of steps' own list (scrolled in place, capped), kept at its newest
     "chat/stick.tsx", // the conversation's own scroll: the follow, what is seen kept, the page before put in
   ]);

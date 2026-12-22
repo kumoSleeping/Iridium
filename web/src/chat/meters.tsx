@@ -8,7 +8,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, Clock, LoaderCircle, ScrollText, Workflow } from "lucide-react";
 import { useQuery } from "../api/query";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { SessionState as LiveSession } from "../api/types.gen";
 import { api } from "../api/client";
 import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens, Model, Preset, QuotaCredits, QuotaWindow } from "../api/types.gen";
@@ -17,7 +17,7 @@ import { useAgent, useHostAccess } from "../data";
 import { t, useLang } from "../i18n";
 import { getCarried, onCarried, setCarried, useCarried, useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
-import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
+import { agentName, ago, buzz, cn, Logo, PHONE, PopSurface, Scrolled, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked, rememberedLevel, type At } from "./choices";
 import { sessionQuotaQ } from "../chats";
 import { recordAhead, showRecord } from "./recordopen";
@@ -852,38 +852,6 @@ const MODELS: Partial<Record<Agent, Model[]>> = {
     { value: "haiku", name: "Haiku" },
   ],
 };
-
-/** A list that scrolls inside a popup: its edges fade where there is more to see; opened, the
- *  checked item is brought into view. */
-/** bar: its scrollbar seen, thin (the phone's layout: what may be scrolled said so, kumo
- *  2026-11-25). */
-function Scrolled({ className, bar, children }: { className?: string; bar?: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [edge, setEdge] = useState({ top: false, bottom: false });
-  const look = () => {
-    const el = ref.current;
-    if (!el) return;
-    const top = el.scrollTop > 1;
-    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-    setEdge((e) => (e.top === top && e.bottom === bottom ? e : { top, bottom }));
-  };
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const on = el.querySelector<HTMLElement>("[data-checked]");
-    if (on) el.scrollTop = Math.max(0, on.offsetTop - (el.clientHeight - on.offsetHeight) / 2);
-    look();
-    const ro = new ResizeObserver(look);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const mask = `linear-gradient(to bottom, ${edge.top ? "transparent" : "#000"}, #000 24px, #000 calc(100% - 24px), ${edge.bottom ? "transparent" : "#000"})`;
-  return (
-    <div ref={ref} onScroll={look} className={cn("relative overflow-y-auto overscroll-contain", bar ? "thin-bar" : "no-bar", className)} style={{ maskImage: mask, WebkitMaskImage: mask }}>
-      {children}
-    </div>
-  );
-}
 
 /** ran: the model its kind last ran there, for an agent that names no default. */
 type ModelOf = Pick<LiveSession, "agent" | "model" | "pick" | "modelWait" | "models" | "efforts" | "effort" | "effortNow"> & { ran?: string };
