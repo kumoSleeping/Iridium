@@ -138,6 +138,23 @@ func (r *farRig) done(login string) {
 	}
 }
 
+// refused: login, whose card was turned down, ends its turn, and the turn that then tells the
+// agent of the refusal ends too. That one is login's as well: another's call coming meanwhile
+// would join it and run with login's rights.
+func (r *farRig) refused(login string) {
+	r.t.Helper()
+	r.done(login)
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		told := slices.ContainsFunc(r.b.said("web", r.ch), func(m string) bool { return strings.Contains(m, "ok: Access on box was denied") })
+		if told && r.seen(false) {
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("%s's agent never told of the refusal", login)
+		}
+	}
+}
+
 // ir is the agent's ir at A: its status and answer.
 func (r *farRig) ir(method, path string, body any) (int, string) {
 	var raw string
@@ -232,7 +249,7 @@ func TestFarAgentCallersComputer(t *testing.T) {
 	if code := r.b.asLogin(r.b.s.webToken, r.kumo, "POST", "/v1/internal/needs/"+ns[0].ID, api.NeedAnswer{}, nil); code != 200 {
 		t.Fatalf("the owner lets it go: %d", code)
 	}
-	r.done(r.kumo)
+	r.refused(r.kumo)
 	if len(r.grants()) != 0 {
 		t.Fatalf("cards left: %+v", r.grants())
 	}
@@ -365,7 +382,7 @@ func TestFarAgentCallersFiles(t *testing.T) {
 	if code := r.b.asLogin(r.b.s.webToken, r.kumo, "POST", "/v1/internal/needs/"+ns[0].ID, api.NeedAnswer{}, nil); code != 200 {
 		t.Fatalf("the owner lets it go: %d", code)
 	}
-	r.done(r.kumo)
+	r.refused(r.kumo)
 
 	// Another's turn, and a guest's.
 	for _, who := range []string{r.other, r.guest} {
