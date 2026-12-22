@@ -321,19 +321,26 @@ func superRun(file string) int {
 	defer job.Close()
 	sigs := make(chan os.Signal, 1)
 	NotifyStop(sigs)
+	bw, err := NewBoundedWriter(base+".log", MaxUnitLogBytes)
+	if err != nil {
+		unlock()
+		return fail(err)
+	}
 	holder := exec.Command(u.Argv[0], u.Argv[1:]...)
-	holder.Stderr = os.Stderr
+	holder.Stderr = bw
+	holder.WaitDelay = 3 * time.Second
 	holder.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 	if err := holder.Start(); err != nil {
+		_ = bw.Close()
 		unlock()
 		os.Remove(base + ".lock")
 		return fail(err)
 	}
 	if err := job.Add(holder.Process.Pid); err != nil {
-		fmt.Fprintf(os.Stderr, "iridium unit %s: its job: %v\n", u.Name, err)
+		fmt.Fprintf(bw, "iridium unit %s: its job: %v\n", u.Name, err)
 	}
 	if err := writeAtomic(base+".pid", []byte(fmt.Sprintf("%d %d\n", os.Getpid(), holder.Process.Pid))); err != nil {
-		fmt.Fprintf(os.Stderr, "iridium unit %s: %v\n", u.Name, err)
+		fmt.Fprintf(bw, "iridium unit %s: %v\n", u.Name, err)
 	}
 	fmt.Println("ok")
 	os.Stdout.Close()
@@ -374,15 +381,18 @@ func superRun(file string) int {
 		}
 		post := exec.Command(u.StopPost[0], u.StopPost[1:]...)
 		post.Env = append(os.Environ(), "EXIT_CODE="+code, "EXIT_STATUS="+status)
-		post.Stdout, post.Stderr = os.Stderr, os.Stderr
+		post.Stdout, post.Stderr = bw, bw
 		if err := post.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "iridium unit %s: stop-post: %v\n", u.Name, err)
+			fmt.Fprintf(bw, "iridium unit %s: stop-post: %v\n", u.Name, err)
 		}
 	}
+	_ = bw.Close()
 	os.Remove(base + ".pid")
 	os.Remove(file)
 	if st, err := os.Stat(base + ".log"); err == nil && st.Size() == 0 {
-		os.Remove(base + ".log")
+		if _, rerr := os.Stat(base + ".log.1"); errors.Is(rerr, os.ErrNotExist) {
+			os.Remove(base + ".log")
+		}
 	}
 	// A file open here cannot be removed: the lock goes first.
 	unlock()

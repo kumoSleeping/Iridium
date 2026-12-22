@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/platform"
@@ -375,4 +377,82 @@ func refresh(shadow string, current FileReply) error {
 		os.Remove(shadow)
 	}
 	return err
+}
+
+// CleanShadowOlderThan removes session shadow directories under <TempDir>/ir-shadow
+// whose files and directories have not been modified for at least maxAge and hold no active lock.
+func CleanShadowOlderThan(maxAge time.Duration) (int, error) {
+	return CleanShadowIn(os.TempDir(), maxAge)
+}
+
+// CleanShadowIn removes stale ir-shadow subdirectories inside tempRoot.
+func CleanShadowIn(tempRoot string, maxAge time.Duration) (int, error) {
+	if tempRoot == "" || maxAge <= 0 {
+		return 0, nil
+	}
+	shadowRoot := filepath.Join(filepath.Clean(tempRoot), "ir-shadow")
+	st, err := os.Lstat(shadowRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(shadowRoot)
+	if err != nil {
+		return 0, err
+	}
+	root, err := os.OpenRoot(shadowRoot)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	now := time.Now()
+	removed := 0
+	for _, d := range entries {
+		if d.Type()&os.ModeSymlink != 0 || !d.IsDir() {
+			continue
+		}
+		dirPath := filepath.Join(shadowRoot, d.Name())
+		newest, busy, werr := shadowTreeState(dirPath)
+		if werr != nil || busy || now.Sub(newest) < maxAge {
+			continue
+		}
+		if err := root.RemoveAll(d.Name()); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+func shadowTreeState(dir string) (newest time.Time, busy bool, err error) {
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			busy = true
+			return fs.SkipAll
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return ierr
+		}
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+		if !d.IsDir() && d.Name() == "lock" && info.Mode().IsRegular() {
+			unlock, lerr := platform.TryLock(p)
+			if lerr != nil {
+				busy = true
+				return fs.SkipAll
+			}
+			unlock()
+		}
+		return nil
+	})
+	return newest, busy, err
 }

@@ -310,11 +310,11 @@ POST internal/nodes/{node}/guilds/{guild}/decline - -> {ok}  group guild (its id
   Its people's <at> of you there wakes you as your own channel's words do: a turn it begins is said there; one you are at, message.create channel_id=<node>/<id> to answer.
 
 # settings (admin)
-GET internal/storage - -> object  cached local disk inventory, manual cleanup queue (queue[]), SQLite freelist and job progress; Host Member or their turn's agent  view=running,progress,done,at,plan,database,freelist,totalReclaimable
-  Queue items are split by tier (safe | caution) and never auto-deleted. Read plan and queue before calling POST.
-POST internal/storage {action, agent?, days?, keep?, plan?, itemIds?, vacuumAfter?} -> object  scan, apply queued items, vacuum, repair or purge a reviewed inventory; Host Member or their turn's agent
+GET internal/storage?node? - -> object  cached disk inventory, mount stats (mounts[]), manual cleanup queue (queue[]), SQLite freelist, auto-GC status and job progress (optional ?node= forwards to a linked Iridium); Admin or their turn's agent  view=running,progress,done,at,autoGcAt,autoVacuum,plan,database,freelist,totalReclaimable
+  Queue items are split by tier (safe | caution). Read plan and queue before calling POST.
+POST internal/storage?node? {action, agent?, days?, keep?, plan?, itemIds?, vacuumAfter?} -> object  scan, apply queued items, vacuum, repair or purge a reviewed inventory (optional ?node= forwards to a linked Iridium); Admin or their turn's agent
   action="scan": read-only scan with optional agent, days (default 30), keep (default 3); issues a 15-minute plan token.
-  action="apply": requires valid plan + itemIds[] from the latest scan (e.g. disk:backups_legacy, disk:backups_excess, disk:released, disk:thumbs, disk:logs_stacks, db:transient_and_legacy, disk:hold_outlog, disk:links_unreferenced, db:injections_archived, db:fts_archived, disk:remote_dsh); set vacuumAfter:=true to run SQLite VACUUM after db_rows items.
+  action="apply": requires valid plan + itemIds[] from the latest scan (e.g. disk:backups_legacy, disk:backups_excess, disk:released, disk:thumbs, disk:logs_stacks, disk:tmp_orphans, db:transient_and_legacy, disk:hold_outlog, disk:links_unreferenced, db:injections_archived, db:fts_archived, disk:remote_dsh, disk:worktrees_merged); set vacuumAfter:=true to run SQLite VACUUM after db_rows items.
   action="purge": requires valid plan; permanently deletes eligible local archived sessions older than days (no confirm word required; still bound to the reviewed plan).
   action="vacuum" | "repair": requires valid plan; compacts SQLite freelist (needs 2x DB free disk space) or removes and archives residual channel agents.
   Legacy single-group actions (thumbs, links, backups, logs) remain accepted.

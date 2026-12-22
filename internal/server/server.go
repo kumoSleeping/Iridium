@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
@@ -439,6 +440,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.listWG.Go(func() { s.watchSide(lctx) })
 	s.wireNeeds()
 	s.listWG.Go(func() { s.asks.expire(lctx) })
+	if !testing.Testing() {
+		s.listWG.Go(func() { s.autoGCLoop(lctx) })
+	}
 	go s.cronLoop(lctx)
 	go s.relay.Missed(lctx)
 	go s.loadLoop(lctx)
@@ -505,8 +509,8 @@ func (s *Server) Close() {
 // Handler is the API. local: requests come from the unix socket, from the local ir.
 func (s *Server) Handler(local bool) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/internal/storage", s.maintenance(s.spaceStatus))
-	mux.HandleFunc("POST /v1/internal/storage", s.maintenance(s.spaceAction))
+	mux.HandleFunc("GET /v1/internal/storage", s.storageGuard(s.spaceStatus))
+	mux.HandleFunc("POST /v1/internal/storage", s.storageGuard(s.spaceAction))
 	mux.HandleFunc("GET /v1/internal/harness", s.maintenance(s.programList))
 	mux.HandleFunc("POST /v1/internal/harness", s.maintenance(s.programAction))
 	mux.HandleFunc("GET /v1/internal/agents", func(w http.ResponseWriter, r *http.Request) {

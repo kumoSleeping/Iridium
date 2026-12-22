@@ -65,7 +65,7 @@ import { SEG_ON } from "./segmented";
 import { ProgramRow, programNewer, programSource, usePrograms } from "./programrow";
 import type { Program } from "./programs";
 import { planName, useQuota } from "./quota";
-import { StorageRows, storageQ } from "./storage";
+import { StorageRows, storageAhead } from "./storage";
 import { ahead, useAhead } from "./prefetch";
 import { go, openHome, type SettingsTab } from "./route";
 import { isDecor, rolePeers, rolesBoardAhead, useRoles } from "./roles";
@@ -526,7 +526,7 @@ export function SettingsWindow({
       {hasNodeGroup && (
         <Group title={t("settings.group.node")}>
           {seesSecrets && row("secrets", icon(KeyRound, lit === "secrets"), t("manage.secrets"), n(secrets?.length ?? 0))}
-          {bash && row("storage", icon(Database, lit === "storage"), t("settings.serverStorage"), undefined, () => void qc.prefetchQuery(storageQ))}
+          {bash && row("storage", icon(Database, lit === "storage"), t("settings.serverStorage"), undefined, () => storageAhead(qc))}
         </Group>
       )}
       <Group title={t("settings.group.device")}>

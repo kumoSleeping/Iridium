@@ -56,6 +56,12 @@ func fakeAgent(mode string) int {
 			code, _ := strconv.Atoi(strings.TrimSpace(n))
 			return code
 		}
+		if strings.TrimSpace(string(line)) == "tmpdir" {
+			td := os.Getenv("TMPDIR")
+			_ = os.WriteFile(filepath.Join(td, "scratch.tmp"), []byte("ok"), 0o600)
+			fmt.Println(td)
+			continue
+		}
 		os.Stdout.Write(line)
 	}
 }
@@ -468,5 +474,33 @@ func TestNoStdinAndHolderPID(t *testing.T) {
 	}
 	if live := hold.LivePIDs(dir); len(live) != 0 {
 		t.Fatalf("LivePIDs after exit = %v, want empty", live)
+	}
+}
+
+func TestPrivateTmpDirCleanedOnExit(t *testing.T) {
+	dir := t.TempDir()
+	cmd, in := startDirect(t, dir, spec("echo"))
+	if err := in.WriteLine([]byte("tmpdir")); err != nil {
+		t.Fatal(err)
+	}
+	wantTmp := filepath.Join(dir, hold.DirTmp)
+	tail := hold.NewTail(filepath.Join(dir, hold.FileOutLog), 0, 0)
+	defer tail.Close()
+	waitFor(t, "child TMPDIR report", func() bool {
+		lines, _ := tail.Read()
+		return len(lines) > 0 && string(lines[0].Data) == wantTmp
+	})
+	if _, err := os.Stat(filepath.Join(wantTmp, "scratch.tmp")); err != nil {
+		t.Fatalf("expected scratch file inside private TMPDIR while running: %v", err)
+	}
+	if err := in.WriteLine([]byte("exit 0")); err != nil {
+		t.Fatal(err)
+	}
+	_ = waitExit(t, dir)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(wantTmp); !os.IsNotExist(err) {
+		t.Fatalf("private TMPDIR %s was not removed on holder exit: %v", wantTmp, err)
 	}
 }

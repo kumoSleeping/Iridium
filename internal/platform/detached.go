@@ -288,14 +288,20 @@ func superRun(file string) int {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+	bw, err := NewBoundedWriter(base+".log", MaxUnitLogBytes)
+	if err != nil {
+		return fail(err)
+	}
 	holder := exec.Command(u.Argv[0], u.Argv[1:]...)
-	holder.Stderr = os.Stderr
+	holder.Stderr = bw
+	holder.WaitDelay = 3 * time.Second
 	if err := holder.Start(); err != nil {
+		_ = bw.Close()
 		os.Remove(base + ".lock")
 		return fail(err)
 	}
 	if err := writeAtomic(base+".pid", []byte(fmt.Sprintf("%d %d\n", self, holder.Process.Pid))); err != nil {
-		fmt.Fprintf(os.Stderr, "iridium unit %s: %v\n", u.Name, err)
+		fmt.Fprintf(bw, "iridium unit %s: %v\n", u.Name, err)
 	}
 	fmt.Println("ok")
 	os.Stdout.Close()
@@ -337,15 +343,18 @@ func superRun(file string) int {
 		}
 		post := exec.Command(u.StopPost[0], u.StopPost[1:]...)
 		post.Env = append(os.Environ(), "EXIT_CODE="+code, "EXIT_STATUS="+status)
-		post.Stdout, post.Stderr = os.Stderr, os.Stderr
+		post.Stdout, post.Stderr = bw, bw
 		if err := post.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "iridium unit %s: stop-post: %v\n", u.Name, err)
+			fmt.Fprintf(bw, "iridium unit %s: stop-post: %v\n", u.Name, err)
 		}
 	}
+	_ = bw.Close()
 	os.Remove(base + ".pid")
 	os.Remove(file)
 	if st, err := os.Stat(base + ".log"); err == nil && st.Size() == 0 {
-		os.Remove(base + ".log")
+		if _, rerr := os.Stat(base + ".log.1"); errors.Is(rerr, os.ErrNotExist) {
+			os.Remove(base + ".log")
+		}
 	}
 	os.Remove(base + ".lock")
 	return 0

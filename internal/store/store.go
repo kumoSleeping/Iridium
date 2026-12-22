@@ -807,12 +807,14 @@ type Store struct {
 // Open opens (and makes, or migrates) the database at path. The file and its -wal and -shm are
 // the owner's alone (0600): they hold the apps' token hashes and the logins' passkeys.
 func Open(path string) (*Store, error) {
+	st, statErr := os.Stat(path)
+	newDB := errors.Is(statErr, os.ErrNotExist) || (statErr == nil && st.Size() == 0)
 	if err := private(path); err != nil {
 		return nil, err
 	}
 	// Per connection: an 8 MiB page cache and at most 16 MiB of WAL retained
 	// on reuse after checkpoint. Active readers can keep a larger WAL in use.
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)" +
+	dsn := "file:" + path + "?_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)" +
 		"&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8192)&_pragma=journal_size_limit(16777216)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -821,6 +823,12 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(min(4, maxConns))
 	db.SetConnMaxIdleTime(5 * time.Minute)
+	if newDB {
+		var av int
+		if db.QueryRow(`PRAGMA auto_vacuum`).Scan(&av) == nil && av != 2 {
+			_, _ = db.Exec(`PRAGMA auto_vacuum = INCREMENTAL; VACUUM;`)
+		}
+	}
 	migrating, err := backup(db, path)
 	if err != nil {
 		db.Close()
@@ -864,6 +872,13 @@ func backup(db *sql.DB, path string) (bool, error) {
 		return err == nil, err
 	}
 	return true, copyTo(db, bak)
+}
+
+// PruneBackups removes older <path>.v*.bak snapshots, keeping at most keep newest regular backups.
+func (s *Store) PruneBackups(keep int) {
+	if s != nil {
+		pruneBackups(s.path, keep)
+	}
 }
 
 // pruneBackups removes older <path>.v*.bak snapshots after a successful migration,

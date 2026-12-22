@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ const (
 	FilePID       = "pid"        // the agent's pid, once it runs
 	FileHolderPID = "holder.pid" // the holder supervisor's own pid, while it holds FileLock
 	FileLock      = "lock"       // flocked while a holder runs here
+	DirTmp        = "tmp"        // private per-holder TMPDIR, removed on holder exit
 )
 
 // Spec is what the holder runs. Env is the agent's whole environment: none of the holder's own
@@ -188,10 +190,17 @@ func Run(dir string) int {
 	if err != nil {
 		return cannot("cannot start %s: %v", spec.Argv[0], err)
 	}
+	tmpDir := filepath.Join(dir, DirTmp)
+	_ = os.RemoveAll(tmpDir)
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		return cannot("creating private tmp: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
 	// Stdout and stderr are the files themselves: byte for byte, nothing to drain, and an agent
 	// that writes while no one reads (pi) never stalls.
 	cmd := &exec.Cmd{
-		Path: path, Args: spec.Argv, Env: spec.Env, Dir: spec.Cwd,
+		Path: path, Args: spec.Argv, Env: withPrivateTmp(spec.Env, tmpDir), Dir: spec.Cwd,
 		Stdout: stdoutW, Stderr: stderrW,
 		SysProcAttr: groupAttr(spec.Argv),
 	}
@@ -239,6 +248,7 @@ func Run(dir string) int {
 	for {
 		select {
 		case <-done:
+			_ = os.RemoveAll(tmpDir)
 			if err := writeExit(dir, exitOf(cmd.ProcessState), true); err != nil {
 				logf("writing the exit file: %v", err)
 				return 1
@@ -408,3 +418,22 @@ func writeFile(path string, data []byte) error {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func withPrivateTmp(env []string, tmpDir string) []string {
+	out := make([]string, 0, len(env)+3)
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if k == "TMPDIR" || (runtime.GOOS == "windows" && (strings.EqualFold(k, "TMP") || strings.EqualFold(k, "TEMP"))) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, "TMPDIR="+tmpDir)
+	if runtime.GOOS == "windows" {
+		out = append(out, "TMP="+tmpDir, "TEMP="+tmpDir)
+	}
+	return out
+}

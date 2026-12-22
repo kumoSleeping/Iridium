@@ -555,7 +555,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 	spec.StopGraceMS = int(m.o.Config.StopGrace.D().Milliseconds())
 	if found != "" && storage.Native(h.meta.Agent, h.discoveredAs(), found) {
 		if unlock, ok := tryHoldDirLock(h.dir); ok {
-			_ = os.Remove(filepath.Join(h.dir, hold.FileOutLog))
+			cleanStoppedHoldFiles(h.dir, true)
 			unlock()
 		}
 	}

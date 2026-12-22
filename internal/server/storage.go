@@ -5,13 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/fault"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/installer"
+	"github.com/kumoSleeping/iridium/internal/passthrough"
+	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/storage"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -23,12 +30,22 @@ const (
 	queueReleased          = "disk:released"
 	queueThumbs            = "disk:thumbs"
 	queueLogsStacks        = "disk:logs_stacks"
+	queueTmpOrphans        = "disk:tmp_orphans"
 	queueTransientLegacyDB = "db:transient_and_legacy"
 	queueHoldOutLogs       = "disk:hold_outlog"
 	queueLinksUnreferenced = "disk:links_unreferenced"
 	queueInjectionsDB      = "db:injections_archived"
 	queueFTSArchivedDB     = "db:fts_archived"
 	queueRemoteDSH         = "disk:remote_dsh"
+	queueWorktreesMerged   = "disk:worktrees_merged"
+
+	autoGCInitialDelay = 90 * time.Second
+	autoGCInterval     = time.Hour
+)
+
+var (
+	autoGCBakTmp = regexp.MustCompile(`^iridium\.db\.v[0-9]+(\.[0-9]+)*\.bak\.[^/]+$`)
+	autoGCStack  = regexp.MustCompile(`^stacks-[0-9]{8}-[0-9]{6}\.txt$`)
 )
 
 type CleanupQueueItem struct {
@@ -63,6 +80,8 @@ type spaceReport struct {
 	Days             int                `json:"days"`
 	Keep             int                `json:"keep"`
 	At               int64              `json:"at"`
+	AutoGCAt         int64              `json:"autoGcAt,omitempty"`
+	AutoVacuum       bool               `json:"autoVacuum,omitempty"`
 	Running          string             `json:"running,omitempty"`
 	Progress         string             `json:"progress,omitempty"`
 	Done             string             `json:"done,omitempty"`
@@ -78,15 +97,42 @@ type spaceReport struct {
 	vacuumAfter      bool
 }
 type spaceJob struct {
-	mu    sync.Mutex
-	state spaceReport
+	mu       sync.Mutex
+	state    spaceReport
+	autoGCAt int64
+}
+
+// storageGuard forwards ?node=<peer> requests over Link and otherwise requires Admin in person
+// (or an agent inside an Admin's turn) on this node.
+func (s *Server) storageGuard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		c := callerOf(r)
+		if (c.Web() || c.Host() || c.byAgent()) && s.forwardToNode(w, r, "/v1/internal/storage", nil) {
+			return
+		}
+		if !s.inPerson(c) || !s.canAdmin(c) {
+			s.forbid(w, r, errAdminBashOnly)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (s *Server) spaceStatus(w http.ResponseWriter, r *http.Request) {
 	s.space.mu.Lock()
 	row := s.space.state
 	row.Locations = s.storageLocations()
+	if s.space.autoGCAt > 0 {
+		row.AutoGCAt = s.space.autoGCAt
+	}
 	s.space.mu.Unlock()
+	row.Mounts = storage.Mounts(s.mountPaths()...)
+	if !row.AutoVacuum && s.st != nil {
+		if st, err := s.st.DBStats(r.Context()); err == nil {
+			row.AutoVacuum = st.AutoVacuum == 2
+		}
+	}
 	if row.owner != callerOf(r).ID() {
 		row.Plan = ""
 	}
@@ -128,7 +174,7 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 			refuse(w, fault.BadRequest, "invalid scan filter")
 			return
 		}
-		row = spaceReport{owner: c.ID(), Agent: req.Agent, Days: days, Keep: req.Keep}
+		row = spaceReport{owner: c.ID(), Agent: req.Agent, Days: days, Keep: req.Keep, AutoGCAt: j.autoGCAt}
 	} else {
 		if req.Plan == "" || req.Plan != row.Plan || row.owner != c.ID() || time.Since(time.UnixMilli(row.At)) > 15*time.Minute {
 			refuse(w, fault.PreviewExpired, "preview expired; rescan required")
@@ -182,9 +228,17 @@ func (s *Server) setSpaceProgress(msg string) {
 	s.space.mu.Unlock()
 }
 
+func (s *Server) storageAdminCaller(c caller) caller {
+	if s.nonGuest(c) {
+		return c
+	}
+	return caller{Identity: gate.HostIdentity, socket: true}
+}
+
 func (s *Server) runSpace(c caller, row spaceReport) {
 	ctx, cancel := context.WithTimeout(s.lctx, 20*time.Minute)
 	defer cancel()
+	adminCaller := s.storageAdminCaller(c)
 	var err error
 	switch row.Running {
 	case "scan":
@@ -199,12 +253,12 @@ func (s *Server) runSpace(c caller, row spaceReport) {
 		}
 	case "repair":
 		var ids []string
-		ids, _, err = s.residuals(ctx, c)
+		ids, _, err = s.residuals(ctx, adminCaller)
 		if err == nil && !slices.Equal(ids, row.Residual) {
 			err = errors.New("archive membership changed; rescan required")
 		}
 		if err == nil && len(ids) > 0 {
-			_, err = s.removeAgents(ctx, c, ids, "", true)
+			_, err = s.removeAgents(ctx, adminCaller, ids, "", true)
 		}
 	case "apply":
 		err = s.applyQueue(ctx, row)
@@ -221,9 +275,10 @@ func (s *Server) runSpace(c caller, row spaceReport) {
 		}
 	}
 	// Even a partially completed operation invalidates the previous plan.
-	if scanErr := s.scanSpace(ctx, c, &row); scanErr != nil {
+	if scanErr := s.scanSpace(ctx, adminCaller, &row); scanErr != nil {
 		err = errors.Join(err, scanErr)
 	} else {
+		row.owner = c.ID()
 		row.Plan = session.NewInputID()
 		row.At = time.Now().UnixMilli()
 	}
@@ -237,6 +292,7 @@ func (s *Server) runSpace(c caller, row spaceReport) {
 	row.applyIDs = nil
 	row.vacuumAfter = false
 	s.space.mu.Lock()
+	row.AutoGCAt = s.space.autoGCAt
 	s.space.state = row
 	s.space.mu.Unlock()
 }
@@ -280,6 +336,8 @@ func (s *Server) applyOneQueueItem(ctx context.Context, row spaceReport, id stri
 			return err
 		}
 		return row.Clean(ctx, "logs", s.files.Unlinked)
+	case queueTmpOrphans:
+		return row.Clean(ctx, "tmp_orphans", s.files.Unlinked)
 	case queueTransientLegacyDB:
 		_, err := s.st.CleanTransientAndLegacy(ctx, row.beforeMs)
 		return err
@@ -305,6 +363,8 @@ func (s *Server) applyOneQueueItem(ctx context.Context, row spaceReport, id stri
 		return err
 	case queueRemoteDSH:
 		return row.Clean(ctx, "remote_dsh", s.files.Unlinked)
+	case queueWorktreesMerged:
+		return row.Clean(ctx, "worktrees_merged", s.files.Unlinked)
 	default:
 		return fmt.Errorf("unsupported cleanup item %q", id)
 	}
@@ -342,6 +402,60 @@ func (s *Server) protectedLinkSessionChecker() (func(string) bool, error) {
 	}, nil
 }
 
+func (s *Server) mountPaths() []string {
+	paths := []string{s.cfg.StatePath()}
+	paths = append(paths, s.tempScanDirs()...)
+	return paths
+}
+
+func (s *Server) tempScanDirs() []string {
+	primary := os.TempDir()
+	if os.Getenv("TMPDIR") != "" || runtime.GOOS == "windows" || primary == "/tmp" {
+		return []string{primary}
+	}
+	return []string{primary, "/tmp"}
+}
+
+func (s *Server) worktreeScanScope() (seeds []string, active []string) {
+	seenSeed := map[string]bool{}
+	seenAct := map[string]bool{}
+	addSeed := func(p string) {
+		if p != "" && filepath.IsAbs(p) && !seenSeed[p] {
+			seenSeed[p] = true
+			seeds = append(seeds, p)
+		}
+	}
+	addAct := func(p string) {
+		if p != "" && filepath.IsAbs(p) && !seenAct[p] {
+			seenAct[p] = true
+			active = append(active, p)
+		}
+	}
+	if s.m != nil {
+		ms, ma := s.m.ActiveDirs()
+		for _, p := range ms {
+			addSeed(p)
+		}
+		for _, p := range ma {
+			addAct(p)
+		}
+	}
+	if s.st != nil {
+		if wss, err := s.st.Workspaces(); err == nil {
+			for _, ws := range wss {
+				if ws.Path != "" {
+					addSeed(ws.Path)
+					addAct(ws.Path)
+				}
+			}
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		addAct(wd)
+	}
+	return seeds, active
+}
+
 func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) error {
 	home, err := s.hostHome()
 	if err != nil {
@@ -368,7 +482,20 @@ func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) erro
 		// Fail closed: never queue unreferenced_links if reference gathering was incomplete.
 		refLinks = nil
 	}
-	row.Inventory = storage.ScanWithRefs(ctx, s.cfg.StatePath(), s.thumbsDir(), home, s.cfg.ClaudeDir(), s.m.ShellEnv(), row.Keep, s.files.Unlinked, refLinks)
+	seeds, activeCwds := s.worktreeScanScope()
+	row.Inventory = storage.ScanWithOptions(ctx, storage.ScanOptions{
+		State:           s.cfg.StatePath(),
+		ThumbsDir:       s.thumbsDir(),
+		Home:            home,
+		Claude:          s.cfg.ClaudeDir(),
+		Env:             s.m.ShellEnv(),
+		Keep:            row.Keep,
+		Unlinked:        s.files.Unlinked,
+		ReferencedLinks: refLinks,
+		TempDirs:        s.tempScanDirs(),
+		WorktreeSeeds:   seeds,
+		ActiveCwds:      activeCwds,
+	})
 	ids, protected, err := s.residuals(ctx, c)
 	if err != nil {
 		return err
@@ -380,6 +507,7 @@ func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) erro
 	stats, statsErr := s.st.DBStats(ctx)
 	if statsErr == nil {
 		row.DatabaseFreelist = stats.FreelistBytes
+		row.AutoVacuum = stats.AutoVacuum == 2
 	}
 	dbScan, scanErr := s.st.ScanMaintenance(ctx, before)
 	if scanErr == nil {
@@ -387,6 +515,129 @@ func (s *Server) scanSpace(ctx context.Context, c caller, row *spaceReport) erro
 	}
 	row.Queue, row.TotalReclaimable = buildCleanupQueue(row.Inventory, row.ArchiveSpace, row.dbScan, row.DatabaseFreelist)
 	return errors.Join(err, refErr, protErr, statsErr, scanErr, ctx.Err())
+}
+
+// autoGCLoop runs hourly non-blocking storage and database maintenance plus a warm inventory scan.
+func (s *Server) autoGCLoop(ctx context.Context) {
+	timer := time.NewTimer(autoGCInitialDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	s.runAutoGCOnce(ctx)
+	ticker := time.NewTicker(autoGCInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.runAutoGCOnce(ctx)
+		}
+	}
+}
+
+func (s *Server) runAutoGCOnce(parent context.Context) {
+	if parent.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
+	defer cancel()
+	now := time.Now()
+	if s.m != nil {
+		s.m.TrimColdLogsAt(now)
+	}
+	for _, tmp := range s.tempScanDirs() {
+		_, _ = passthrough.CleanShadowIn(tmp, 24*time.Hour)
+	}
+	s.cleanStateAutoGC(now)
+	if s.st != nil {
+		if err := s.st.AutoMaintainAt(ctx, now); err != nil && ctx.Err() == nil {
+			s.logf("storage auto-gc: sqlite maintain: %v", err)
+		}
+	}
+	s.refreshCachedSpace(ctx, now)
+}
+
+func (s *Server) cleanStateAutoGC(now time.Time) {
+	stateDir := s.cfg.StatePath()
+	if stateDir == "" {
+		return
+	}
+	if s.st != nil {
+		s.st.PruneBackups(3)
+	}
+	platform.CleanUnitLogs(filepath.Join(stateDir, "units"), 7*24*time.Hour)
+	ds, err := os.ReadDir(stateDir)
+	if err != nil {
+		return
+	}
+	root, err := os.OpenRoot(stateDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for _, d := range ds {
+		if !d.Type().IsRegular() {
+			continue
+		}
+		name := d.Name()
+		var minAge time.Duration
+		switch {
+		case autoGCBakTmp.MatchString(name):
+			minAge = storage.StaleBackupTempAge
+		case autoGCStack.MatchString(name):
+			minAge = 14 * 24 * time.Hour
+		default:
+			continue
+		}
+		info, ierr := d.Info()
+		if ierr != nil || now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		_ = root.Remove(name)
+	}
+}
+
+func (s *Server) refreshCachedSpace(ctx context.Context, now time.Time) {
+	nowMs := now.UnixMilli()
+	s.space.mu.Lock()
+	s.space.autoGCAt = nowMs
+	cur := s.space.state
+	activePlan := cur.Plan != "" && cur.At > 0 && now.Sub(time.UnixMilli(cur.At)) < 15*time.Minute
+	if cur.Running != "" || activePlan {
+		s.space.state.AutoGCAt = nowMs
+		s.space.mu.Unlock()
+		return
+	}
+	days := cur.Days
+	if days <= 0 {
+		days = 30
+	}
+	keep := cur.Keep
+	if keep <= 0 {
+		keep = 3
+	}
+	rep := spaceReport{Agent: cur.Agent, Days: days, Keep: keep, AutoGCAt: nowMs}
+	s.space.mu.Unlock()
+
+	if err := s.scanSpace(ctx, caller{Identity: gate.HostIdentity, socket: true}, &rep); err != nil {
+		return
+	}
+	rep.At = time.Now().UnixMilli()
+	rep.Plan = ""
+
+	s.space.mu.Lock()
+	stillFree := s.space.state.Running == "" && !(s.space.state.Plan != "" && s.space.state.At > 0 && time.Since(time.UnixMilli(s.space.state.At)) < 15*time.Minute)
+	if stillFree {
+		rep.AutoGCAt = s.space.autoGCAt
+		s.space.state = rep
+	} else {
+		s.space.state.AutoGCAt = s.space.autoGCAt
+	}
+	s.space.mu.Unlock()
 }
 
 func buildCleanupQueue(inv storage.Inventory, arch session.ArchiveSpace, db store.MaintenanceScan, freelist int64) ([]CleanupQueueItem, int64) {
@@ -430,6 +681,7 @@ func buildCleanupQueue(inv storage.Inventory, arch session.ArchiveSpace, db stor
 		{ID: queueReleased, Tier: "safe", Scope: "disk", Count: int64(inv.Cache["released"].Count), Bytes: inv.Cache["released"].Bytes, Samples: inv.Samples("released", 5)},
 		{ID: queueThumbs, Tier: "safe", Scope: "disk", Count: int64(inv.Cache["thumbs"].Count), Bytes: inv.Cache["thumbs"].Bytes, Samples: inv.Samples("thumbs", 5)},
 		{ID: queueLogsStacks, Tier: "safe", Scope: "disk", Count: logsCount, Bytes: logsBytes, Samples: logsSamples},
+		{ID: queueTmpOrphans, Tier: "safe", Scope: "disk", Count: int64(inv.Cache["tmp_orphans"].Count), Bytes: inv.Cache["tmp_orphans"].Bytes, Samples: inv.Samples("tmp_orphans", 5)},
 		{ID: queueTransientLegacyDB, Tier: "safe", Scope: "db_rows", Count: transientCount, Bytes: transientBytes, NeedsVacuum: true, Samples: transientSamples},
 		// L2 caution
 		{ID: queueHoldOutLogs, Tier: "caution", Scope: "disk", Count: int64(arch.OutLogs.Count), Bytes: arch.OutLogs.Bytes, Samples: arch.OutLogSamples},
@@ -437,6 +689,7 @@ func buildCleanupQueue(inv storage.Inventory, arch session.ArchiveSpace, db stor
 		{ID: queueInjectionsDB, Tier: "caution", Scope: "db_rows", Count: db.InjectionsCount, Bytes: db.InjectionsBytes, NeedsVacuum: true, Samples: injSamples},
 		{ID: queueFTSArchivedDB, Tier: "caution", Scope: "db_rows", Count: db.ArchivedFTSMessages, Bytes: db.ArchivedFTSBytes, NeedsVacuum: true, Samples: ftsSamples},
 		{ID: queueRemoteDSH, Tier: "caution", Scope: "disk", Count: int64(inv.Cache["remote_dsh"].Count), Bytes: inv.Cache["remote_dsh"].Bytes, Samples: inv.Samples("remote_dsh", 5)},
+		{ID: queueWorktreesMerged, Tier: "caution", Scope: "disk", Count: int64(inv.Cache["worktrees_merged"].Count), Bytes: inv.Cache["worktrees_merged"].Bytes, Samples: inv.Samples("worktrees_merged", 5)},
 	}
 	var total int64 = freelist
 	for _, it := range items {

@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/hold"
-	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/storage"
 )
 
@@ -45,8 +45,13 @@ type archiveEntry struct {
 	files  []storage.Entry
 }
 type outLogEntry struct {
-	h    *Hosted
-	file storage.Entry
+	id       string
+	h        *Hosted
+	orphan   bool
+	cleanOut bool
+	files    []storage.Entry
+	bytes    int64
+	sample   string
 }
 
 var archiveID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,160}$`)
@@ -59,10 +64,13 @@ func (m *Manager) ArchiveSpace(ctx context.Context, a api.Agent, before int64, p
 	if err != nil {
 		return out, err
 	}
+	holdBase := m.holdRoot()
 	m.mu.Lock()
 	list := make([]*Hosted, 0, len(m.hosted))
-	for _, h := range m.hosted {
+	known := make(map[string]bool, len(m.hosted))
+	for id, h := range m.hosted {
 		list = append(list, h)
+		known[id] = true
 	}
 	m.mu.Unlock()
 	uses := map[string]int{}
@@ -76,18 +84,52 @@ func (m *Manager) ArchiveSpace(ctx context.Context, a api.Agent, before int64, p
 			return out, err
 		}
 		h.mu.Lock()
-		mt, live := h.meta, h.live || h.starting || len(h.queue) > 0
+		mt, live := h.meta, h.live || h.starting || h.restarting || !h.caught.Load() || len(h.queue) > 0
 		h.mu.Unlock()
-		if !archiveID.MatchString(h.id) || h.dir != filepath.Join(m.holdRoot(), h.id) {
+		if !archiveID.MatchString(h.id) || h.dir != filepath.Join(holdBase, h.id) {
 			continue
 		}
-		dir, err := storage.Inspect(ctx, h.dir, true)
+		dir, err := storage.InspectUnder(ctx, holdBase, h.dir, true)
 		if err != nil {
 			out.Incomplete = true
 			continue
 		}
 		if info, err := os.Lstat(filepath.Join(h.dir, hold.FileOutLog)); err == nil && info.Mode().IsRegular() {
 			out.Output += info.Size()
+		}
+		// Stopped local sessions (archived or unarchived) may safely drop in.log, and also out.log
+		// when their verified native transcript exists on disk.
+		if !live && mt.Machine == "" && (a == "" || a == mt.Agent) && !h.removed.Load() {
+			cleanOut := false
+			if path, perr := h.findTranscript(); perr == nil && storage.Native(mt.Agent, h.discoveredAs(), path) {
+				cleanOut = true
+			}
+			var logFiles []storage.Entry
+			var logBytes int64
+			var names []string
+			if cleanOut {
+				if lf, lerr := storage.InspectUnder(ctx, holdBase, filepath.Join(h.dir, hold.FileOutLog), false); lerr == nil && lf.Bytes > 0 {
+					logFiles = append(logFiles, lf)
+					logBytes += lf.Bytes
+					names = append(names, hold.FileOutLog)
+				}
+			}
+			if inf, ierr := storage.InspectUnder(ctx, holdBase, filepath.Join(h.dir, hold.FileInLog), false); ierr == nil && inf.Bytes > 0 {
+				logFiles = append(logFiles, inf)
+				logBytes += inf.Bytes
+				names = append(names, hold.FileInLog)
+			}
+			if logBytes > 0 {
+				out.OutLogs.Add(logBytes)
+				out.outLogEntries = append(out.outLogEntries, outLogEntry{
+					id:       h.id,
+					h:        h,
+					cleanOut: cleanOut,
+					files:    logFiles,
+					bytes:    logBytes,
+					sample:   fmt.Sprintf("hold/%s/%s (%.1f MB)", h.id, strings.Join(names, "+"), float64(logBytes)/(1024*1024)),
+				})
+			}
 		}
 		if live || h.shownIn(vis) {
 			out.Active.Add(dir.Bytes)
@@ -96,14 +138,6 @@ func (m *Manager) ArchiveSpace(ctx context.Context, a api.Agent, before int64, p
 		out.Archived.Add(dir.Bytes)
 		if mt.Machine != "" || a != "" && a != mt.Agent || h.removed.Load() {
 			continue
-		}
-		// Archived & stopped sessions with a verified native transcript may safely drop hold/<id>/out.log.
-		// Active sessions and own-record harnesses (e.g. Agy) are never queued here.
-		if path, perr := h.findTranscript(); perr == nil && storage.Native(mt.Agent, h.discoveredAs(), path) {
-			if lf, lerr := storage.Inspect(ctx, filepath.Join(h.dir, hold.FileOutLog), false); lerr == nil && lf.Bytes > 0 {
-				out.OutLogs.Add(lf.Bytes)
-				out.outLogEntries = append(out.outLogEntries, outLogEntry{h: h, file: lf})
-			}
 		}
 		x := archiveEntry{h: h, as: h.discoveredAs(), stamps: map[string]int64{}, files: []storage.Entry{dir}}
 		keys := h.keys()
@@ -136,20 +170,85 @@ func (m *Manager) ArchiveSpace(ctx context.Context, a api.Agent, before int64, p
 		out.Eligible.Add(size)
 		out.entries = append(out.entries, x)
 	}
+	// Scan orphaned hold/<dir> directories on disk that are not live and belong to no known session.
+	if a == "" && holdBase != "" {
+		if ds, rerr := os.ReadDir(holdBase); rerr == nil {
+			for _, d := range ds {
+				if err := ctx.Err(); err != nil {
+					return out, err
+				}
+				if !d.IsDir() {
+					continue
+				}
+				id := d.Name()
+				if known[id] || !archiveID.MatchString(id) {
+					continue
+				}
+				dirPath := filepath.Join(holdBase, id)
+				if m.isActiveTransientHold(id, dirPath) || hold.Alive(dirPath) {
+					continue
+				}
+				dx, ierr := storage.InspectUnder(ctx, holdBase, dirPath, true)
+				if ierr != nil {
+					continue
+				}
+				out.OutLogs.Add(dx.Bytes)
+				out.outLogEntries = append(out.outLogEntries, outLogEntry{
+					id:     id,
+					orphan: true,
+					files:  []storage.Entry{dx},
+					bytes:  dx.Bytes,
+					sample: fmt.Sprintf("hold/%s/ (orphan, %.1f MB)", id, float64(dx.Bytes)/(1024*1024)),
+				})
+			}
+		}
+	}
 	if len(out.outLogEntries) > 0 {
 		sorted := slices.Clone(out.outLogEntries)
-		slices.SortFunc(sorted, func(a, b outLogEntry) int { return cmp.Compare(b.file.Bytes, a.file.Bytes) })
+		slices.SortFunc(sorted, func(a, b outLogEntry) int { return cmp.Compare(b.bytes, a.bytes) })
 		limit := min(len(sorted), 5)
 		out.OutLogSamples = make([]string, 0, limit)
 		for _, e := range sorted[:limit] {
-			out.OutLogSamples = append(out.OutLogSamples, fmt.Sprintf("hold/%s/out.log (%.1f MB)", e.h.id, float64(e.file.Bytes)/(1024*1024)))
+			out.OutLogSamples = append(out.OutLogSamples, e.sample)
 		}
 	}
 	return out, nil
 }
 
-// CleanOutLogs removes hold/<id>/out.log for archived, stopped local sessions captured in plan
-// whose native transcript is verified on disk.
+func (m *Manager) isActiveTransientHold(id, dirPath string) bool {
+	transient := false
+	for _, prefix := range []string{"models-", "quota-", "once-", "proc-", "sh-"} {
+		if strings.HasPrefix(id, prefix) {
+			transient = true
+			break
+		}
+	}
+	if !transient {
+		return false
+	}
+	unit := m.o.UnitPrefix + id
+	m.probeMu.Lock()
+	probing := m.probing[unit]
+	m.probeMu.Unlock()
+	if probing {
+		return true
+	}
+	if strings.HasPrefix(id, "sh-") {
+		m.shell.mu.Lock()
+		_, tracked := m.shell.runs[id]
+		m.shell.mu.Unlock()
+		if tracked {
+			return true
+		}
+	}
+	if st, err := os.Lstat(dirPath); err == nil && time.Since(st.ModTime()) < time.Hour {
+		return true
+	}
+	return false
+}
+
+// CleanOutLogs removes stopped session hold logs (out.log + in.log on native sessions, in.log on
+// own-record sessions) and dead orphaned hold/<dir> directories captured in plan.
 func (m *Manager) CleanOutLogs(ctx context.Context, plan ArchiveSpace) (int, error) {
 	n := 0
 	for _, x := range plan.outLogEntries {
@@ -157,7 +256,7 @@ func (m *Manager) CleanOutLogs(ctx context.Context, plan ArchiveSpace) (int, err
 			return n, err
 		}
 		if err := m.cleanOneOutLog(ctx, x); err != nil {
-			return n, fmt.Errorf("%s: %w", x.h.id, err)
+			return n, fmt.Errorf("%s: %w", x.id, err)
 		}
 		n++
 	}
@@ -165,8 +264,28 @@ func (m *Manager) CleanOutLogs(ctx context.Context, plan ArchiveSpace) (int, err
 }
 
 func (m *Manager) cleanOneOutLog(ctx context.Context, x outLogEntry) error {
+	if x.orphan {
+		if m.Known(x.id) || len(x.files) != 1 || m.isActiveTransientHold(x.id, x.files[0].Path) {
+			return errors.New("orphan hold directory became active")
+		}
+		if !x.files[0].Current(ctx) {
+			return errors.New("orphan hold directory changed; rescan required")
+		}
+		unlock, ok := tryHoldDirLock(x.files[0].Path)
+		if !ok {
+			return errors.New("holder lock busy")
+		}
+		// Release open lock FD before removing the directory (required on Windows).
+		unlock()
+		root, err := os.OpenRoot(m.holdRoot())
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		return root.RemoveAll(x.id)
+	}
 	h := x.h
-	if h.m != m {
+	if h == nil || h.m != m {
 		return ErrNotFound
 	}
 	if !h.qmu.TryLock() {
@@ -175,38 +294,23 @@ func (m *Manager) cleanOneOutLog(ctx context.Context, x outLogEntry) error {
 	defer h.qmu.Unlock()
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
-	h.shownMu.Lock()
-	defer h.shownMu.Unlock()
 	h.mu.Lock()
-	active := h.live || h.starting || h.meta.Machine != "" || len(h.queue) != 0 || h.removed.Load()
+	active := h.live || h.starting || h.restarting || !h.caught.Load() || h.meta.Machine != "" || len(h.queue) != 0 || h.removed.Load()
 	h.mu.Unlock()
-	if active || h.shown() {
+	if active {
 		return errors.New("session state changed")
 	}
-	if !x.file.Current(ctx) {
-		return errors.New("out.log changed; rescan required")
-	}
-	lock := filepath.Join(h.dir, hold.FileLock)
-	if st, err := os.Lstat(lock); err == nil {
-		if !st.Mode().IsRegular() {
-			return errors.New("invalid holder lock")
+	for _, f := range x.files {
+		if !f.Current(ctx) {
+			return errors.New("hold log changed; rescan required")
 		}
-		unlock, err := platform.TryLock(lock)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	} else if !os.IsNotExist(err) {
-		return err
 	}
-	root, err := os.OpenRoot(h.dir)
-	if err != nil {
-		return err
+	unlock, ok := tryHoldDirLock(h.dir)
+	if !ok {
+		return errors.New("holder lock busy")
 	}
-	defer root.Close()
-	if err := root.Remove(hold.FileOutLog); err != nil && !os.IsNotExist(err) {
-		return err
-	}
+	defer unlock()
+	cleanStoppedHoldFiles(h.dir, x.cleanOut)
 	return nil
 }
 
@@ -238,8 +342,6 @@ func (m *Manager) purgeOne(ctx context.Context, x archiveEntry) error {
 	defer h.qmu.Unlock()
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
-	h.shownMu.Lock()
-	defer h.shownMu.Unlock()
 	h.mu.Lock()
 	active := h.live || h.starting || h.meta.Machine != "" || len(h.queue) != 0 || h.removed.Load()
 	h.mu.Unlock()
@@ -255,19 +357,11 @@ func (m *Manager) purgeOne(ctx context.Context, x archiveEntry) error {
 		}
 	}
 	// A holder may outlive the daemon. Never move its directory while it has the lock.
-	lock := filepath.Join(h.dir, hold.FileLock)
-	if st, err := os.Lstat(lock); err == nil {
-		if !st.Mode().IsRegular() {
-			return errors.New("invalid holder lock")
-		}
-		unlock, err := platform.TryLock(lock)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-	} else if !os.IsNotExist(err) {
-		return err
+	unlock, ok := tryHoldDirLock(h.dir)
+	if !ok {
+		return errors.New("holder lock busy")
 	}
+	defer unlock()
 	h.pubMu.Lock()
 	defer h.pubMu.Unlock()
 	staged := []string{}

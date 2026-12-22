@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func fixture(t *testing.T) (Engine, string) {
@@ -175,5 +176,36 @@ func TestConcurrentCommit(t *testing.T) {
 	}
 	if paths, _ := filepath.Glob(filepath.Join(filepath.Dir(file), ".ir-tool-*")); len(paths) > 0 {
 		t.Fatalf("temporary files: %v", paths)
+	}
+}
+
+func TestCleanShadowOlderThan(t *testing.T) {
+	tmp := t.TempDir()
+	shadowRoot := filepath.Join(tmp, "ir-shadow")
+	oldDir := filepath.Join(shadowRoot, "old-sess", "file-a")
+	freshDir := filepath.Join(shadowRoot, "fresh-sess", "file-b")
+	for _, d := range []string{oldDir, freshDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "base"), []byte("hash"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldAt := time.Now().Add(-36 * time.Hour)
+	for _, p := range []string{filepath.Join(oldDir, "base"), oldDir, filepath.Dir(oldDir)} {
+		if err := os.Chtimes(p, oldAt, oldAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := CleanShadowIn(tmp, 24*time.Hour)
+	if err != nil || n != 1 {
+		t.Fatalf("CleanShadowIn = (%d, %v), want (1, nil)", n, err)
+	}
+	if _, err := os.Stat(filepath.Dir(oldDir)); !os.IsNotExist(err) {
+		t.Fatalf("old shadow dir still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(freshDir)); err != nil {
+		t.Fatalf("fresh shadow dir should remain: %v", err)
 	}
 }

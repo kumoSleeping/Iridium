@@ -330,6 +330,7 @@ func (m *Manager) Start() error {
 	}
 	m.loadQuota()
 	m.sweepShellDirs()
+	m.SweepStaleHoldTmp()
 	m.leftProbes()
 	m.Load()
 	vis := m.visibility()
