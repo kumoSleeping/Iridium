@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
@@ -151,9 +152,91 @@ func (s *Server) nodeDecline(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// nodeFaceFresh bounds how long an unversioned (?v= omitted) cached remote face is served before
+// revalidating upstream with If-None-Match.
+var nodeFaceFresh = 30 * time.Second
+
+const maxNodeFaceBytes = 4 << 20
+
+type nodeFaceResult struct {
+	img []byte
+	v   string
+	ok  bool
+}
+
+type singleflightCall[V any] struct {
+	done chan struct{}
+	val  V
+	err  error
+}
+
+type singleflightGroup[V any] struct {
+	mu    sync.Mutex
+	calls map[string]*singleflightCall[V]
+}
+
+func (g *singleflightGroup[V]) Do(key string, fn func() (V, error)) (V, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*singleflightCall[V])
+	}
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		<-c.done
+		return c.val, c.err
+	}
+	c := &singleflightCall[V]{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	defer func() {
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+	c.val, c.err = fn()
+	return c.val, c.err
+}
+
+func (s *Server) forgetNodeFaces(apps ...string) {
+	if s == nil {
+		return
+	}
+	for _, app := range apps {
+		if app == "" {
+			continue
+		}
+		prefix := "nodeface:" + app + ":"
+		s.nodeFaceChecked.Range(func(k, _ any) bool {
+			if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) {
+				s.nodeFaceChecked.Delete(k)
+			}
+			return true
+		})
+		if s.st != nil {
+			_ = s.st.DeleteAvatarsPrefix(prefix)
+		}
+	}
+}
+
+func faceETagMatches(inm, v string) bool {
+	if inm == "" || v == "" {
+		return false
+	}
+	want := `"` + v + `"`
+	for part := range strings.SplitSeq(inm, ",") {
+		p := strings.TrimPrefix(strings.TrimSpace(part), "W/")
+		if p == "*" || p == want {
+			return true
+		}
+	}
+	return false
+}
+
 // nodeAvatar serves face src of Iridium app, the caller let already.
 func (s *Server) nodeAvatar(w http.ResponseWriter, r *http.Request, app, src string) {
-	img, v, ok := s.nodeFace(r.Context(), app, src)
+	img, v, ok := s.nodeFaceFor(r.Context(), app, src, r.Header.Get("If-None-Match"))
 	if !ok {
 		refuse(w, fault.NotFound, "no avatar")
 		return
@@ -165,6 +248,10 @@ func (s *Server) nodeAvatar(w http.ResponseWriter, r *http.Request, app, src str
 // there again when its version (src's v) is another, or none is given; not connected, the one
 // kept. ok false: none (there, or here as it is not connected).
 func (s *Server) nodeFace(ctx context.Context, app, src string) (img []byte, v string, ok bool) {
+	return s.nodeFaceFor(ctx, app, src, "")
+}
+
+func (s *Server) nodeFaceFor(ctx context.Context, app, src, clientINM string) (img []byte, v string, ok bool) {
 	u, err := url.Parse(src)
 	if err != nil || !nodeFacePath.MatchString(u.EscapedPath()) || slices.ContainsFunc(strings.Split(u.Path, "/"), func(p string) bool { return p == "." || p == ".." }) {
 		return nil, "", false
@@ -190,24 +277,71 @@ func (s *Server) nodeFace(ctx context.Context, app, src string) (img []byte, v s
 	if found && want != "" && hv == want {
 		return had, hv, true
 	}
-	if id, linked := s.linkc.Of(app); linked && s.linkc.Online(id) {
-		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		got, err := s.linkc.Image(cctx, id, there)
-		cancel()
-		switch {
-		case err == nil && got == nil:
-			if found {
-				_ = s.st.DeleteAvatar(key)
-			}
-			return nil, "", false
-		case err == nil && isFace(got):
-			sum := sha256.Sum256(got)
-			v := cmp.Or(want, hex.EncodeToString(sum[:6]))
-			if err := s.st.PutAvatar(key, got, v); err != nil {
-				s.logf("server: a face of %s: %v", app, err)
-			}
-			return got, v, true
+	if found && want == "" {
+		if at, fresh := s.nodeFaceChecked.Load(key); fresh && time.Since(at.(time.Time)) < nodeFaceFresh {
+			return had, hv, true
 		}
+		if faceETagMatches(clientINM, hv) && (s.linkc == nil || func() bool {
+			id, linked := s.linkc.Of(app)
+			return !linked || !s.linkc.Online(id)
+		}()) {
+			return had, hv, true
+		}
+	}
+	if s.linkc == nil {
+		return had, hv, found
+	}
+	if id, linked := s.linkc.Of(app); linked && s.linkc.Online(id) {
+		res, _ := s.nodeFaceFlight.Do(key+"\x00"+want, func() (nodeFaceResult, error) {
+			cur, cv, cfound, _ := s.st.Avatar(key)
+			if cfound && want != "" && cv == want {
+				return nodeFaceResult{cur, cv, true}, nil
+			}
+			if cfound && want == "" {
+				if at, fresh := s.nodeFaceChecked.Load(key); fresh && time.Since(at.(time.Time)) < nodeFaceFresh {
+					return nodeFaceResult{cur, cv, true}, nil
+				}
+			}
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			defer cancel()
+			var hdr http.Header
+			if cfound && cv != "" && want == "" {
+				hdr = http.Header{"If-None-Match": {`"` + cv + `"`}}
+			}
+			resp, err := s.linkc.Fetch(cctx, id, there, hdr, nil)
+			if err != nil {
+				return nodeFaceResult{cur, cv, cfound}, nil
+			}
+			defer resp.Body.Close()
+			switch resp.StatusCode {
+			case http.StatusNotModified:
+				if cfound {
+					s.nodeFaceChecked.Store(key, time.Now())
+					return nodeFaceResult{cur, cv, true}, nil
+				}
+			case http.StatusNotFound:
+				if cfound {
+					_ = s.st.DeleteAvatar(key)
+				}
+				s.nodeFaceChecked.Delete(key)
+				return nodeFaceResult{}, nil
+			case http.StatusOK:
+				got, err := io.ReadAll(io.LimitReader(resp.Body, maxNodeFaceBytes+1))
+				if err == nil && len(got) <= maxNodeFaceBytes && isFace(got) {
+					sum := sha256.Sum256(got)
+					ver := cmp.Or(want, hex.EncodeToString(sum[:6]))
+					if !cfound || cv != ver || !bytes.Equal(cur, got) {
+						if err := s.st.PutAvatar(key, got, ver); err != nil {
+							s.logf("server: a face of %s: %v", app, err)
+						}
+					}
+					s.nodeFaceChecked.Store(key, time.Now())
+					return nodeFaceResult{got, ver, true}, nil
+				}
+			}
+			return nodeFaceResult{cur, cv, cfound}, nil
+		})
+		return res.img, res.v, res.ok
 	}
 	return had, hv, found
 }

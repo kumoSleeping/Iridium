@@ -20,6 +20,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agent"
+	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
@@ -968,15 +969,23 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd str
 	}
 	if computer == "" {
 		env := term.Env(s.m.ShellEnv(), in.ID, in.Agent)
-		// The command's ir goes back to this same daemon as the same agent.
+		for _, k := range agents.SessionVars() {
+			env = agent.UnsetEnv(env, k)
+		}
+		env = agent.UnsetEnv(env, "IRIDIUM_TURN")
+		// The command's ir goes back to this same daemon as the same agent or Link opener.
 		sid := c.session
 		if link := in.LinkCommand; link != nil {
 			in.Turn = randHex(16)
 			sid = link.Session
+			env = s.m.GithubEnv(env)
+			env = agent.SetEnv(env, "IRIDIUM_TURN", sid+"/"+in.Turn)
+			if sid != "" {
+				env = agent.SetEnv(env, "IRIDIUM_SESSION", sid)
+			}
+			env = agent.SetEnv(env, "IRIDIUM_SOCKET", s.cfg.SocketPath())
 		} else if sid != "" && s.route != nil {
 			in.Turn, in.Via = s.route.Now(sid), c.via
-		}
-		if sid != "" {
 			env = s.m.GithubEnv(env)
 			env = agent.SetEnv(env, "IRIDIUM_TURN", sid+"/"+in.Turn)
 			env = agent.SetEnv(env, "IRIDIUM_SESSION", sid)
@@ -1211,8 +1220,8 @@ func (s *Server) termsSync(id string) {
 			hasAdoptCaller := false
 			if lc := meta.LinkCommand; lc != nil {
 				s.seedFarTurn(lc.App, lc.Agent, lc.Holders, lc.HoldersSet)
-				adoptCaller = caller{Identity: s.identity(lc.App, lc.Agent, meta.By), linkFor: lc.For, linkHolders: lc.Holders, linkHoldersSet: lc.HoldersSet, linkCommand: lc}
-				adoptCaller.Limited = meta.Limited
+				adoptCaller = caller{Identity: s.identity(lc.App, lc.Agent, meta.By), linkFor: lc.For, linkHolders: lc.Holders, linkHoldersSet: lc.HoldersSet, hops: lc.Hops, linkCommand: lc}
+				adoptCaller.Limited = meta.Limited || lc.Limited
 				hasAdoptCaller = true
 			} else if meta.Opener != "" {
 				if node, login, ok := ident.Login(meta.Opener); ok {

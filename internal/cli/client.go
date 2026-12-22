@@ -152,6 +152,10 @@ func (e *env) request(method, path string, body any, hdr ...string) (*http.Respo
 	// The session ir runs in: what an agent does through it counts to that session's terminal.
 	if c := e.caller(); c != "" && e.at == nil && !e.person {
 		sessionHeaders(req.Header, c)
+	} else if e.at == nil && !e.person {
+		if turn, ok := strings.CutPrefix(os.Getenv("IRIDIUM_TURN"), "/"); ok && turn != "" {
+			req.Header.Set(headerTurn, turn)
+		}
 	}
 	if e.agent && e.at == nil && !e.person {
 		req.Header.Set(headerAgent, "1")

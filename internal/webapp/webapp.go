@@ -393,7 +393,7 @@ func (w *Web) writeBadHost(rw http.ResponseWriter, r *http.Request) {
 	if get && strings.Contains(r.Header.Get("Accept"), "text/html") {
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.WriteHeader(http.StatusMisdirectedRequest)
-		_, _ = rw.Write([]byte("只有本机能用。在设置 › Iridium 填公网地址或监听 0.0.0.0，或在这台主机运行 ir public。\nThis machine only. Set a public address or listen on 0.0.0.0 under Settings › Iridium, or run ir public on this machine.\n"))
+		_, _ = rw.Write([]byte("只有本机能用。在设置 › Iridium 填公网地址或监听 0.0.0.0，或在本机运行 ir public。\nThis machine only. Set a public address or listen on 0.0.0.0 under Settings › Iridium, or run ir public on this machine.\n"))
 		return
 	}
 	writeJSON(rw, http.StatusMisdirectedRequest, map[string]string{

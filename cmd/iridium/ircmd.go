@@ -56,7 +56,7 @@ func byAgent() bool {
 
 func refuseAgent(cmd string) bool {
 	if byAgent() {
-		fmt.Fprintf(os.Stderr, "ir %s 改的是这台电脑的开机自启和接入，要人在终端里运行；agent 不能替你运行（接入别的 Iridium：ir api help joined）。\n", cmd)
+		fmt.Fprintf(os.Stderr, "ir %s 改的是这台电脑的开机自启和接入，需在终端里手动运行；agent 不能代为运行（接入别的 Iridium：ir api help joined）。\n", cmd)
 		return true
 	}
 	return false

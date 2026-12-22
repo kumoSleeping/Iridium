@@ -1437,7 +1437,7 @@ export const en: Dict = {
   // The credentials (credentials.tsx, confirms.tsx, chat/savesecret.tsx).
   "secrets.title": "Credentials",
   "secrets.new": "New credential",
-  "secrets.none": "No credentials yet. An agent that needs a password or an API key asks you here with ir secret set.",
+  "secrets.none": "No credentials",
   "secrets.setTitle": "Store a credential",
   "secrets.replaceTitle": "Replace a credential",
   "secrets.useTitle": "Use credentials",

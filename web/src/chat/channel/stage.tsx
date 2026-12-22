@@ -13,7 +13,6 @@ import {
   RotateCw,
   Trash2,
   Users,
-  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
@@ -337,8 +336,18 @@ export function StageOverlay({ id }: { id: string }) {
       if (target.closest("[data-stage-trigger], [data-overlay-keep], [role='listbox'], [role='dialog'], [role='alertdialog']")) return;
       collapseStageOutside(id, latestAt);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== "Escape") return;
+      if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox']")) return;
+      e.preventDefault();
+      hideStage(id, latestAt);
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [isOpen, id, latestAt]);
 
   // Build ordered page items: current channel (inline + mounted channel) first, then guild shared.
@@ -424,16 +433,6 @@ export function StageOverlay({ id }: { id: string }) {
       <div className={cn("relative flex shrink-0 items-center gap-1.5 border-b border-edge bg-paper px-2 text-xs text-ink-2", phone ? "h-10" : "h-10")}>
         {phone ? (
           <>
-            <Tip label={t("stage.hide")} side="bottom">
-              <button
-                type="button"
-                aria-label={t("stage.hide")}
-                onClick={() => hideStage(id, stage.latestAt)}
-                className={KEY_BAR}
-              >
-                <X size={14} />
-              </button>
-            </Tip>
             {multi ? (
               <button
                 type="button"
@@ -570,18 +569,6 @@ export function StageOverlay({ id }: { id: string }) {
                 className={KEY_BAR}
               >
                 {stage.expanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              </button>
-            </Tip>
-          )}
-          {!phone && (
-            <Tip label={t("stage.hide")} side="bottom">
-              <button
-                type="button"
-                aria-label={t("stage.hide")}
-                onClick={() => hideStage(id, stage.latestAt)}
-                className={KEY_BAR}
-              >
-                <X size={13} />
               </button>
             </Tip>
           )}

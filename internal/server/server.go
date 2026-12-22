@@ -93,8 +93,10 @@ type Server struct {
 	farFaced   sync.Map // a far session's id → its face's version as last said (linksessions.go)
 	farSaid    sync.Map // another Iridium's app → how its sessions connection here last failed, as logged (linksessions.go)
 	linkStood  sync.Map // another Iridium's app → how its sessions connections with this one stand (linkStand, linksessions.go)
-	faceTakes  sync.Map // a caller at another Iridium whose face is being taken from it (usagewho.go)
-	farPending farPending
+	faceTakes       sync.Map // a caller at another Iridium whose face is being taken from it (usagewho.go)
+	nodeFaceChecked sync.Map // nodeface:<app>:… -> time.Time last verified upstream (linknode.go)
+	nodeFaceFlight  singleflightGroup[nodeFaceResult]
+	farPending      farPending
 
 	// remotes: what the Iridiums linked here share with this one, as last known (linkremote.go).
 	remotes remotes

@@ -81,17 +81,25 @@ const errDecorFields = "decor card only keeps agentName, color, avatar and folde
 
 // roleOut is role r as the API gives it.
 func (s *Server) roleOut(r store.Role) api.Role {
+	return s.roleOutWith(r, s.knownFaces(), nil)
+}
+
+func (s *Server) roleOutWith(r store.Role, faces knownFaces, profs map[string]store.Profile) api.Role {
 	key := store.RoleProfileKey(r.ID)
 	out := api.Role{ID: r.ID, Kind: api.RoleKind(r.Kind), Name: r.Name, AgentName: r.AgentName, Agent: api.Agent(r.Agent), Model: r.Model, Effort: r.Effort, Preset: r.Preset, Attach: r.Attach, Color: api.Color(r.Color), Folder: r.Folder}
 	if r.Kind != store.RoleKindDecor {
-		out.Persona = s.st.Profile(key).Persona
+		if profs != nil {
+			out.Persona = profs[key].Persona
+		} else {
+			out.Persona = s.st.Profile(key).Persona
+		}
 		info, _ := agents.Get(out.Agent)
 		out.ModelName = cmp.Or(info.Name, r.Agent)
 		if api.KnownModel(r.Model) {
 			out.ModelName += " " + r.Model
 		}
 	}
-	if _, v, ok := s.face(key, roleModelKey(r)); ok {
+	if _, v, ok := faceIn(faces, key, roleModelKey(r)); ok {
 		out.Avatar = "/v1/internal/roles/" + r.ID + "/avatar?v=" + v
 	}
 	return out
@@ -141,6 +149,11 @@ func roleIn(rs []api.Role, ref string) (api.Role, error) {
 
 // roleBy is the role ref names (roleIn).
 func (s *Server) roleBy(ref string) (store.Role, error) {
+	if r, ok, err := s.st.Role(ref); err != nil {
+		return store.Role{}, err
+	} else if ok {
+		return r, nil
+	}
 	rs, err := s.st.Roles()
 	if err != nil {
 		return store.Role{}, err
@@ -239,6 +252,12 @@ func (s *Server) rolesGet(w http.ResponseWriter, r *http.Request) {
 		s.error(w, r, err)
 		return
 	}
+	profs, err := s.st.Profiles("r:")
+	if err != nil {
+		s.error(w, r, err)
+		return
+	}
+	faces := s.knownFaces()
 	l, _, linked := s.turnLink(c)
 	filterOffered := linked && q.Get("channel") == ""
 	out := make([]api.Role, 0, len(rs))
@@ -246,7 +265,7 @@ func (s *Server) rolesGet(w http.ResponseWriter, r *http.Request) {
 		if filterOffered && x.Agent != "" && !s.linkUsesAgent(c, l, x.Agent) {
 			continue
 		}
-		o := s.roleOut(x)
+		o := s.roleOutWith(x, faces, profs)
 		o.Used = uses[x.ID]
 		out = append(out, o)
 	}
@@ -1165,12 +1184,13 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 		byKey[k] = u
 	}
 
+	faces := s.knownFaces()
 	if kept, err := s.st.KeptUnder(kindUsePrefix + who + ":"); err == nil {
 		for _, raw := range kept {
 			var u api.KindUse
 			if json.Unmarshal([]byte(raw), &u) == nil && u.Agent != "" {
 				if u.Avatar == "" && u.Node == "" && u.Model != "" {
-					u.Avatar = s.modelFaceURL(u.Agent, u.Model)
+					u.Avatar = modelFaceURLIn(faces, u.Agent, u.Model)
 				}
 				merge(u)
 			}
@@ -1185,11 +1205,16 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 	}
 
 	if list, err := s.m.List(ctx); err == nil {
+		cProfs, _ := s.st.Profiles("c:")
 		for _, x := range list {
 			if x.Channel || x.Subagent || x.Node != "" || x.Agent == "" || !owned(x.ID) {
 				continue
 			}
-			if s.st.Profile(store.ChannelProfileKey(x.ID)).Persona != "" {
+			if cProfs != nil {
+				if cProfs[store.ChannelProfileKey(x.ID)].Persona != "" {
+					continue
+				}
+			} else if s.st.Profile(store.ChannelProfileKey(x.ID)).Persona != "" {
 				continue
 			}
 			st, err := s.ss.State(x.ID)
@@ -1202,7 +1227,7 @@ func (s *Server) recentKindUses(ctx context.Context, who string) []api.KindUse {
 			}
 			avatar := sessionFaceURL(st)
 			if avatar == "" && model != "" {
-				avatar = s.modelFaceURL(x.Agent, model)
+				avatar = modelFaceURLIn(faces, x.Agent, model)
 			}
 			merge(api.KindUse{
 				Agent:  x.Agent,

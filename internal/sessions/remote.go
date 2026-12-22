@@ -41,7 +41,7 @@ const stateTTL = 15 * time.Second
 // till it connects again. A peer slow to answer but still ponging is waited for (callTimeout).
 const (
 	PingEvery = 30 * time.Second
-	PongWait  = 5 * time.Second
+	PongWait  = 15 * time.Second
 )
 
 type stateRead struct {

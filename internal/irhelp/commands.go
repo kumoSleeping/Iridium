@@ -50,7 +50,7 @@ examples:
 	"public": `用法：ir public [cloudflare [--host <地址>] | url <地址> | listen <local|all> | off]
   本机的公网访问。开着：地址、方式、状态和一次性本机链接。关着：先问方式，再按步骤开通
   （cloudflared、授权、子域名、隧道、外网检查），每步一行；出错停在那一步，再跑一次接着做。
-  开、关、换方式由本机 Master 或 Member 本人在终端里做；这台 Iridium 自己网页里的终端只能看。
+  开、关、换方式由本机 Master 或 Member 在终端里执行；这台 Iridium 自己网页里的终端只能看。
 例子：
   ir public                                    看状态；关着时按步骤开通
   ir public cloudflare --host ir.example.com   经 Cloudflare 隧道，用这个地址

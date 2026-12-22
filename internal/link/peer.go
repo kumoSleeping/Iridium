@@ -51,6 +51,8 @@ var (
 	probeTimeout = 2 * time.Second
 	// peerDrainWait: how long an upgraded public connection waits for in-flight streams to finish.
 	peerDrainWait = 5 * time.Second
+	// peerReconnectWait: how long PeerDial waits for a running Link to reconnect before ErrOffline.
+	peerReconnectWait = 2500 * time.Millisecond
 )
 
 type peerConn struct {
@@ -147,7 +149,9 @@ type peers struct {
 	conns map[string]*peerConn
 	// next is closed as a connection comes up (and made anew): what waits to dial that Iridium
 	// again dials at once (dial, driveSessions).
-	next     chan struct{}
+	next chan struct{}
+	// wake is closed when an outbound dial finds no live session so drivePeer breaks out of backoff.
+	wake     chan struct{}
 	direct   *directManager
 	updating map[string]*updatingEntry
 }
@@ -160,6 +164,45 @@ func (m *Manager) peerNext() <-chan struct{} {
 		m.peers.next = make(chan struct{})
 	}
 	return m.peers.next
+}
+
+// peerWake is closed when an outbound dial requests an immediate reconnect attempt.
+func (m *Manager) peerWake() <-chan struct{} {
+	m.peers.mu.Lock()
+	defer m.peers.mu.Unlock()
+	if m.peers.wake == nil {
+		m.peers.wake = make(chan struct{})
+	}
+	return m.peers.wake
+}
+
+func (m *Manager) wakePeer() {
+	m.peers.mu.Lock()
+	w := m.peers.wake
+	if w != nil {
+		m.peers.wake = make(chan struct{})
+	}
+	m.peers.mu.Unlock()
+	if w != nil {
+		close(w)
+	}
+}
+
+func (m *Manager) hasApp(app string) bool {
+	if m == nil || app == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stop == nil || m.ctx == nil || m.ctx.Err() != nil {
+		return false
+	}
+	for _, l := range m.links {
+		if l.App == app && m.run[l.ID] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 const peerAppHost = ".app.invalid"
@@ -190,6 +233,7 @@ func (m *Manager) transport() *http.Transport {
 	t.Proxy = nil
 	t.DialContext = m.peerDial
 	t.ForceAttemptHTTP2 = false
+	t.DisableKeepAlives = true
 	return t
 }
 
@@ -200,6 +244,7 @@ func yamuxConfig(logf func(string, ...any)) *yamux.Config {
 func yamuxConfigFor(logf func(string, ...any), keepAlive time.Duration) *yamux.Config {
 	cfg := yamux.DefaultConfig()
 	cfg.KeepAliveInterval = keepAlive
+	cfg.MaxStreamWindowSize = 2 << 20
 	cfg.LogOutput = nil
 	cfg.Logger = yamuxLog{logf}
 	return cfg
@@ -425,17 +470,45 @@ func (m *Manager) Peers(f func(app, dialer string)) {
 
 // PeerDial opens a stream to Iridium app here, on their connection (ErrOffline: none up).
 func (m *Manager) PeerDial(ctx context.Context, app string) (net.Conn, error) {
-	for range 2 {
+	var deadline time.Time
+	for {
+		next := m.peerNext()
 		m.peers.mu.Lock()
 		pc := m.peers.conns[app]
 		m.peers.mu.Unlock()
 		if pc == nil || pc.s.IsClosed() {
-			return nil, ErrOffline
+			if !m.hasApp(app) || peerReconnectWait <= 0 {
+				return nil, ErrOffline
+			}
+			now := time.Now()
+			if deadline.IsZero() {
+				deadline = now.Add(peerReconnectWait)
+				m.wakePeer()
+			} else if !now.Before(deadline) {
+				return nil, ErrOffline
+			}
+			timer := time.NewTimer(time.Until(deadline))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, fmt.Errorf("%w: %w", ErrOffline, ctx.Err())
+			case <-timer.C:
+				return nil, ErrOffline
+			case <-next:
+				timer.Stop()
+				continue
+			}
 		}
 		pc.mu.Lock()
 		if pc.draining {
 			pc.mu.Unlock()
-			continue
+			m.peers.mu.Lock()
+			same := m.peers.conns[app] == pc
+			m.peers.mu.Unlock()
+			if !same {
+				continue
+			}
+			return nil, ErrOffline
 		}
 		pc.streams++
 		pc.mu.Unlock()
@@ -443,16 +516,19 @@ func (m *Manager) PeerDial(ctx context.Context, app string) (net.Conn, error) {
 		if err != nil {
 			pc.decStream()
 			m.peers.mu.Lock()
-			replaced := m.peers.conns[app] != pc
+			cur := m.peers.conns[app]
+			if cur == pc && pc.s.IsClosed() {
+				delete(m.peers.conns, app)
+			}
+			replaced := cur != pc
 			m.peers.mu.Unlock()
-			if replaced {
+			if replaced || (pc.s.IsClosed() && m.hasApp(app) && peerReconnectWait > 0) {
 				continue
 			}
 			return nil, fmt.Errorf("%w: %w", ErrOffline, err)
 		}
 		return &trackedStream{Conn: c, pc: pc}, nil
 	}
-	return nil, ErrOffline
 }
 
 // drivePeer keeps a connection with link id's Iridium up till ctx ends: while one is up (either
@@ -475,6 +551,7 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 			fastWait = 50 * time.Millisecond
 			continue
 		}
+		wake := m.peerWake()
 		ws, resp, err := websocket.Dial(ctx, wsURL(l.URL)+PeerPath, &websocket.DialOptions{
 			HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}, PeerDialerHeader: {m.local.Node()}}})
 		switch {
@@ -508,6 +585,8 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 			case <-ctx.Done():
 			case <-next:
 				fastWait = 50 * time.Millisecond
+			case <-m.peerWake():
+				fastWait = 50 * time.Millisecond
 			case <-time.After(fastWait):
 				fastWait = min(fastWait*2, time.Second)
 			}
@@ -532,6 +611,8 @@ func (m *Manager) drivePeer(ctx context.Context, id string) {
 		}
 		select {
 		case <-ctx.Done():
+		case <-wake:
+			wait = time.Second
 		case <-time.After(wait):
 		}
 	}

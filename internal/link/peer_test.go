@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -393,5 +394,74 @@ func TestPeerDrainStopsWhenReplacementCloses(t *testing.T) {
 	case <-pubDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("draining public session did not close promptly after replacement closed")
+	}
+}
+
+func TestPeerDialReconnectGrace(t *testing.T) {
+	m, err := New(filepath.Join(t.TempDir(), FileName), fakeLocal{}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, ok := m.hc.Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives {
+		t.Fatalf("link http.Transport must set DisableKeepAlives=true, got %+v", m.hc.Transport)
+	}
+	if cfg := yamuxConfig(t.Logf); cfg.MaxStreamWindowSize != 2<<20 {
+		t.Fatalf("yamux MaxStreamWindowSize = %d, want %d", cfg.MaxStreamWindowSize, 2<<20)
+	}
+
+	if _, err := m.Add(Link{ID: "peer-id", Name: "peer", App: "peer", Token: "tok", URL: "http://127.0.0.1:1"}); err != nil {
+		t.Fatal(err)
+	}
+	m.Start()
+	defer m.Close()
+
+	// Attach the peer session 80ms after PeerDial starts; PeerDial should wait and succeed instead of returning ErrOffline.
+	here, there := net.Pipe()
+	other, err := yamux.Client(there, yamuxConfig(t.Logf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				var hdr [4]byte
+				if _, err := io.ReadFull(c, hdr[:]); err == nil && string(hdr[:]) == "PING" {
+					_, _ = io.WriteString(c, "reconnected")
+				}
+			}(c)
+		}
+	}()
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		_ = m.AttachPeer("peer", "aaaa", here, true)
+	}()
+
+	conn, err := m.PeerDial(t.Context(), "peer")
+	if err != nil {
+		t.Fatalf("PeerDial during reconnect grace failed: %v", err)
+	}
+	if _, err := io.WriteString(conn, "PING"); err != nil {
+		_ = conn.Close()
+		t.Fatalf("write after reconnect failed: %v", err)
+	}
+	got, err := io.ReadAll(conn)
+	_ = conn.Close()
+	if err != nil || string(got) != "reconnected" {
+		t.Fatalf("read after reconnect = %q, err = %v", got, err)
+	}
+
+	// Offline peer with an expiring context respects ctx.Done() promptly and returns ErrOffline.
+	_ = other.Close()
+	shortCtx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	if _, err := m.PeerDial(shortCtx, "peer"); !errors.Is(err, ErrOffline) {
+		t.Fatalf("PeerDial on expired grace ctx = %v, want ErrOffline", err)
 	}
 }

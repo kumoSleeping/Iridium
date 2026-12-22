@@ -58,6 +58,8 @@ type LinkCommand struct {
 	For        string
 	Holders    string
 	HoldersSet bool
+	Hops       string
+	Limited    bool
 	Session    string
 	Callback   string `json:"-"`
 }

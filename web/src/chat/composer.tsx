@@ -16,7 +16,7 @@ import { inviteOnly, sentWith } from "./channel/hand";
 import { HandPickChips } from "./channel/handpicks";
 import { takePicks, usePicks } from "./channel/picks";
 import { SeasonalBackdrop } from "../frost";
-import { ArrowUp, Box, Brain, ChartPie, Circle, CircleCheck, Eraser, FileCode2, FileText, FoldVertical, Gauge, LoaderCircle, Paperclip, PencilLine, RotateCw, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { ArrowUp, Box, Brain, ChartPie, Circle, CircleCheck, Eraser, FileCode2, FileText, FoldVertical, Gauge, LoaderCircle, Paperclip, PencilLine, RotateCw, ShieldCheck, type LucideIcon } from "lucide-react";
 import { QUOTE_LINE, QuoteLine } from "./said";
 import { useQuery } from "../api/query";
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -738,16 +738,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
         <div className="flex min-h-0 items-end overflow-hidden">
           <ul data-handed-procs onWheel={(e) => Math.abs(e.deltaY) > Math.abs(e.deltaX) && (e.currentTarget.scrollLeft += e.deltaY)} className="no-bar m-0 flex min-w-0 flex-1 list-none gap-2 overflow-x-auto px-3.5 pt-3 pb-0">
             {shownHanded.map((p) => (
-              <li key={p.id} className="g-pop relative shrink-0 pt-1.5 pr-1.5">
-                <ProcHandoverCard p={p} compact />
-                <button
-                  type="button"
-                  aria-label={t("composer.remove")}
-                  onClick={() => setHanded(sid, (all) => all.filter((x) => x.id !== p.id))}
-                  className="glass thick float absolute top-0 right-0 grid size-5 place-items-center rounded-full text-ink-2 hover:text-ink"
-                >
-                  <X size={12} />
-                </button>
+              <li key={p.id} className="g-pop relative shrink-0 pt-0.5">
+                <ProcHandoverCard
+                  p={p}
+                  compact
+                  marked={picked === `proc:${p.id}`}
+                  label={`${p.name || p.id} · ${t("composer.remove")}`}
+                  onPress={() => setHanded(sid, (all) => all.filter((x) => x.id !== p.id))}
+                />
               </li>
             ))}
           </ul>
@@ -761,7 +759,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             const part = a.ref ? 1 : a.file.size ? a.sent / a.file.size : 0;
             const going = !a.ref && !a.error;
             return (
-              <li key={a.key} className="g-pop relative shrink-0 pt-1.5 pr-1.5">
+              <li
+                key={a.key}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  remove(a.key);
+                }}
+                className="g-pop relative shrink-0 pt-0.5"
+              >
                 <span data-marked={a.key === picked || undefined} className={cn("relative block overflow-hidden rounded-lg shadow-[0_0_0_0.5px_var(--edge)] outline-offset-1 transition-[outline-color] duration-(--dur-2)", a.key === picked ? "outline-2 outline-ink outline-solid" : "outline-2 outline-transparent outline-solid")}>
                   {a.url ? (
                     <Zoom full={a.url} name={a.file.name}>
@@ -770,13 +775,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
                       </button>
                     </Zoom>
                   ) : (
-                    <span className="flex h-14 w-44 items-center gap-2 px-2.5">
+                    <button
+                      type="button"
+                      aria-label={`${a.file.name} · ${t("composer.remove")}`}
+                      onClick={() => !a.error && remove(a.key)}
+                      className="flex h-14 w-44 items-center gap-2 px-2.5 text-left"
+                    >
                       {a.error ? <RotateCw size={16} className="shrink-0 text-err" /> : CODE.test(a.file.name) ? <FileCode2 size={16} className="shrink-0 text-ink-3" /> : <FileText size={16} className="shrink-0 text-ink-3" />}
                       <span className="min-w-0">
                         <span className="block truncate text-sm">{a.file.name}</span>
                         <span className={cn("block truncate text-xs tabular-nums", a.error ? "text-err" : "text-ink-3")}>{a.error ? t("composer.uploadFailed") : size(a.file.size)}</span>
                       </span>
-                    </span>
+                    </button>
                   )}
                   {/* Going up: a veil over what has not gone yet, drawn back as it goes, and a ring
                       in the middle; gone, it fades. Till then it cannot be sent (go). */}
@@ -792,7 +802,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
                     2026-12-01: no "!"). */}
                 {a.error && (
                   <Tip label={t("msg.retry")}>
-                    <button type="button" onClick={() => begin(sid, a.key, true)} aria-label={`${t("composer.uploadFailed")} · ${t("msg.retry")}`} className={cn("g-press absolute inset-0 top-1.5 right-1.5 flex flex-col items-center justify-center gap-0.5 rounded-lg text-err", a.url && "bg-paper/70")}>
+                    <button type="button" onClick={() => begin(sid, a.key, true)} aria-label={`${t("composer.uploadFailed")} · ${t("msg.retry")}`} className={cn("g-press absolute inset-0 top-0.5 flex flex-col items-center justify-center gap-0.5 rounded-lg text-err", a.url && "bg-paper/70")}>
                       {a.url && (
                         <>
                           <RotateCw size={15} aria-hidden />
@@ -802,9 +812,6 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
                     </button>
                   </Tip>
                 )}
-                <button type="button" aria-label={t("composer.remove")} onClick={() => remove(a.key)} className="glass thick float absolute top-0 right-0 grid size-5 place-items-center rounded-full text-ink-2 hover:text-ink">
-                  <X size={12} />
-                </button>
               </li>
             );
           })}
@@ -938,12 +945,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             // A key no input method has: none composing, whatever was last heard (a composing the
             // box's words dropped ends with no compositionend).
             if (composing && !composes) setComposing(false);
-            // Backspace in the empty box: its attachments, two presses each (bsattach.ts); after the
-            // message answered, which one press puts away first.
-            const b = press(picked, { key: e.key, words: text, composing: composes, repeat: e.repeat, keys: quote ? [] : atts.map((a) => a.key) });
+            // Backspace in the empty box: its handed procs & attachments, two presses each (bsattach.ts);
+            // after the message answered, which one press puts away first.
+            const chipKeys = quote ? [] : [...handed.map((p) => `proc:${p.id}`), ...atts.map((a) => a.key)];
+            const dropChip = (k: string) => {
+              if (k.startsWith("proc:")) {
+                const pid = k.slice(5);
+                setHanded(sid, (all) => all.filter((x) => x.id !== pid));
+              } else {
+                remove(k);
+              }
+            };
+            const b = press(picked, { key: e.key, words: text, composing: composes, repeat: e.repeat, keys: chipKeys });
             if (b.marked !== picked) setPicked(b.marked);
             if (b.ours) {
-              if (b.take) remove(b.take);
+              if (b.take) dropChip(b.take);
               return e.preventDefault();
             }
             if (composes) return;
@@ -959,6 +975,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             else if (e.key === "ArrowRight" && word && into(opts[sel], e.currentTarget, e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) enter(opts[sel]!);
             else if ((shown || atOpen) && e.key === "Escape") setShut(text);
             else if (quote && (e.key === "Escape" || (e.key === "Backspace" && !text && e.currentTarget.selectionStart === 0))) dropQuote();
+            else if (e.key === "Escape" && !(solo && turn) && chipKeys.length > 0) {
+              const target = picked && chipKeys.includes(picked) ? picked : chipKeys[chipKeys.length - 1]!;
+              setPicked(null);
+              dropChip(target);
+            }
             else if (e.key === "Tab" && e.shiftKey && hasSolo) cycleMode();
             // Enter sends on a computer (Ctrl or ⌘ with it on a phone); in an empty box it does nothing.
             // Esc stops the sole agent's turn, as its stop key does.

@@ -64,6 +64,9 @@ func (s *Server) isLinkCaller(c caller) bool {
 // and inChannel still treat a local agent as one here.
 func (s *Server) turnLink(c caller) (serverlink.Link, caller, bool) {
 	p := caller{Identity: c.Identity, linkFor: c.linkFor}
+	if c.linkCommand != nil && c.linkCommand.App != "" {
+		p.App = c.linkCommand.App
+	}
 	if c.byAgent() && !ident.IsPerson(p.ID()) {
 		p.Login = gate.HostID
 	}
@@ -387,9 +390,12 @@ func (s *Server) readsShared(c caller, app string) error {
 		if app != "" && app == s.callerApp(ir) {
 			return nil
 		}
-		if peer, ok := s.resolvePeerCaller(c); ok {
+		for _, peer := range s.resolvePeerCallers(c) {
 			if peer.Web() {
-				return s.readsShared(peer, app)
+				if err := s.readsShared(peer, app); err == nil {
+					return nil
+				}
+				continue
 			}
 			if a, known := s.receivedGrant(peer, app); known && (a.All || len(a.Guilds) > 0 || s.receivedHasShares(a, app)) {
 				return nil
@@ -398,9 +404,12 @@ func (s *Server) readsShared(c caller, app string) error {
 		return s.thirdHopErr(app, s.effectiveHops(c))
 	}
 	if s.isLinkCaller(c) || s.viaLink(c) {
-		if peer, ok := s.resolvePeerCaller(c); ok {
+		for _, peer := range s.resolvePeerCallers(c) {
 			if peer.Web() {
-				return s.readsShared(peer, app)
+				if err := s.readsShared(peer, app); err == nil {
+					return nil
+				}
+				continue
 			}
 			if a, known := s.receivedGrant(peer, app); known && (a.All || len(a.Guilds) > 0 || s.receivedHasShares(a, app)) {
 				return nil
@@ -689,10 +698,13 @@ func (s *Server) linkLogin(c caller, app string) serverlink.Login {
 	}
 	// An app's login (another Iridium's person, whose words here woke an agent): that login, not
 	// its app, which c.ID() is of every login of it — unless linkPerson already mapped it to a
-	// bound local login of this node.
+	// bound local login of this node (or, for a forwarded Link terminal hopping to a third node,
+	// fell back to <self>/host where as.Limited=true carries no host grant).
 	if !allRev && !c.Web() && !c.Host() && c.Login != "" {
 		if !strings.HasPrefix(full, s.self+"/") {
 			as.For, as.ForName = s.loginID(c.App, c.Login), s.shownName(c.App, c.Login, c.Name)
+		} else if c.linkCommand != nil && full == s.personID(gate.HostID) && c.Node && ident.ValidNode(c.App) && c.App != app {
+			as.For, as.ForName = ident.PersonOf(c.App, c.Login), s.shownName(c.App, c.Login, c.Name)
 		}
 	}
 	if !allRev && full != gate.HostID {
@@ -717,15 +729,15 @@ func (s *Server) linkLogin(c caller, app string) serverlink.Login {
 		as.ID = ident.AgentPrefix + c.session
 		// Carry every active holder verbatim (plus the original remote ID when
 		// bound on this relay) so the destination decides live in one pass.
-		if !linkedCommand && !allRev && len(hs) > 0 {
+		if !allRev && len(hs) > 0 {
 			if list := s.formatLinkHolders(hs, app); len(list) > 0 {
 				as.Holders = list
 			}
 		}
-		if as.Holders != nil {
-			s.noteFarSent(c.session, app)
-			as.HoldersSeq = farSeq
-		} else if !linkedCommand {
+		if !linkedCommand {
+			if as.Holders != nil {
+				s.noteFarSent(c.session, app)
+			}
 			as.HoldersSeq = farSeq
 		}
 		as.Name = s.linkAgentName(c.session)
@@ -741,6 +753,16 @@ func (s *Server) linkLogin(c caller, app string) serverlink.Login {
 					img, _, _ := s.ss.Face(context.Background(), id)
 					return img
 				}
+			}
+		}
+	} else if linkedCommand && c.session == "" {
+		// A human Link terminal forwarding onward (A -> B -> C): carry an agent-prefixed
+		// terminal login ID (no '/') so C unwraps as.For / as.Holders to <A>/<login>.
+		as.ID = ident.AgentPrefix + cmp.Or(c.commandTerm, "term")
+		as.Name = cmp.Or(as.ForName, name)
+		if !allRev && len(hs) > 0 {
+			if list := s.formatLinkHolders(hs, app); len(list) > 0 {
+				as.Holders = list
 			}
 		}
 	}

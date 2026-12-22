@@ -20,7 +20,7 @@ import { heldStep, readStep, waitOpen } from "./recordopen";
 import { CAN_ALL, type Can } from "../who";
 import { useCarried, useCarriedPick, useListRow } from "../store";
 import { t, useLang } from "../i18n";
-import { cn, keep, kept, PopSurface } from "../ui";
+import { cn, isPhone, keep, kept, PopSurface } from "../ui";
 import { useAway, Where } from "./away";
 import type { AwayPlace } from "./awayof";
 import type { Did, Work } from "./channel/lib";
@@ -638,7 +638,7 @@ const ASIDE = 176;
 const aside = (el: Element) => ({
   getBoundingClientRect: () => {
     const r = el.getBoundingClientRect();
-    const by = matchMedia("(pointer: coarse)").matches ? 0 : Math.min(ASIDE, r.width / 2);
+    const by = isPhone() ? 0 : Math.min(ASIDE, r.width / 2);
     return new DOMRect(r.left + by, r.top, r.width - by, r.height);
   },
 });

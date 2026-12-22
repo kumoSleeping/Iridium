@@ -119,7 +119,7 @@ describe("FileWindow × close rule and subpage back navigation", () => {
     expect(closed).toBe(1);
   });
 
-  test("desktop FileWindow renders top-right × while PopSurface keeps zero × close buttons", () => {
+  test("desktop FileWindow and PopSurface both keep zero visible × close buttons", () => {
     stubMedia({ phone: false });
     draw(
       <>
@@ -135,9 +135,9 @@ describe("FileWindow × close rule and subpage back navigation", () => {
       </>,
     );
 
-    expect(document.querySelectorAll("[data-window-close]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-window-close]")).toHaveLength(0);
     expect(document.querySelector("[data-window-top]")).toBeNull();
-    expect(document.querySelectorAll(`button[aria-label="${t("nav.close")}"]`)).toHaveLength(1);
+    expect(document.querySelectorAll(`button[aria-label="${t("nav.close")}"]`)).toHaveLength(0);
   });
 
   test("PHONE PopSurface also keeps zero × close buttons, while RoleBoard child detail keeps top-left ‹ back", () => {

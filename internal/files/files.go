@@ -78,9 +78,10 @@ type Service struct {
 	loaded    bool
 	linkWrite sync.Mutex                   // serialize publication with orphan copy cleanup
 	links     map[string]link              // id → record, as read (links.go)
-	seenViz   map[string]seenVisualization // session NUL path → what its marker gave (visualization.go)
-	snapshots map[string]*snapshotJob      // link id → its snapshot being taken
-	mediaJobs map[string]*mediaJob         // cache key → ffmpeg transcode/thumb in flight
+	seenViz     map[string]seenVisualization // session NUL path → what its marker gave (visualization.go)
+	snapshots   map[string]*snapshotJob      // link id → its snapshot being taken
+	mediaJobs   map[string]*mediaJob         // cache key → ffmpeg transcode/thumb in flight
+	thumbFlight thumbSingleflight
 }
 
 type sumKey struct {

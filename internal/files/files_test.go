@@ -661,3 +661,39 @@ func TestThumbnailCacheLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThumbCacheHitSkipsSourceDecode(t *testing.T) {
+	r := newRig(t)
+	big := filepath.Join(r.work, "cached.png")
+	writePNG(t, big, 2000, 1200)
+	st, err := os.Stat(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prime thumbnail cache.
+	w := httptest.NewRecorder()
+	r.s.Thumb(w, httptest.NewRequest(http.MethodGet, "/x", nil), big, ThumbSide)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("initial thumb: HTTP %d %v", w.Code, w.Header())
+	}
+
+	// Overwrite source file with non-image bytes of the exact same size and restore its ModTime:
+	// a cache hit must serve the cached thumbnail via os.Stat + os.Lstat without opening or decoding big.
+	junk := bytes.Repeat([]byte("X"), int(st.Size()))
+	if err := os.WriteFile(big, junk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(big, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	w2 := httptest.NewRecorder()
+	r.s.Thumb(w2, httptest.NewRequest(http.MethodGet, "/x", nil), big, ThumbSide)
+	if w2.Code != http.StatusOK || w2.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("cached thumb hit failed (source was decoded): HTTP %d %s", w2.Code, w2.Body.String())
+	}
+	if !bytes.Equal(w.Body.Bytes(), w2.Body.Bytes()) {
+		t.Fatal("cached thumb bytes differed from primed thumbnail")
+	}
+}

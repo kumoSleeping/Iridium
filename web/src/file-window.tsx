@@ -8,11 +8,9 @@
 // top-left ‹ back keys and MobileCapsule (mobilecapsule.tsx) provides bottom status/actions and
 // damped swipe-up dismissal.
 import { Dialog } from "@base-ui/react/dialog";
-import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useSyncExternalStore, type KeyboardEventHandler, type ReactNode } from "react";
-import { t } from "./i18n";
 import { PhoneDragHandle, usePhonePanelDrag, usePhonePanelMaximized } from "./sheet";
-import { cn, DialogPortal, IconKey, PHONE, useMedia } from "./ui";
+import { cn, DialogPortal, PHONE, useMedia } from "./ui";
 
 /** Mounted FileWindow portal instance tracked for MobileCapsule hosting and swipe-up dismissal. */
 export type ActiveWindow = {
@@ -270,20 +268,8 @@ export function FileWindow({ size = "m", keepMounted, above, className, children
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             {children}
             {/* Kept last inside the window so opening focus still lands on the content's own first control.
-                On phone, panels dismiss via drag handle / swipe / backdrop without an extra top-right × (kumo #165, #170). */}
-            {phone ? (
-              <Dialog.Close ref={closeBtn} hidden aria-hidden tabIndex={-1} />
-            ) : (
-              <Dialog.Close
-                ref={closeBtn}
-                data-window-close=""
-                render={
-                  <IconKey label={t("nav.close")} className="absolute top-2 right-2 z-20 pointer-coarse:top-1.5 pointer-coarse:right-1.5">
-                    <X size={17} />
-                  </IconKey>
-                }
-              />
-            )}
+                Windows dismiss via backdrop / Esc / drag handle without a visible top-right × (docs/前端设计规范.md "不放 ×"). */}
+            <Dialog.Close ref={closeBtn} hidden aria-hidden tabIndex={-1} />
           </div>
         </div>
       </Dialog.Popup>

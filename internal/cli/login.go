@@ -168,7 +168,7 @@ func loginCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if runByAgent() {
-		fmt.Fprint(stderr, "ir login 要人在终端里运行\n")
+		fmt.Fprint(stderr, "ir login 需在终端里手动运行\n")
 		return 1
 	}
 	if len(args) == 0 || ownAddress(args[0]) {
@@ -438,7 +438,7 @@ func loginLink(e adminEnv, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if !e.tty || e.agent {
-		fmt.Fprint(stderr, "ir login link 要人在本机终端里运行\n")
+		fmt.Fprint(stderr, "ir login link 需在本机终端里手动运行\n")
 		return 1
 	}
 	var me api.Me

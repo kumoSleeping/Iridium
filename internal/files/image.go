@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // registers the WebP decoder
@@ -41,16 +42,74 @@ const (
 	claudeSide     = 1568
 )
 
+type thumbResult struct {
+	path string
+	typ  string
+}
+
+type thumbFlightCall struct {
+	done chan struct{}
+	res  thumbResult
+	err  error
+}
+
+type thumbSingleflight struct {
+	mu    sync.Mutex
+	calls map[string]*thumbFlightCall
+}
+
+func (g *thumbSingleflight) Do(key string, fn func() (thumbResult, error)) (thumbResult, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*thumbFlightCall)
+	}
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		<-c.done
+		return c.res, c.err
+	}
+	c := &thumbFlightCall{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	defer func() {
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+	c.res, c.err = fn()
+	return c.res, c.err
+}
+
 // Thumb serves the thumbnail of the image at path (checked by the caller), its longest side at
 // most side: made once, kept in the state directory by path, size, modification time and side.
 // An SVG is served as it is, under the sandbox CSP. Asked for under the file's modification time
 // (?v=, ms since the epoch, as its FileRef has it), the answer is kept for good: the file changed
 // is another address.
 func (s *Service) Thumb(w http.ResponseWriter, r *http.Request, path string, side int) {
-	if st, err := os.Stat(path); err == nil && r.URL.Query().Get("v") == strconv.FormatInt(st.ModTime().UnixMilli(), 10) {
+	st, err := os.Stat(path)
+	if err != nil {
+		code := http.StatusInternalServerError
+		if os.IsNotExist(err) {
+			code = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), code)
+		return
+	}
+	if r.URL.Query().Get("v") == strconv.FormatInt(st.ModTime().UnixMilli(), 10) {
 		r = r.WithContext(context.WithValue(r.Context(), keptKey{}, true))
 	}
-	typ := sniff(path)
+	typ := typeByName(path)
+	if typ == "" {
+		if dir := s.thumbsDir(); dir != "" {
+			if out, otyp, ok := lookupCachedThumb(dir, path, st, side); ok {
+				s.serve(w, r, out, otyp, false)
+				return
+			}
+		}
+		typ = sniff(path)
+	}
 	if baseType(typ) == "image/svg+xml" {
 		s.serve(w, r, path, typ, false)
 		return
@@ -68,7 +127,7 @@ func (s *Service) Thumb(w http.ResponseWriter, r *http.Request, path string, sid
 		s.serve(w, r, out, "image/jpeg", false)
 		return
 	}
-	out, otyp, err := s.thumbFile(path, side)
+	out, otyp, err := s.thumbFileInfo(path, st, side)
 	if err != nil {
 		code := http.StatusInternalServerError
 		if err == ErrNotImage {
@@ -87,73 +146,118 @@ func (s *Service) thumbsDir() string {
 	return filepath.Join(s.o.State, "thumbs")
 }
 
+func thumbCacheBase(dir, path string, st os.FileInfo, side int, made string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%d%s", path, st.Size(), st.ModTime().UnixNano(), side, made)))
+	return filepath.Join(dir, hex.EncodeToString(sum[:16]))
+}
+
+func cachedThumbAt(base string) (string, string, bool) {
+	for _, ext := range []string{".jpg", ".png"} {
+		if fi, err := os.Lstat(base + ext); err == nil && fi.Mode().IsRegular() {
+			if ext == ".jpg" {
+				return base + ext, "image/jpeg", true
+			}
+			return base + ext, "image/png", true
+		}
+	}
+	return "", "", false
+}
+
+func lookupCachedThumb(dir, path string, st os.FileInfo, side int) (string, string, bool) {
+	// A WebP's kept ones made before its tones were read aright (webpTones) are not used again.
+	if strings.EqualFold(filepath.Ext(path), ".webp") {
+		return cachedThumbAt(thumbCacheBase(dir, path, st, side, "\x00tones"))
+	}
+	if p, typ, ok := cachedThumbAt(thumbCacheBase(dir, path, st, side, "")); ok {
+		return p, typ, true
+	}
+	return cachedThumbAt(thumbCacheBase(dir, path, st, side, "\x00tones"))
+}
+
 func (s *Service) thumbFile(path string, side int) (string, string, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return "", "", err
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", "", err
-	}
-	defer f.Close()
-	cfg, format, ok := checkedImage(f)
-	if !ok {
-		return "", "", ErrNotImage
-	}
-	if max(cfg.Width, cfg.Height) <= side && st.Size() <= thumbAsIs {
-		return path, "image/" + format, nil
-	}
-	// A WebP's kept ones made before its tones were read aright (webpTones) are not used again.
-	made := ""
-	if format == "webp" {
-		made = "\x00tones"
-	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%d%s", path, st.Size(), st.ModTime().UnixNano(), side, made)))
+	return s.thumbFileInfo(path, st, side)
+}
+
+func (s *Service) thumbFileInfo(path string, st os.FileInfo, side int) (string, string, error) {
 	dir := s.thumbsDir()
 	if dir == "" {
 		return "", "", errors.New("invalid thumbnail cache directory")
 	}
-	base := filepath.Join(dir, hex.EncodeToString(sum[:16]))
-	for _, ext := range []string{".jpg", ".png"} {
-		if fi, err := os.Lstat(base + ext); err == nil && fi.Mode().IsRegular() {
-			return base + ext, map[string]string{".jpg": "image/jpeg", ".png": "image/png"}[ext], nil
+	// Fast path: check cached thumbnail on disk before opening or decoding the source file.
+	if out, typ, ok := lookupCachedThumb(dir, path, st, side); ok {
+		return out, typ, nil
+	}
+	if typeByName(path) == "" && baseType(sniff(path)) == "image/svg+xml" {
+		return path, "image/svg+xml", nil
+	}
+	flightKey := fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d", dir, path, st.Size(), st.ModTime().UnixNano(), side)
+	res, err := s.thumbFlight.Do(flightKey, func() (thumbResult, error) {
+		if out, typ, ok := lookupCachedThumb(dir, path, st, side); ok {
+			return thumbResult{out, typ}, nil
 		}
-	}
-	img, err := scaled(f, format, side)
+		f, err := os.Open(path)
+		if err != nil {
+			return thumbResult{}, err
+		}
+		defer f.Close()
+		cfg, format, ok := checkedImage(f)
+		if !ok {
+			return thumbResult{}, ErrNotImage
+		}
+		if max(cfg.Width, cfg.Height) <= side && st.Size() <= thumbAsIs {
+			return thumbResult{path, "image/" + format}, nil
+		}
+		made := ""
+		if format == "webp" {
+			made = "\x00tones"
+		}
+		base := thumbCacheBase(dir, path, st, side, made)
+		if out, typ, ok := cachedThumbAt(base); ok {
+			return thumbResult{out, typ}, nil
+		}
+		img, err := scaled(f, format, side)
+		if err != nil {
+			return thumbResult{}, err
+		}
+		var buf bytes.Buffer
+		ext, typ := ".png", "image/png"
+		if img.Opaque() {
+			ext, typ = ".jpg", "image/jpeg"
+			err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 82})
+		} else {
+			err = png.Encode(&buf, img)
+		}
+		if err != nil {
+			return thumbResult{}, err
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return thumbResult{}, err
+		}
+		tmp, err := os.CreateTemp(dir, ".thumb-*")
+		if err != nil {
+			return thumbResult{}, err
+		}
+		_, err = tmp.Write(buf.Bytes())
+		if cerr := tmp.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = os.Rename(tmp.Name(), base+ext)
+		}
+		if err != nil {
+			os.Remove(tmp.Name())
+			return thumbResult{}, err
+		}
+		return thumbResult{base + ext, typ}, nil
+	})
 	if err != nil {
 		return "", "", err
 	}
-	var buf bytes.Buffer
-	ext, typ := ".png", "image/png"
-	if img.Opaque() {
-		ext, typ = ".jpg", "image/jpeg"
-		err = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 82})
-	} else {
-		err = png.Encode(&buf, img)
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", "", err
-	}
-	tmp, err := os.CreateTemp(dir, ".thumb-*")
-	if err != nil {
-		return "", "", err
-	}
-	_, err = tmp.Write(buf.Bytes())
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), base+ext)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-		return "", "", err
-	}
-	return base + ext, typ, nil
+	return res.path, res.typ, nil
 }
 
 // Check dimensions before allocating storage for file bytes or decoded pixels.

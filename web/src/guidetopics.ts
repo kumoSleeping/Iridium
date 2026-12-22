@@ -119,7 +119,7 @@ const zh: GuideContent = {
             {
               title: "浏览器直接打开签发链接（最快捷）",
               detail:
-                "把你生成的签发链接发给朋友，对方在电脑或手机浏览器里点开、起个名字即可进入频道聊天与 @ Agent，无需安装任何软件。如果你配置了 https 域名，对方还可以在个人账号页里绑定通行密钥（Passkey），之后免输链接直接登录。",
+                "把你生成的签发链接发给朋友，对方在电脑或手机浏览器里点开、起个名字即可进入频道聊天与 @ Agent，无需安装任何软件。如果你配置了 https 域名，对方还可以在账号设置页里绑定通行密钥（Passkey），之后免输链接直接登录。",
             },
             {
               title: "桌面应用或手机主屏幕",
@@ -198,7 +198,7 @@ const zh: GuideContent = {
       title: "出门在外，怎么用手机连回家里或服务器上的 Iridium？",
       tag: "场景指引",
       summary: "常驻后台运行，用 Cloudflare 隧道、frp / Tailscale 或公网 IP 安全接入。",
-      lead: "把 Iridium 跑在常开的主机或云服务器上，配好公网地址或监听 0.0.0.0，再签发一次登录链接，就能随时在手机浏览器里继续工作。",
+      lead: "把 Iridium 跑在常开的电脑或云服务器上，配好公网地址或监听 0.0.0.0，再签发一次登录链接，就能随时在手机浏览器里继续工作。",
       related: "setup",
       actions: [{ target: "ir", label: "前往「设置 › Iridium」配置公网访问" }],
       sections: [
@@ -208,7 +208,7 @@ const zh: GuideContent = {
             {
               title: "第一步：启动后台常驻服务",
               tag: "ir start --headless",
-              detail: "在服务器或常开主机上跑 ir start --headless（带桌面环境直接 ir start），默认只在 127.0.0.1 监听（端口从 7650 起取第一个空闲的）。",
+              detail: "在服务器或常开电脑上跑 ir start --headless（带桌面环境直接 ir start），默认只在 127.0.0.1 监听（端口从 7650 起取第一个空闲的）。",
             },
             {
               title: "第二步：按网络条件选一种暴露方式",
@@ -228,11 +228,11 @@ const zh: GuideContent = {
       title: "想让 Agent 帮我部署或调接口，API Key 怎么给才安全？",
       tag: "场景指引",
       summary: "加密托管在凭据库中，执行时按需注入并自动打码，明文绝不出现在聊天里。",
-      lead: "永远不需要把 Token、密码或 API Key 直接粘贴进聊天框——用「凭据」交给 Agent，推代码则直接在个人账号页绑定 GitHub。",
+      lead: "永远不需要把 Token、密码或 API Key 直接粘贴进聊天框——用「凭据」交给 Agent，推代码则直接在账号设置页绑定 GitHub。",
       related: "secrets",
       actions: [
         { target: "secrets", label: "前往「设置 › 凭据」管理凭据" },
-        { target: "me", label: "前往个人账号页绑定 GitHub" },
+        { target: "me", label: "前往账号设置页绑定 GitHub" },
       ],
       sections: [
         {
@@ -249,7 +249,7 @@ const zh: GuideContent = {
             {
               title: "执行时自动注入与输出脱敏",
               tag: "ir run --secret",
-              detail: "Agent 通过 ir run --secret 把凭据注入命令环境，如果命令输出里不小心打印了密钥明文，系统会自动打码后再回传；GitHub 推送则推荐在个人账号页完成绑定，git / gh 会自动以你的身份运行。",
+              detail: "Agent 通过 ir run --secret 把凭据注入命令环境，如果命令输出里不小心打印了密钥明文，系统会自动打码后再回传；GitHub 推送则推荐在账号设置页完成绑定，git / gh 会自动以你的身份运行。",
             },
           ],
         },
@@ -447,7 +447,7 @@ const zh: GuideContent = {
           title: "统一地点表示法",
           text: ["地点由机器名、节点名和路径组成。"],
           callouts: [
-            { code: "/@ir/host@<节点>/<路径>", note: "Link 节点主机上的路径（家目录写作 ~，Windows 盘符写作 /C/...）" },
+            { code: "/@ir/host@<节点>/<路径>", note: "Link 节点本机上的路径（家目录写作 ~，Windows 盘符写作 /C/...）" },
             { code: "/@ir/<连接名>@<节点>/<路径>", note: "轻量 Bash 连接上的文件或目录" },
           ],
         },
@@ -472,11 +472,11 @@ const zh: GuideContent = {
             },
             {
               title: "Member",
-              detail: "全量管理与机器权限：宿主机文件与终端、凭据、公网配置、服务更新、Harness 安装、存储维护、出站 Link、全部群组，以及管理其他成员、Restricted 账号、Bot 与脚本权限。",
+              detail: "全量管理与机器权限：本机文件与终端、凭据、公网配置、服务更新、Harness 安装、存储维护、出站 Link、全部群组，以及管理其他成员、Restricted 账号、Bot 与脚本权限。",
             },
             {
               title: "Restricted",
-              detail: "可进入已分配群组（全部或指定）及其中频道、调用共享 Agent、只读角色卡和命名池；不能改节点配置，也不可访问宿主机文件或终端（仍可使用自己名下的轻量 Bash 连接）。群组仅管可见，不开放绑定目录。",
+              detail: "可进入已分配群组（全部或指定）及其中频道、调用共享 Agent、只读角色卡和命名池；不能改节点配置，也不可访问本机文件或终端（仍可使用自己名下的轻量 Bash 连接）。群组仅管可见，不开放绑定目录。",
             },
           ],
         },
@@ -489,7 +489,7 @@ const zh: GuideContent = {
             },
             {
               title: "按回合身份判权",
-              detail: "Agent 在回合里自动沿用叫起它的成员身份；遇到需要本人亲自确认的操作或权限不足时，系统会清楚说明缺少什么权限以及谁能在哪里授予。",
+              detail: "Agent 在回合里自动沿用叫起它的成员身份；遇到需要自己确认的操作或权限不足时，系统会清楚说明缺少什么权限以及谁能在哪里授予。",
             },
           ],
         },
@@ -564,12 +564,12 @@ const zh: GuideContent = {
       id: "secrets",
       title: "凭据与 GitHub",
       tag: "加密密钥与代码身份",
-      summary: "加密托管 API Key 与令牌并自动脱敏输出；按个人账号绑定 GitHub，让 git 与 gh 直接生效。",
-      highlights: ["ir run 注入", "输出自动脱敏", "个人 GitHub 绑定"],
-      lead: "凭据把敏感密钥加密保存在节点上，执行命令时按名注入、输出自动打码；而 Git 推送与 PR 操作可以直接在个人账号页绑定 GitHub，同样全程不碰明文 Token。",
+      summary: "加密托管 API Key 与令牌并自动脱敏输出；按登录账号绑定 GitHub，让 git 与 gh 直接生效。",
+      highlights: ["ir run 注入", "输出自动脱敏", "账号 GitHub 绑定"],
+      lead: "凭据把敏感密钥加密保存在节点上，执行命令时按名注入、输出自动打码；而 Git 推送与 PR 操作可以直接在账号设置页绑定 GitHub，同样全程不碰明文 Token。",
       actions: [
         { target: "secrets", label: "前往「设置 › 凭据」" },
-        { target: "me", label: "前往个人账号页绑定 GitHub" },
+        { target: "me", label: "前往账号设置页绑定 GitHub" },
       ],
       sections: [
         {
@@ -596,8 +596,8 @@ const zh: GuideContent = {
           title: "GitHub 账号绑定",
           points: [
             {
-              title: "按个人登录自动生效",
-              detail: "在个人账号页通过 GitHub 授权或 Token 完成绑定后，Agent 在你发起的回合里运行 git push 和 gh 命令会自动以你的 GitHub 身份执行，不需要再额外存 GitHub Token，也无需在终端里登录。",
+              title: "按登录账号自动生效",
+              detail: "在账号设置页通过 GitHub 授权或 Token 完成绑定后，Agent 在你发起的回合里运行 git push 和 gh 命令会自动以你的 GitHub 身份执行，不需要再额外存 GitHub Token，也无需在终端里登录。",
             },
           ],
           callouts: [{ code: "ir github", note: "查看已绑定的 GitHub 账号以及当前回合正在使用的身份" }],
@@ -647,7 +647,7 @@ const zh: GuideContent = {
         {
           title: "让 Agent 协助排查与清理",
           text: [
-            "本机 Member 本人回合内的 Agent 可以调用 GET/POST internal/storage。约定上 Agent 默认只做扫描与汇总，列出可清理项后等你确认再执行 apply 或 purge。",
+            "本机 Member 自己回合内的 Agent 可以调用 GET/POST internal/storage。约定上 Agent 默认只做扫描与汇总，列出可清理项后等你确认再执行 apply 或 purge。",
           ],
           callouts: [
             { code: "ir api help storage", note: "查看存储扫描与清理队列 API 参数" },

@@ -193,7 +193,19 @@ function procStateText(proc?: ManagedProc): string {
 
 /** Compact container card for a handed-over managed process — shared between the composer's
  *  handover strip (above textarea) and sent messages (below bubble). */
-export function ProcHandoverCard({ p, compact }: { p: ProcRefItem; compact?: boolean }) {
+export function ProcHandoverCard({
+  p,
+  compact,
+  onPress,
+  label,
+  marked,
+}: {
+  p: ProcRefItem;
+  compact?: boolean;
+  onPress?: () => void;
+  label?: string;
+  marked?: boolean;
+}) {
   const proc = useCachedProc(p.id);
   const title = proc?.kind === "tunnel" ? t("procs.tunnel") : (proc?.name || p.name || p.id);
   const state = procStateText(proc);
@@ -202,11 +214,14 @@ export function ProcHandoverCard({ p, compact }: { p: ProcRefItem; compact?: boo
   return (
     <button
       type="button"
-      onClick={() => openProc(p.id)}
+      aria-label={label}
+      data-marked={marked || undefined}
+      onClick={() => (onPress ? onPress() : openProc(p.id))}
       className={cn(
         "g-press group flex items-center gap-2 rounded-xl bg-paper text-left shadow-[0_0_0_0.5px_var(--edge),0_1px_2px_oklch(0_0_0/0.03)] transition-shadow hover:shadow-[0_0_0_0.5px_oklch(0_0_0/0.14),0_4px_10px_oklch(0_0_0/0.06)]",
         compact ? "h-13 w-52 px-2.5" : "w-64 max-w-full px-2.5 py-2",
         failed && "shadow-[0_0_0_1px_color-mix(in_oklch,var(--err)_35%,transparent)]",
+        marked && "outline-2 outline-offset-1 outline-ink outline-solid",
       )}
     >
       <span className="relative grid size-7 shrink-0 place-items-center rounded-lg bg-fill/75 text-ink">

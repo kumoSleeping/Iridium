@@ -199,10 +199,20 @@ func TestBackOwedRetry(t *testing.T) {
 func TestForwardReadRetry(t *testing.T) {
 	for _, tc := range []struct {
 		method      string
+		path        string
+		body        string
 		current     bool
 		code, calls int
 	}{
-		{"GET", true, 503, 2}, {"GET", false, 503, 1}, {"GET", true, 403, 1}, {"POST", true, 503, 1},
+		{"GET", "/v1/internal/github", "", true, 503, 2},
+		{"GET", "/v1/internal/github", "", false, 503, 1},
+		{"GET", "/v1/internal/github", "", true, 403, 1},
+		{"POST", "/v1/internal/github", `{"x":1}`, true, 503, 1},
+		{"POST", "/v1/message.create", `{"channel_id":"c1"}`, true, 502, 1},
+		{"POST", "/v1/meta", `{}`, true, 502, 2},
+		{"POST", "/v1/channel.list", `{"guild_id":"115"}`, true, 502, 2},
+		{"POST", "/v1/message.get", `{"channel_id":"c1","message_id":"m1"}`, true, 503, 2},
+		{"POST", "/v1/internal/block.list", `{"channel_id":"c1"}`, true, 502, 2},
 	} {
 		m, err := New(filepath.Join(t.TempDir(), FileName), fakeLocal{}, t.Logf)
 		if err != nil {
@@ -219,6 +229,13 @@ func TestForwardReadRetry(t *testing.T) {
 			if r.Header.Get(HeaderSession) != "session" {
 				t.Fatal("session changed")
 			}
+			var gotBody []byte
+			if r.Body != nil {
+				gotBody, _ = io.ReadAll(r.Body)
+			}
+			if string(gotBody) != tc.body {
+				t.Fatalf("%s %s attempt %d body = %q, want %q", tc.method, tc.path, calls, gotBody, tc.body)
+			}
 			status := tc.code
 			if calls > 1 {
 				status = 200
@@ -227,7 +244,11 @@ func TestForwardReadRetry(t *testing.T) {
 		})
 		m.hc = &client
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(tc.method, "/v1/internal/github", nil)
+		var body io.Reader
+		if tc.body != "" {
+			body = strings.NewReader(tc.body)
+		}
+		r := httptest.NewRequest(tc.method, tc.path, body)
 		if !m.Forward(w, r, l.ID, "session", func() bool { return tc.current }) || calls != tc.calls || tc.calls > 1 && w.Code != 200 {
 			t.Fatalf("%+v: %d requests, HTTP %d", tc, calls, w.Code)
 		}

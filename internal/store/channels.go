@@ -873,6 +873,20 @@ func (s *Store) DeleteAvatar(key string) error {
 	return err
 }
 
+// DeleteAvatarsPrefix takes away every image whose key starts with prefix.
+func (s *Store) DeleteAvatarsPrefix(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+	res, err := s.db.Exec(`DELETE FROM avatars WHERE substr(key, 1, ?) = ?`, len(prefix), prefix)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.facesChanged()
+		}
+	}
+	return err
+}
+
 // Avatar is the image kept under key and its version; ok false if none.
 func (s *Store) Avatar(key string) (image []byte, version string, ok bool, err error) {
 	err = s.db.QueryRow(`SELECT image, version FROM avatars WHERE key = ?`, key).Scan(&image, &version)

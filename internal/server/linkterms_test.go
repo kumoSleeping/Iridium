@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -789,5 +790,202 @@ func TestApprovalContinuationOnOneWayLink(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("approval did not reach the channel through the existing Link")
 		}
+	}
+}
+
+// A human Link ir sh terminal on node 2 preserves <node1>/<person> identity for nested ir calls
+// and 3-node hops (node1 -> otae -> sov8), and an agent 3-node turn reaches sov8 while refusing
+// a 4th node.
+func Test3HopLinkSh(t *testing.T) {
+	if args := flag.Args(); len(args) > 0 && args[0] == "three-hop-ir" {
+		os.Exit(cli.Main(args[1:]))
+	}
+	t.Parallel()
+	kumoNode, otae, sov8, fourth := start(t), start(t), start(t), start(t)
+	_, otaeAppAtKumo := pairBoth(t, otae, kumoNode)
+	_, sov8AppAtOtae := pairBoth(t, sov8, otae)
+	_, fourthAppAtSov8 := pairBoth(t, fourth, sov8)
+	otaeLinkAtSov8, _ := sov8.s.links.Of(otae.s.self)
+	sov8LinkAtFourth, _ := fourth.s.links.Of(sov8.s.self)
+
+	person := kumoNode.s.meID()
+	kumoPersonID := kumoNode.s.personID(person)
+
+	// On sov8, revoke otae/host's default Bash and grant Member (Bash+Admin+All) specifically to <kumoNode>/<person>.
+	sov8.want(200, "socket", "PUT", grantPath("link:"+otaeLinkAtSov8, otae.s.personID(gate.HostID)), api.MachineGrant{}, nil)
+	sov8.want(200, "socket", "PUT", grantPath("link:"+otaeLinkAtSov8, kumoPersonID), api.MachineGrant{All: true, Admin: true, Bash: true}, nil)
+	fourth.want(200, "socket", "PUT", grantPath("link:"+sov8LinkAtFourth, kumoPersonID), api.MachineGrant{All: true, Admin: true, Bash: true}, nil)
+
+	ir := fmt.Sprintf("%q -test.run=^%s$ -- three-hop-ir", os.Args[0], t.Name())
+	otaeHost := "host@" + kumoNode.s.nodeName(otaeAppAtKumo)
+	sov8Host := "host@" + otae.s.nodeName(sov8AppAtOtae)
+	fourthHost := "host@" + sov8.s.nodeName(fourthAppAtSov8)
+
+	// 1. Human logged in on kumoNode runs ir sh host@otae, inside which ir api GET internal/me
+	// and nested ir sh host@sov8 preserve <kumoNode>/<person> identity across 3 nodes.
+	humanLine := fmt.Sprintf(
+		"unset IRIDIUM_URL DSH_IRIDIUM_URL IRIDIUM_TOKEN; %s api GET internal/me --pick app,login && %s sh %s -- 'printf human-3hop-ok'",
+		ir, ir, sov8Host,
+	)
+	var sc api.TermScreen
+	kumoNode.want(200, "web", "POST", "/v1/internal/terms/run", api.TermRun{
+		Computer: otaeHost, Line: humanLine, Wait: 10,
+	}, &sc)
+	if sc.Exit == nil || *sc.Exit != 0 || !strings.Contains(sc.Text, kumoNode.s.self) ||
+		!strings.Contains(sc.Text, person) || !strings.Contains(sc.Text, "human-3hop-ok") {
+		t.Fatalf("human nested ir sh across 3 nodes failed: %+v", sc)
+	}
+
+	// 2. Active agent turn on kumoNode runs ir sh host@otae -> nested ir sh host@sov8 (succeeds on 3rd node)
+	// and verifies a 4th hop (sov8 -> fourth) is refused.
+	ch := kumoNode.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(kumoNode.work), Text: "first"})
+	kumoNode.waitReply("web", ch, "ok: first")
+	sid := kumoNode.agentOf(ch)
+	kumoNode.send("web", ch, api.Send{Text: "HOLD"})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if call, ok := kumoNode.s.route.WorkChannel(sid); ok && call.Turn != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("source turn did not start")
+		}
+	}
+	defer func() {
+		kumoNode.send("web", ch, api.Send{Text: "done"})
+		kumoNode.waitReply("web", ch, "ok: done")
+	}()
+
+	agentLine := fmt.Sprintf(
+		"unset IRIDIUM_URL DSH_IRIDIUM_URL IRIDIUM_TOKEN; %s sh %s -- %q",
+		ir, sov8Host,
+		fmt.Sprintf("printf agent-3hop-ok; unset IRIDIUM_URL DSH_IRIDIUM_URL IRIDIUM_TOKEN; if %s sh %s -- true; then printf ' UNEXPECTED_4HOP'; else printf ' 4hop-refused'; fi", ir, fourthHost),
+	)
+	sc = api.TermScreen{}
+	kumoNode.want(200, "agent-in:"+sid, "POST", "/v1/internal/terms/run", api.TermRun{
+		Computer: otaeHost, Line: agentLine, Wait: 10,
+	}, &sc)
+	if sc.Exit == nil || *sc.Exit != 0 || !strings.Contains(sc.Text, "agent-3hop-ok") ||
+		!strings.Contains(sc.Text, "4hop-refused") || strings.Contains(sc.Text, "UNEXPECTED_4HOP") {
+		t.Fatalf("agent 3-node hop / 4th-hop refusal failed: %+v", sc)
+	}
+}
+
+func TestRoleAndNodeFaceCache(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+
+	// 1. Create role + persona + role/model avatars; verify Store.Role single-row lookup and rolesGet versioned faces.
+	var created api.Role
+	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{
+		Name: "Architect", Agent: api.AgentClaude, Persona: "Keep designs clean.",
+	}, &created)
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82")
+	const roleVer = "rolever1"
+	const modelVer = "modelver1"
+	if err := l.s.st.PutAvatar(store.RoleProfileKey(created.ID), pngBytes, roleVer); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.st.PutAvatar("m:claude:claude-opus-4-6", pngBytes, modelVer); err != nil {
+		t.Fatal(err)
+	}
+	if row, ok, err := l.s.st.Role(created.ID); err != nil || !ok || row.Name != "Architect" {
+		t.Fatalf("Store.Role(%q) = %+v, ok=%v, err=%v", created.ID, row, ok, err)
+	}
+	if _, ok, err := l.s.st.Role("r-nonexistent"); err != nil || ok {
+		t.Fatalf("Store.Role nonexistent = ok=%v, err=%v", ok, err)
+	}
+
+	var rolesOut []api.Role
+	l.want(200, "web", "GET", "/v1/internal/roles", nil, &rolesOut)
+	idx := slices.IndexFunc(rolesOut, func(r api.Role) bool { return r.ID == created.ID })
+	if idx < 0 {
+		t.Fatalf("created role missing from rolesGet: %+v", rolesOut)
+	}
+	gotRole := rolesOut[idx]
+	if gotRole.Persona != "Keep designs clean." || !strings.HasSuffix(gotRole.Avatar, "?v="+roleVer) {
+		t.Fatalf("rolesGet role = %+v, want persona and ?v=%s", gotRole, roleVer)
+	}
+	if u := l.s.modelFaceURL(api.AgentClaude, "claude-opus-4-6"); !strings.Contains(u, "v="+modelVer) {
+		t.Fatalf("modelFaceURL(claude) = %q, want v=%s", u, modelVer)
+	}
+
+	// 2. nodeFace singleflight/freshness, If-None-Match 304 revalidation, and forgetApp pruning.
+	peerNode := start(t)
+	var peerRole api.Role
+	peerNode.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{
+		Name: "PeerRole", Agent: api.AgentClaude, Persona: "Remote persona",
+	}, &peerRole)
+	const etagVer = "ebf4f635a17d"
+	if err := peerNode.s.st.PutAvatar(store.RoleProfileKey(peerRole.ID), pngBytes, etagVer); err != nil {
+		t.Fatal(err)
+	}
+	faceSrc := "/v1/internal/roles/" + peerRole.ID + "/avatar"
+
+	var mu sync.Mutex
+	upstreamGets := 0
+	upstream200s := 0
+	origCore := *peerNode.s.peerCore.Load()
+	wrapped := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != faceSrc {
+			origCore.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		origCore.ServeHTTP(rec, r)
+		mu.Lock()
+		upstreamGets++
+		if rec.Code == http.StatusOK {
+			upstream200s++
+		}
+		mu.Unlock()
+		for k, vv := range rec.Header() {
+			for _, v := range vv {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	}))
+	peerNode.s.peerCore.Store(&wrapped)
+	_, linkApp := pairBoth(t, peerNode, l)
+
+	// Initial unversioned fetch populates SQLite cache.
+	img, v, ok := l.s.nodeFace(t.Context(), linkApp, faceSrc)
+	if !ok || v != etagVer || string(img) != string(pngBytes) {
+		t.Fatalf("initial nodeFace: ok=%v v=%q len=%d", ok, v, len(img))
+	}
+	// Immediate repeat within nodeFaceFresh serves from SQLite without hitting upstream.
+	img2, v2, ok2 := l.s.nodeFaceFor(t.Context(), linkApp, faceSrc, `"`+etagVer+`"`)
+	if !ok2 || v2 != etagVer || len(img2) == 0 {
+		t.Fatalf("fresh cached nodeFaceFor: ok=%v v=%q", ok2, v2)
+	}
+	mu.Lock()
+	if upstreamGets != 1 || upstream200s != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 upstream GET during fresh window, got gets=%d 200s=%d", upstreamGets, upstream200s)
+	}
+	mu.Unlock()
+
+	// Expire freshness window -> nodeFace sends If-None-Match upstream, receives 304, and reuses cached bytes.
+	cacheKey := "nodeface:" + linkApp + ":" + faceSrc + "?of=&src="
+	l.s.nodeFaceChecked.Store(cacheKey, time.Now().Add(-2*nodeFaceFresh))
+	img3, v3, ok3 := l.s.nodeFace(t.Context(), linkApp, faceSrc)
+	if !ok3 || v3 != etagVer || string(img3) != string(pngBytes) {
+		t.Fatalf("revalidated nodeFace: ok=%v v=%q", ok3, v3)
+	}
+	mu.Lock()
+	if upstreamGets != 2 || upstream200s != 1 {
+		mu.Unlock()
+		t.Fatalf("expected conditional 304 upstream GET (gets=2, 200s=1), got gets=%d 200s=%d", upstreamGets, upstream200s)
+	}
+	mu.Unlock()
+
+	// forgetApp prunes nodeface:<app>:* avatars from SQLite.
+	if _, _, found, _ := l.s.st.Avatar(cacheKey); !found {
+		t.Fatal("expected cached nodeface avatar in SQLite before forgetApp")
+	}
+	l.s.forgetApp(linkApp, "renamed-peer")
+	if _, _, found, _ := l.s.st.Avatar(cacheKey); found {
+		t.Fatal("expected nodeface:<app>:* avatar pruned after forgetApp")
 	}
 }

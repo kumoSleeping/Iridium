@@ -14,6 +14,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
+const maxLinkHops = 2
+
 // turnIdentity unwraps a Link agent caller's c.linkFor envelope to the person c's turn represents.
 // It returns false when a Link agent speaks for a node other than its peer or is Limited without
 // a peer person. Non-Link callers return c.Identity, true.
@@ -21,7 +23,9 @@ func (s *Server) turnIdentity(c caller) (gate.Identity, bool) {
 	p := c.Identity
 	peerApp := ""
 	if l, lp, ok := s.turnLink(c); ok {
-		p = lp.Identity
+		if c.linkCommand == nil {
+			p = lp.Identity
+		}
 		peerApp = l.App
 	} else if !c.Web() && !c.Host() && c.App != "" && s.isNodeApp(c.App) {
 		peerApp = c.App
@@ -37,6 +41,12 @@ func (s *Server) turnIdentity(c caller) (gate.Identity, bool) {
 			return p, false
 		} else {
 			p.Login = gate.HostID
+		}
+	} else if c.linkCommand != nil && c.linkFor != "" && c.linkFor != gate.HostID {
+		if node, login, ok := ident.Login(c.linkFor); ok && (node == peerApp || (ident.ValidNode(node) && node != s.self)) {
+			p.App = node
+			p.Login = login
+			p.Node = true
 		}
 	}
 	return p, true
@@ -136,6 +146,14 @@ func parseHops(raw string) []string {
 // An old peer omitting Iridium-Link-Hops still counts as one hop via its peer app ID (#176).
 func (s *Server) effectiveHops(c caller) []string {
 	hops := parseHops(c.hops)
+	if c.linkCommand != nil {
+		for _, h := range parseHops(c.linkCommand.Hops) {
+			hops = appendUnique(hops, h)
+		}
+		if c.linkCommand.App != "" {
+			hops = appendUnique(hops, c.linkCommand.App)
+		}
+	}
 	if s != nil {
 		if s.self != "" {
 			hops = slices.DeleteFunc(hops, func(h string) bool { return h == s.self })
@@ -171,7 +189,7 @@ func (s *Server) checkHop(c caller, targetNode string) error {
 		return nil
 	}
 	hops := s.effectiveHops(c)
-	if len(hops) >= 2 && !slices.Contains(hops, targetNode) {
+	if len(hops) >= maxLinkHops && !slices.Contains(hops, targetNode) {
 		return s.fourthHopErr(targetNode, hops)
 	}
 	return nil
@@ -214,32 +232,56 @@ func (s *Server) isBoundLinkCaller(c caller) bool {
 	return bound
 }
 
-// resolvePeerCaller resolves a non-limited Link/called turn caller to the single identity checked
-// against a direct peer's cached roster: its bound local login if bound, otherwise its unwrapped
-// remote <node>/<login> identity (carrying c's effective hops, #257, #295, #300). Nested commands
-// running inside a forwarded Link terminal (linkCommand) carry no incoming hop headers and return false.
-func (s *Server) resolvePeerCaller(c caller) (caller, bool) {
-	if s == nil || c.Limited || c.Web() || c.Host() || c.linkCommand != nil {
-		return caller{}, false
+// resolvePeerCallers resolves active non-limited holders of a Link/called turn caller to the
+// identities checked against a direct peer's cached roster: bound local login if bound, otherwise
+// unwrapped remote <node>/<login> identity (carrying c's effective hops, #257, #295, #300).
+// Nested commands running inside a forwarded Link terminal (linkCommand) are permitted while
+// effectiveHops remains under maxLinkHops.
+func (s *Server) resolvePeerCallers(c caller) []caller {
+	if s == nil || c.Web() || c.Host() {
+		return nil
 	}
-	id, ok := s.turnIdentity(c)
-	if !ok || !id.Node || id.App == "" || id.Login == "" || id.Limited {
-		return caller{}, false
+	eff := s.effectiveHops(c)
+	if c.linkCommand != nil && len(eff) >= maxLinkHops {
+		return nil
 	}
-	hops := joinHops(s.effectiveHops(c))
-	there := ident.PersonOf(id.App, id.Login)
-	if b, bound := s.boundOf(there); bound && b.There == there && b.Peer == id.App {
-		if _, here, ok := ident.Login(b.Here); ok && here != "" {
-			local := caller{Identity: s.webWho(here, ""), hops: hops}
-			if local.Web() {
-				return local, true
+	hs, revoked := s.holders(c)
+	if revoked {
+		return nil
+	}
+	hops := joinHops(eff)
+	var out []caller
+	for _, h := range hs {
+		if h.Limited || h.Web() || h.Host() {
+			continue
+		}
+		id, ok := s.turnIdentity(h)
+		if !ok || !id.Node || id.App == "" || id.Login == "" || id.Limited {
+			continue
+		}
+		there := ident.PersonOf(id.App, id.Login)
+		if b, bound := s.boundOf(there); bound && b.There == there && b.Peer == id.App {
+			if _, here, ok := ident.Login(b.Here); ok && here != "" {
+				local := caller{Identity: s.webWho(here, ""), hops: hops}
+				if local.Web() {
+					out = append(out, local)
+					continue
+				}
 			}
 		}
+		if ident.ValidNode(id.App) && id.App != s.self {
+			out = append(out, caller{Identity: id, hops: hops})
+		}
 	}
-	if ident.ValidNode(id.App) && id.App != s.self {
-		return caller{Identity: id, hops: hops}, true
+	return out
+}
+
+func (s *Server) resolvePeerCaller(c caller) (caller, bool) {
+	peers := s.resolvePeerCallers(c)
+	if len(peers) == 0 {
+		return caller{}, false
 	}
-	return caller{}, false
+	return peers[0], true
 }
 
 // routeDirectPeer reports whether the executor should send a request for node
@@ -255,7 +297,7 @@ func (s *Server) routeDirectPeer(c caller, node string) bool {
 		return false
 	}
 	ir := s.calledAt(c)
-	if ir == "" || s.route == nil {
+	if ir == "" || s.route == nil || c.linkCommand != nil {
 		return true
 	}
 	for _, call := range slices.Backward(s.route.Open(c.session)) {
@@ -277,21 +319,20 @@ func (s *Server) mayDirectPeer(c caller, node, comp string) bool {
 	if node == "" || s.checkHop(c, node) != nil {
 		return false
 	}
-	peer, ok := s.resolvePeerCaller(c)
-	if !ok {
-		return false
-	}
-	if grant, known := s.receivedGrant(peer, node); !known || (!grant.Admin && !grant.Bash) {
-		return false
-	}
-	if comp != "" && !strings.EqualFold(comp, place.Host) {
-		if peer.Web() {
-			_, ok = s.pairPlace(peer, node, comp)
-			return ok
+	for _, peer := range s.resolvePeerCallers(c) {
+		if grant, known := s.receivedGrant(peer, node); !known || (!grant.Admin && !grant.Bash) {
+			continue
+		}
+		if comp != "" && !strings.EqualFold(comp, place.Host) {
+			if peer.Web() {
+				if _, ok := s.pairPlace(peer, node, comp); !ok {
+					continue
+				}
+			}
 		}
 		return true
 	}
-	return true
+	return false
 }
 
 // receivedNodeAdmin reports whether c has cached Member (full machine) access at peer node app,
@@ -300,12 +341,16 @@ func (s *Server) receivedNodeAdmin(c caller, app string) error {
 	if err := s.readsShared(c, app); err != nil {
 		return err
 	}
-	if peer, ok := s.resolvePeerCaller(c); ok {
-		c = peer
-	}
+	peers := s.resolvePeerCallers(c)
 	v, ok := s.receivedAccess.Load(app)
 	if !ok {
-		if s.hasAll(c) {
+		if len(peers) > 0 {
+			for _, peer := range peers {
+				if s.hasAll(peer) {
+					return nil
+				}
+			}
+		} else if s.hasAll(c) {
 			return nil
 		}
 		return errNonGuestOnly.Doing("using " + s.nodeName(app))
@@ -313,6 +358,14 @@ func (s *Server) receivedNodeAdmin(c caller, app string) error {
 	a := v.(api.LinkAccess)
 	if !a.On {
 		return &access.Denied{What: "using " + s.nodeName(app), Rule: s.nodeName(app) + "'s Link to " + s.ownName() + " is off"}
+	}
+	if len(peers) > 0 {
+		for _, peer := range peers {
+			if grant, _ := s.receivedGrant(peer, app); grant.Admin || grant.Bash {
+				return nil
+			}
+		}
+		return &access.Denied{What: "using " + s.nodeName(app), Need: access.NeedBash}
 	}
 	grant, _ := s.receivedGrant(c, app)
 	if grant.Admin || grant.Bash {

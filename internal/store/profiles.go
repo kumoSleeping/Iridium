@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -339,6 +340,23 @@ func (s *Store) PutRole(r Role) error {
 		return fmt.Errorf("%q: %w", r.AgentName, ErrAgentName)
 	}
 	return err
+}
+
+// Role is the role with exact id; ok false if none.
+func (s *Store) Role(id string) (Role, bool, error) {
+	if id == "" {
+		return Role{}, false, nil
+	}
+	var r Role
+	err := s.db.QueryRow(`SELECT id, kind, name, agent_name, agent, model, effort, preset, attach, color, folder, sort, created_at FROM roles WHERE id = ?`, id).
+		Scan(&r.ID, &r.Kind, &r.Name, &r.AgentName, &r.Agent, &r.Model, &r.Effort, &r.Preset, &r.Attach, &r.Color, &r.Folder, &r.Sort, &r.Created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Role{}, false, nil
+	}
+	if err != nil {
+		return Role{}, false, err
+	}
+	return r, true, nil
 }
 
 // Roles are the roles, in their order.
