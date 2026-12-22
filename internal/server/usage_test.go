@@ -73,6 +73,12 @@ func TestUsage(t *testing.T) {
 	if len(hours.Rows) != 2 || hours.Rows[0].Day != hours.Days[23] {
 		t.Fatalf("hours' rows: %+v", hours.Rows)
 	}
+	// One day by channel is the same 24 hours, not since midnight.
+	var chans api.Usage
+	l.want(200, "socket", "GET", "/v1/internal/usage?days=1&by=channel", nil, &chans)
+	if !slices.Equal(chans.Days, hours.Days) || len(chans.Rows) != len(hours.Rows) {
+		t.Fatalf("a day by channel: %+v", chans)
+	}
 	// By weekday and hour: today's rows at today's weekday and this hour.
 	var heat api.Usage
 	l.want(200, "socket", "GET", "/v1/internal/usage?by=weekhour", nil, &heat)

@@ -214,8 +214,8 @@ func TestUsedUsage(t *testing.T) {
 
 // A channel's usage counts the turns other Iridiums ran for it (#1255): A keeps a turn B called
 // as for B's channel ("<B as A keeps it>/<channel>", TurnFor), and answers B's ?channel= and
-// by=channel with those, by B's IDs; a turn of no channel of B's (before A kept it) is none, and
-// A's rows are A's there (Node).
+// scope=used&by=channel with those, by B's IDs; a turn of no channel of B's (before A kept it) is
+// of none, and A's rows are A's there (Node). by=channel alone is what ran at B.
 func TestFarChannelUsage(t *testing.T) {
 	t.Parallel()
 	r := newFarRig(t)
@@ -247,13 +247,18 @@ func TestFarChannelUsage(t *testing.T) {
 		t.Fatalf("B's channel: %+v", one)
 	}
 	var by api.Usage
-	r.b.want(200, "web", "GET", "/v1/internal/usage?by=channel", nil, &by)
+	r.b.want(200, "web", "GET", "/v1/internal/usage?scope=used&by=channel", nil, &by)
 	for _, x := range by.Rows {
 		if want := map[string]string{"far-here": r.ch, "b-here": r.ch, "far-other": "other"}[x.Model]; x.Day != want {
 			t.Fatalf("by channel, %s: %q", x.Model, x.Day)
 		}
 	}
-	if got := models(by); !slices.Contains(got, "far-here") || !slices.Contains(got, "far-other") || slices.Contains(got, "far-none") {
+	if got := models(by); !slices.Contains(got, "far-here") || !slices.Contains(got, "far-other") || !slices.Contains(got, "far-none") {
 		t.Fatalf("by channel: %+v", by)
+	}
+	var here api.Usage
+	r.b.want(200, "web", "GET", "/v1/internal/usage?by=channel", nil, &here)
+	if got := models(here); !slices.Contains(got, "b-here") || slices.ContainsFunc(here.Rows, func(x api.UsageRow) bool { return x.Node != "" }) || len(here.Missing) != 0 {
+		t.Fatalf("by channel, run at B: %+v", here)
 	}
 }

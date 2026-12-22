@@ -38,8 +38,9 @@ const maxOffset = 14 * 3600
 // for one it runs, asked of it, as its quota is (kumo, 2026-12-06: its bars held down showed
 // this Iridium's).
 // offset=<seconds east of UTC>: its days and hours by that clock (the page's), else this machine's.
+// by=channel: by the channel the turns were for; one day of it is the last 24 hours, as by hour.
 // scope=used: the usage of this node's own, wherever it ran (usedUsage; docs/link.md "用量"); by
-// day, hour or weekhour, with no node or channel.
+// day, hour, weekhour or channel, with no node or channel.
 // A row the agent gave no cost is priced at its maker's list price (s.Prices; the user, 2026-11-10). Without an app it is everyone's for those who
 // manage (this node's people, the host), else the caller's own; another's only for those who manage.
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
@@ -167,8 +168,9 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		s.error(w, r, err)
 		return
 	}
-	// A channel's: the turns other Iridiums ran for it too, its agents there (#1255).
-	if !used && (of.Channel != "" || of.ByChannel) {
+	// A channel's: the turns other Iridiums ran for it too, its agents there (#1255). By channel
+	// with none named, scope says where, as by day: the two add up to the same.
+	if !used && of.Channel != "" {
 		s.farChannels(r.Context(), &out, sessions.UsageAsk{Days: days, By: by, Offset: offset, Only: only, Channel: of.Channel}, keep)
 	}
 	reply(w, http.StatusOK, out)
@@ -196,9 +198,9 @@ func (s *Server) peerUsage(w http.ResponseWriter, r *http.Request, c caller, app
 	reply(w, http.StatusOK, u)
 }
 
-// farChannels adds to out, the usage of this one's channels (ask.Channel, or by channel), the
-// turns each Iridium linked here ran for them (Peer.PeerUsage), where it runs at a node keep keeps
-// (nil: any); by channel, each named as here. One that does not answer by channel
+// farChannels adds to out, the usage of this one's channel (ask.Channel), the turns each Iridium
+// linked here ran for it (Peer.PeerUsage), where it runs at a node keep keeps (nil: any); by
+// channel, named as here. One that does not answer by channel
 // (sessions.GivesChannelUsage) is not asked: Missing.
 func (s *Server) farChannels(ctx context.Context, out *api.Usage, ask sessions.UsageAsk, keep func(string) bool) {
 	s.withFar(ctx, out, s.linkedNodes(keep), ask, func(rm *sessions.Remote) bool { return rm.Gives(sessions.GivesChannelUsage) })
@@ -370,10 +372,11 @@ func (s *Server) ownUsage(terminal string) bool {
 }
 
 // usageOf is the usage GET /v1/internal/usage answers: the last days' (by: by day, hour or
-// weekhour, as the clock in loc has them; of narrows the rows), only those of the apps and logins
+// weekhour, as the clock in loc has them; of narrows the rows; one day by channel is the last 24
+// hours, as by hour), only those of the apps and logins
 // only names ("": everyone's).
 func (s *Server) usageOf(days int, by string, loc *time.Location, of store.UsageOf, only ...string) (api.Usage, error) {
-	hourly := by == "hour"
+	hourly := by == "hour" || of.ByChannel && days == 1
 	now := time.Now().In(loc)
 	y, m, d := now.Date()
 	n, step, format := days, func(i int) time.Time { return time.Date(y, m, d-days+1+i, 0, 0, 0, 0, loc) }, time.DateOnly

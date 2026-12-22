@@ -240,3 +240,23 @@ test("supports 按频道 dimension, 净增 vs 缓存读取 metric toggle, unpric
   expect(chSection!.textContent).toContain("总指挥大厅");
   expect(chSection!.textContent).toContain(t("usage.noChannel"));
 });
+
+test("hundreds of channels: only the rows in view are drawn, and the figure, models and tag count the same rows", async () => {
+  const day = "2026-12-21";
+  const row = { terminal: "kumo", agent: "claude" as const, model: "claude-opus-5-5", turns: 1, input: 100, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 1 };
+  usageSpy.mockImplementation(async (_days: number, _term: unknown, by: unknown) =>
+    by === "channel"
+      ? { ...emptyUsage(""), rows: [...Array.from({ length: 300 }, (_, i) => ({ ...row, day: `c${i}` })), { ...row, day: "free", model: "unknown-model", costUsd: 0 }], channels: { c0: "First", free: "Free" } }
+      : { ...emptyUsage(""), rows: [{ ...row, day, turns: 300, input: 30_000, output: 6000, costUsd: 300 }] },
+  );
+  mount(localOnlyApps);
+  await flush();
+  act(() => document.querySelector<HTMLButtonElement>(`[aria-label="${t("usage.dimension")}"] [aria-label="${t("usage.byChannel")}"]`)!.click());
+  await flush();
+  const items = document.querySelectorAll('[data-row^="ch:"]');
+  expect(items.length).toBeGreaterThan(5);
+  expect(items.length).toBeLessThan(40);
+  expect(document.querySelector('[role="listitem"]')!.getAttribute("aria-setsize")).toBe("301");
+  // All in: the figure is the days', which has no unpriced model.
+  expect(document.querySelector("[data-unpriced]")).toBeNull();
+});
