@@ -712,7 +712,6 @@ function ContainerCard({
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      title={t("procs.dragToChat")}
       className={cn(
         "group/card flex cursor-grab flex-col gap-2 rounded-xl bg-paper px-2.5 py-2.5 shadow-[0_0_0_0.5px_var(--edge),0_1px_2px_oklch(0_0_0/0.03)] transition-shadow active:cursor-grabbing hover:shadow-[0_0_0_0.5px_oklch(0_0_0/0.14),0_4px_12px_oklch(0_0_0/0.06)]",
         failed && "shadow-[0_0_0_1px_color-mix(in_oklch,var(--err)_35%,transparent),0_2px_8px_color-mix(in_oklch,var(--err)_8%,transparent)]",

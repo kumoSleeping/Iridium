@@ -2157,7 +2157,6 @@ export const zh = {
   "procs.tunnel": "公网隧道",
   "procs.count": "{n} 进程",
   "procs.restartRequired": "需重启生效",
-  "procs.dragToChat": "拖入会话交给 AI",
   "procs.dropToChat": "松开以将「{name}」交给当前会话",
   "procs.sendToChat": "交给当前会话",
   "procs.sentToChat": "已添加到移交栏",
