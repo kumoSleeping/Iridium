@@ -9,11 +9,10 @@ import { t } from "../i18n";
 import { Diagram } from "./diagram";
 import { Code } from "./hl";
 import { Markdown } from "./markdown";
-import { decodeText, parseTable, PREVIEW_BYTES, PREVIEW_ROWS, rangeTotal, type PreviewKind, type TextEncoding } from "./preview-lib";
+import { parseTable, PREVIEW_ROWS, type PreviewKind } from "./preview-lib";
+import { cameText, getText, type Got } from "./preview-text";
 import { type Lost, lostText, lostWhy } from "./files";
 import { HTMLPreview } from "./html-preview";
-
-type Got = { text: string; cut: boolean; encoding: TextEncoding } | "binary" | { lost: Lost };
 
 /** The preview of the file at url (served inline), of kind. */
 export default function PreviewBody({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
@@ -112,7 +111,7 @@ function OfficePreview({ url }: { url: string }) {
     return () => stop.abort();
   }, [url]);
 
-  if (got === undefined) return <Spinner className="min-h-40" />;
+  if (got === undefined) return <Spinner className="h-full min-h-40" />;
   if ("lost" in got) return <div className="grid min-h-40 place-items-center text-sm text-ink-3">{lostText(got.lost)}</div>;
   const cut = got.cut && <div className="px-5 pt-1 pb-4 text-xs text-ink-3">{t("msg.previewPart")}</div>;
   if (got.kind === "sheets") return <Sheets sheets={got.sheets ?? []} />;
@@ -180,26 +179,16 @@ function Sheets({ sheets }: { sheets: DocSheet[] }) {
 }
 
 function TextPreview({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
-  const [got, setGot] = useState<Got | undefined>();
+  // What came ahead (files.tsx Preview) is drawn in the first frame.
+  const [came, setCame] = useState<{ url: string; got: Got }>();
   useEffect(() => {
-    const stop = new AbortController();
-    setGot(undefined);
-    fetch(url, { headers: { Range: `bytes=0-${PREVIEW_BYTES - 1}` }, credentials: "same-origin", signal: stop.signal })
-      .then(async (r) => {
-        // An empty file has no first byte to give.
-        if (r.status === 416) return setGot({ text: "", cut: false, encoding: "utf-8" });
-        if (!r.ok) return setGot({ lost: await lostWhy(r) });
-        const bytes = new Uint8Array(await r.arrayBuffer());
-        const total = r.status === 206 ? rangeTotal(r.headers.get("Content-Range")) : undefined;
-        const cut = total !== undefined ? total > bytes.length : bytes.length > PREVIEW_BYTES;
-        const decoded = decodeText(cut ? bytes.subarray(0, PREVIEW_BYTES) : bytes, cut);
-        setGot(decoded === null ? "binary" : { text: decoded.text, cut, encoding: decoded.encoding });
-      })
-      .catch(() => stop.signal.aborted || setGot({ lost: "unreadable" }));
-    return () => stop.abort();
+    let on = true;
+    void getText(url).then((got) => on && setCame({ url, got }));
+    return () => void (on = false);
   }, [url]);
+  const got = came?.url === url ? came.got : cameText(url);
 
-  if (got === undefined) return <Spinner className="min-h-40" />;
+  if (got === undefined) return <Spinner className="h-full min-h-40" />;
   if (got === "binary" || "lost" in got) return <div className="grid min-h-40 place-items-center text-sm text-ink-3">{got === "binary" ? t("msg.noPreview") : lostText(got.lost)}</div>;
   const note = [got.cut ? t("msg.previewCut") : "", got.encoding !== "utf-8" ? got.encoding.toUpperCase() : ""].filter(Boolean).join(" · ");
   return (
