@@ -252,6 +252,7 @@ func (s *Server) removeLink(id string) error {
 	s.enforce(accessChange{machine: "link:" + l.App})
 	s.forgetPeerActsOfPeer(l.App)
 	s.receivedAccess.Delete(l.App)
+	_ = s.st.ForgetKept(helloPrefix + id)
 	if l.App != "" {
 		if _, still := s.links.Of(l.App); !still {
 			s.forgetNodeFaces(l.App)

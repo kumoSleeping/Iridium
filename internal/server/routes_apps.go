@@ -384,7 +384,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	manages := s.panel(c)
 	visible := out.Apps[:0]
 	for _, a := range out.Apps {
-		if !a.Host && (a.Computer != nil || a.Type == api.TypeComputer) && !s.usesWhole(c, a.ID) {
+		if !a.Host && (a.Computer != nil || a.Type == api.TypeComputer) && !s.offers(c, a.ID) {
 			continue
 		}
 		if a.Type == linkAppType && (c.Web() || c.Host()) {
@@ -1002,6 +1002,10 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(id, "link_access:") {
 		s.answerLinkAccess(w, r, c, id, a.Allow) // linkasks.go
+		return
+	}
+	if strings.HasPrefix(id, computerNodeNeed) {
+		s.answerComputerNode(w, r, c, id, a.Allow) // computernodes.go
 		return
 	}
 	if strings.HasPrefix(id, "link_offer:") {

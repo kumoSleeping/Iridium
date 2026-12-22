@@ -245,6 +245,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/internal/machines/{m}/master", s.machineAccess)
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
 	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.ownerOnly(s.postGrant))
+	mux.HandleFunc("DELETE /v1/internal/computers/nodes/{node}", s.dropComputerNode)
 	mux.HandleFunc("PUT /v1/internal/computers/local/{agent}/config", s.bashPerson(s.putAgentConfig)) // local: api.HostID
 	mux.HandleFunc("GET /v1/internal/external/sessions", s.bashPerson(s.searchExternal))
 	mux.HandleFunc("POST /v1/internal/external/adopt", s.bashPerson(s.adoptExternal))

@@ -620,8 +620,15 @@ func (s *Server) botWorkUse(w http.ResponseWriter, r *http.Request) {
 	}
 	if op.Computer != "" {
 		info, ok := s.gate().Endpoint(op.Computer)
-		if !ok || !s.isComputer(info) || !s.usesWhole(c, info.ID) {
+		if !ok || !s.isComputer(info) {
 			s.forbid(w, r, errNonGuestOnly)
+			return
+		}
+		if err := s.checkMachine(c, info.ID); err != nil {
+			if !asksOwner(err) {
+				err = errNonGuestOnly
+			}
+			s.forbid(w, r, err)
 			return
 		}
 	}

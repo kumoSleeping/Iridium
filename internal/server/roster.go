@@ -133,6 +133,9 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 		if own || grant.Admin {
 			out.Master = target.Master
 		}
+		if own && webPerson(c) && useRoster(m) && !strings.HasPrefix(m, "secret:") {
+			out.Nodes = s.computerNodes(c.Login)
+		}
 		for id, a := range target.Users {
 			if own || grant.Admin || id == who {
 				out.Users = append(out.Users, accessMember(id, a))

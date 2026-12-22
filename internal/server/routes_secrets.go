@@ -142,6 +142,9 @@ func (s *Server) secretRights(c caller, name string) (use, manage bool) {
 			}
 		} else {
 			a := s.can(h.Identity, store.SecretMachine(name))
+			if by := s.speaker(h); by != "" && !s.answersFor(by, h.Identity) && !s.boundAt(s.secretOwner(name), by) {
+				a = store.Access{} // only named by that Iridium: each use asked, as one not on the roster
+			}
 			if a.Bash {
 				use = true
 			}
@@ -154,6 +157,12 @@ func (s *Server) secretRights(c caller, name string) (use, manage bool) {
 		}
 	}
 	return use, manage
+}
+
+// secretOwner is credential name's Master.
+func (s *Server) secretOwner(name string) string {
+	m, _ := s.st.AccessList(store.SecretMachine(name))
+	return m.Master
 }
 
 // secretMaster is who becomes the Master of a credential c stores first: c's login, any login of

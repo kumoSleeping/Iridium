@@ -44,6 +44,10 @@ type Denied struct {
 	As    string // whom the caller acts as here: "kumo of Kumo-2 through its Link, with User"
 	Grant string // who can grant it, and where
 
+	// Asks: the computer (its ID) whose owner is asked to let this through as it is told; AsksFor
+	// the person it is for ("<node>/<login>").
+	Asks, AsksFor string
+
 	// Kind: its cause in the register, where it is not no_permission alone.
 	Kind *fault.Kind
 

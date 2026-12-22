@@ -42,6 +42,7 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
   if (c.kind === "link_bind") return <BindNeedCard c={c} />;
   if (c.kind === "link_access") return <LinkAccessNeedCard c={c} />;
   if (c.kind === "link_offer") return <LinkOfferNeedCard c={c} />;
+  if (c.kind === "computer_node") return <ComputerNodeCard c={c} />;
   return null;
 }
 
@@ -98,6 +99,62 @@ function LinkAccessNeedCard({ c }: { c: Need }) {
               {ask.groups && <span className="g-tag rounded-full px-2.5 py-0.5 text-xs text-ink">{t("members.allGroups")}</span>}
             </div>
             {ask.note && <p className="m-0 text-xs text-ink-2">{ask.note}</p>}
+          </div>
+        }
+      />
+    </CardFrame>
+  );
+}
+
+/** A linked Iridium uses the reader's computer for a third node's person: whether its word is
+ *  taken there (docs/may.md "谁替人说话"). */
+function ComputerNodeCard({ c }: { c: Need }) {
+  const ask = c.computerNode;
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  if (!ask) return null;
+  const answer = async (allow: boolean) => {
+    setBusy(allow ? "allow" : "deny");
+    try {
+      const r = await api.answerConfirm(c.id, allow);
+      setLeaving(true);
+      if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
+      else {
+        toast(allow ? t("toast.allowed") : t("toast.denied"));
+        void qc.invalidateQueries({ queryKey: ["machineAccess"] });
+      }
+    } catch (e) {
+      toast(t("err.confirm"), { error: true, description: nameError(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const node = ask.nodeName || ask.node;
+  return (
+    <CardFrame label={confirmTitle(c)} leaving={leaving}>
+      <CardHead
+        icon={<ConfirmIcon c={c} size={16} />}
+        title={confirmTitle(c)}
+        keys={
+          <>
+            <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
+              {t("ask.deny")}
+            </SecondKey>
+            <MainKey busy={busy === "allow"} disabled={!!busy} onClick={() => void answer(true)}>
+              {t("confirm.allow")}
+            </MainKey>
+          </>
+        }
+        extra={
+          <div className="flex flex-col gap-1.5 pt-1">
+            <Facts
+              rows={[
+                [t("computerNode.via"), node],
+                [t("computerNode.who"), ask.whoName ? <span title={ask.who}>{ask.whoName}</span> : <span className="font-mono text-xs break-all">{ask.who}</span>],
+              ]}
+            />
+            <p className="m-0 text-xs text-ink-3">{t("computerNode.hint", { node })}</p>
           </div>
         }
       />

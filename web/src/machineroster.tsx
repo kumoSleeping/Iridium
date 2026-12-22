@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errText, toast } from "./toast";
 import { useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, Login, MachineGrant, ServerLink } from "./api/types.gen";
+import type { Agent, ComputerNode, Login, MachineGrant, ServerLink } from "./api/types.gen";
 import { ofWeb } from "./apps";
 import { isSeat } from "./chat/channel/setup";
 import { CHOOSE_KEY } from "./choose";
@@ -23,7 +23,7 @@ import { t } from "./i18n";
 import { AddItemRow, Disc, ItemRow, Seen } from "./itemrow";
 import { Unfold } from "./rows";
 import { MenuItems, MoreRow } from "./sidebar";
-import { AGENTS, Avatar, cn, MENU_ITEM, MenuPortal } from "./ui";
+import { AGENTS, Avatar, cn, IrMark, MENU_ITEM, MenuPortal } from "./ui";
 
 /** A machine's roster (GET machines/{m}/access); written by useAccessWrite, which drops it. */
 export const accessQ = (machine: string) => ({
@@ -215,6 +215,39 @@ function RosterRows({
   );
 }
 
+/** An Iridium its owner allowed on a computer_node card, of all their computers; 移除 takes it back. */
+function NodeRow({ machine, n }: { machine: string; n: ComputerNode }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const drop = () => {
+    setBusy(true);
+    void api
+      .dropComputerNode(n.id)
+      .then(
+        () => qc.invalidateQueries({ queryKey: ["machineAccess"] }),
+        (e) => toast(t("grant.takeOff"), { error: true, description: errText(e) }),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <ItemRow
+      id={`roster:${machine}:node:${n.id}`}
+      face={
+        <Disc>
+          <IrMark size={17} />
+        </Disc>
+      }
+      name={<span className="truncate">{n.name}</span>}
+      line={t("computerNode.row")}
+      end={
+        <button type="button" disabled={busy} onClick={drop} className={cn(TIER_KEY, "text-ink")}>
+          {t("grant.takeOff")}
+        </button>
+      }
+    />
+  );
+}
+
 /** A computer's or a credential's Master's key on its own row: given to another login of this
  *  node (PUT machines/{m}/master), pressed twice, its roster cleared. */
 function GiveKey({ machine, label, to }: { machine: string; label: string; to: Choice[] }) {
@@ -389,7 +422,7 @@ export function MachineRoster({ machine, manage }: { machine: string; manage: bo
       machine={machine}
       use={use}
       wild={wild}
-      rows={[...master, ...users]}
+      rows={[...master, ...users, ...(data?.nodes ?? []).map((n) => ({ key: "node:" + n.id, node: <NodeRow machine={machine} n={n} /> }))]}
       inherit={t("access.none")}
       foot={manage && <AddMember machine={machine} node={me.node} use={use} known={names.map((l) => ({ id: ofWeb(l) ? l.id : `${l.app}/${l.id}`, name: l.name }))} taken={taken} />}
     />

@@ -46,17 +46,25 @@ type linkIr struct {
 	hello *sync.Map
 }
 
-func (x linkIr) Takes(ir, what string) bool {
-	h, _ := x.hello.Load(ir)
-	hi, _ := h.(sessions.Hello)
-	return slices.Contains(hi.Takes, what)
+// helloPrefix keeps the same across a restart: till B connects again, an agent's ir in a turn B
+// called still goes back to B (or is told B is not reached), never on its own way as this host.
+const helloPrefix = "link-hello:"
+
+func (x linkIr) said(ir string) sessions.Hello {
+	if h, ok := x.hello.Load(ir); ok {
+		return h.(sessions.Hello)
+	}
+	var hi sessions.Hello
+	if x.s.st == nil || ir == "" || json.Unmarshal([]byte(x.s.st.Kept(helloPrefix+ir)), &hi) != nil {
+		return sessions.Hello{}
+	}
+	h, _ := x.hello.LoadOrStore(ir, hi)
+	return h.(sessions.Hello)
 }
 
-func (x linkIr) Name(ir string) string {
-	h, _ := x.hello.Load(ir)
-	hi, _ := h.(sessions.Hello)
-	return hi.Name
-}
+func (x linkIr) Takes(ir, what string) bool { return slices.Contains(x.said(ir).Takes, what) }
+
+func (x linkIr) Name(ir string) string { return x.said(ir).Name }
 
 func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) bool {
 	if !x.Takes(ir, sessions.TakesIr) || x.s.links == nil {
@@ -103,7 +111,19 @@ func (x linkIr) Serve(w http.ResponseWriter, r *http.Request, ir, id string) boo
 	})
 }
 
-func (x linkIr) Greeted(ir string, h sessions.Hello) { x.hello.Store(ir, h) }
+func (x linkIr) Greeted(ir string, h sessions.Hello) {
+	x.hello.Store(ir, h)
+	if x.s.st == nil {
+		return
+	}
+	b, err := json.Marshal(sessions.Hello{Takes: h.Takes, Name: h.Name})
+	if err == nil && x.s.st.Kept(helloPrefix+ir) != string(b) {
+		err = x.s.st.Keep(helloPrefix+ir, string(b))
+	}
+	if err != nil {
+		x.s.logf("server: keeping %s%s: %v", helloPrefix, ir, err)
+	}
+}
 
 // Greeted: B's hello, its node ID, what it takes of this Iridium and its own name
 // (sessions.Peer): B's app here renamed to its node ID where it is not yet (peerNode:

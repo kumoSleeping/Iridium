@@ -617,7 +617,7 @@ func (s *Server) computerPath(c caller, r *http.Request) bool {
 	case placeHere:
 		return s.checkMachine(c, store.Host) == nil
 	case placeComputer:
-		return s.checkMachine(c, at.ID) == nil
+		return s.offers(c, at.ID)
 	case placeNode:
 		return s.mayReachNode(c, at.ID) == nil
 	case placeCaller:

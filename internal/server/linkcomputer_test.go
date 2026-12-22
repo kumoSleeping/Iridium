@@ -1055,6 +1055,10 @@ func TestFarTurnAcrossRestart(t *testing.T) {
 			if code, raw = r.sh("cat note.txt"); code == 200 {
 				break
 			}
+			// B not reached yet, never A's host asking in its place.
+			if code == 403 {
+				t.Fatalf("after A's restart, its turn's person lost: %s", raw)
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("after A's restart, ir sh box at B: %d %s", code, raw)

@@ -35,7 +35,7 @@ func (s *Server) wireNeeds() {
 	s.asks.restoreApprovals(s.relay.RestoreApproval)
 	s.more = &moreNeeds{askSeen: map[string]int64{}}
 	s.asks.more = func() []api.Need {
-		return append(append(append(s.askNeeds(), s.bindNeeds()...), s.linkAccessNeeds()...), s.linkOfferNeeds()...)
+		return append(append(append(s.askNeeds(), s.bindNeeds()...), s.linkAccessNeeds()...), append(s.linkOfferNeeds(), s.computerNodeNeeds()...)...)
 	}
 	s.asks.escalatedAt = s.escAt.Load
 	s.ss.Watch(func(n session.Notice) {
@@ -117,7 +117,7 @@ func needRefusal(c caller, n api.Need) error {
 		return &access.Denied{Need: access.NeedPerson, Rule: "open the request in Iridium"}
 	}
 	switch n.Kind {
-	case api.NeedComputerGrant:
+	case api.NeedComputerGrant, api.NeedComputerNode:
 		return errNotOwner.Doing("handling a computer access request")
 	case api.NeedSecretSet, api.NeedSecretUse:
 		return &access.Denied{Need: access.NeedRule, Rule: "the credential's Master or an Admin of its roster, or for a new one an administrator with Bash, in person"}
@@ -138,6 +138,8 @@ func (s *Server) mayHandleNeed(c caller, n api.Need) bool {
 	switch n.Kind {
 	case api.NeedComputerGrant:
 		return s.seesGrant(c, n)
+	case api.NeedComputerNode:
+		return answersComputerNode(c, n.ID)
 	case api.NeedLinkConfirm:
 		return c.person() && s.panel(c)
 	case api.NeedAppJoin:

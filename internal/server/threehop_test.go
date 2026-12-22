@@ -664,6 +664,9 @@ func TestLinkedMemberComputerThroughChannel(t *testing.T) {
 			t.Errorf("named the relay instead of the holder: %s", raw)
 		}
 	}
+	// B only names d's member: Bella's owner is asked once, then the roster says alone.
+	run("Bella", 403)
+	takeNode(t, c, b.s.self)
 	run("Bella", 200)
 	run("host", 403)
 	// The same author can also wake an agent running on the channel node.
@@ -779,6 +782,7 @@ func TestBoundRelayKeepsOriginGrant(t *testing.T) {
 	r.waitTurn()
 	ref := place.At("Bella", b.s.nodeName(c.s.self))
 	r.ir("POST", "/v1/internal/terms/run", api.TermRun{Computer: ref, Line: "echo before"})
+	takeNode(t, c, b.s.self)
 	bindLogins(t, b, r.other, d, d.s.meID())
 	if binding, ok := b.s.boundOf(src); !ok || binding.Here != b.s.personID(r.other) {
 		t.Fatal("binding missing")
@@ -806,6 +810,10 @@ func TestExecutorDirectPeerDeviceOnly(t *testing.T) {
 	r.call(r.kumo)
 	defer r.done(r.kumo)
 	ref := place.At("tablet", a.s.nodeName(c.s.self))
+	if code, raw := r.ir("POST", "/v1/internal/terms/run", api.TermRun{Computer: ref, Line: "echo asks"}); code != 403 || !strings.Contains(raw, usr) {
+		t.Fatalf("before its owner is asked: %d %s", code, raw)
+	}
+	takeNode(t, c, a.s.self)
 	if code, raw := r.ir("POST", "/v1/internal/terms/run", api.TermRun{Computer: ref, Line: "echo authorized"}); code != 200 {
 		t.Fatalf("terms: %d %s, want 200", code, raw)
 	}

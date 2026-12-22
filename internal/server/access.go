@@ -318,6 +318,7 @@ func (s *Server) revoked(id string) {
 	s.forgetBotFaces(id)
 	s.forgetNodeFaces(id)
 	s.forgetPeerActsOfPeer(id)
+	s.forgetComputerNodes(id)
 	s.forgetPeerActsWhere("", s.personID(id))
 	s.enforce(accessChange{machine: store.Host, who: s.personID(id)})
 	s.enforce(accessChange{machine: store.Host, who: ident.BotLogins(s.self, id)})

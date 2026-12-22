@@ -807,6 +807,8 @@ export const api = {
   access: (machine: string) => get<MachineAccess>(`/v1/internal/machines/${enc(machine)}/access`),
   setAccess: (machine: string, who: string, grant: MachineGrant) =>
     write<MachineMember>("PUT", `/v1/internal/machines/${enc(machine)}/access/${enc(who)}`, grant),
+  /** DELETE /v1/internal/computers/nodes/{node}: the caller's computers take its word no more. */
+  dropComputerNode: (node: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/computers/nodes/${enc(node)}`),
   revokeAccess: (machine: string, who: string) =>
     write<{ ok: boolean }>("DELETE", `/v1/internal/machines/${enc(machine)}/access/${enc(who)}`),
   /** POST /v1/internal/binds: the caller asks there, a person of a linked node, to be it there

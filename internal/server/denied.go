@@ -285,6 +285,9 @@ func (s *Server) deny(c caller, err error) error {
 	if !errors.As(err, &d) || d.Told() {
 		return err
 	}
+	if d.Asks != "" {
+		s.askComputerNode(c, d.Asks, d.AsksFor)
+	}
 	at := s.rightsAt(c)
 	need := d.Need
 	if has(at.tier, need) {

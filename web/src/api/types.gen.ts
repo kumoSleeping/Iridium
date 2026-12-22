@@ -1136,6 +1136,10 @@ export interface MachineMember {
 export interface MachineAccess {
   master: string;
   users: MachineMember[];
+  /**
+   * Nodes: a computer's, for its owner: the Iridiums allowed there for other nodes' people.
+   */
+  nodes?: ComputerNode[];
 }
 export interface SetMaster {
   who: string;
@@ -1588,6 +1592,11 @@ export const NeedLinkAccess: NeedKind = "link_access";
  */
 export const NeedLinkOffer: NeedKind = "link_offer";
 /**
+ * NeedComputerNode: a linked Iridium uses Computer in a turn of a third node's person
+ * (Need.ComputerNode): its owner alone sees and answers whether that one may say so.
+ */
+export const NeedComputerNode: NeedKind = "computer_node";
+/**
  * Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
  * or what an agent's ir asked for that only a person may give. It waits in the carried state
  * "needs" till the host or a login of this node not a guest answers it. No secrets.
@@ -1663,6 +1672,29 @@ export interface Need {
    * LinkOffer: link_offer, an outbound share offer over an existing inbound Link.
    */
   linkOffer?: LinkOfferAsk;
+  /**
+   * ComputerNode: computer_node, the linked Iridium asking and whom it names.
+   */
+  computerNode?: ComputerNodeAsk;
+}
+/**
+ * ComputerNodeAsk is the linked Iridium Node using an owner's computer for Who, a person of
+ * another node ("<node>/<login>").
+ */
+export interface ComputerNodeAsk {
+  node: string;
+  nodeName?: string;
+  who: string;
+  whoName?: string;
+}
+/**
+ * ComputerNode is a linked Iridium an owner lets use their computers for other nodes' people
+ * (allowed on a computer_node card; DELETE /v1/internal/computers/nodes/{node} takes it back).
+ */
+export interface ComputerNode {
+  id: string;
+  name: string;
+  at: number /* int64 */;
 }
 /**
  * NewLinkAccessAsk is POST /v1/internal/nodes/{node}/ask-access.

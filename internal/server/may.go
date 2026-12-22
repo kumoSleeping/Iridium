@@ -478,6 +478,12 @@ func (s *Server) rights(h caller, at string) (store.Access, *access.Denied) {
 	if valid {
 		got = s.can(id, info.ID)
 	}
+	if by := s.speaker(h); by != "" && got.Bash && info.Owner != "" && !s.answersFor(by, id) && !s.takesWord(info.Owner, by) {
+		// Only named by that Iridium, a third node's: its owner's to take (computernodes.go).
+		peer := cmp.Or(s.nodeName(by), by)
+		return store.Access{}, &access.Denied{What: "using " + comp, Need: access.NeedRule, Asks: info.ID, AsksFor: id.ID(),
+			Rule: "its owner has not let " + peer + " act there for other nodes' people (" + id.ID() + "). The owner is asked on a card in " + own + ": tell your person, and try again once it is allowed"}
+	}
 	if h.bare() {
 		return got, errComputerPerson.Doing("using " + comp)
 	}
@@ -525,7 +531,7 @@ func (s *Server) mayLive(c caller, at string, need access.Need) error {
 		if satisfiesNeed(a, need) {
 			return nil
 		}
-		if first == nil {
+		if first == nil || denied.Asks != "" && !asksOwner(first) {
 			first = denied
 		}
 	}

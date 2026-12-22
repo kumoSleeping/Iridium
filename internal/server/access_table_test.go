@@ -251,6 +251,7 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/shell/{run}":                 {who: "HMSL"},
 	"PUT internal/computers/local/{agent}/config": {who: "HMS"},
 	"POST internal/computers/{id}/grant":          {id: "$PC"}, // Only its owner can approve a grant. This Computer has none.
+	"DELETE internal/computers/nodes/{node}":      {who: "HMSGN"}, // each their own computers'
 	"POST internal/computers/code":                {who: "HMSGN"},
 	"GET internal/joined":                         {who: "HMS"},
 	"POST internal/joined":                        {who: "HMS", body: `{"address":"https://other.example.com"}`},

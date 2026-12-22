@@ -146,7 +146,7 @@ func (s *Server) usable(c caller) []api.CallComputer {
 	var out []api.CallComputer
 	for cid, m := range s.computers() {
 		info, ok := s.gate().Endpoint(cid)
-		if !ok || !s.isComputer(info) || !s.usesWhole(c, info.ID) {
+		if !ok || !s.isComputer(info) || !s.offers(c, info.ID) {
 			continue
 		}
 		out = append(out, api.CallComputer{Name: cmp.Or(info.Name, cid), OS: m.OS, Offline: !m.Online})
