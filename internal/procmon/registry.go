@@ -17,16 +17,18 @@ const (
 )
 
 type TargetSpec struct {
-	ID        string       `json:"id"`
-	Name      string       `json:"name"`
-	Kind      Kind         `json:"kind"`
-	RootPID   int          `json:"rootPid,omitempty"`
-	PIDs      func() []int `json:"-"`
-	SelfOnly  bool         `json:"-"`
-	State     string       `json:"state,omitempty"`
-	AutoStart bool         `json:"autoStart,omitempty"`
-	Restart   string       `json:"restart,omitempty"`
-	Cron      string       `json:"cron,omitempty"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Kind      Kind            `json:"kind"`
+	RootPID   int             `json:"rootPid,omitempty"`
+	PIDs      func() []int    `json:"-"`
+	Cgroups   func() []string `json:"-"`
+	ExtraMem  func() uint64   `json:"-"`
+	SelfOnly  bool            `json:"-"`
+	State     string          `json:"state,omitempty"`
+	AutoStart bool            `json:"autoStart,omitempty"`
+	Restart   string          `json:"restart,omitempty"`
+	Cron      string          `json:"cron,omitempty"`
 }
 
 // Sample uses Unix milliseconds and bytes per second. One saturated CPU is
@@ -103,8 +105,9 @@ type Registry struct {
 	stop                    chan struct{}
 	done                    chan struct{}
 	// Owned by the sampling goroutine.
-	prev map[int]counters
-	last time.Time
+	prev        map[int]counters
+	prevCgroups map[string]cgroupCounters
+	last        time.Time
 }
 
 func NewRegistry(opts Options) *Registry {
@@ -123,11 +126,11 @@ func NewRegistry(opts Options) *Registry {
 func (r *Registry) SetTarget(spec TargetSpec) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t := &target{spec: spec}
 	if old := r.targets[spec.ID]; old != nil {
-		t.history = old.history
+		old.spec = spec
+		return
 	}
-	r.targets[spec.ID] = t
+	r.targets[spec.ID] = &target{spec: spec}
 }
 
 func (r *Registry) RemoveTarget(id string) {
@@ -160,6 +163,17 @@ func (r *Registry) interval() time.Duration {
 	return r.opts.SlowInterval
 }
 
+func (r *Registry) needsTree() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range r.targets {
+		if !t.spec.SelfOnly && (t.spec.RootPID > 0 || t.spec.PIDs != nil) {
+			return true
+		}
+	}
+	return false
+}
+
 // Start is idempotent. A stopped registry cannot be restarted.
 func (r *Registry) Start(ctx context.Context) {
 	r.mu.Lock()
@@ -174,7 +188,7 @@ func (r *Registry) Start(ctx context.Context) {
 			return
 		}
 		sample := func() {
-			var reader processReader
+			reader := processReader{wantTree: r.needsTree()}
 			r.collect(time.Now(), reader.read)
 		}
 		sample()
@@ -199,6 +213,8 @@ func (r *Registry) Start(ctx context.Context) {
 				if r.interval() == r.opts.FastInterval && time.Since(r.last) >= 500*time.Millisecond {
 					sample()
 				}
+				drainReset(max(0, max(50*time.Millisecond, r.interval())-time.Since(r.last)))
+				continue
 			case <-timer.C:
 				if ctx.Err() != nil {
 					return
@@ -282,19 +298,30 @@ func (s *Sample) add(c counters, previous map[int]counters, pid int, seconds flo
 }
 
 func (r *Registry) collect(now time.Time, read func(int) (counters, bool)) {
+	if !r.last.IsZero() && now.Sub(r.last) < 50*time.Millisecond {
+		return
+	}
+	type targetJob struct {
+		t    *target
+		spec TargetSpec
+	}
 	r.mu.Lock()
-	targets := maps.Clone(r.targets)
+	jobs := make(map[string]targetJob, len(r.targets))
+	for id, t := range r.targets {
+		jobs[id] = targetJob{t: t, spec: t.spec}
+	}
 	r.mu.Unlock()
 
-	elapsed := now.Sub(r.last).Seconds()
-	if elapsed < 0.05 {
-		elapsed = 0
+	elapsed := 0.0
+	if !r.last.IsZero() {
+		elapsed = now.Sub(r.last).Seconds()
 	}
 	total := Sample{At: now.UnixMilli()}
-	samples := make(map[string]Sample, len(targets))
+	samples := make(map[string]Sample, len(jobs))
 	current := make(map[int]counters)
-	for id, t := range targets {
-		spec := t.spec
+	currentCgroups := make(map[string]cgroupCounters)
+	for id, j := range jobs {
+		spec := j.spec
 		s := Sample{At: total.At}
 		queue := []int{spec.RootPID}
 		if spec.PIDs != nil {
@@ -322,15 +349,38 @@ func (r *Registry) collect(now time.Time, read func(int) (counters, bool)) {
 				queue = append(queue, c.children...)
 			}
 		}
+		if spec.Cgroups != nil {
+			seenCg := make(map[string]bool)
+			for _, raw := range spec.Cgroups() {
+				cgDir := ResolveCgroupTarget(raw)
+				if cgDir == "" || seenCg[cgDir] {
+					continue
+				}
+				seenCg[cgDir] = true
+				cg, ok := currentCgroups[cgDir]
+				if !ok {
+					cg, ok = readCgroupDir(cgDir)
+					if !ok {
+						continue
+					}
+					currentCgroups[cgDir] = cg
+					total.addCgroup(cg, r.prevCgroups, cgDir, elapsed)
+				}
+				s.addCgroup(cg, r.prevCgroups, cgDir, elapsed)
+			}
+		}
+		if spec.ExtraMem != nil {
+			s.MemBytes += spec.ExtraMem()
+		}
 		samples[id] = s
 	}
-	r.prev, r.last = current, now
+	r.prev, r.prevCgroups, r.last = current, currentCgroups, now
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.total.push(total, r.opts.HistorySize)
-	for id, t := range targets {
-		if r.targets[id] == t {
-			t.history.push(samples[id], r.opts.HistorySize)
+	for id, j := range jobs {
+		if r.targets[id] == j.t {
+			j.t.history.push(samples[id], r.opts.HistorySize)
 		}
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -261,6 +263,25 @@ func TestProcsSecretPolicyAndMountValidation(t *testing.T) {
 	if len(newList.Pages) != 1 || newList.Pages[0].ProcID != "svc-mount" || newList.Pages[0].ID == "wp-svc-mount" {
 		t.Fatalf("expected dedicated webpage mounted for svc-mount, got: %+v", newList.Pages)
 	}
+	serveURL := newList.Pages[0].ServeURL
+	// Deleting the managed service must cascade-delete its mounted webpage and revoke its proxy token.
+	l.want(200, "socket", "DELETE", "/v1/internal/procs/svc-mount", nil, nil)
+	var afterDel api.WebPageList
+	l.want(200, "socket", "GET", "/v1/internal/webpages?channel=ch-new", nil, &afterDel)
+	if len(afterDel.Pages) != 0 {
+		t.Fatalf("expected mounted webpage removed when service deleted, got: %+v", afterDel.Pages)
+	}
+	if serveURL != "" {
+		req, _ := http.NewRequest("GET", l.base+serveURL, nil)
+		resp, err := l.web.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected revoked webpage token to return 403, got %d", resp.StatusCode)
+		}
+	}
 
 	// 3. Unknown secret is rejected with 422 at create time (no bypass).
 	l.want(422, "socket", "POST", "/v1/internal/procs", api.ProcSpec{
@@ -311,7 +332,78 @@ func TestProcsSecretPolicyAndMountValidation(t *testing.T) {
 	l.want(202, "agent-in:agent-sess-1", "PATCH", "/v1/internal/procs/svc-sec-bypass", api.ProcPatch{
 		Cwd: &swapCwd,
 	}, &pend)
+	swapEnv := map[string]string{"PATH": "/tmp"}
 	l.want(202, "agent-in:agent-sess-1", "PATCH", "/v1/internal/procs/svc-sec-bypass", api.ProcPatch{
-		Env: map[string]string{"PATH": "/tmp"},
+		Env: swapEnv,
 	}, &pend)
+}
+
+func TestProcsCrossNodeRoutingAndSSEKeepalive(t *testing.T) {
+	b, a := start(t), start(t)
+	_ = a.s.st.Keep(serverNameKey, "NodeA")
+	_, nodeA := pairBoth(t, a, b)
+
+	qA := "?node=" + url.QueryEscape(b.s.nodeName(nodeA))
+
+	// Create a service on NodeA by calling NodeB with ?node=NodeA.
+	var created api.ManagedProc
+	b.want(200, "web", "POST", "/v1/internal/procs"+qA, api.ProcSpec{
+		ID:      "remote-svc",
+		Name:    "Remote Echo",
+		Argv:    []string{"/bin/sh", "-c", "echo remote-hello; sleep 60"},
+		Cwd:     t.TempDir(),
+		Restart: "no",
+	}, &created)
+	t.Cleanup(func() {
+		a.do("socket", "DELETE", "/v1/internal/procs/remote-svc", nil, nil)
+	})
+	if created.ID != "remote-svc" || created.State != "running" {
+		t.Fatalf("unexpected remote created proc: %+v", created)
+	}
+
+	// Verify it lives on NodeA and NOT on NodeB.
+	var snapA, snapB api.ProcsSnapshot
+	b.want(200, "web", "GET", "/v1/internal/procs"+qA, nil, &snapA)
+	b.want(200, "web", "GET", "/v1/internal/procs", nil, &snapB)
+	if !slices.ContainsFunc(snapA.Procs, func(p api.ManagedProc) bool { return p.ID == "remote-svc" }) {
+		t.Fatalf("remote-svc missing on NodeA via ?node=: %+v", snapA.Procs)
+	}
+	if slices.ContainsFunc(snapB.Procs, func(p api.ManagedProc) bool { return p.ID == "remote-svc" }) {
+		t.Fatalf("remote-svc unexpectedly created on NodeB: %+v", snapB.Procs)
+	}
+
+	// Verify SSE log stream emits keepalive comments and forwards via ?node=.
+	oldKeepalive := procsSSEKeepalive
+	procsSSEKeepalive = 60 * time.Millisecond
+	defer func() { procsSSEKeepalive = oldKeepalive }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", b.base+"/v1/internal/procs/remote-svc/logs/stream?tail=20&node="+url.QueryEscape(b.s.nodeName(nodeA)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := b.web.Do(req)
+	if err != nil {
+		t.Fatalf("cross-node SSE stream: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("cross-node SSE status = %d", resp.StatusCode)
+	}
+	sc := bufio.NewScanner(resp.Body)
+	gotKeepalive := false
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), ": keepalive") {
+			gotKeepalive = true
+			break
+		}
+	}
+	if !gotKeepalive {
+		t.Fatalf("expected : keepalive comment on SSE log stream (err=%v)", sc.Err())
+	}
+	cancel()
+
+	// Delete remote service via ?node=NodeA.
+	b.want(200, "web", "DELETE", "/v1/internal/procs/remote-svc"+qA, nil, nil)
 }

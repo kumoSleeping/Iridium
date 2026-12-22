@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/hold"
+	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -141,4 +145,54 @@ func TestShellArgv(t *testing.T) {
 	if script, err := cmdline.Unwrap(got[len(got)-1]); err != nil || !strings.Contains(script, "\nGet-Date\n") {
 		t.Errorf("windows ps runs %q %v", script, err)
 	}
+}
+
+func TestShellNoStdinEOFAndOrphanSweep(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("sh")
+	}
+	r := newRig(t, nil)
+
+	// 1. Bare `head -20` without stdin arguments must immediately see EOF instead of hanging forever.
+	run, err := r.m.RunLine(bg, "", "", "head -20; echo done-eof", t.TempDir())
+	if err != nil {
+		t.Fatalf("RunLine(head): %v", err)
+	}
+	if out, end := runAll(t, run); out != "done-eof\n" || end.Code == nil || *end.Code != 0 {
+		t.Fatalf("RunLine(head) = %q %+v", out, end)
+	}
+
+	// 2. An orphaned running sh-* holder left behind by a prior daemon must be stopped and cleaned up by sweepShellDirs.
+	orphanRun := "sh-deadbeef0123"
+	orphanUnit := r.m.o.UnitPrefix + orphanRun
+	orphanDir := r.m.HoldDir(orphanUnit)
+	if err := hold.Prepare(orphanDir, hold.Spec{
+		Argv:        []string{"/bin/sh", "-c", "sleep 60"},
+		Env:         os.Environ(),
+		Cwd:         t.TempDir(),
+		StopGraceMS: 500,
+		NoStdin:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.o.Launcher.Start(bg, platform.Unit{
+		Name:        orphanUnit,
+		Argv:        []string{r.m.o.Exe, "hold", orphanDir},
+		StopPost:    []string{r.m.o.Exe, "hold", "--stop-post", orphanDir},
+		StopTimeout: 3 * time.Second,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = r.m.o.Launcher.Kill(bg, orphanUnit, "KILL", false)
+		_ = os.RemoveAll(orphanDir)
+	})
+	waitFor(t, "orphan holder alive", func() bool { return hold.Alive(orphanDir) })
+
+	r.m.sweepShellDirs()
+	waitFor(t, "orphan sh-* stopped and directory removed", func() bool {
+		_, err := os.Stat(filepath.Join(orphanDir, hold.FileSpec))
+		return os.IsNotExist(err) && !hold.Alive(orphanDir)
+	})
 }

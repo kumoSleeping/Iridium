@@ -172,7 +172,8 @@ type Manager struct {
 	computerNames atomic.Pointer[func(id string) string]
 	nodeOnline    atomic.Pointer[func(id string) bool]
 
-	gone goneState // the folders found gone (gone.go)
+	wgMu sync.Mutex // leaf mutex guarding m.cancel() vs m.wg.Add()
+	gone goneState  // the folders found gone (gone.go)
 }
 
 func New(o Options) (*Manager, error) {
@@ -343,22 +344,47 @@ func (m *Manager) Start() error {
 	}
 	m.releaseList()
 	m.PublishGuilds()
-	m.wg.Add(3)
-	go m.reap()
-	go m.quotaLoop()
-	go m.readEnded()
+	if m.addWG(3) {
+		go m.reap()
+		go m.quotaLoop()
+		go m.readEnded()
+	}
 	m.SettleList() // the list is there before anything is served
 	return nil
 }
 
 // Close stops reading the agents' output. The holders and their agents keep running.
 func (m *Manager) Close() {
-	// Under listMu: a list build starting (publishList's wg.Add) comes before it or not at all,
-	// never beside the Wait.
+	// Under listMu + leaf wgMu: any wg.Add comes strictly before cancel or not at all,
+	// never beside wg.Wait, and wgMu is a pure leaf lock so it can never invert with g.mu/probeMu/h.mu.
 	m.listMu.Lock()
+	m.wgMu.Lock()
 	m.cancel()
+	m.wgMu.Unlock()
 	m.listMu.Unlock()
 	m.wg.Wait()
+}
+
+func (m *Manager) addWG(n int) bool {
+	m.wgMu.Lock()
+	defer m.wgMu.Unlock()
+	if m.ctx.Err() != nil {
+		return false
+	}
+	m.wg.Add(n)
+	return true
+}
+
+// goTrack starts fn tracked by m.wg unless Close has already cancelled m.ctx.
+func (m *Manager) goTrack(fn func()) bool {
+	if !m.addWG(1) {
+		return false
+	}
+	go func() {
+		defer m.wg.Done()
+		fn()
+	}()
+	return true
 }
 
 func (m *Manager) get(id string) (*Hosted, error) {
@@ -1129,12 +1155,11 @@ func (m *Manager) PublishListNow() {
 		default:
 		}
 	}
-	if m.listRunning || m.listHeld || m.ctx.Err() != nil {
+	if m.listRunning || m.listHeld || !m.addWG(1) {
 		m.listMu.Unlock()
 		return
 	}
 	m.listRunning = true
-	m.wg.Add(1)
 	m.listMu.Unlock()
 	go m.buildLists()
 }
@@ -1163,11 +1188,10 @@ func (m *Manager) publishList() {
 	m.listMu.Lock()
 	defer m.listMu.Unlock()
 	m.listAsked++
-	if m.listRunning || m.listHeld || m.ctx.Err() != nil {
+	if m.listRunning || m.listHeld || !m.addWG(1) {
 		return
 	}
 	m.listRunning = true
-	m.wg.Add(1)
 	go m.buildLists()
 }
 

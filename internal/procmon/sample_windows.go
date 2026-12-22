@@ -12,6 +12,7 @@ var (
 )
 
 type processReader struct {
+	wantTree bool
 	children map[int][]int
 }
 
@@ -47,7 +48,7 @@ func ticks(t windows.Filetime) uint64 {
 }
 
 func (r *processReader) read(pid int) (c counters, ok bool) {
-	if r.children == nil {
+	if r.wantTree && r.children == nil {
 		r.list()
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))

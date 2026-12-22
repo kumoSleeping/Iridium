@@ -141,15 +141,16 @@ func (sub *StreamSub) Take() *EncodedPacket {
 }
 
 type streamProducer struct {
-	key     streamKey
-	spec    TierSpec
-	host    string
-	mu      sync.Mutex
-	subs    map[*StreamSub]struct{}
-	wake    chan struct{}
-	stop    chan struct{}
-	stopped bool
-	last    *EncodedPacket
+	key        streamKey
+	spec       TierSpec
+	host       string
+	mu         sync.Mutex
+	subs       map[*StreamSub]struct{}
+	wake       chan struct{}
+	stop       chan struct{}
+	stopped    bool
+	last       *EncodedPacket
+	frameBytes atomic.Uint64
 }
 
 // Host manages on-demand ICU execution and live preview streaming on one machine.
@@ -163,9 +164,10 @@ type Host struct {
 	scriptMu sync.Mutex // serializes concurrent CU scripts (distinct from preview frame captures)
 	runMu    sync.Mutex // serializes backend script and direct input operations (preview producers capture concurrently with their own backend)
 
-	stateMu    sync.Mutex
-	recent     []sessionEntry
-	producers  map[streamKey]*streamProducer
+	stateMu     sync.Mutex
+	recent      []sessionEntry
+	activeBytes uint64
+	producers   map[streamKey]*streamProducer
 	winPixels  map[uint32]cu.Size
 	running    bool
 	lastTarget string
@@ -272,6 +274,31 @@ func (h *Host) ProducerCount() int {
 	return len(h.producers)
 }
 
+// MemoryBytes reports the in-memory frame buffer bytes currently retained by this Host
+// (cached screenshot sessions, any active script session, and live preview stream buffers).
+func (h *Host) MemoryBytes() uint64 {
+	if h == nil || !h.enabled.Load() {
+		return 0
+	}
+	h.stateMu.Lock()
+	defer h.stateMu.Unlock()
+	total := h.activeBytes
+	for i := range h.recent {
+		if b := h.recent[i].mem.ImageBytes(); b > 0 {
+			total += uint64(b)
+		}
+	}
+	for _, p := range h.producers {
+		total += p.frameBytes.Load()
+		p.mu.Lock()
+		if p.last != nil {
+			total += uint64(len(p.last.Wire))
+		}
+		p.mu.Unlock()
+	}
+	return total
+}
+
 func (h *Host) armIdleLocked() {
 	if h.idleTimer != nil {
 		h.idleTimer.Stop()
@@ -311,6 +338,9 @@ func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
 			break
 		}
 	}
+	if b := s.mem.ImageBytes(); b > 0 {
+		h.activeBytes = uint64(b)
+	}
 	return s
 }
 
@@ -320,6 +350,7 @@ func (h *Host) finishSession(session sessionEntry, target string) {
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
 	h.running = false
+	h.activeBytes = 0
 	if target != "" {
 		h.lastTarget = target
 	}
@@ -568,6 +599,7 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 	if open == nil {
 		return
 	}
+	defer prod.frameBytes.Store(0)
 	var backend cu.Backend
 	closeBackend := func() {
 		if closer, ok := backend.(io.Closer); ok {
@@ -696,6 +728,9 @@ func (h *Host) runStreamProducer(prod *streamProducer) {
 
 		prod.broadcast(deltaPkt, fullPkt)
 		prevRGBA = currRGBA
+		if currRGBA != nil {
+			prod.frameBytes.Store(uint64(len(currRGBA.Pix)))
+		}
 		prevWinID = actualWinID
 		prevDispID = actualDispID
 		timer.Reset(interval)

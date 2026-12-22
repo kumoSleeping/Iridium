@@ -581,7 +581,7 @@ func (m *Manager) quotaLoop() {
 			h.mu.Unlock()
 			if ok && !seen[k] {
 				seen[k] = true
-				m.wg.Go(h.refreshQuota)
+				m.goTrack(h.refreshQuota)
 			}
 		}
 	}

@@ -441,3 +441,32 @@ func testUnits(t *testing.T, sd platform.Launcher) {
 		waitFor(t, "the agent to be killed too", func() bool { return syscall.Kill(agent, 0) == syscall.ESRCH })
 	})
 }
+
+func TestNoStdinAndHolderPID(t *testing.T) {
+	dir := t.TempDir()
+	s := spec("echo")
+	s.NoStdin = true
+	if err := hold.Prepare(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- hold.Run(dir) }()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("hold.Run(NoStdin) = %d, want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("NoStdin child hung waiting for stdin EOF")
+	}
+	e, err := hold.ReadExit(dir)
+	if err != nil || describe(e) != "agent code 0" {
+		t.Fatalf("ReadExit(NoStdin): %v %s", err, describe(e))
+	}
+	if hpid := hold.ReadHolderPID(dir); hpid != os.Getpid() {
+		t.Fatalf("ReadHolderPID = %d, want %d", hpid, os.Getpid())
+	}
+	if live := hold.LivePIDs(dir); len(live) != 0 {
+		t.Fatalf("LivePIDs after exit = %v, want empty", live)
+	}
+}

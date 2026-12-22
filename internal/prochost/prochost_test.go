@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,6 +95,34 @@ func runFakeProc(args []string) {
 	case "fail-fast":
 		fmt.Fprintln(os.Stderr, "startup fatal error: missing config")
 		os.Exit(7)
+	case "health-recover":
+		// First start stays alive without binding PORT (simulating a hung/deadlocked service).
+		// Second start binds 127.0.0.1:$PORT and writes a fake cgroup directory path into $IRIDIUM_PROC_DIR/cid.
+		marker := args[1]
+		cgDir := args[2]
+		if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+			_ = os.WriteFile(marker, []byte("1"), 0o600)
+			fmt.Println("hung-first-run")
+			time.Sleep(time.Hour)
+		}
+		if pdir := os.Getenv("IRIDIUM_PROC_DIR"); pdir != "" && cgDir != "" {
+			_ = os.WriteFile(filepath.Join(pdir, "cid"), []byte(cgDir+"\n"), 0o600)
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(5)
+		}
+		defer ln.Close()
+		fmt.Println("healthy-second-run")
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				time.Sleep(50 * time.Millisecond)
+				continue
+			}
+			_ = c.Close()
+		}
 	}
 }
 
@@ -695,4 +724,72 @@ func TestLogRingTailAndFollow(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("LogRing.Follow did not deliver live-entry")
 	}
+}
+
+func TestIdleHealthProbeAutoRestartAndCgroupCID(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "hung-once")
+	cgDir := filepath.Join(dir, "fake-cgroup")
+	if err := os.MkdirAll(cgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const wantCgMem = 128 << 20
+	if err := os.WriteFile(filepath.Join(cgDir, "memory.current"), []byte(strconv.FormatUint(wantCgMem, 10)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgDir, "pids.current"), []byte("12\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pick a free ephemeral loopback port.
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probeLn.Addr().(*net.TCPAddr).Port
+	_ = probeLn.Close()
+
+	l := &platform.Direct{}
+	m, err := New(Options{
+		Dir:                filepath.Join(dir, "procs"),
+		Launcher:           l,
+		Exe:                os.Args[0],
+		UnitPrefix:         "iridium-test-proc-",
+		Poll:               40 * time.Millisecond,
+		IdleHealthInterval: 40 * time.Millisecond,
+		HealthGrace:        10 * time.Millisecond,
+		MaxHealthFails:     2,
+		Procmon:            procmon.Options{FastInterval: 60 * time.Millisecond, SlowInterval: 60 * time.Millisecond},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.Start(ctx)
+	defer m.Close()
+
+	// Note: we deliberately NEVER call m.TouchActive(...), proving background idle health probes
+	// detect the deadlocked service, auto-restart it, and transition healthState to "healthy".
+	_, err = m.UpsertService(ctx, ServiceSpec{
+		ID:      "selfheal",
+		Name:    "Self Heal Container",
+		Argv:    []string{os.Args[0], "fake-proc", "health-recover", marker, cgDir},
+		Port:    port,
+		Health:  "port",
+		Restart: RestartOnFailure,
+	})
+	if err != nil {
+		t.Fatalf("UpsertService: %v", err)
+	}
+	defer func() { _ = m.DeleteService(ctx, "selfheal") }()
+
+	waitUntil(t, "idle health probe auto-restarts hung service and attributes cgroup memory", func() bool {
+		got, err := m.Get(ctx, "selfheal", false)
+		return err == nil &&
+			got.State == "running" &&
+			got.HealthState == "healthy" &&
+			got.Latest.MemBytes >= wantCgMem &&
+			got.Latest.Procs >= 14 // child + holder + 12 cgroup procs
+	})
 }

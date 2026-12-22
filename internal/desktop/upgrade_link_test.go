@@ -8,11 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/cuhost"
+	"github.com/kumoSleeping/iridium/internal/hold"
+	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/procmon"
 )
 
 func TestDesktopAgentLinkUpgrade(t *testing.T) {
@@ -146,5 +151,72 @@ func TestDesktopAgentLinkUpgrade(t *testing.T) {
 	syncLinks()
 	if upgrades.Load() != 1 || creates.Load() != 1 || patches.Load() != 1 || updates.Load() != 1 {
 		t.Fatalf("upgrade=%d create=%d patches=%d grants=%d", upgrades.Load(), creates.Load(), patches.Load(), updates.Load())
+	}
+}
+
+func TestConsoleTelemetryTargets(t *testing.T) {
+	dir := t.TempDir()
+	for _, env := range []string{"HOME", "XDG_STATE_HOME", "LOCALAPPDATA", "USERPROFILE"} {
+		t.Setenv(env, dir)
+	}
+	cfgPath := filepath.Join(dir, "config.json")
+	t.Setenv("IRIDIUM_CONFIG", cfgPath)
+	rawCfg, _ := json.Marshal(map[string]string{"stateDir": dir})
+	if err := os.WriteFile(cfgPath, rawCfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enable Web Server mode ("full") and simulate an active local hosted agent holder lock.
+	_, _ = updateConfig(func(c *Config) {
+		c.ServerMode = "full"
+	})
+	agentHoldDir := filepath.Join(dir, "hold", "sess-test-1")
+	if err := os.MkdirAll(agentHoldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentHoldDir, hold.FilePID), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentHoldDir, hold.FileHolderPID), []byte("99999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := platform.TryLock(filepath.Join(agentHoldDir, hold.FileLock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	// Ensure sh-* dirs are ignored by localAgentPIDs.
+	shDir := filepath.Join(dir, "hold", "sh-ignore")
+	_ = os.MkdirAll(shDir, 0o700)
+	_ = os.WriteFile(filepath.Join(shDir, hold.FilePID), []byte("88888\n"), 0o600)
+
+	pids := localAgentPIDs()
+	if !slices.Equal(pids, []int{os.Getpid(), 99999}) {
+		t.Fatalf("localAgentPIDs() = %v, want [%d 99999]", pids, os.Getpid())
+	}
+
+	u := &ui{
+		joins: &Joins{CUHost: cuhost.NewWith(nil, nil)},
+	}
+	reg := procmon.NewRegistry(procmon.Options{})
+	u.syncProcTargets(reg)
+	snap := reg.Snapshot()
+	var sawRuntime, sawICU, sawAgents bool
+	for _, ts := range snap.Targets {
+		switch ts.ID {
+		case "ir:runtime":
+			sawRuntime = true
+		case "ir:icu":
+			sawICU = true
+		case "ir:agents":
+			sawAgents = true
+			if ts.State != "running" {
+				t.Fatalf("ir:agents state = %q, want running when live local agent exists", ts.State)
+			}
+		}
+	}
+	if !sawRuntime || !sawICU || !sawAgents {
+		t.Fatalf("missing expected console targets: %+v", snap.Targets)
 	}
 }

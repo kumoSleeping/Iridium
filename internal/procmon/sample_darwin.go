@@ -51,7 +51,8 @@ var loadProc = sync.OnceValue(func() *procAPI {
 })
 
 type processReader struct {
-	buf []int32
+	wantTree bool
+	buf      []int32
 }
 
 func (r *processReader) read(pid int) (c counters, ok bool) {

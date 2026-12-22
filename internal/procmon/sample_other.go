@@ -2,6 +2,8 @@
 
 package procmon
 
-type processReader struct{}
+type processReader struct {
+	wantTree bool
+}
 
 func (*processReader) read(int) (counters, bool) { return counters{}, false }

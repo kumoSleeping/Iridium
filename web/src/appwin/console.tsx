@@ -1424,7 +1424,15 @@ export function ConsolePage({
                 </div>
                 <div className="flex -translate-y-0.5 flex-col gap-[3px]">
                   <div className="flex items-center gap-2 text-xs text-ink-3">
-                    <Lamp tone={now.memBytes > 0 ? "on" : "sleep"} />
+                    <Lamp
+                      tone={
+                        now.memBytes > 0 || activeTarget?.state === "running"
+                          ? "on"
+                          : activeTarget?.state === "off"
+                            ? "off"
+                            : "sleep"
+                      }
+                    />
                     <span>{targetLabel}</span>
                   </div>
                   <div className="flex items-center gap-3 text-[12.5px] text-ink-2 tabular-nums">
@@ -1506,10 +1514,24 @@ export function ConsolePage({
                     : "border-transparent text-ink-3 hover:text-ink-2",
                 )}
               >
-                <Lamp tone={icuMem > 0 ? "on" : "off"} />
+                <Lamp
+                  tone={
+                    icuTarget?.state === "running"
+                      ? "on"
+                      : icuTarget?.state === "sleeping"
+                        ? "sleep"
+                        : "off"
+                  }
+                />
                 <span>Computer Use</span>
                 <span className={cn("font-normal tabular-nums", target === "ir:icu" ? "text-ink-2" : "text-ink-3")}>
-                  {icuMem > 0 ? formatMemCompact(icuMem) : w("休眠")}
+                  {icuMem > 0
+                    ? formatMemCompact(icuMem)
+                    : icuTarget?.state === "running"
+                      ? w("运行中")
+                      : icuTarget?.state === "off"
+                        ? w("已关闭")
+                        : w("休眠")}
                 </span>
               </button>
 

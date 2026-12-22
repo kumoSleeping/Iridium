@@ -2,12 +2,16 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
@@ -57,6 +61,9 @@ func (s *Server) wireProcSources() {
 				Agent:     a.Agent,
 				StartedAt: a.StartedAt,
 				PIDs: func() []int {
+					if pids := hold.LivePIDs(dir); len(pids) > 0 {
+						return pids
+					}
 					if pid := hold.ReadPID(dir); pid > 0 {
 						return []int{pid}
 					}
@@ -112,18 +119,103 @@ func (s *Server) SyncProcs() {
 }
 
 func (s *Server) procRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/internal/procs", s.procsAccess(s.procsList))
-	mux.HandleFunc("POST /v1/internal/procs", s.procsAccess(s.procsCreate))
-	mux.HandleFunc("POST /v1/internal/procs/clear-agents", s.procsAccess(s.procsClearAgents))
-	mux.HandleFunc("POST /v1/internal/procs/detect", s.procsAccess(s.procsDetect))
-	mux.HandleFunc("PATCH /v1/internal/procs/{id}", s.procsAccess(s.procsPatch))
-	mux.HandleFunc("POST /v1/internal/procs/{id}/start", s.procsAccess(s.procsStart))
-	mux.HandleFunc("POST /v1/internal/procs/{id}/stop", s.procsAccess(s.procsStop))
-	mux.HandleFunc("POST /v1/internal/procs/{id}/restart", s.procsAccess(s.procsRestart))
-	mux.HandleFunc("POST /v1/internal/procs/{id}/stdin", s.procsAccess(s.procsStdin))
-	mux.HandleFunc("GET /v1/internal/procs/{id}/logs", s.procsAccess(s.procsLogs))
-	mux.HandleFunc("GET /v1/internal/procs/{id}/logs/stream", s.procsAccess(s.procsLogsStream))
-	mux.HandleFunc("DELETE /v1/internal/procs/{id}", s.procsAccess(s.procsDelete))
+	mux.HandleFunc("GET /v1/internal/procs", s.procsNodeAccess(s.procsList))
+	mux.HandleFunc("POST /v1/internal/procs", s.procsNodeAccess(s.procsCreate))
+	mux.HandleFunc("POST /v1/internal/procs/clear-agents", s.procsNodeAccess(s.procsClearAgents))
+	mux.HandleFunc("POST /v1/internal/procs/detect", s.procsNodeAccess(s.procsDetect))
+	mux.HandleFunc("PATCH /v1/internal/procs/{id}", s.procsNodeAccess(s.procsPatch))
+	mux.HandleFunc("POST /v1/internal/procs/{id}/start", s.procsNodeAccess(s.procsStart))
+	mux.HandleFunc("POST /v1/internal/procs/{id}/stop", s.procsNodeAccess(s.procsStop))
+	mux.HandleFunc("POST /v1/internal/procs/{id}/restart", s.procsNodeAccess(s.procsRestart))
+	mux.HandleFunc("POST /v1/internal/procs/{id}/stdin", s.procsNodeAccess(s.procsStdin))
+	mux.HandleFunc("GET /v1/internal/procs/{id}/logs", s.procsNodeAccess(s.procsLogs))
+	mux.HandleFunc("GET /v1/internal/procs/{id}/logs/stream", s.procsStreamNodeAccess(s.procsLogsStream))
+	mux.HandleFunc("DELETE /v1/internal/procs/{id}", s.procsNodeAccess(s.procsDelete))
+}
+
+func (s *Server) procsNodeAccess(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := callerOf(r)
+		if node := strings.TrimSpace(r.URL.Query().Get("node")); node != "" && !s.isSelf(node) {
+			app, err := s.nodeRef(node)
+			if err != nil || app != "" {
+				if c.byAgent() && (s.calledAt(c) != "" || s.viaLink(c)) && s.toCaller(w, r) {
+					return
+				}
+				if (c.Web() || c.Host() || c.byAgent()) && s.forwardToNode(w, r, r.URL.EscapedPath(), nil) {
+					return
+				}
+			}
+		}
+		s.procsAccess(next)(w, r)
+	}
+}
+
+func (s *Server) procsStreamNodeAccess(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := callerOf(r)
+		if (c.Web() || c.Host() || c.byAgent()) && s.forwardNodeStream(w, r) {
+			return
+		}
+		s.procsAccess(next)(w, r)
+	}
+}
+
+func (s *Server) forwardNodeStream(w http.ResponseWriter, r *http.Request) bool {
+	node := strings.TrimSpace(r.URL.Query().Get("node"))
+	if node == "" {
+		return false
+	}
+	app, err := s.nodeRef(node)
+	if placeError(w, err) {
+		return true
+	}
+	if app == "" {
+		return false
+	}
+	if err := s.readsShared(callerOf(r), app); err != nil {
+		s.forbid(w, r, err)
+		return true
+	}
+	q := r.URL.Query()
+	q.Del("node")
+	r.URL.RawQuery = q.Encode()
+	resp := s.nodeResponse(w, r, app, r.URL.EscapedPath(), nil)
+	if resp == nil {
+		return true
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		w.Header().Set("Content-Type", cmp.Or(resp.Header.Get("Content-Type"), "application/json"))
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(raw)
+		return true
+	}
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	buf := make([]byte, 8192)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return true
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if rerr != nil {
+			return true
+		}
+	}
 }
 
 func (s *Server) procsAccess(next http.HandlerFunc) http.HandlerFunc {
@@ -560,6 +652,8 @@ func (s *Server) procsStdin(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+var procsSSEKeepalive = 25 * time.Second
+
 func (s *Server) procsLogsStream(w http.ResponseWriter, r *http.Request) {
 	ph := s.requireProcs(w)
 	if ph == nil {
@@ -591,22 +685,47 @@ func (s *Server) procsLogsStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	emit := func(chunk prochost.LogChunk) bool {
-		b, err := json.Marshal(chunk)
-		if err != nil {
-			return true
-		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+	streamCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var writeMu sync.Mutex
+	writeRaw := func(raw string) bool {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, err := io.WriteString(w, raw); err != nil {
+			cancel()
 			return false
 		}
 		flusher.Flush()
 		return true
 	}
+	go func() {
+		t := time.NewTicker(procsSSEKeepalive)
+		defer t.Stop()
+		for {
+			select {
+			case <-streamCtx.Done():
+				return
+			case <-t.C:
+				if !writeRaw(": keepalive\n\n") {
+					return
+				}
+			}
+		}
+	}()
+
+	emit := func(chunk prochost.LogChunk) bool {
+		b, err := json.Marshal(chunk)
+		if err != nil {
+			return true
+		}
+		return writeRaw(fmt.Sprintf("data: %s\n\n", b))
+	}
 	if isSelf {
-		_ = prochost.SelfLog.Follow(r.Context(), tail, emit)
+		_ = prochost.SelfLog.Follow(streamCtx, tail, emit)
 		return
 	}
-	_ = ph.FollowLogs(r.Context(), id, tail, emit)
+	_ = ph.FollowLogs(streamCtx, id, tail, emit)
 }
 
 func (s *Server) procsLogs(w http.ResponseWriter, r *http.Request) {
@@ -646,11 +765,40 @@ func (s *Server) procsDelete(w http.ResponseWriter, r *http.Request) {
 	if ph == nil {
 		return
 	}
-	if err := ph.DeleteService(r.Context(), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := ph.DeleteService(r.Context(), id); err != nil {
 		s.error(w, r, err)
 		return
 	}
+	s.unmountProcWebPages(id)
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) unmountProcWebPages(procID string) {
+	if procID == "" || s.st == nil {
+		return
+	}
+	pages, err := s.st.WebPagesByScope("", "")
+	if err != nil {
+		return
+	}
+	type scopeTarget struct{ scope, target string }
+	var dirty []scopeTarget
+	for _, p := range pages {
+		if p.ProcID != procID {
+			continue
+		}
+		if _, err := s.st.DeleteWebPage(p.ID); err == nil {
+			s.wpTokens.revokePage(p.ID)
+			st := scopeTarget{p.Scope, p.Target}
+			if !slices.Contains(dirty, st) {
+				dirty = append(dirty, st)
+			}
+		}
+	}
+	for _, st := range dirty {
+		s.notifyWebPages(st.scope, st.target)
+	}
 }
 
 func (s *Server) procsClearAgents(w http.ResponseWriter, r *http.Request) {

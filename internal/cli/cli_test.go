@@ -606,6 +606,18 @@ func TestRenderTimestamp(t *testing.T) {
 	}
 }
 
+func TestRenderProcsSnapshotTable(t *testing.T) {
+	raw := []byte(`{"at":1797478291436,"total":{"cpuPercent":12.5,"memBytes":1048576},"procs":[{"id":"codex-a","name":"codex-a","kind":"service","state":"running","pid":4321,"port":7899,"latest":{"cpuPercent":3.5,"memBytes":536870912}}]}`)
+	var out bytes.Buffer
+	e := &env{out: &out}
+	e.render(&apiCall{clip: clipLen, method: "GET", path: "/v1/internal/procs?node=Kumo-2"}, raw)
+	got := out.String()
+	want := "id\tname\tkind\tstate\tpid\tport\tlatest.cpuPercent\tlatest.memBytes\ncodex-a\tcodex-a\tservice\trunning\t4321\t7899\t3.5\t536870912\n"
+	if got != want {
+		t.Fatalf("render procs snapshot:\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
 // atHost is path p at the test's Iridium's host, written whole (host@<node>:p): its node is
 // named after this machine, as every new one is.
 func atHost(p string) string { return atComputer("", p) }

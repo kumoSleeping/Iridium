@@ -369,18 +369,18 @@ DELETE internal/utils/names {names} -> NamePoolRemoveResult  remove added names;
   Use `ir icu [host@<node>] [--no-image] <script|stdin>` for visual control on macOS or Linux X11/VNC (injects screenshot by default). Details: ir help icu.
 
 # procs
-GET internal/procs?history - -> ProcsSnapshot  list Iridium self, managed services, running agents, and tunnel with live process-tree CPU/mem/IO telemetry (history=1 adds 60-point history); Host Bash
-POST internal/procs {id?, name, argv, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, port?, start?, wait_ready?, mount?, confirm?} -> ManagedProc  register or update a managed container (mode: service | console; health: port | http:/path; stop_cmd: graceful stdin stop command; secrets: secret names subject to credential scope/approval policy; wait_ready: wait for readiness or return failure logs; mount: auto-mount port as channel/guild webpage); Host Bash
-POST internal/procs/detect {cwd} -> ProcDetectReply  inspect a project directory (package.json, go.mod, pyproject.toml, jar, Makefile) and suggest startup commands & ports; Host Bash
-PATCH internal/procs/{id} {name?, argv?, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, port?, confirm?} -> ManagedProc  update a managed service's config; Host Bash
-POST internal/procs/{id}/start - -> ManagedProc  start a stopped or failed managed service; Host Bash
-POST internal/procs/{id}/stop - -> ManagedProc  stop a managed service or a running agent process (agent:<session>, without archiving); Host Bash
-POST internal/procs/{id}/restart - -> ManagedProc  restart a managed service; Host Bash
-POST internal/procs/{id}/stdin {text} -> {ok}  send a command line to a running console service's stdin; Host Bash
-GET internal/procs/{id}/logs?tail&stream - -> ProcLogs  read tail of stdout/stderr logs (stream: all | out | err); Host Bash
-GET internal/procs/{id}/logs/stream?tail - -> SSE  live stdout/stderr log stream; Host Bash
-DELETE internal/procs/{id} - -> {ok}  stop and remove a managed service; Host Bash
-POST internal/procs/clear-agents {all?} -> ClearAgentsReply  stop running hosted agent processes without archiving channels (all=false stops idle only); Host Bash
+GET internal/procs?history&node - -> ProcsSnapshot  list Iridium self, managed services, running agents, and tunnel with live process-tree CPU/mem/IO telemetry (history=1 adds 60-point history; node=<name|id> queries a linked node); Host Bash  view=id,name,kind,state,pid,port,latest.cpuPercent,latest.memBytes
+POST internal/procs?node {id?, name, argv, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, port?, start?, wait_ready?, mount?, confirm?} -> ManagedProc  register or update a managed container (mode: service | console; health: port | http:/path; stop_cmd: graceful stdin stop command; secrets: secret names subject to credential scope/approval policy; wait_ready: wait for readiness or return failure logs; mount: auto-mount port as channel/guild webpage); Host Bash
+POST internal/procs/detect?node {cwd} -> ProcDetectReply  inspect a project directory (package.json, go.mod, pyproject.toml, jar, Makefile) and suggest startup commands & ports; Host Bash
+PATCH internal/procs/{id}?node {name?, argv?, cwd?, env?, secrets?, mode?, health?, stop_cmd?, restart?, port?, confirm?} -> ManagedProc  update a managed service's config; Host Bash
+POST internal/procs/{id}/start?node - -> ManagedProc  start a stopped or failed managed service; Host Bash
+POST internal/procs/{id}/stop?node - -> ManagedProc  stop a managed service or a running agent process (agent:<session>, without archiving); Host Bash
+POST internal/procs/{id}/restart?node - -> ManagedProc  restart a managed service; Host Bash
+POST internal/procs/{id}/stdin?node {text} -> {ok}  send a command line to a running console service's stdin; Host Bash
+GET internal/procs/{id}/logs?tail&stream&node - -> ProcLogs  read tail of stdout/stderr logs (stream: all | out | err); Host Bash
+GET internal/procs/{id}/logs/stream?tail&node - -> SSE  live stdout/stderr log stream; Host Bash
+DELETE internal/procs/{id}?node - -> {ok}  stop and remove a managed service (and unmount any service webpages); Host Bash
+POST internal/procs/clear-agents?node {all?} -> ClearAgentsReply  stop running hosted agent processes without archiving channels (all=false stops idle only); Host Bash
 
 # webpages
 GET internal/webpages?channel&guild - -> WebPageList  list interactive web pages mounted to a channel (includes its guild's pages) or a guild; returns per-caller isolated serve_url

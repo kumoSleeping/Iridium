@@ -100,8 +100,9 @@ func (m *Manager) folderGone(f store.GoneFolder, look bool) bool {
 		g.pending[f] = true
 		if !g.looking && m.ctx.Err() == nil {
 			g.looking = true
-			m.wg.Add(1)
-			go m.lookPending()
+			if !m.goTrack(m.lookPending) {
+				g.looking = false
+			}
 		}
 	}
 	return g.folders[f] != 0
@@ -156,11 +157,9 @@ func (m *Manager) markGoneList(list []api.Session) {
 	}
 	if len(changed) > 0 && m.ctx.Err() == nil {
 		slices.Sort(changed)
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		m.goTrack(func() {
 			m.publishStates(changed)
-		}()
+		})
 	}
 }
 
@@ -176,7 +175,6 @@ func (m *Manager) channelBusy(id string) bool {
 
 // lookPending looks at the folders waiting to be, till none are left.
 func (m *Manager) lookPending() {
-	defer m.wg.Done()
 	g := &m.gone
 	for {
 		g.mu.Lock()
@@ -365,8 +363,9 @@ func (m *Manager) TouchFolder(ctx context.Context, id string) {
 			g.pending[f] = true
 			if !g.looking && m.ctx.Err() == nil {
 				g.looking = true
-				m.wg.Add(1)
-				go m.lookPending()
+				if !m.goTrack(m.lookPending) {
+					g.looking = false
+				}
 			}
 		}
 		g.mu.Unlock()

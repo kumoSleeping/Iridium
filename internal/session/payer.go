@@ -197,15 +197,15 @@ func (m *Manager) whenWired(f func()) {
 		select {
 		case <-w:
 		default:
-			m.wg.Add(1)
-			go func() {
-				defer m.wg.Done()
+			if !m.goTrack(func() {
 				select {
 				case <-w:
 				case <-m.ctx.Done():
 				}
 				f()
-			}()
+			}) {
+				f()
+			}
 			return
 		}
 	}

@@ -239,4 +239,63 @@ describe("ir:proc handover parsing & cards", () => {
     expect(newBtn).toBeDefined();
     expect(clearBtn).toBeDefined();
   });
+
+  test("SSE log stream replaces initial tail on EventSource reconnect without duplicating lines", async () => {
+    class FakeEventSource {
+      static latest: FakeEventSource | null = null;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      closed = false;
+      constructor(public url: string) {
+        FakeEventSource.latest = this;
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    const prevES = globalThis.EventSource;
+    (globalThis as { EventSource?: unknown }).EventSource = FakeEventSource;
+    try {
+      const qc = makeQC();
+      const snap = makeSnap();
+      snap.procs[1]!.dir = "/tmp/demo-hold";
+      qc.setQueryData(procsQ.queryKey, snap);
+      vi.spyOn(api, "procs").mockResolvedValue(snap);
+      vi.spyOn(api, "procLogs").mockResolvedValue({ out: "", err: "" });
+
+      await act(async () => {
+        openProc("demo-web");
+        root.render(
+          <QueryClientProvider client={qc}>
+            <ProcsWindow />
+          </QueryClientProvider>,
+        );
+      });
+
+      const es = FakeEventSource.latest!;
+      expect(es).toBeDefined();
+      await act(async () => {
+        es.onopen?.();
+        es.onmessage?.({ data: JSON.stringify({ stream: "out", text: "boot-line-alpha\n" }) });
+        es.onmessage?.({ data: JSON.stringify({ stream: "err", text: "warn-beta\n" }) });
+      });
+      const countOccurrences = (sub: string) => (box.textContent?.split(sub).length ?? 1) - 1;
+      expect(countOccurrences("boot-line-alpha")).toBe(1);
+      expect(countOccurrences("warn-beta")).toBe(1);
+
+      // Simulate proxy idle timeout -> EventSource reconnect -> server re-emits tail snapshot.
+      await act(async () => {
+        es.onerror?.();
+        es.onopen?.();
+        es.onmessage?.({ data: JSON.stringify({ stream: "out", text: "boot-line-alpha\nnew-gamma\n" }) });
+        es.onmessage?.({ data: JSON.stringify({ stream: "err", text: "warn-beta\n" }) });
+      });
+      expect(countOccurrences("boot-line-alpha")).toBe(1);
+      expect(countOccurrences("warn-beta")).toBe(1);
+      expect(countOccurrences("new-gamma")).toBe(1);
+    } finally {
+      (globalThis as { EventSource?: unknown }).EventSource = prevES;
+    }
+  });
 });

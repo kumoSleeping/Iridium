@@ -241,7 +241,7 @@ func (m *Manager) startShell(ctx context.Context, computer string, launcher plat
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return api.ShellStarted{}, err
 	}
-	spec := hold.Spec{Argv: argv, Env: env, Cwd: cwd, StopGraceMS: 2000}
+	spec := hold.Spec{Argv: argv, Env: env, Cwd: cwd, StopGraceMS: 2000, NoStdin: true}
 	if err := hold.Prepare(dir, spec); err != nil {
 		return api.ShellStarted{}, err
 	}
@@ -422,12 +422,48 @@ func (m *Manager) sweepShells() {
 	}
 }
 
-// sweepShellDirs removes the runs an earlier daemon left that have ended.
+// sweepShellDirs stops and removes any sh-* runs left behind by an earlier daemon.
 func (m *Manager) sweepShellDirs() {
 	dirs, _ := filepath.Glob(filepath.Join(m.holdRoot(), "sh-*"))
 	for _, d := range dirs {
-		if e, _ := hold.ReadExit(d); e != nil {
-			_ = os.RemoveAll(d)
+		run := filepath.Base(d)
+		m.shell.mu.Lock()
+		active := m.shell.runs[run] != nil
+		m.shell.mu.Unlock()
+		if active {
+			continue
 		}
+		if e, _ := hold.ReadExit(d); e != nil && !hold.Alive(d) {
+			_ = os.RemoveAll(d)
+			continue
+		}
+		launcher := m.o.Launcher
+		if launcher == nil {
+			hold.KillGroup(d)
+			if !hold.Alive(d) {
+				_ = os.RemoveAll(d)
+			}
+			continue
+		}
+		unit := m.o.UnitPrefix + run
+		dir := d
+		m.goTrack(func() {
+			ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
+			defer cancel()
+			_ = launcher.Stop(ctx, unit)
+			for ctx.Err() == nil {
+				if !hold.Alive(dir) {
+					if st, err := launcher.State(ctx, unit); err != nil || !st.Exists {
+						break
+					}
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if hold.Alive(dir) {
+				hold.KillGroup(dir)
+				_ = launcher.Kill(context.Background(), unit, "KILL", false)
+			}
+			_ = os.RemoveAll(dir)
+		})
 	}
 }

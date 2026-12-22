@@ -18,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/procmon"
 )
@@ -277,6 +278,30 @@ updates:
 	return pending
 }
 
+func localAgentPIDs() []int {
+	dcfg, err := config.Load(localPath())
+	if err != nil {
+		return nil
+	}
+	holdRoot := filepath.Join(dcfg.StatePath(), "hold")
+	entries, err := os.ReadDir(holdRoot)
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, de := range entries {
+		if !de.IsDir() {
+			continue
+		}
+		name := de.Name()
+		if strings.HasPrefix(name, "sh-") || strings.HasPrefix(name, "models-") || strings.HasPrefix(name, "quota-") || strings.HasPrefix(name, "once-") {
+			continue
+		}
+		pids = append(pids, hold.LivePIDs(filepath.Join(holdRoot, name))...)
+	}
+	return pids
+}
+
 func (u *ui) syncProcTargets(reg *procmon.Registry) {
 	c, _ := loadConfig()
 	rec, ok := RuntimeRecord()
@@ -286,10 +311,18 @@ func (u *ui) syncProcTargets(reg *procmon.Registry) {
 		icuState = "off"
 	} else if ok && rec.ICUState != "" {
 		icuState = rec.ICUState
+	} else if u.joins != nil && u.joins.CUHost != nil {
+		st, _ := u.joins.CUHost.State()
+		if st != "" {
+			icuState = st
+		}
 	}
 
+	agentPIDs := localAgentPIDs()
 	agentState := "sleeping"
-	if !c.AgentOn && c.effectiveServerMode() != "link" {
+	if len(agentPIDs) > 0 {
+		agentState = "running"
+	} else if !c.AgentOn && c.effectiveServerMode() == "off" {
 		agentState = "off"
 	} else if ok && rec.ServerPID > 0 {
 		agentState = "running"
@@ -301,10 +334,11 @@ func (u *ui) syncProcTargets(reg *procmon.Registry) {
 	}
 
 	reg.SetTarget(procmon.TargetSpec{
-		ID:    "ir:runtime",
-		Name:  "监测底座",
-		Kind:  procmon.KindInternal,
-		State: "running",
+		ID:       "ir:runtime",
+		Name:     "监测底座",
+		Kind:     procmon.KindInternal,
+		State:    "running",
+		SelfOnly: true,
 		PIDs: func() []int {
 			pids := []int{os.Getpid()}
 			if r, ok := RuntimeRecord(); ok && r.PID > 0 && r.PID != os.Getpid() {
@@ -318,21 +352,23 @@ func (u *ui) syncProcTargets(reg *procmon.Registry) {
 		Name:  "Computer Use",
 		Kind:  procmon.KindInternal,
 		State: icuState,
+		ExtraMem: func() uint64 {
+			var mem uint64
+			if u.joins != nil && u.joins.CUHost != nil {
+				mem += u.joins.CUHost.MemoryBytes()
+			}
+			if r, ok := RuntimeRecord(); ok && r.PID != os.Getpid() {
+				mem += r.ICUMemBytes
+			}
+			return mem
+		},
 	})
 	reg.SetTarget(procmon.TargetSpec{
 		ID:    "ir:agents",
 		Name:  "Agent 驱动",
 		Kind:  procmon.KindInternal,
 		State: agentState,
-		PIDs: func() []int {
-			cfg, _ := loadConfig()
-			if cfg.effectiveServerMode() == "link" {
-				if r, ok := RuntimeRecord(); ok && r.ServerPID > 0 {
-					return []int{r.ServerPID}
-				}
-			}
-			return nil
-		},
+		PIDs:  localAgentPIDs,
 	})
 	reg.SetTarget(procmon.TargetSpec{
 		ID:    "ir:server",

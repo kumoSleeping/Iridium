@@ -146,16 +146,15 @@ func (m *Manager) machineChanged(id string) {
 		m.publishList()
 	}
 	for _, h := range left {
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		h := h
+		m.goTrack(func() {
 			ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
 			defer cancel()
 			if st, err := mc.Launcher().State(ctx, h.unit); err == nil && st.Exists {
 				h.logf("ran at another computer: what is left of its agent there is stopped")
 				_ = mc.Launcher().Stop(ctx, h.unit)
 			}
-		}()
+		})
 	}
 }
 

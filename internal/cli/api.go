@@ -921,6 +921,9 @@ func listOf(v any) (items []any, next string, ok bool) {
 			n, _ := x["next"].(string)
 			return d, n, true
 		}
+		if d, ok := x["procs"].([]any); ok {
+			return d, "", true
+		}
 	}
 	return nil, "", false
 }

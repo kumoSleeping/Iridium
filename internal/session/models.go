@@ -117,9 +117,7 @@ func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, start bool) ([]a
 		}
 		p = &modelProbe{done: make(chan struct{}), mark: mark}
 		m.probes[key] = p
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		if !m.goTrack(func() {
 			ctx, cancel := context.WithTimeout(m.ctx, probeFor)
 			defer cancel()
 			models, efforts, err := m.probeModels(ctx, a)
@@ -134,7 +132,10 @@ func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, start bool) ([]a
 				p.fails = fails + 1
 			}
 			close(p.done)
-		}()
+		}) {
+			p.at, p.err = m.now(), m.ctx.Err()
+			close(p.done)
+		}
 	}
 	m.probeMu.Unlock()
 	if !start {
@@ -365,9 +366,8 @@ func (m *Manager) leftProbes() {
 			continue
 		}
 		launcher := m.o.Launcher
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		dir, unit := dir, unit
+		m.goTrack(func() {
 			ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
 			defer cancel()
 			_ = launcher.Stop(ctx, unit)
@@ -381,7 +381,7 @@ func (m *Manager) leftProbes() {
 				time.Sleep(100 * time.Millisecond)
 			}
 			os.RemoveAll(dir)
-		}()
+		})
 	}
 }
 
@@ -488,9 +488,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 		}
 		p = &modelProbe{done: make(chan struct{}), mark: mark}
 		m.quotaProbes[key] = p
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		if !m.goTrack(func() {
 			ctx, cancel := context.WithTimeout(m.ctx, probeFor)
 			defer cancel()
 			var err error
@@ -510,7 +508,10 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 			}
 			p.at, p.err = m.now(), err
 			close(p.done)
-		}()
+		}) {
+			p.at, p.err = m.now(), m.ctx.Err()
+			close(p.done)
+		}
 	}
 	m.probeMu.Unlock()
 	select {

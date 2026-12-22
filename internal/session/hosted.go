@@ -587,7 +587,9 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 	h.mu.Unlock()
 	h.drv.Attach(in.WriteLine, proc)
 	h.caught.Store(true)
-	m.wg.Add(1)
+	if !m.addWG(1) {
+		return m.ctx.Err()
+	}
 	go h.loop(proc, pm.OutStart, pm.OutStart, nil, ready)
 	h.logf("started (%s, process %d)", map[bool]string{true: "resumed", false: "new"}[o.Resume], proc)
 	// Its context begins again from the system prompt (docs/inputs.md "账"): the channels' ledgers
@@ -662,7 +664,9 @@ func (h *Hosted) adopt() error {
 		}
 	}
 	h.drv.Attach(in.WriteLine, pm.Proc)
-	h.m.wg.Add(1)
+	if !h.m.addWG(1) {
+		return h.m.ctx.Err()
+	}
 	go h.loop(pm.Proc, pm.OutStart, replay, inRep, ready)
 	h.logf("taken up (process %d)", pm.Proc)
 	return nil
@@ -674,14 +678,14 @@ func (h *Hosted) attached(ready chan struct{}) {
 	defer close(ready)
 	// Independent quota commands need not delay the first prompt.
 	if info, _ := agents.Get(h.meta.Agent); info.DirectQuota != nil {
-		h.m.wg.Go(h.refreshQuota)
+		h.m.goTrack(h.refreshQuota)
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.m.ctx, 10*time.Second)
 	defer cancel()
 	u, err := h.drv.Quota(ctx)
 	if err != nil {
-		h.m.wg.Go(h.refreshQuota) // a balance instead (dsh), not waited for
+		h.m.goTrack(h.refreshQuota) // a balance instead (dsh), not waited for
 		return
 	}
 	if len(u.Windows) > 0 {

@@ -20,7 +20,9 @@ func Prepare(dir string, spec Spec) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := prepareInput(dir); err != nil {
+	if spec.NoStdin {
+		_ = os.Remove(filepath.Join(dir, FileIn))
+	} else if err := prepareInput(dir); err != nil {
 		return err
 	}
 	b, err := json.Marshal(spec)
@@ -30,7 +32,7 @@ func Prepare(dir string, spec Spec) error {
 	if err := writeFile(filepath.Join(dir, FileSpec), b); err != nil {
 		return err
 	}
-	for _, f := range []string{FileExit, FilePID} {
+	for _, f := range []string{FileExit, FilePID, FileHolderPID} {
 		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -62,6 +64,33 @@ func ReadPID(dir string) int {
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
 	return n
+}
+
+// ReadHolderPID is the holder supervisor's own pid, 0 until it acquires the lock.
+func ReadHolderPID(dir string) int {
+	b, err := os.ReadFile(filepath.Join(dir, FileHolderPID))
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return n
+}
+
+// LivePIDs returns the child PID followed by the holder supervisor PID while dir's holder
+// lock is held, or nil once the holder has exited.
+func LivePIDs(dir string) []int {
+	if !Alive(dir) {
+		return nil
+	}
+	var out []int
+	pid := ReadPID(dir)
+	if pid > 0 {
+		out = append(out, pid)
+	}
+	if hpid := ReadHolderPID(dir); hpid > 0 && hpid != pid {
+		out = append(out, hpid)
+	}
+	return out
 }
 
 // OutSize is out.log's length, 0 if there is none.

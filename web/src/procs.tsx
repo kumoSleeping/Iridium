@@ -928,15 +928,23 @@ function InstanceWorkbench({
     setLogLines([]);
     setSseLive(false);
     if (!canStream || tab !== "console" || typeof EventSource === "undefined") return;
+    let connectedOnce = false;
+    let replaceNext = false;
     const es = new EventSource(api.procLogsStreamURL(p.id, 200));
-    es.onopen = () => setSseLive(true);
+    es.onopen = () => {
+      setSseLive(true);
+      if (connectedOnce) replaceNext = true;
+      connectedOnce = true;
+    };
     es.onmessage = (ev) => {
       try {
         const chunk = JSON.parse(ev.data) as { stream?: "out" | "err"; text?: string };
         if (!chunk.text) return;
         const stream: "out" | "err" = chunk.stream === "err" ? "err" : "out";
+        const reset = replaceNext;
+        replaceNext = false;
         setLogLines((prev) => {
-          const next = [...prev, { stream, text: chunk.text! }];
+          const next = reset ? [{ stream, text: chunk.text! }] : [...prev, { stream, text: chunk.text! }];
           return next.length > 400 ? next.slice(-400) : next;
         });
       } catch {
@@ -945,6 +953,7 @@ function InstanceWorkbench({
     };
     es.onerror = () => {
       setSseLive(false);
+      replaceNext = true;
     };
     return () => {
       es.close();
