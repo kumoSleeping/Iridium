@@ -402,6 +402,60 @@ func (w *Web) writeBadHost(rw http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// forwardedHost is the first host listed in X-Forwarded-Host, trimmed.
+func forwardedHost(r *http.Request) string {
+	return strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+}
+
+// passkeyUsable reports whether WebAuthn passkey login can succeed on r's host:
+// an active WebAuthn RP exists and r's effective host matches the configured RP host.
+// Accessing via a Tailscale IP, .ts.net hostname, or LAN IP that differs from w.host
+// cannot assert a passkey bound to w.host's RP ID, so the gate hides the passkey button.
+func (w *Web) passkeyUsable(r *http.Request) bool {
+	if w.wa == nil || w.host == "" {
+		return false
+	}
+	want := hostOnly(w.host)
+	if want == "" {
+		return false
+	}
+	if strings.EqualFold(hostOnly(r.Host), want) {
+		return true
+	}
+	if xfh := forwardedHost(r); xfh != "" && strings.EqualFold(hostOnly(xfh), want) {
+		return true
+	}
+	return false
+}
+
+// requestOrigin returns the configured public origin, or derives scheme://host from r
+// (preferring X-Forwarded-Host and stripping default ports) when public.origin is empty.
+func (w *Web) requestOrigin(r *http.Request) string {
+	if w.origin != "" {
+		return w.origin
+	}
+	host := forwardedHost(r)
+	if host == "" {
+		host = r.Host
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" || strings.ContainsAny(host, "/\\?# \t\r\n@") {
+		return ""
+	}
+	scheme := "http"
+	if w.isHTTPS(r) {
+		scheme = "https"
+		host = strings.TrimSuffix(host, ":443")
+	} else {
+		host = strings.TrimSuffix(host, ":80")
+	}
+	u, err := url.Parse(scheme + "://" + host)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 // originOK checks that an unsafe request or WebSocket upgrade comes from our own page.
 func (w *Web) originOK(r *http.Request) bool {
 	site := r.Header.Get("Sec-Fetch-Site")
@@ -426,7 +480,7 @@ func (w *Web) originOK(r *http.Request) bool {
 		if strings.EqualFold(u.Host, r.Host) {
 			return true
 		}
-		if xfh := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); xfh != "" && strings.EqualFold(u.Host, xfh) {
+		if xfh := forwardedHost(r); xfh != "" && strings.EqualFold(u.Host, xfh) {
 			return true
 		}
 		return false

@@ -262,8 +262,9 @@ func (w *Web) apiSession(rw http.ResponseWriter, r *http.Request) {
 		reply.Name = info.Name
 		reply.Device = &deviceReply{ID: sess.ID, Bound: len(sess.PubKey) > 0, Legacy: sess.legacy(), Until: until.UnixMilli()}
 	}
+	usable := w.passkeyUsable(r)
 	w.mu.Lock()
-	reply.Passkey = w.hasPasskeyLocked()
+	reply.Passkey = usable && w.hasPasskeyLocked()
 	reply.Setup = w.needsSetupLocked()
 	w.mu.Unlock()
 	writeJSON(rw, http.StatusOK, reply)
@@ -460,7 +461,7 @@ func (w *Web) apiJoinEnter(rw http.ResponseWriter, r *http.Request, key string) 
 }
 
 func (w *Web) apiLoginOptions(rw http.ResponseWriter, r *http.Request) {
-	if w.wa == nil {
+	if !w.passkeyUsable(r) {
 		writeJSON(rw, http.StatusConflict, apiError{"no_passkey"})
 		return
 	}

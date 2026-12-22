@@ -39,6 +39,8 @@ const S = {
   name_letter: ['不能是单个字母', 'Not a single letter'],
   offline: ['连不上，请检查网络', "Can't connect. Check the network."],
   tooMany: ['尝试太多次，请稍后再试', 'Too many attempts. Try again later.'],
+  noPasskey: ['未绑定通行密钥', 'No passkey bound'],
+  badOrigin: ['来源校验未通过', 'Origin check failed'],
   failed: ['出错了，请再试一次', 'Something went wrong. Try again.'],
   loginFailed: ['这个通行密钥不认识', 'This passkey is not recognized'],
   expired: ['已超时，请再试一次', 'Timed out. Try again.'],
@@ -270,7 +272,10 @@ function status(msg, isError = false) {
 }
 
 function requestError(r) {
-  return r.status === 429 ? t('tooMany') : t('failed');
+  if (r.status === 429) return t('tooMany');
+  if (r.data?.code === 'no_passkey') return t('noPasskey');
+  if (r.data?.code === 'bad_origin') return t('badOrigin');
+  return t('failed');
 }
 
 // A refusal faster than anyone could cancel: the device has no usable passkey provider.
@@ -598,12 +603,22 @@ function inviteUrl(v) {
 }
 
 /** The invite link's field: Enter, its key or a paste opens the link's join page. */
-function linkField() {
+function linkField(nextAppId = '') {
   const input = $('link');
   const go = (v) => {
-    const u = inviteUrl(v);
-    if (!u) return status(t('notLink'), true), input.setAttribute('aria-invalid', 'true');
-    location.assign(u);
+    const raw = inviteUrl(v);
+    if (!raw) return status(t('notLink'), true), input.setAttribute('aria-invalid', 'true');
+    let target = raw;
+    if (nextAppId) {
+      try {
+        const u = new URL(raw);
+        if (u.origin === location.origin) {
+          u.searchParams.set('app', nextAppId);
+          target = u.href;
+        }
+      } catch { /* keep raw */ }
+    }
+    location.assign(target);
   };
   input.value = '';
   $('link-go').disabled = true;
@@ -666,7 +681,7 @@ function showLogin(s, then) {
   const setup = !!s.setup;
   $('setup').hidden = !setup;
   $('pick').hidden = false;
-  $('login').hidden = !s.passkey || setup;
+  $('login').hidden = !s.passkey || setup || !window.PublicKeyCredential;
   $('add-open').hidden = !canAdd || setup;
   $('link-form').hidden = false;
   $('add').hidden = !canAdd || setup;
@@ -741,14 +756,26 @@ async function initApp() {
   const id = new URLSearchParams(location.search).get('id') || '';
   // With no id the logged-in device is entering another device's code.
   const then = () => (id ? showApp(id) : showCode());
-  if (!await loginSession(then, initApp)) return;
+  const s = await loginSession(then, initApp);
+  if (!s) return;
+  const hasPasskey = !!s.passkey && !s.setup && !!window.PublicKeyCredential;
   view('login');
   showAdd(false);
-  $('add').hidden = true; // a passkey alone here: no cell kept for 添加设备
+  $('add').hidden = true; // no 添加设备 here: a device added that way cannot approve (added_device)
   $('add-open').hidden = true;
-  $('link-form').hidden = true;
-  $('login').hidden = false;
-  $('login').onclick = () => busy($('login'), () => login(then));
+  if (hasPasskey) {
+    $('setup').hidden = true;
+    $('link-form').hidden = true;
+    $('login').hidden = false;
+    $('login').onclick = () => busy($('login'), () => login(then));
+    return;
+  }
+  $('setup').hidden = !s.setup;
+  $('login').hidden = true;
+  $('link-form').hidden = false;
+  linkField(id);
+  bindSetupCopy();
+  if (!s.setup) status(t('noPasskey'));
 }
 
 const regionName = (code) => {

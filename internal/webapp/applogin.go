@@ -206,7 +206,7 @@ func (w *Web) apiAppStart(rw http.ResponseWriter, r *http.Request, key string) {
 	w.apps.m[id] = l
 	w.apps.mu.Unlock()
 	w.log.Info("webapp: device login asked", "name", name, "platform", l.platform, "client", key)
-	url := w.origin + "/_ir/app?id=" + id
+	url := w.requestOrigin(r) + "/_ir/app?id=" + id
 	// join: an issued link the app's own window opens logs it in by this request too (join/enter
 	// {app}), no browser (docs/app.md "登录"); an app that does not see it goes by the browser.
 	// oneKey: the app shows no number till poll says seen (its browser allows it by one key).
