@@ -44,8 +44,12 @@ func echoed(body string) string {
 }
 
 // handedOn is reply with, where it has "(hand on)", a status tag for each agent it mentions
-// (<at name="X"/>): the fake agent hands its echo on to them, as an agent hands work on.
+// (<at name="X"/>): the fake agent hands its echo on to them, as an agent hands work on. Where it
+// has "(working)", the tag that its own work goes on past the turn.
 func handedOn(reply string) string {
+	if strings.Contains(reply, "(working)") {
+		return reply + "\n<iridium:working/>"
+	}
 	if !strings.Contains(reply, "(hand on)") {
 		return reply
 	}

@@ -677,6 +677,124 @@ func TestFarChannelMemberLamp(t *testing.T) {
 	check(false)
 }
 
+// waitGoesOn waits until the far agent, at rest, is as lit wants at B: the lamp of its channel, and
+// what its state says of its work going on past its turn, pushed and read.
+func (r *farRig) waitGoesOn(when string, lit bool) {
+	r.t.Helper()
+	want, ch := api.Status(""), ""
+	if lit {
+		want, ch = api.StatusRunning, r.ch
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var rows []api.Session
+		_ = json.Unmarshal(r.b.s.hub.Get("list"), &rows)
+		lamps := map[string]api.Status{}
+		for _, row := range rows {
+			for _, a := range row.Agents {
+				if a.Session == r.far {
+					lamps[row.ID] = a.Status
+				}
+			}
+		}
+		ok := lamps[r.ch] == want
+		for id, lamp := range lamps {
+			ok = ok && (id == r.ch || lamp == "")
+		}
+		var pushed, read api.SessionState
+		_ = json.Unmarshal(r.b.s.hub.Get("session:"+r.far), &pushed)
+		r.b.want(200, "web", "GET", "/v1/internal/sessions/"+r.far, nil, &read)
+		for _, st := range []api.SessionState{pushed, read} {
+			ok = ok && st.Status == api.StatusIdle && st.Background == lit && st.WorkChannel == ch
+		}
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("%s: channel lamps %v, pushed %s background=%t in %q, read %s background=%t in %q; want lit=%t", when,
+				lamps, pushed.Status, pushed.Background, pushed.WorkChannel, read.Status, read.Background, read.WorkChannel, lit)
+		}
+	}
+}
+
+// says: kumo's message to the far agent, said there.
+func (r *farRig) says(content string) {
+	r.t.Helper()
+	if code := r.b.satAs(r.kumo, "message.create", map[string]any{"channel_id": r.ch, "content": "@" + r.nick + " " + content}, nil); code != 200 {
+		r.t.Fatalf("%s: %d", content, code)
+	}
+}
+
+// A member another Iridium runs, its turn over and its own work going on, keeps its channel's lamp
+// lit as one run here does, at no other channel it is in: a background task of its, or its word
+// alone (<iridium:working/>). Out once a later turn ends otherwise, as it says it needs someone,
+// as it is interrupted, and as its process ends.
+func TestFarGoesOnLamp(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	other := r.b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: place.Join(place.At("", r.b.s.ownName()), r.b.work), Text: "second"})
+	r.b.want(200, "web", "POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: r.far}, nil)
+
+	r.says("build it BGSTAY")
+	task := r.a.waitHeld(r.far, 1)
+	r.b.waitHeld(r.far, 1)
+	r.waitGoesOn("its task goes on", true)
+	r.b.stopTask(r.far, task)
+	r.b.waitHeld(r.far, 0)
+	r.waitGoesOn("its task reported", false)
+
+	r.says("watch it (working)")
+	r.waitGoesOn("no task, working said", true)
+	r.says("and now")
+	r.waitGoesOn("a turn of plain words after", false)
+
+	r.says("watch it (working)")
+	r.waitGoesOn("working said again", true)
+	need := "a key"
+	if err := r.b.s.patchChannel(t.Context(), caller{session: r.far}, r.ch, api.ChannelPatch{Need: &need}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitGoesOn("it needs someone", false)
+
+	r.says("build it BGSTAY")
+	r.b.waitHeld(r.far, 1)
+	r.waitGoesOn("a second task", true)
+	r.b.want(200, "web", "POST", "/v1/internal/sessions/"+r.far+"/interrupt", nil, nil)
+	r.waitGoesOn("interrupted", false)
+
+	r.says("watch it (working)")
+	r.waitGoesOn("working said once more", true)
+	r.b.want(200, "web", "POST", "/v1/internal/sessions/"+r.far+"/stop", nil, nil)
+	r.waitGoesOn("its process ended", false)
+}
+
+// The link lost while a far agent's work goes on (A restarted, its agent running on): its lamp is
+// out meanwhile, and lit again once A is back.
+func TestFarGoesOnAcrossRestart(t *testing.T) {
+	t.Parallel()
+	rig := newRestartRig(t)
+	a, stop := rig.up()
+	defer func() { stop() }()
+	r := newFarRigAt(t, a)
+	r.says("watch it (working)")
+	r.waitGoesOn("working said", true)
+	// The turn's record read at A, and told B: as far as it is then, nothing missed (heardLocked).
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		here, _ := r.a.s.m.State(r.far)
+		if there, _ := r.b.s.far.FarLast(r.far); here != nil && there != nil && here.End > 0 && here.End == there.End {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("its record not told")
+		}
+	}
+	stop()
+	r.waitGoesOn("A gone", false)
+	r.a, stop = rig.up()
+	r.waitGoesOn("A back", true)
+	r.says("and now")
+	r.waitGoesOn("a turn of plain words after", false)
+}
+
 // A runs B's agent and links to C. B has no link to C, so the agent can
 // move itself into and out of C's shared room but cannot read it for B.
 func TestFarAgentThirdHop(t *testing.T) {

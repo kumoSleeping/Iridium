@@ -660,7 +660,7 @@ func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.Ch
 		// A state said (ir channel need): its work no more going on past its turn.
 		if me := cmp.Or(c.session, c.Session); me != "" {
 			s.relay.MarkChannelState(me, ch)
-			s.m.GoesOn(me, "")
+			s.goesOn(me, "")
 		}
 		if err := s.setChannelNeed(c, ch, *p.Need, ""); err != nil {
 			return err

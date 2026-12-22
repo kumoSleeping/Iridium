@@ -82,6 +82,7 @@ func (s *Server) wireSessions() {
 			}
 		}
 		rm.OnDraft = s.hub.PushDraft
+		rm.OnGoesOn = s.farGoesOn
 	}
 	s.ss = s.far
 	s.feed = sessions.NewFeed(local)
@@ -97,6 +98,28 @@ func (s *Server) wireSessions() {
 		}
 		return provide(key)
 	}
+}
+
+// goesOn notes whether session id's agent's work goes on past its turn, as said in channel ch
+// (session.Manager.GoesOn), wherever it runs.
+func (s *Server) goesOn(id, ch string) {
+	if app := s.far.Far(id); app != "" {
+		s.far.Remote(app).GoesOn(id, ch)
+		return
+	}
+	s.m.GoesOn(id, ch)
+}
+
+// farGoesOn tells the pages session id's state and its channel's row, its work going on past its
+// turn or no more (sessions.Remote.GoesOn): the Iridium that runs it says nothing of it.
+func (s *Server) farGoesOn(id string) {
+	st, _ := s.far.FarLast(id)
+	if st == nil {
+		return
+	}
+	s.hub.Set("session:"+id, *st)
+	s.farListed.Delete(id) // what the list shows of it changed not by a state it said (farState)
+	s.m.PublishList()
 }
 
 // farState takes st, the state of a session another Iridium runs as that one said it: kept; the
