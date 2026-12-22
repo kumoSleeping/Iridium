@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/ident"
@@ -226,6 +227,30 @@ func workspaceID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+// errRemoteManaged refuses management changes on remote-executor groups, folders, sessions and
+// channels. Ordering groups and archiving/restoring remote sessions stay allowed (docs/plan.md).
+var errRemoteManaged = &access.Denied{What: "modifying remote groups, folders or channels", Rule: "remote groups, folders and channels cannot be modified here"}
+
+func isRemotePath(path string) bool { return place.FromKey(path).App != "" }
+
+func (s *Server) remoteChannel(id string) bool {
+	if s.ss != nil {
+		if st, ok := s.ss.Where(id); ok {
+			return st.Computer != ""
+		}
+	}
+	if s.m != nil {
+		if st, ok := s.m.Where(id); ok {
+			return st.Computer != ""
+		}
+	}
+	return false
+}
+
+func remoteManagedPatch(p api.SessionPatch) bool {
+	return p.Name != nil || p.Color != nil || p.Pinned != nil || p.Order != nil || p.Workspace != nil || p.Cwd != nil || (p.Detach != nil && *p.Detach)
+}
+
 // Removing a group leaves its channels ungrouped and the folder on disk.
 func (s *Server) deleteGuild(w http.ResponseWriter, r *http.Request) {
 	id, ok := workspaceID(w, r)
@@ -253,6 +278,12 @@ func (s *Server) patchGuild(w http.ResponseWriter, r *http.Request) {
 	var req api.GuildPatch
 	if !readJSON(w, r, &req) {
 		return
+	}
+	if (req.Name != nil || req.Path != nil || req.Color != nil || req.Parent != nil) && s.st != nil {
+		if ws, err := s.st.Workspace(id); err == nil && isRemotePath(ws.Path) {
+			s.error(w, r, errRemoteManaged)
+			return
+		}
 	}
 	if req.Parent != nil && *req.Parent > 0 && !s.seesGuild(c, *req.Parent) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_guild", "no such group")
@@ -300,6 +331,12 @@ func (s *Server) guildAvatar(w http.ResponseWriter, r *http.Request) {
 	if !s.seesGuild(callerOf(r), id) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_guild", "no such group")
 		return
+	}
+	if (r.Method == http.MethodPut || r.Method == http.MethodDelete) && s.st != nil {
+		if ws, err := s.st.Workspace(id); err == nil && isRemotePath(ws.Path) {
+			s.error(w, r, errRemoteManaged)
+			return
+		}
 	}
 	key := store.GuildAvatarKey(id)
 	var err error
@@ -375,6 +412,9 @@ func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.Sessio
 	// A channel: whoever manages it, an agent not in it too (managesChannel); a session: inChannel.
 	if err := s.managesChannel(cl, id); err != nil {
 		return err
+	}
+	if remoteManagedPatch(p) && s.remoteChannel(id) {
+		return errRemoteManaged
 	}
 	if p.Cwd != nil {
 		if err := s.needNonGuest(cl); err != nil {

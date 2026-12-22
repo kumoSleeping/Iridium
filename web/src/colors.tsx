@@ -30,9 +30,9 @@ export const useFolderColors = (): FolderColors => colorsOf(useGuilds() ?? NO_GU
 export type Tags = { value?: Color; set: (c: Color | "") => void };
 
 /** A session's colour tag, set from its menu (pending.ts: drawn at once); a guest's of a channel it
- *  is in (an archived one's none); another Iridium's set there. An agent's is its session's. */
+ *  is in (an archived one's none); another Iridium's set there. None for a remote computer's. */
 export function sessionTags(s: Session, full = true): Tags | undefined {
-  if (!full && s.archived) return undefined;
+  if ((!full && s.archived) || s.computer) return undefined;
   return { value: s.color, set: (c) => void patchSessions(s.id, { color: c as Color }).catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 

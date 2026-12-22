@@ -129,7 +129,7 @@ test("a folder becomes a group with inline naming, and neither menu nor card off
   await act(async () => void row.dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true })));
   const actions = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent?.trim());
   expect(actions).not.toContain(t("group.edit"));
-  expect(actions).not.toContain(t("menu.rename"));
+  expect(actions).toContain(t("menu.rename"));
   // Local group card opens from its mark, omits Edit group, and keeps the default folder icon when no custom avatar.
   const infoBtn = row.querySelector<HTMLButtonElement>(`button[aria-label="${t("group.infoOf", { name: folder.name })}"]`)!;
   expect(infoBtn).toBeTruthy();

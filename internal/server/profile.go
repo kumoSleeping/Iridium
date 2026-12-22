@@ -512,6 +512,9 @@ func (s *Server) patchAgent(ctx context.Context, c caller, id, in string, p api.
 	if err != nil {
 		return err
 	}
+	if st.Computer != "" {
+		return errRemoteManaged
+	}
 	// A person or an app must have the right to use the session too (an agent of a channel it
 	// is in need not).
 	if c.session == "" {
@@ -644,6 +647,9 @@ func (s *Server) noteChannels(c caller, id, in string) []string {
 func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.ChannelPatch) error {
 	if err := s.inChannel(c, ch); err != nil {
 		return err
+	}
+	if s.remoteChannel(ch) && (p.Name != nil || p.Cwd != nil || p.Avatar != nil || p.Need == nil) {
+		return errRemoteManaged
 	}
 	var what []string
 	change := api.SessionPatch{Cwd: p.Cwd}

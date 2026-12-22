@@ -661,6 +661,9 @@ func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatc
 	if !b.s.nonGuest(b.s.callerAs(c)) {
 		return errNonGuestOnly
 	}
+	if isRemotePath(path) {
+		return errRemoteManaged
+	}
 	return b.s.m.MarkFolder(path, p)
 }
 

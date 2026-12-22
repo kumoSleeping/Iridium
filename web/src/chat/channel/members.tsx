@@ -130,6 +130,7 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
   const current = useStatus(a) ?? a.status;
   const status = active ? current : "idle";
   const rec = nodeRec(a);
+  const localRow = useListRow(localSession(a));
   const seen = useAhead(
     () => {
       cardAhead(qc, a.member);
@@ -138,14 +139,15 @@ export function AgentFace({ channel, a, can = canOf(a), call, record, may, size 
         const at = rec ? (isFar(channel) ? { channel } : { node: who(a.member).node, login: a.agent }) : isFar(channel) ? { channel } : HERE;
         prefetchChoices(qc, [a.agent], at);
       }
-      if (may && full && can.edit) prefetchEdit(qc, channel, rec ?? a.session, true);
-      if (full && (rec ?? a.session)) {
-        const sid = rec ?? a.session;
-        const st = getCarried<LiveSession>(`session:${sid}`);
+      const sid = rec ?? a.session;
+      const st = sid ? getCarried<LiveSession>(`session:${sid}`) : undefined;
+      const remote = !!(st?.computer ?? localRow?.computer);
+      if (may && full && can.edit && !remote) prefetchEdit(qc, channel, sid, true);
+      if (full && sid) {
         void qc.prefetchQuery(sessionQuotaQ(sid, st?.model));
       }
     },
-    [qc, a.member, a.session, a.agent, channel, rec, may, full, can.edit, can.model],
+    [qc, a.member, a.session, a.agent, channel, rec, may, full, can.edit, can.model, localRow?.computer],
   );
   // Its card and its menu, one open at a time (facepop.ts).
   const pop = useFacePop({ ahead: seen });
@@ -217,7 +219,8 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
   const cardLive = cardSession ?? (cardRow && ghostOf(cardRow));
   const cardAt: UsageAt = cardSession?.node || a.node ? { session: rec } : {};
   const cardUsing = cardSession ? [cardSession.model, cardSession.pick, modelView(cardSession).name] : [];
-  const editable = may && full && can.edit && !!rec;
+  const remote = !!(cardSession?.computer ?? cardRow?.computer);
+  const editable = may && full && can.edit && !!rec && !remote;
   const whoId = rec ? agentOfRecord(rec) : "";
   const pq = profileQ(channel, rec || undefined);
   const q = useQuery({

@@ -1874,6 +1874,16 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 	// told of its own change again.
 	// A person or an app that renames it must have the right to use that session, not merely be
 	// one of this channel's people.
+	if p.Nick != nil {
+		if s.remoteChannel(ch) {
+			s.error(w, r, errRemoteManaged)
+			return
+		}
+		if id, ok := s.sessionOf(member); ok && s.remoteChannel(id) {
+			s.error(w, r, errRemoteManaged)
+			return
+		}
+	}
 	if p.Nick != nil && c.session != "" {
 		defer s.toldNow(c.session, member, "nick")
 	} else if p.Nick != nil {
@@ -2080,6 +2090,10 @@ func (s *Server) avatarPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.inChannel(c, ch); err != nil {
 		s.error(w, r, err)
+		return
+	}
+	if s.remoteChannel(ch) {
+		s.error(w, r, errRemoteManaged)
 		return
 	}
 	// An image, or none: not the emoji or the colour it may have had. An agent's, its model's too.
