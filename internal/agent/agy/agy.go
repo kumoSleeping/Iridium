@@ -123,8 +123,9 @@ type reply struct {
 
 // tool is a call begun and not yet done.
 type tool struct {
-	name  string
-	input any
+	name     string
+	input    any
+	parentID string
 }
 
 type pendingAsk struct {
@@ -1641,14 +1642,20 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			}
 		}
 	case "tool_call":
-		d.sealLocked()
-		d.started()
-		d.toolBegun(u, live)
-	case "tool_call_update":
-		if _, ok := d.tools[u.ToolCallID]; !ok && u.Name != "" && u.Status != "" {
+		parentID := d.subagentOfToolCall(u.ToolCallID)
+		if parentID == "" {
 			d.sealLocked()
 			d.started()
-			d.toolBegun(u, live) // only its update was said (a history replayed)
+		}
+		d.toolBegun(u, parentID, live)
+	case "tool_call_update":
+		if _, ok := d.tools[u.ToolCallID]; !ok && u.Name != "" && u.Status != "" {
+			parentID := d.subagentOfToolCall(u.ToolCallID)
+			if parentID == "" {
+				d.sealLocked()
+				d.started()
+			}
+			d.toolBegun(u, parentID, live) // only its update was said (a history replayed)
 		}
 		switch u.Status {
 		case "completed", "failed":
@@ -1658,18 +1665,20 @@ func (d *Driver) update(raw json.RawMessage, replay bool) {
 			}
 			delete(d.tools, u.ToolCallID)
 			d.withdrawFor(u.ToolCallID)
-			text := resultOf(u)
-			pic := imagesOf(u)
-			if live && pic == nil && (t.name == passthrough.ToolICU || isSteeredRemoteRead(t, text)) {
-				pic = d.takeToolImagesLocked(t.name)
+			if t.parentID == "" {
+				text := resultOf(u)
+				pic := imagesOf(u)
+				if live && pic == nil && (t.name == passthrough.ToolICU || isSteeredRemoteRead(t, text)) {
+					pic = d.takeToolImagesLocked(t.name)
+				}
+				if live && pic == nil {
+					text, pic = readResult(u, t, text, d.irSession)
+				}
+				if live && pic == nil {
+					pic = offloadedImagesOf(text)
+				}
+				d.record(transcript.Entry{Kind: string(api.BlockKindResult), ID: u.ToolCallID, Text: text, Error: u.Status == "failed", Content: pic})
 			}
-			if live && pic == nil {
-				text, pic = readResult(u, t, text, d.irSession)
-			}
-			if live && pic == nil {
-				pic = offloadedImagesOf(text)
-			}
-			d.record(transcript.Entry{Kind: string(api.BlockKindResult), ID: u.ToolCallID, Text: text, Error: u.Status == "failed", Content: pic})
 			if !d.loading {
 				d.EmitLocked(agent.ToolDone{ID: u.ToolCallID, Name: t.name})
 			}
@@ -1733,14 +1742,46 @@ func (d *Driver) started() {
 	}
 }
 
-func (d *Driver) toolBegun(u *update, live bool) {
+func (d *Driver) toolBegun(u *update, parentID string, live bool) {
 	name, input := toolOf(u)
-	d.tools[u.ToolCallID] = tool{name: name, input: input}
-	in, _ := json.Marshal(input)
-	d.record(transcript.Entry{Kind: string(api.BlockKindTool), ID: u.ToolCallID, Name: name, Input: in})
-	if live {
-		d.EmitLocked(agent.ToolStart{ID: u.ToolCallID, Name: name, Input: input})
+	d.tools[u.ToolCallID] = tool{name: name, input: input, parentID: parentID}
+	if parentID == "" {
+		in, _ := json.Marshal(input)
+		d.record(transcript.Entry{Kind: string(api.BlockKindTool), ID: u.ToolCallID, Name: name, Input: in})
 	}
+	if live {
+		d.EmitLocked(agent.ToolStart{ID: u.ToolCallID, Name: name, Input: input, ParentID: parentID})
+	}
+}
+
+// subagentOfToolCall returns "subagent:<id>" when toolCallID belongs to an agy subagent
+// ("<subagent-uuid>:call_<id>") multiplexed onto the parent session's ACP stream, or "" for the
+// parent session's own tool calls.
+func (d *Driver) subagentOfToolCall(toolCallID string) string {
+	prefix, rest, ok := strings.Cut(toolCallID, ":")
+	if !ok || prefix == "" || rest == "" || prefix == d.session {
+		return ""
+	}
+	if !strings.HasPrefix(rest, "call_") && !isUUID(prefix) {
+		return ""
+	}
+	return "subagent:" + prefix
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return false
+	}
+	for i := range 36 {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // withdrawFor: an ask open for call id is answered (the call runs, or ran).

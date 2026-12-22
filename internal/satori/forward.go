@@ -143,9 +143,10 @@ func ForwardCalls(text string) string {
 			continue
 		}
 		b.WriteString(text[at:from])
-		for _, tag := range atTag.FindAllString(text[from:end], -1) {
-			b.WriteString(" " + tag + " ")
-		}
+		replaceAtElements(text[from:end], func(raw string, _ Element) string {
+			b.WriteString(" " + raw + " ")
+			return raw
+		})
 		at = end
 	}
 	b.WriteString(text[at:])

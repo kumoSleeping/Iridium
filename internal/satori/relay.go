@@ -67,8 +67,35 @@ func relayContent(b api.Block, r Relay, mask func(string) string) string {
 	return out + "</message>"
 }
 
-// atTag is an <at …/> (or <at …>…</at>) written in words.
-var atTag = regexp.MustCompile(`<at(\s[^<>]*?)?\s*(?:/>|>([^<]*)</at>)`)
+// replaceAtElements rewrites each <at .../> or <at ...>...</at> in s using repl.
+func replaceAtElements(s string, repl func(raw string, el Element) string) string {
+	if !strings.Contains(s, "<at") {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); {
+		rel := strings.Index(s[i:], "<at")
+		if rel < 0 {
+			break
+		}
+		pos := i + rel
+		el, end, ok := scanAtElement(s[pos:])
+		if !ok {
+			i = pos + 3
+			continue
+		}
+		b.WriteString(s[last:pos])
+		b.WriteString(repl(s[pos:pos+end], el))
+		i = pos + end
+		last = i
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
 
 // AtWords is text with each <at> written in it (outside code) as the words that call it: "@"
 // and its name, "@全体成员" for <at type="all"/>, "@全体Agent" for <at role="agent"/>; one whose
@@ -80,12 +107,8 @@ func AtWords(text string, name func(id string) string) string {
 		return text
 	}
 	return outsideCode(text, func(s string) string {
-		return atTag.ReplaceAllStringFunc(s, func(tag string) string {
-			els := Parse(tag)
-			if len(els) != 1 || els[0].Type != "at" {
-				return tag
-			}
-			return Plain([]Element{atName(els[0], name)}, nil)
+		return replaceAtElements(s, func(_ string, el Element) string {
+			return Plain([]Element{atName(el, name)}, nil)
 		})
 	})
 }
@@ -96,12 +119,8 @@ func MapAts(text string, f func(e Element) string) string {
 		return text
 	}
 	return outsideCode(text, func(s string) string {
-		return atTag.ReplaceAllStringFunc(s, func(tag string) string {
-			els := Parse(tag)
-			if len(els) != 1 || els[0].Type != "at" {
-				return tag
-			}
-			return f(els[0])
+		return replaceAtElements(s, func(_ string, el Element) string {
+			return f(el)
 		})
 	})
 }
@@ -150,7 +169,9 @@ func SplitAts(text string) []string {
 		return []string{text}
 	}
 	cut := outsideCode(text, func(s string) string {
-		return atTag.ReplaceAllStringFunc(s, func(tag string) string { return "\x00" + tag + "\x00" })
+		return replaceAtElements(s, func(raw string, _ Element) string {
+			return "\x00" + raw + "\x00"
+		})
 	})
 	return strings.Split(cut, "\x00")
 }
@@ -163,11 +184,10 @@ func Ats(text string) []Element {
 	}
 	var out []Element
 	outsideCode(text, func(s string) string {
-		for _, tag := range atTag.FindAllString(s, -1) {
-			if els := Parse(tag); len(els) == 1 && els[0].Type == "at" {
-				out = append(out, els[0])
-			}
-		}
+		replaceAtElements(s, func(raw string, el Element) string {
+			out = append(out, el)
+			return raw
+		})
 		return s
 	})
 	return out
@@ -198,32 +218,78 @@ func WithNames(text string, name func(id string) string) string {
 	})
 }
 
-// outsideCode applies f to the parts of Markdown text outside fenced blocks and inline code.
+// outsideCode applies f to the parts of Markdown text outside fenced blocks and CommonMark inline
+// code spans. Unmatched backtick runs are preserved as literal text without poisoning later prose.
 func outsideCode(text string, f func(string) string) string {
 	var b strings.Builder
-	fenced := false
-	lines := strings.SplitAfter(text, "\n")
-	for _, line := range lines {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fenced = !fenced
-			b.WriteString(line)
-			continue
+	n := len(text)
+	i := 0
+	plainStart := 0
+	atLineStart := true
+	var fenceChar byte
+	fenceLen := 0
+	fenceIndent := 0
+
+	flushPlain := func(to int) {
+		if to > plainStart {
+			b.WriteString(f(text[plainStart:to]))
 		}
-		if fenced {
-			b.WriteString(line)
-			continue
-		}
-		parts := strings.Split(line, "`")
-		for i, p := range parts {
-			if i > 0 {
-				b.WriteString("`")
-			}
-			if i%2 == 0 {
-				p = f(p)
-			}
-			b.WriteString(p)
-		}
+		plainStart = to
 	}
+
+	for i < n {
+		if atLineStart {
+			if fenceLen == 0 {
+				if ch, rLen, indent, lineEnd, ok := parseFenceOpen(text, i, false); ok {
+					flushPlain(i)
+					fenceChar, fenceLen, fenceIndent = ch, rLen, indent
+					b.WriteString(text[i:lineEnd])
+					i = lineEnd
+					plainStart = i
+					atLineStart = true
+					continue
+				}
+			} else if lineEnd, ok := parseFenceClose(text, i, fenceChar, fenceLen, fenceIndent); ok {
+				fenceChar, fenceLen, fenceIndent = 0, 0, 0
+				b.WriteString(text[i:lineEnd])
+				i = lineEnd
+				plainStart = i
+				atLineStart = true
+				continue
+			}
+		}
+		if fenceLen > 0 {
+			nl := strings.IndexByte(text[i:], '\n')
+			if nl < 0 {
+				b.WriteString(text[i:])
+				plainStart = n
+				break
+			}
+			b.WriteString(text[i : i+nl+1])
+			i += nl + 1
+			plainStart = i
+			atLineStart = true
+			continue
+		}
+		if text[i] == '`' {
+			k := i
+			for k < n && text[k] == '`' {
+				k++
+			}
+			if end := findClosingBackticks(text, k, k-i); end >= 0 {
+				flushPlain(i)
+				b.WriteString(text[i:end])
+				i = end
+				plainStart = i
+			} else {
+				i = k
+			}
+			atLineStart = false
+			continue
+		}
+		atLineStart = text[i] == '\n'
+		i++
+	}
+	flushPlain(n)
 	return b.String()
 }

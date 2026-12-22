@@ -165,6 +165,125 @@ func TestExtractStatus(t *testing.T) {
 			wantClean: "```xml\n<at name=\"kumo\" wait=\"inside fence\"/>\n```",
 			want:      TurnStatus{},
 		},
+		{
+			name: "mismatched double-open single-close backticks do not poison buttons (47d0bcd9 #6)",
+			in: "格式为 ``<serverID>:ir-device`，请确认是否继续：\n" +
+				"<button>好的，按这个格式继续执行。</button>\n" +
+				`<at name="kumo" wait="确认设备 ID 格式"/>`,
+			wantClean: "格式为 ``<serverID>:ir-device`，请确认是否继续：",
+			want: TurnStatus{
+				Has:  true,
+				Need: "确认设备 ID 格式",
+				Waits: []WaitTarget{
+					{Name: "kumo", Wait: "确认设备 ID 格式"},
+				},
+				Buttons: []ReplyButton{
+					{Type: "send", Label: "好的，按这个格式继续执行。", Text: "好的，按这个格式继续执行。"},
+				},
+			},
+		},
+		{
+			name: "escaped Go struct tag backticks do not poison buttons (b3516e86 #71)",
+			in: "新增字段 `Zero bool \\`json:\"zero,omitempty\"\\`` 后即可兼容。\n" +
+				"<button>好的，按这个结构字段合入。</button>\n" +
+				`<at name="kumo" wait="确认字段定义"/>`,
+			wantClean: "新增字段 `Zero bool \\`json:\"zero,omitempty\"\\`` 后即可兼容。",
+			want: TurnStatus{
+				Has:  true,
+				Need: "确认字段定义",
+				Waits: []WaitTarget{
+					{Name: "kumo", Wait: "确认字段定义"},
+				},
+				Buttons: []ReplyButton{
+					{Type: "send", Label: "好的，按这个结构字段合入。", Text: "好的，按这个结构字段合入。"},
+				},
+			},
+		},
+		{
+			name: "unmatched single backticks across paragraphs never pair across blank lines",
+			in: "第一段有个漏闭合的 `foo\n\n" +
+				"<button>中间段落的真按钮</button>\n\n" +
+				"第三段也有个漏闭合的 `bar\n" +
+				"<iridium:done/>",
+			wantClean: "第一段有个漏闭合的 `foo\n\n\n第三段也有个漏闭合的 `bar",
+			want: TurnStatus{
+				Has: true,
+				Buttons: []ReplyButton{
+					{Type: "send", Label: "中间段落的真按钮", Text: "中间段落的真按钮"},
+				},
+			},
+		},
+		{
+			name: "double-backtick inline code and list-indented fence keep inner tags untouched",
+			in: "- 示例 ``用 `<button>假按钮 1</button>` 触发``：\n" +
+				"    ```xml\n" +
+				"    <button>假按钮 2</button>\n" +
+				"    <at name=\"kumo\" wait=\"假等待\"/>\n" +
+				"    ```\n" +
+				"<button>真按钮：确认执行</button>\n" +
+				`<at name="kumo" wait="确认执行"/>`,
+			wantClean: "- 示例 ``用 `<button>假按钮 1</button>` 触发``：\n" +
+				"    ```xml\n" +
+				"    <button>假按钮 2</button>\n" +
+				"    <at name=\"kumo\" wait=\"假等待\"/>\n" +
+				"    ```",
+			want: TurnStatus{
+				Has:  true,
+				Need: "确认执行",
+				Waits: []WaitTarget{
+					{Name: "kumo", Wait: "确认执行"},
+				},
+				Buttons: []ReplyButton{
+					{Type: "send", Label: "真按钮：确认执行", Text: "真按钮：确认执行"},
+				},
+			},
+		},
+		{
+			name:      "at wait attribute containing inner angle brackets (7997dd9d #366)",
+			in:        "要不要支持这个？\n" + `<at name="kumo" wait="Agent 正文里的 <at> 要不要也能唤醒别的 Agent"/>`,
+			wantClean: "要不要支持这个？",
+			want: TurnStatus{
+				Has:  true,
+				Need: "Agent 正文里的 <at> 要不要也能唤醒别的 Agent",
+				Waits: []WaitTarget{
+					{Name: "kumo", Wait: "Agent 正文里的 <at> 要不要也能唤醒别的 Agent"},
+				},
+			},
+		},
+		{
+			name: "simplified button syntax and forgiving raw body with angle brackets ampersand and quotes",
+			in: "请确认下一步：\n" +
+				`<button>完整句子直接发送</button>` + "\n" +
+				`<button text="按方案 B 落地">展示短句 B</button>` + "\n" +
+				`<button>含 <at> 与 a < b & "引号" 以及 <button> 字样的句子</button>` + "\n" +
+				`<button name="API_KEY" note="用于测试">填入 API Key</button>` + "\n" +
+				`<at name="kumo" wait="确认下一步"/>`,
+			wantClean: "请确认下一步：",
+			want: TurnStatus{
+				Has:  true,
+				Need: "确认下一步",
+				Waits: []WaitTarget{
+					{Name: "kumo", Wait: "确认下一步"},
+				},
+				Buttons: []ReplyButton{
+					{Type: "send", Label: "完整句子直接发送", Text: "完整句子直接发送"},
+					{Type: "send", Label: "展示短句 B", Text: "按方案 B 落地"},
+					{Type: "send", Label: `含 <at> 与 a < b & "引号" 以及 <button> 字样的句子`, Text: `含 <at> 与 a < b & "引号" 以及 <button> 字样的句子`},
+					{Type: "secret", Label: "填入 API Key", Name: "API_KEY", Note: "用于测试"},
+				},
+			},
+		},
+		{
+			name: "Satori attach and action buttons with id or action type are left untouched (1dcc4668 #58, 9575b053 #14)",
+			in: "控件示例：\n" +
+				`<button id="omd.ultra" pressed>Ultra</button>` + "\n" +
+				`<button id="omd.ultra" type="action" theme="primary">Ultra</button>` + "\n" +
+				`<iridium:done/>`,
+			wantClean: "控件示例：\n" +
+				`<button id="omd.ultra" pressed>Ultra</button>` + "\n" +
+				`<button id="omd.ultra" type="action" theme="primary">Ultra</button>`,
+			want: TurnStatus{Has: true},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -198,6 +317,37 @@ func TestStripPendingStatusTail(t *testing.T) {
 	}
 	if got := StripPendingStatusTail("a < b"); got != "a < b" {
 		t.Fatalf("normal lt should stay: %q", got)
+	}
+	if got := StripPendingStatusTail("Hello\n<button>第 3 站先记着"); got != "Hello" {
+		t.Fatalf("partial simplified button: %q", got)
+	}
+	if got := StripPendingStatusTail("Hello\n<button>含 <at> 与 a < b"); got != "Hello" {
+		t.Fatalf("partial button with inner angle brackets: %q", got)
+	}
+	if got := StripPendingStatusTail(`Hello` + "\n" + `<at name="kumo" wait="Agent 正文里的 <at> 要不要`); got != "Hello" {
+		t.Fatalf("partial at wait with inner <at>: %q", got)
+	}
+	if got := StripPendingStatusTail("格式 ``<serverID>:ir-device`\n<button>半截"); got != "格式 ``<serverID>:ir-device`" {
+		t.Fatalf("partial button after mismatched backticks on earlier line: %q", got)
+	}
+	if got := StripPendingStatusTail(`控件 <button id="omd.ultra" pressed>Ultra`); got != `控件 <button id="omd.ultra" pressed>Ultra` {
+		t.Fatalf("Satori attach button with id should not be hidden: %q", got)
+	}
+}
+
+func TestOutsideCodeMismatchedBackticksAndQuotedAt(t *testing.T) {
+	t.Parallel()
+	in := "配置 ``<serverID>:ir-device` 好了，<at name=\"kumo\"/> 看下。"
+	els := Ats(in)
+	if len(els) != 1 || els[0].Attr("name") != "kumo" {
+		t.Fatalf("Ats after mismatched backticks: %+v", els)
+	}
+	if got := EscapeWords(in); !reflect.DeepEqual(Parse(got), []Element{
+		Text("配置 ``<serverID>:ir-device` 好了，"),
+		{Type: "at", Attrs: []Attr{{Key: "name", Value: "kumo"}}},
+		Text(" 看下。"),
+	}) {
+		t.Fatalf("EscapeWords after mismatched backticks: %q", got)
 	}
 }
 

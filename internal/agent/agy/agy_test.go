@@ -1343,3 +1343,57 @@ func TestOffloadedImagesOf(t *testing.T) {
 		t.Fatalf("expected offloaded image snapshot, got %s", string(got))
 	}
 }
+
+func TestSubagentToolCallDoesNotSplitStreamingButton(t *testing.T) {
+	r := newRig(t)
+	r.open("auto")
+	r.take()
+	send(t, r.d, "in-1", "ask choice")
+	_ = r.next("session/prompt")
+
+	const subID = "f784a945-767e-4c53-948b-167ecc7ebd58"
+	const subCall = subID + ":call_123"
+	r.feed(
+		upd(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"ask choice"}}`),
+		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"请选择：\n<button type=\""}}`),
+		upd(`{"sessionUpdate":"tool_call","toolCallId":"`+subCall+`","name":"read_file","status":"in_progress","kind":"read","rawInput":{"Path":"/w/a.go"}}`),
+		upd(`{"sessionUpdate":"tool_call_update","toolCallId":"`+subCall+`","name":"read_file","status":"completed"}`),
+		upd(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"send\">确定执行</button>"}}`),
+		`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"in-1"}`,
+	)
+
+	evs := r.take()
+	const wantFull = "请选择：\n<button type=\"send\">确定执行</button>"
+	if md := find[agent.MessageDone](evs); len(md) != 1 || md[0].Text != wantFull {
+		t.Fatalf("MessageDone = %+v, want single %q", md, wantFull)
+	}
+	if te := find[agent.TurnEnd](evs); len(te) != 1 || te[0].Reply != wantFull {
+		t.Fatalf("TurnEnd = %+v, want reply %q", te, wantFull)
+	}
+	if ts := find[agent.ToolStart](evs); len(ts) != 1 || ts[0].ID != subCall || ts[0].ParentID != "subagent:"+subID {
+		t.Fatalf("ToolStart = %+v, want ParentID=%q", ts, "subagent:"+subID)
+	}
+	recs := records(evs)
+	want := []transcript.Entry{
+		{Kind: "user", Text: "ask choice", ID: "in-1"},
+		{Kind: "assistant", Text: wantFull},
+	}
+	if len(recs) != len(want) {
+		t.Fatalf("records = %+v, want %+v", recs, want)
+	}
+	for i := range want {
+		if g, w := mustJSON(recs[i]), mustJSON(want[i]); g != w {
+			t.Errorf("record %d = %s, want %s", i, g, w)
+		}
+	}
+
+	// A background subagent tool_call arriving after the parent turn is already idle must not start
+	// a ghost parent turn.
+	r.feed(
+		upd(`{"sessionUpdate":"tool_call","toolCallId":"`+subID+`:call_456","name":"read_file","status":"in_progress","kind":"read","rawInput":{"Path":"/w/b.go"}}`),
+		upd(`{"sessionUpdate":"tool_call_update","toolCallId":"`+subID+`:call_456","status":"completed"}`),
+	)
+	if r.d.State() != agent.Idle || len(find[agent.TurnStart](r.take())) != 0 {
+		t.Fatalf("background subagent tool_call woke idle parent: state=%v", r.d.State())
+	}
+}

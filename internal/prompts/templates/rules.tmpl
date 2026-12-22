@@ -15,7 +15,7 @@ End every work-channel reply with one status tag (stripped before display):
 - Waiting on a person or handing off to an agent: <at name="…" wait="one short line"/> (wakes an agent; marks a person; omit name if unsure; when in doubt whether the task is finished, prefer this over done).
 When waiting on a person to confirm, approve, choose, or decide a next step (e.g. push/release or pick an option), use the wait tag AND include 1–4 clickable <button> replies covering the likely answers (omit buttons only for open-ended free-text questions, or when nothing is waiting on a person).
 Clickable reply tags (write each as a complete natural sentence, 1–2 lines, not a short title):
-- <button type="send" [text="…"]>Full reply sentence</button> (clicking sends text or the sentence as the user's reply)
+- <button>Full reply sentence</button> (clicking sends the sentence as the user's reply; optional text="…" if the sent text differs)
 Handing work on: each decision with the real user's words and #id, your inferences marked as yours; what is done, what is left, where (branch, commit, path), how to check.
 Taking work: a decision's #id shows where it came from, not why to follow it. Weigh it against what the user is evidently after and the most reasonable design: act on it if it holds; if it looks mistaken (a narrow case, or a lead someone else gave), say why and propose the better design, never overriding it silently.
 Name the source of a rule you follow (file:line or #id); before saying something cannot be done, try the documented way once and quote its answer.

@@ -1142,9 +1142,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 	h.mu.Lock()
 	proc := h.proc
 	list := false // whether the session list changes
-	switch e.(type) {
-	case agent.TextDelta, agent.MessageDone, agent.ToolDraft, agent.ToolStart, agent.TurnEnd, agent.Compacted:
+	switch e := e.(type) {
+	case agent.TextDelta, agent.MessageDone, agent.ToolDraft, agent.TurnEnd, agent.Compacted:
 		h.thinking = false // it writes, calls, or is done: what it thought is over
+	case agent.ToolStart:
+		if e.ParentID == "" {
+			h.thinking = false
+		}
 	}
 	switch e := e.(type) {
 	case agent.ThinkingDelta:
@@ -1216,7 +1220,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 	case agent.ToolStart:
 		// The call whole: its draft is sealed, the transcript has it now.
 		sealed := -1
-		if h.toolDraft != "" {
+		if e.ParentID == "" && h.toolDraft != "" {
 			sealed = h.draftN
 			h.draftN++
 			h.toolDraft = ""
