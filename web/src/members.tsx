@@ -3,16 +3,17 @@
 // Harness and groups as chips. Access is configured directly per person with no Link-level ceiling.
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { useId, useState, type ReactNode } from "react";
+import { memo, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Link2, Plus, ShieldCheck } from "lucide-react";
 import { api } from "./api/client";
-import type { Agent, Login, MachineAccess, MachineMember, RunHolder, ServerLink } from "./api/types.gen";
+import type { Agent, Bind, Login, MachineAccess, MachineMember, RunHolder, ServerLink } from "./api/types.gen";
 import { useApps, useMe, isMaster } from "./data";
 import { GroupChip, GroupMark, useShownGroups, useAccessWrite, type Shown } from "./guest";
 import { KIND_HUES } from "./hues";
 import { t } from "./i18n";
 import { AddItemRow } from "./itemrow";
 import { accessQ, isPersonLogin, peerLoginsQ } from "./machineroster";
+import { useCompositorFold } from "./fold";
 import { Unfold } from "./rows";
 import { colorVar } from "./tagcolor";
 import { AGENTS, agentName, Avatar, cn, Logo, PeerFace, ServerFace, Switch, useSure } from "./ui";
@@ -50,29 +51,45 @@ export function RunPill({ holder, showChannel }: { holder?: RunHolder | null; sh
   );
 }
 
-/** The bound sets: each login here with the logins there bound to it, as this node sees them. */
-function useBoundSets() {
-  const binds = useBinds();
-  const sets = new Map<string, string[]>();
+type BoundIndex = { sets: string[][]; byWho: Map<string, { idx: number; next: string; size: number }> };
+const boundCache = new WeakMap<Bind[], BoundIndex>();
+
+function getBoundIndex(binds: Bind[]): BoundIndex {
+  const hit = boundCache.get(binds);
+  if (hit) return hit;
+  const map = new Map<string, string[]>();
   for (const b of binds) {
     if (b.state !== "bound") continue;
-    const s = sets.get(b.here) ?? [b.here];
+    const s = map.get(b.here) ?? [b.here];
     if (!s.includes(b.there)) s.push(b.there);
-    sets.set(b.here, s);
+    map.set(b.here, s);
   }
-  return [...sets.values()];
+  const sets = [...map.values()];
+  const byWho = new Map<string, { idx: number; next: string; size: number }>();
+  for (let i = 0; i < sets.length; i++) {
+    const set = sets[i]!;
+    for (let j = 0; j < set.length; j++) {
+      byWho.set(set[j]!, { idx: i, next: set[(j + 1) % set.length]!, size: set.length });
+    }
+  }
+  const entry: BoundIndex = { sets, byWho };
+  boundCache.set(binds, entry);
+  return entry;
+}
+
+/** The bound sets: each login here with the logins there bound to it, as this node sees them. */
+function useBoundSets() {
+  return getBoundIndex(useBinds()).sets;
 }
 
 const HUES = ["var(--tag-blue)", "var(--tag-purple)", "var(--tag-orange)", "var(--tag-green)", "var(--tag-red)", "var(--tag-yellow)"];
 
 /** 已绑定 N: the accounts bound together, one colour a set (kumo #752, #760); pressed, the next of
  *  them shines where it is listed. */
-export function BindTag({ who }: { who: string }) {
-  const sets = useBoundSets();
-  const i = sets.findIndex((s) => s.includes(who));
-  if (i < 0) return null;
-  const set = sets[i]!;
-  const next = set[(set.indexOf(who) + 1) % set.length]!;
+export const BindTag = memo(function BindTag({ who }: { who: string }) {
+  const info = getBoundIndex(useBinds()).byWho.get(who);
+  if (!info) return null;
+  const { idx: i, next, size } = info;
   return (
     <button
       type="button"
@@ -90,13 +107,13 @@ export function BindTag({ who }: { who: string }) {
       style={{ color: HUES[i % HUES.length], background: `color-mix(in oklch, ${HUES[i % HUES.length]} 11%, transparent)`, boxShadow: `inset 0 0 0 0.5px color-mix(in oklch, ${HUES[i % HUES.length]} 38%, transparent)` }}
     >
       <Link2 size={11} strokeWidth={2.4} />
-      {t("members.bound", { n: set.length })}
+      {t("members.bound", { n: size })}
     </button>
   );
-}
+});
 
 /** The Master's crown: gold, its points round (kumo #752). */
-function Crown() {
+const Crown = memo(function Crown() {
   const id = useId();
   return (
     <svg viewBox="0 0 20 15" width={19} height={14} aria-hidden className="pointer-events-none absolute -top-[9px] left-1/2 -translate-x-1/2 -rotate-[9deg] drop-shadow-[0_1px_1px_oklch(0.45_0.08_75/0.35)]">
@@ -116,7 +133,7 @@ function Crown() {
       <path d="M5.3 12h9.4" stroke="oklch(1 0 0/.55)" strokeWidth=".7" strokeLinecap="round" />
     </svg>
   );
-}
+});
 
 /** A member's face: the Master's crowned, 管理员 a small shield at its lower right. */
 function Face({ face, master, admin }: { face: ReactNode; master?: boolean; admin?: boolean }) {
@@ -254,6 +271,8 @@ export function FoldCard({
   faint,
   bodyClass,
   extra,
+  cv,
+  warm,
 }: {
   who?: string;
   head: ReactNode;
@@ -265,31 +284,45 @@ export function FoldCard({
   faint?: boolean;
   bodyClass?: string;
   extra?: Record<string, unknown>;
+  /** Apply content-visibility: auto while collapsed for long member lists. */
+  cv?: boolean;
+  /** Idle pre-mount children after first paint (for instant first tap with zero network side effects). */
+  warm?: boolean;
 }) {
   const [uncontrolled, setUncontrolled] = useState(defaultOpen);
   const open = controlledOpen !== undefined ? controlledOpen : uncontrolled;
-  const [shown, setShown] = useState(open);
-  if (open && !shown) setShown(true);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const { clipRef, curtainRef, innerRef, ever } = useCompositorFold({ open, cardRef, warm });
   const toggle = () => {
     const next = !open;
     if (controlledOpen === undefined) setUncontrolled(next);
     onOpenChange?.(next);
   };
   return (
-    <div data-member={who} aria-label={ariaLabel} className={cn("rounded-xl transition-[background-color,box-shadow,opacity] duration-(--dur-2) hover:g-picked", open && "g-picked", faint && "opacity-60")} {...extra}>
-      <div role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle())} className="flex min-h-[52px] cursor-pointer items-center gap-2.5 px-2.5 py-[7px] select-none">
+    <div
+      ref={cardRef}
+      data-member={who}
+      data-fold-open={open ? "1" : undefined}
+      aria-label={ariaLabel}
+      className={cn("fold-card rounded-xl transition-opacity duration-(--dur-2) hover:g-picked", open && "g-picked", faint && "opacity-60", cv && !open && "fold-row-cv")}
+      {...extra}
+    >
+      <div role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle())} className="fold-head flex min-h-[52px] cursor-pointer items-center gap-2.5 px-2.5 py-[7px] select-none">
         {head}
-        <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")}>
+        <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2) ease-(--ease-out)", open && "rotate-90")}>
           <path d="m9 6 6 6-6 6" />
         </svg>
       </div>
       <div
-        onTransitionEnd={(e) => e.target === e.currentTarget && !open && setShown(false)}
-        className={cn("grid transition-[grid-template-rows] duration-(--dur-2)", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}
+        ref={clipRef}
+        className="fold-clip"
+        aria-hidden={!open || undefined}
         inert={!open || undefined}
       >
-        <div className="min-h-0 overflow-hidden">
-          {shown && <div className={cn(bodyClass ?? "pr-3 pb-3 pl-[54px]", "transition-opacity duration-(--dur-2)", open ? "opacity-100" : "opacity-0")}>{children}</div>}
+        <div ref={curtainRef} className="fold-curtain">
+          <div ref={innerRef} className={cn("fold-inner", bodyClass ?? "pr-3 pb-3 pl-[54px]")}>
+            {ever && children}
+          </div>
         </div>
       </div>
     </div>
@@ -297,7 +330,7 @@ export function FoldCard({
 }
 
 /** One member's card. */
-export function MemberCard({
+export const MemberCard = memo(function MemberCard({
   who,
   face,
   name,
@@ -338,6 +371,7 @@ export function MemberCard({
   return (
     <FoldCard
       who={who}
+      cv={!master}
       head={
         <>
           <Face face={face} master={!!master} admin={!master && shown.admin && kind !== "actor"} />
@@ -377,7 +411,7 @@ export function MemberCard({
       )}
     </FoldCard>
   );
-}
+});
 
 /** The accounts bound to who (kumo #862). */
 function BoundList({ who }: { who: string }) {
@@ -567,7 +601,7 @@ export function LocalMembers({ logins, onRemove }: { logins: Login[]; onRemove?:
   const groups = useShownGroups();
   const rows = useRows("host");
   const may = useEditor();
-  const ordered = [...logins.filter((l) => l.master), ...logins.filter((l) => !l.master)];
+  const ordered = useMemo(() => [...logins.filter((l) => l.master), ...logins.filter((l) => !l.master)], [logins]);
   return (
     <div className="flex flex-col gap-1">
       {ordered.map((l) => {

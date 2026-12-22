@@ -28,6 +28,7 @@ import { MenuItems, type MenuItem } from "./sidebar";
 import { opened } from "./stream";
 import { errText, toast } from "./toast";
 import { mayShell, openShell, termAhead } from "./tty/open";
+import { Unfold } from "./rows";
 import { cn, IconKey, PHONE, ServerFace, Spinner, TerminalIcon, Tip, useLongPress, useMedia, useMenuAt, usePointAnchor, MenuPortal } from "./ui";
 import { useRowHeight, useViewport, virtualRows } from "./virtual";
 
@@ -590,8 +591,8 @@ function FolderContents({ machine, dir, top, folders, selected, onFolder, onFile
       {/* overflow-anchor:none stops scroll anchoring from jumping as virtual rows mount/unmount. */}
       <div ref={scroll} onScroll={at ? () => setAt(null) : undefined} className="no-bar relative min-h-0 flex-1 overflow-auto overscroll-contain p-1.5 [overflow-anchor:none]">
         {/* New folder takes up room before the list, outside the virtual rows. */}
-        <div ref={naming} className={cn("grid transition-[grid-template-rows] duration-(--dur-3) ease-(--ease-out) motion-reduce:transition-none", children ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
-          <div className="min-h-0 overflow-hidden">{children}</div>
+        <div ref={naming}>
+          <Unfold open={!!children} noScroll>{children}</Unfold>
         </div>
         <ul ref={rows} role="list" hidden={!count} className="relative m-0 list-none p-0" style={{ height: count * rowHeight }}>
           {visible.map((index, i) => {

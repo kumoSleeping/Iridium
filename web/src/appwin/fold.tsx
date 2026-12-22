@@ -1,7 +1,7 @@
 // Rows of the app's own pages that come and go fold open and shut, never jump (docs/前端设计规范.md
 // "出现、消失都要动画"): kumo, 2026-11-22, the list jumped as this computer's row came in.
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { cn } from "../ui";
+import { useCompositorFold } from "../fold";
 
 export type Shown<T> = { item: T; key: string; state: "in" | "new" | "out" };
 
@@ -61,25 +61,24 @@ export function Fold({
   state: "in" | "new" | "out";
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(state === "in");
-  useEffect(() => {
-    if (state === "out") return setOpen(false);
-    if (open) return;
-    let r = requestAnimationFrame(
-      () => (r = requestAnimationFrame(() => setOpen(true))),
-    );
-    return () => cancelAnimationFrame(r);
-  }, [state]);
+  const open = state !== "out";
+  const { clipRef, curtainRef, innerRef } = useCompositorFold({
+    open,
+    animateInitial: state === "new",
+    lazy: false,
+  });
   return (
     <div
-      aria-hidden={state === "out" || undefined}
-      inert={state === "out" || undefined}
-      className={cn(
-        "grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)",
-        open ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0",
-      )}
+      ref={clipRef}
+      aria-hidden={!open || undefined}
+      inert={!open || undefined}
+      className="fold-clip"
     >
-      <div className="min-h-0 overflow-hidden">{children}</div>
+      <div ref={curtainRef} className="fold-curtain">
+        <div ref={innerRef} className="fold-inner">
+          {children}
+        </div>
+      </div>
     </div>
   );
 }

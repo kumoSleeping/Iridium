@@ -24,16 +24,36 @@ export const liveWaveHue = (nowMs = Date.now(), offsetSec = 0): number => waveHu
 const surfaces = new Set<HTMLElement>();
 let timer: ReturnType<typeof setInterval> | undefined;
 let offTint: (() => void) | undefined;
+let lastHue = "";
+let holds = 0;
 
-function paint() {
-  const hue = liveWaveHue().toFixed(2);
+/** Quantize to 0.5 deg (sub-perceptual in OKLCH) so hold phases do not invalidate styles 9x/sec. */
+const quantizedHue = () => (Math.round(liveWaveHue() * 2) / 2).toFixed(1);
+
+function paint(force = false) {
+  if (holds > 0 && !force) return;
+  const hue = quantizedHue();
+  if (!force && hue === lastHue) return;
+  lastHue = hue;
   for (const surface of surfaces) surface.style.setProperty("--wave-h", hue);
+}
+
+/** Pause wave-hue CSS custom property ticks during short UI animations (e.g. compositor folds)
+ *  so unrelated inherited style recalculations never interrupt a 140-200ms transition. */
+export function holdWave(): () => void {
+  holds++;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    if (holds > 0) holds--;
+  };
 }
 
 function visibility() {
   clearInterval(timer);
   if (document.hidden || !surfaces.size || tintNow() !== "wave") return;
-  paint();
+  paint(true);
   timer = setInterval(paint, 110);
 }
 
@@ -46,7 +66,7 @@ export function waveTint(surface: HTMLElement | null) {
     offTint = onTint(visibility);
     visibility();
   } else {
-    surface.style.setProperty("--wave-h", liveWaveHue().toFixed(2));
+    surface.style.setProperty("--wave-h", lastHue || quantizedHue());
   }
   return () => {
     surfaces.delete(surface);
@@ -54,6 +74,7 @@ export function waveTint(surface: HTMLElement | null) {
       document.removeEventListener("visibilitychange", visibility);
       offTint?.();
       clearInterval(timer);
+      lastHue = "";
     }
   };
 }

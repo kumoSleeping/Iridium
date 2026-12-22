@@ -8,7 +8,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Bot, Camera, Check, Copy, LoaderCircle, Monitor, Puzzle, ScrollText, UsersRound, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type CSSProperties, type ReactElement, type ReactNode , memo } from "react";
 import { currentMemberID } from "./api/client";
 import { InPopup } from "./api/inpopup";
 import type { Agent, ChannelNeed, Status } from "./api/types.gen";
@@ -586,7 +586,7 @@ export function MonitorCodeIcon({ size = 16, strokeWidth = 2, className, style }
 }
 
 /** An agent's mark, the only coloured thing in a row. */
-export function Logo({ agent, size = 16, className }: { agent: Agent; size?: number; className?: string }) {
+export const Logo = memo(function Logo({ agent, size = 16, className }: { agent: Agent; size?: number; className?: string }) {
   const style: CSSProperties = { width: size, height: size };
   // No agent: a channel (Session.channel), people talking (kumo, 2026-11-16: not #).
   if (!agent) return <UsersRound aria-hidden className={cn("shrink-0 text-ink-2", className)} style={style} strokeWidth={2} />;
@@ -626,7 +626,7 @@ export function Logo({ agent, size = 16, className }: { agent: Agent; size?: num
       <path fill="currentColor" d={DSH} />
     </svg>
   );
-}
+});
 
 /** Antigravity's mark as one cached image: shared across all rows instead of ten inline SVG blur
  *  filters per instance (which leaked graphics memory in WebKit). */
@@ -784,6 +784,7 @@ export function Avatar({ src, name, size = 20, type, badge, badgeSize, badgeLabe
               <img
                 src={src}
                 alt=""
+                decoding="async"
                 draggable={false}
                 onLoad={(e) => {
                   keepPicBitmap(e.currentTarget, src, size);

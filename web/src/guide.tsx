@@ -1,3 +1,4 @@
+import { waveTint } from "./wavehue";
 // Concept hint popovers (classic circle-exclamation trigger, hover + click) and Settings › 导览:
 // a handbook for users (guidetopics.ts), built in the settings' pure-paper design language.
 import { Popover } from "@base-ui/react/popover";
@@ -254,7 +255,7 @@ export function GuidePage({
   const shortcuts = allShortcuts.filter((s) => canOpenTarget(s.target, access));
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div ref={waveTint} data-tint-surface="" className="flex flex-1 flex-col">
       <Head name={t("guide.title")} />
 
       <Block title={t("guide.secWhat")}>
@@ -348,7 +349,7 @@ export function GuideTopicPage({
   const followLabel = nextChapter ? t("guide.nextChapter") : t("guide.relatedChapter");
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div ref={waveTint} data-tint-surface="" className="flex flex-1 flex-col">
       <Head name={topic.title} figures={topic.tag} />
 
       <div className="mx-2.5 mt-0.5 mb-2 pl-3 shadow-[inset_2px_0_0_var(--edge)] select-text">
