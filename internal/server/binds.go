@@ -185,7 +185,7 @@ func (s *Server) linkAsHost(l serverlink.Link, who string) api.MachineGrant {
 }
 
 // boundLink is link l's grant to the login there of a bound pair, raised to the host's to the
-// login here (the Master's as Admin[Bash]).
+// login here (the Master's as Member).
 func (s *Server) boundLink(l serverlink.Link, who string, a store.Access) store.Access {
 	b, ok := s.boundOf(who)
 	if !ok || b.There != who || b.Peer != l.App {

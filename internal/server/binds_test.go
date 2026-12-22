@@ -155,7 +155,7 @@ func TestBindPair(t *testing.T) {
 }
 
 // The pair has on each machine the higher grant of its two logins': the host's to the login
-// here, the Link's to the login there (the Master's as Admin[Bash]); unbound, each its own again.
+// here, the Link's to the login there (the Master's as Member); unbound, each its own again.
 func TestBindGrants(t *testing.T) {
 	a, b := start(t), start(t)
 	pairBoth(t, a, b)
@@ -199,7 +199,7 @@ func TestBindGrants(t *testing.T) {
 	if got := a.s.can(a.s.webWho(g, "Gina"), store.Host); got.All || got.Admin || got.Bash {
 		t.Fatalf("bound to a Link admin, on the host: %+v", got)
 	}
-	// The Master bound: Admin[Bash] by the Link, its own row only User (the wildcard).
+	// The Master bound: Member by the Link, its own row only User (the wildcard).
 	if _, err := a.s.st.DropBind(bind.Here, bind.There); err != nil {
 		t.Fatal(err)
 	}

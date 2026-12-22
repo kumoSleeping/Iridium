@@ -538,7 +538,7 @@ func (l *live) grantAdmin(b *browser) {
 	}
 }
 
-// This Iridium's public address (kumo #60, #73): the host's Master and Admin[Bash] look at it and
+// This Iridium's public address (kumo #60, #73): the host's Master and Member look at it and
 // change it from anywhere, the public address too, but turn it off only from this machine or its
 // own network (the page greys the button: Me.viaPublic); a terminal of this Iridium's own page
 // looks and changes nothing, an Iridium's other than this one's no matter.
@@ -558,7 +558,7 @@ func TestPublicChangedFrom(t *testing.T) {
 		t.Fatalf("by the public address, not said: %+v", me)
 	}
 	if code := kumo.do("GET", "/v1/internal/public", nil, nil); code != 200 {
-		t.Fatalf("looked at by an Admin[Bash]: %d", code)
+		t.Fatalf("looked at by a Member: %d", code)
 	}
 	if code := boss.do("GET", "/v1/internal/public", nil, nil); code != 200 {
 		t.Fatalf("looked at by an Admin: %d", code)

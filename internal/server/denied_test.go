@@ -65,7 +65,7 @@ func TestLinkAgentJoinRefusalSaysWhy(t *testing.T) {
 	if !ok {
 		t.Fatal("no link of A at B")
 	}
-	// A's person: User on B's Link, not Admin[Bash].
+	// A's person: User on B's Link, not Member.
 	if err := b.s.st.ChangeAccess("link:"+lid, a.s.personID(a.s.meID()), "", &store.Access{All: true}); err != nil {
 		t.Fatal(err)
 	}

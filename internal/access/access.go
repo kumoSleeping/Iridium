@@ -25,7 +25,7 @@ const (
 	NeedGroups             // the channel's folder group given (User[Guild] of it)
 	NeedUser               // User: every folder group
 	NeedAdmin              // Admin
-	NeedBash               // Admin[Bash]
+	NeedBash               // Member
 	NeedShared             // the channel's folder group shared with the caller's Link
 	NeedOwner              // the computer's owner
 )
@@ -40,7 +40,7 @@ type Denied struct {
 	Need Need   // the right it lacks
 	Rule string // the rule, where Need alone does not tell it
 
-	Lacks string // Need in words, at this Iridium: "Admin[Bash] on otae"
+	Lacks string // Need in words, at this Iridium: "Member on otae"
 	As    string // whom the caller acts as here: "kumo of Kumo-2 through its Link, with User"
 	Grant string // who can grant it, and where
 
@@ -164,7 +164,7 @@ func Higher(a, b Grant) Grant {
 	return out
 }
 
-// FromHost is a host grant as a Link roster has it: the Master's is Admin[Bash], the others keep
+// FromHost is a host grant as a Link roster has it: the Master's is Member, the others keep
 // their Admin/Bash/ShareLink role without leaking local folder groups or Harness onto the Link.
 // Which folder groups and Harnesses cross a Link is configured exclusively on the Link's own
 // member rows (link:<id>).

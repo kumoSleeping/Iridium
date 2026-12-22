@@ -39,7 +39,7 @@ func (s *Server) syncRoutes(mux *http.ServeMux) {
 }
 
 // syncPut is PUT internal/apps/{id}/sync: 同步更新 with Iridium {id} (its app here) on or off. By one
-// with Admin[Bash] here: asked of that one, then kept here; by that Iridium itself (its link's
+// with Member here: asked of that one, then kept here; by that Iridium itself (its link's
 // TOKEN, the app {id}): kept here alone.
 func (s *Server) syncPut(w http.ResponseWriter, r *http.Request) {
 	c, app := callerOf(r), r.PathValue("id")

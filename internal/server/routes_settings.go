@@ -28,7 +28,7 @@ func (s *Server) settingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/internal/settings", s.bashPerson(s.putSettings))
 }
 
-// settingsFor returns the live settings scoped to c; LinkDirect details require host Admin[Bash].
+// settingsFor returns the live settings scoped to c; LinkDirect details require host Member.
 func (s *Server) settingsFor(c caller) api.Settings {
 	t := s.m.Tuned()
 	s.cmu.Lock()

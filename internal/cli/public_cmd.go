@@ -20,7 +20,7 @@ import (
 //	ir public off                      no address (and the tunnel removed); listen as it is
 //
 // Whether others log in follows from listen and the address (api.PublicState.Gated). Looking is
-// anyone's; changing it the host's Master or an Admin[Bash], or an agent in a turn of theirs (the
+// anyone's; changing it the host's Master or a Member, or an agent in a turn of theirs (the
 // daemon decides); choosing how, without arguments, at a terminal.
 func publicCmd(e adminEnv, args []string, stdout, stderr io.Writer) int {
 	var flowReq *api.StartPublic

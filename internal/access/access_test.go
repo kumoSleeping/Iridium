@@ -66,11 +66,11 @@ func TestDeniedText(t *testing.T) {
 		want string
 	}{
 		{join, "Adding an existing session to a channel is refused: without it, a new agent of this Iridium is added."},
-		{join.For("Admin[Bash] on otae's Link for Kumo-2", "kumo of Kumo-2 through its Link, with User", "an Admin[Bash] of otae can give kumo Admin[Bash] in Settings › Link › Kumo-2"),
-			"Adding an existing session to a channel is refused: it needs Admin[Bash] on otae's Link for Kumo-2; without it, a new agent of this Iridium is added. " +
-				"You act here as kumo of Kumo-2 through its Link, with User; an Admin[Bash] of otae can give kumo Admin[Bash] in Settings › Link › Kumo-2."},
-		{(&Denied{Need: NeedBash}).Doing("PUT internal/update").For("Admin[Bash] on otae", "natsu, with Admin", "the Master or an Admin[Bash] of otae can give natsu Admin[Bash] in Settings › 成员"),
-			"PUT internal/update is refused: it needs Admin[Bash] on otae. You act here as natsu, with Admin; the Master or an Admin[Bash] of otae can give natsu Admin[Bash] in Settings › 成员."},
+		{join.For("Member on otae's Link for Kumo-2", "kumo of Kumo-2 through its Link, with User", "a Member of otae can give kumo Member in Settings › Link › Kumo-2"),
+			"Adding an existing session to a channel is refused: it needs Member on otae's Link for Kumo-2; without it, a new agent of this Iridium is added. " +
+				"You act here as kumo of Kumo-2 through its Link, with User; a Member of otae can give kumo Member in Settings › Link › Kumo-2."},
+		{(&Denied{Need: NeedBash}).Doing("PUT internal/update").For("Member on otae", "natsu, with Admin", "the Master or a Member of otae can give natsu Member in Settings › 成员"),
+			"PUT internal/update is refused: it needs Member on otae. You act here as natsu, with Admin; the Master or a Member of otae can give natsu Member in Settings › 成员."},
 		{(&Denied{What: "going on to a third Iridium", Rule: "another Iridium's call goes no further than this one"}).For("", "app Kumo-2", ""),
 			"Going on to a third Iridium is refused: another Iridium's call goes no further than this one. You act here as app Kumo-2."},
 		{&Denied{Need: NeedLogin, Grant: "log in first"}, "This is refused. Log in first."},

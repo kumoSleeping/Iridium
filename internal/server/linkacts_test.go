@@ -465,7 +465,7 @@ func TestLinkRemotePeopleApps(t *testing.T) {
 }
 
 // The receiving login needs no local shell to read a folder shared by
-// another node with Admin[Bash]. The host still makes the access decision.
+// another node with Member. The host still makes the access decision.
 func TestSharedFolderGrant(t *testing.T) {
 	t.Parallel()
 	a, b := start(t), start(t)

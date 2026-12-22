@@ -292,7 +292,7 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/machines/{m}/access/{who}": {who: "HMS"},
 	"PUT internal/machines/{m}/master":          {who: "H", body: `{"who":"$KUMO"}`},
 	"PUT internal/apps/{id}/owner":              {who: "HMS", body: `{"clear":true}`},
-	"PUT internal/apps/{id}/sync":               {who: "HMS", body: `{"on":false}`, id: "$PEER"}, // Sync updates follow POST internal/update (Admin[Bash]).
+	"PUT internal/apps/{id}/sync":               {who: "HMS", body: `{"on":false}`, id: "$PEER"}, // Sync updates follow POST internal/update (Member).
 
 	"POST internal/apps":                              {who: "HMSA", body: `{"name":""}`}, // an agent: a need
 	"POST internal/apps/{id}/token":                   {who: "HMSA"},
@@ -350,9 +350,9 @@ var accessTable = map[string]accessRow{
 	"GET internal/utils/names":                          {who: "HMSLK"}, // K can start an offered agent and see occupied names.
 	"POST internal/utils/names":                         {who: "HMSL", body: `{"names":["TestPoolName"]}`},
 	"DELETE internal/utils/names":                       {who: "HMSL", body: `{"names":["TestPoolName"]}`},
-	"GET internal/public":                               {who: "HMS"},                                                     // the host's Master and Admin[Bash], from anywhere
+	"GET internal/public":                               {who: "HMS"},                                                     // the host's Master and Member, from anywhere
 	"PUT internal/public":                               {who: "HMS", skip: true},                                         // as POST public/flow; off ("") as DELETE
-	"DELETE internal/public":                            {who: "H"},                                                       // Admin[Bash], not through the public address (M and S come by it here); no flow here: 409 past the guard
+	"DELETE internal/public":                            {who: "H"},                                                       // Member, not through the public address (M and S come by it here); no flow here: 409 past the guard
 	"POST internal/public/flow":                         {who: "HMS", body: `{"method":"url","url":"https://x.example"}`}, // no flow here: 409 past the guard
 	"POST internal/public/flow/answer":                  {who: "HMS", body: `{"host":"x"}`},
 	"POST internal/public/flow/retry":                   {who: "HMS"},

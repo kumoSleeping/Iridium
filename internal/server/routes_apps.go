@@ -260,7 +260,7 @@ func viaPublic(c caller) bool { return c.Web() && !c.Host() && !c.socket }
 // localPanel: an admin in person at this machine or on its own network (not the public address).
 func (s *Server) localPanel(c caller) bool { return c.Host() && s.panel(c) }
 
-// publicAdmin: c is the host's Master or an Admin[Bash], an agent of a turn of one's too (reading).
+// publicAdmin: c is the host's Master or a Member, an agent of a turn of one's too (reading).
 func (s *Server) publicAdmin(c caller) bool {
 	a := s.canHost(c)
 	return a.Admin && a.Bash
@@ -293,8 +293,8 @@ const ownTermRule = "not from a terminal of this Iridium's own page: use a termi
 // errPublicOwnTerm: this Iridium's own web terminal looks at its public access and changes none.
 var errPublicOwnTerm = &access.Denied{What: "changing this Iridium's public address", Need: access.NeedRule, Rule: ownTermRule}
 
-// publicChange lets the host's Master and an Admin[Bash] in person change this node's public
-// access, from anywhere (Master is Admin[Bash]), and an admin at this machine or on its own network
+// publicChange lets the host's Master and a Member in person change this node's public
+// access, from anywhere (Master is Member), and an admin at this machine or on its own network
 // as before; never from a terminal of this Iridium's page.
 func (s *Server) publicChange(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +340,7 @@ func (s *Server) bashPerson(h http.HandlerFunc) http.HandlerFunc {
 
 var errAdminBashOnly = &access.Denied{Need: access.NeedBash}
 
-// adminBash: c has host Admin[Bash] in person (inPerson): the Master, the local host, or one
+// adminBash: c has host Member in person (inPerson): the Master, the local host, or one
 // granted it, or an agent in a turn of theirs.
 func (s *Server) adminBash(c caller) bool {
 	a := s.canHost(c)

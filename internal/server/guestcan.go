@@ -271,7 +271,7 @@ func (s *Server) joinsItself(c caller, ch string, req api.NewMember) (caller, bo
 	return s.linkAgent(c.Identity, target, "")
 }
 
-// guestMember checks a new member c, not Admin[Bash] here, adds to a channel (memberAdd, a new
+// guestMember checks a new member c, not Member here, adds to a channel (memberAdd, a new
 // channel's): a new agent of this node in the channel's folder; with User here, an agent offered
 // by a linked node too (checked via readsShared).
 func (s *Server) guestMember(c caller, req api.NewMember) error {
