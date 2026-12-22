@@ -724,6 +724,15 @@ func (r *farRig) says(content string) {
 	}
 }
 
+// works: the far agent says its own work goes on, with no task, and its turn is over at B.
+func (r *farRig) works(when string) {
+	r.t.Helper()
+	r.says("watch it (working)")
+	r.waitGoesOn(when, true)
+	// Lit as it says so, in its turn yet: the turn's end lights it too.
+	r.b.waitHeld(r.far, 0)
+}
+
 // A member another Iridium runs, its turn over and its own work going on, keeps its channel's lamp
 // lit as one run here does, at no other channel it is in: a background task of its, or its word
 // alone (<iridium:working/>). Out once a later turn ends otherwise, as it says it needs someone,
@@ -742,13 +751,11 @@ func TestFarGoesOnLamp(t *testing.T) {
 	r.b.waitHeld(r.far, 0)
 	r.waitGoesOn("its task reported", false)
 
-	r.says("watch it (working)")
-	r.waitGoesOn("no task, working said", true)
+	r.works("no task, working said")
 	r.says("and now")
 	r.waitGoesOn("a turn of plain words after", false)
 
-	r.says("watch it (working)")
-	r.waitGoesOn("working said again", true)
+	r.works("working said again")
 	need := "a key"
 	if err := r.b.s.patchChannel(t.Context(), caller{session: r.far}, r.ch, api.ChannelPatch{Need: &need}); err != nil {
 		t.Fatal(err)
@@ -756,15 +763,36 @@ func TestFarGoesOnLamp(t *testing.T) {
 	r.waitGoesOn("it needs someone", false)
 
 	r.says("build it BGSTAY")
+	task = r.a.waitHeld(r.far, 1)
 	r.b.waitHeld(r.far, 1)
 	r.waitGoesOn("a second task", true)
 	r.b.want(200, "web", "POST", "/v1/internal/sessions/"+r.far+"/interrupt", nil, nil)
 	r.waitGoesOn("interrupted", false)
+	r.b.stopTask(r.far, task) // an interrupt leaves it running
+	r.b.waitHeld(r.far, 0)
 
-	r.says("watch it (working)")
-	r.waitGoesOn("working said once more", true)
+	r.works("working said once more")
 	r.b.want(200, "web", "POST", "/v1/internal/sessions/"+r.far+"/stop", nil, nil)
 	r.waitGoesOn("its process ended", false)
+	r.works("working said by its next process")
+}
+
+// Whether its work goes on changes between a state of the far agent's being made and told: the
+// pages are told it as it is, not as the state had it.
+func TestFarGoesOnBesideState(t *testing.T) {
+	t.Parallel()
+	r := newFarRig(t)
+	rm := r.b.s.far.Remote(r.b.s.far.Far(r.far))
+	r.works("working said")
+	st, _ := r.b.s.far.FarLast(r.far)
+	lit, _ := json.Marshal(st)
+	st.Background, st.WorkChannel = false, ""
+	out, _ := json.Marshal(st)
+	rm.OnState("session:"+r.far, out)
+	r.waitGoesOn("a state made before it was said", true)
+	r.b.s.goesOn(r.far, "")
+	rm.OnState("session:"+r.far, lit)
+	r.waitGoesOn("a state made before it was over", false)
 }
 
 // The link lost while a far agent's work goes on (A restarted, its agent running on): its lamp is
@@ -775,8 +803,7 @@ func TestFarGoesOnAcrossRestart(t *testing.T) {
 	a, stop := rig.up()
 	defer func() { stop() }()
 	r := newFarRigAt(t, a)
-	r.says("watch it (working)")
-	r.waitGoesOn("working said", true)
+	r.works("working said")
 	// The turn's record read at A, and told B: as far as it is then, nothing missed (heardLocked).
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		here, _ := r.a.s.m.State(r.far)

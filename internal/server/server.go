@@ -87,6 +87,7 @@ type Server struct {
 	far        *sessions.Router
 	feed       *sessions.Feed
 	farSaved   farSaved
+	farPage    sync.Mutex // what the pages are told of a far session, with whether its work goes on as it is then (sayFar)
 	farListed  sync.Map // a far session's id → what the list showed of it last (linksessions.go)
 	farNamed   sync.Map // a far session's id → its name as last said (linksessions.go)
 	farFaced   sync.Map // a far session's id → its face's version as last said (linksessions.go)

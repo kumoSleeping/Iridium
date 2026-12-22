@@ -535,7 +535,7 @@ func (s *Server) farLeft(ctx context.Context, id string) {
 		delete(s.farSaved.at, id)
 		s.farSaved.mu.Unlock()
 		s.keepFarState(*st)
-		s.hub.Set("session:"+id, *st)
+		s.sayFar(st)
 	}
 	s.farSaved.updates.Unlock()
 	if len(s.ch.Of(id)) > 0 {
@@ -565,7 +565,9 @@ func (s *Server) dropFar(id string) {
 	s.farListed.Delete(id)
 	s.farNamed.Delete(id)
 	s.farFaced.Delete(id)
+	s.farPage.Lock() // not told again by a farGoesOn that found it before
 	s.hub.Delete("session:" + id)
+	s.farPage.Unlock()
 	s.hub.Delete("context:" + id)
 	for _, k := range []string{farPrefix + id, farStatePrefix + id} {
 		if err := s.st.ForgetKept(k); err != nil {

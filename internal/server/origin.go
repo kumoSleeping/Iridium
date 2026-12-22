@@ -1503,7 +1503,7 @@ func (s *Server) refreshTurnHolders(ids ...string) {
 				if cp.Node == "" {
 					cp.Node = s.far.Far(id)
 				}
-				s.hub.Set("session:"+id, cp)
+				s.sayFar(&cp)
 			}
 			continue
 		}

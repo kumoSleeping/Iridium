@@ -18,14 +18,21 @@ type goingOn struct {
 func (r *Remote) GoesOn(id, ch string) {
 	r.mu.Lock()
 	was, last := r.goesOn[id], r.last[id]
-	if was.channel == ch && !was.cut || ch != "" && last == nil {
+	var now goingOn
+	if ch != "" && last != nil {
+		now = goingOn{channel: ch, proc: last.Proc}
+		if r.conn == nil {
+			now.cut, now.end = true, last.End
+		}
+	}
+	if now == was {
 		r.mu.Unlock()
 		return
 	}
-	if ch == "" {
+	if now.channel == "" {
 		delete(r.goesOn, id)
 	} else {
-		r.goesOn[id] = goingOn{channel: ch, proc: last.Proc, cut: r.conn == nil, end: last.End}
+		r.goesOn[id] = now
 	}
 	r.mu.Unlock()
 	if r.OnGoesOn != nil {
@@ -56,7 +63,7 @@ func (r *Remote) heardLocked(st *api.SessionState) {
 	case st.End > g.end || st.Proc > g.proc:
 		delete(r.goesOn, st.ID)
 	case st.End == g.end && st.Proc == g.proc:
-		g.cut = false
+		g.cut, g.end = false, 0
 		r.goesOn[st.ID] = g
 	}
 }
