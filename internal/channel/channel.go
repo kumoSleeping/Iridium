@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 
 	"github.com/kumoSleeping/iridium/internal/activity"
@@ -71,10 +72,10 @@ func EncodeTriggers(on []api.Trigger) string {
 }
 
 // ErrOn: a subscription is none there may be.
-var ErrOn = errors.New("on")
+var ErrOn = fault.New(fault.BadOn, "on")
 
 // errFrom: an entry of a message subscription's from is none of the senders there are.
-var errFrom = errors.New("from")
+var errFrom = fault.New(fault.BadRequest, "from")
 
 // cleanFrom checks set's entries and drops those twice: each a whole ID (docs/node.md "身份") or
 // a wildcard; self (an agent's own member) may not be one. "agent:*" is every agent's turn's last
@@ -352,8 +353,8 @@ type Work struct {
 // Event is something that happened to a channel, kept as a line of it. Type: "join" (an agent
 // joined: Member, Nick, Name), "leave" (Member, Nick), "rename" (Member, Nick its new one, From
 // its old), "on" (Member, Nick, On: its subscriptions now; "recv" before them, Recv its receive set), "people" (Added, Removed: member strings; Everyone:
-// now everyone), "undelivered" (Seq not given to Nick; Reason "peer_old" or "here_old": its Iridium and this
-// one refused each other as of their versions), "stopped" (Seq not passed on: too many
+// now everyone), "undelivered" (Seq not given to Nick; Reason: its registered cause, internal/fault's
+// code, such as node_offline or peer_old), "stopped" (Seq not passed on: too many
 // agents in a row), "silent" (Member, Nick was called for Seq and said nothing in the channel;
 // Reason: why, when its turn ended in an error: 余额不足, an API's words…), "recall" (Seq was
 // taken back by Member: recall.go). Who did it is the line's author (its id: a member, an app's

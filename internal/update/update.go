@@ -52,6 +52,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cmdline"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -512,10 +513,10 @@ func (u *Updater) sums(ctx context.Context, a Asset) (map[string]string, error) 
 }
 
 // ErrUpToDate: nothing newer to install.
-var ErrUpToDate = errors.New("already the latest version")
+var ErrUpToDate = fault.New(fault.UpToDate, "already the latest version")
 
 // ErrBusy: another Apply or Prepare is going on (a download in the background).
-var ErrBusy = errors.New("an update is already being installed")
+var ErrBusy = fault.New(fault.Busy, "an update is already being installed")
 
 // begin serializes replacements through the gap between scheduling a
 // restart and the process actually exiting.

@@ -16,13 +16,14 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/agents"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/place"
 )
 
 var (
-	ErrDenied   = errors.New("path denied")
-	ErrOutside  = errors.New("path outside the allowed directories")
-	ErrRelative = errors.New("path is not absolute")
+	ErrDenied   = fault.New(fault.Outside, "path denied")
+	ErrOutside  = fault.New(fault.Outside, "path outside the allowed directories")
+	ErrRelative = fault.New(fault.BadRequest, "path is not absolute")
 )
 
 // Guard checks paths. Its zero value allows everything; use New.

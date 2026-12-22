@@ -484,8 +484,8 @@ func (w *Web) apiLoginOptions(rw http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	errUnknownCredential = errors.New("unknown credential")
-	errCounter           = errors.New("signature counter did not increase")
+	errUnknownCredential = errors.New("unknown credential")                 // internal: logged; answered as auth_failed
+	errCounter           = errors.New("signature counter did not increase") // internal: logged; answered as auth_failed
 )
 
 func (w *Web) apiLoginVerify(rw http.ResponseWriter, r *http.Request, key string) {

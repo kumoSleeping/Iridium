@@ -20,13 +20,11 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
-	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
-
-// errSyncOffline: the other Iridium is not reached; 同步更新 not turned on.
-var errSyncOffline = errors.New("the other Iridium is not reached: 同步更新 not turned on")
 
 const syncUpdatePath = "/v1/internal/link/update"
 const syncNotifyTimeout = 5 * time.Second
@@ -51,7 +49,7 @@ func (s *Server) syncPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if info, ok := s.gate().Endpoint(app); !ok || info.Type != linkAppType {
-		fail(w, http.StatusBadRequest, "no linked Iridium "+app)
+		refuse(w, fault.BadRequest, "no linked Iridium "+app)
 		return
 	}
 	var req api.SyncSet
@@ -60,12 +58,9 @@ func (s *Server) syncPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if !theirs {
 		// Off, the other not reached or of an older version: this one's half all the same.
-		if err := s.syncThere(r, app, req); err != nil && (req.On || !errors.Is(err, errSyncOffline) && !errors.Is(err, sessions.ErrOlder)) {
+		if err := s.syncThere(r, app, req); err != nil && (req.On || !notReached(err) && !errors.Is(err, sessions.ErrOlder)) {
 			switch {
-			case errors.Is(err, errSyncOffline):
-				refuse(w, http.StatusConflict, "node_offline", err.Error())
-			case errors.Is(err, sessions.ErrOlder):
-				refuse(w, http.StatusConflict, "older", s.nodeName(app)+" is of an older version, which takes no 同步更新 from here")
+			case placeError(w, err):
 			case !answerNode(w, err):
 				s.error(w, r, err)
 			}
@@ -106,23 +101,23 @@ func (s *Server) setSync(app string, on bool, who string) error {
 
 func (s *Server) syncThere(r *http.Request, app string, req api.SyncSet) error {
 	if s.linkc == nil {
-		return errSyncOffline
+		return s.nodeDown(app)
 	}
 	id, linked := s.linkc.Of(app)
 	if !linked {
 		// The Iridium that dialed this one: reached by the sessions connection it dialed.
 		if s.far == nil {
-			return errSyncOffline
+			return s.nodeDown(app)
 		}
 		rm := s.far.Remote(app)
 		if !rm.Online() {
-			return errSyncOffline
+			return s.nodeDown(app)
 		}
-		// One of a version without PeerSync answers sessions.ErrOlder: told as such (409 older).
+		// One of a version without PeerSync answers sessions.ErrOlder: told as such (peer_old).
 		return rm.PeerSync(r.Context(), req.On)
 	}
 	if !s.linkc.Online(id) {
-		return errSyncOffline
+		return s.nodeDown(app)
 	}
 	body := `{"on":false}`
 	if req.On {
@@ -135,7 +130,7 @@ func (s *Server) syncThere(r *http.Request, app string, req api.SyncSet) error {
 	out.Header.Set("Content-Type", "application/json")
 	resp, err := s.linkc.Send(r.Context(), id, nil, out)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return errSyncOffline
+		return s.nodeDown(app)
 	}
 	if err != nil {
 		return err
@@ -195,13 +190,13 @@ func (s *Server) syncUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !version.IsTagged(req.Version) {
-		fail(w, http.StatusBadRequest, "a release version is required")
+		refuse(w, fault.BadRequest, "a release version is required")
 		return
 	}
 	s.cmu.Lock()
 	if !slices.Contains(s.cfg.Update.Sync, c.App) {
 		s.cmu.Unlock()
-		refuse(w, http.StatusConflict, "sync_off", "sync updates are disabled for this Iridium")
+		refuse(w, fault.SyncOff, "sync updates are disabled for this Iridium")
 		return
 	}
 	if s.syncTargets == nil {

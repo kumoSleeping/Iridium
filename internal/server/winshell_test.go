@@ -101,8 +101,8 @@ func TestTermRunShells(t *testing.T) {
 		t.Errorf("pipes at pc: %+v", pipes)
 	}
 	// What is not a shell, and cmd or ps with nothing to run.
-	refused(api.TermRun{Computer: atRef("win"), Line: "ls", With: "bash"}, 400, "", "with: sh, cmd or ps")
-	refused(api.TermRun{Computer: atRef("win"), Shell: true, With: "cmd"}, 400, "", "no command")
+	refused(api.TermRun{Computer: atRef("win"), Line: "ls", With: "bash"}, 400, "bad_request", "with: sh, cmd or ps")
+	refused(api.TermRun{Computer: atRef("win"), Shell: true, With: "cmd"}, 400, "bad_request", "no command")
 	// The places named where one is not found say which are Windows.
 	refused(api.TermRun{Computer: atRef("nowhere"), Line: "id"}, 422, "no_such_computer", atRef("win")+" (Windows: ir cmd, ir ps)")
 

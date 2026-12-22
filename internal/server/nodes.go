@@ -2,13 +2,13 @@ package server
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -23,12 +23,18 @@ import (
 // The Ir a call reaches resolves the names in it.
 
 var (
-	errNoNode = errors.New("no such node")
+	errNoNode = fault.New(fault.NoSuchNode, "no such node")
 	// errNoComputer: no computer by that name or ID.
-	errNoComputer = errors.New("no such computer")
-	// errOffline: the computer or node is not connected now (409 offline).
-	errOffline  = errors.New("not connected")
-	errUpdating = errors.New("updating")
+	errNoComputer = fault.New(fault.NoSuchComputer, "no such computer")
+	// errOffline: a computer is not connected now, and what every cause of a node not reached is
+	// too (nodeDown says which).
+	errOffline = fault.New(fault.Offline, "not connected")
+	// errNodeOffline, errSessionsDown, errPeerOld, errHereOld: why a linked Iridium does not do it now.
+	errNodeOffline  = fault.Under(errOffline, fault.NodeOffline, "not connected")
+	errSessionsDown = fault.Under(errOffline, fault.NodeSessionsDown, "linked, its sessions connection down")
+	errPeerOld      = fault.Under(errOffline, fault.PeerOld, "its Iridium is too old for this")
+	errHereOld      = fault.Under(errOffline, fault.HereOld, "this Iridium is too old for it")
+	errUpdating     = fault.New(fault.NodeUpdating, "updating")
 )
 
 // Node kinds (api.Node.Kind).
@@ -384,24 +390,18 @@ func (s *Server) nodeName(id string) string {
 // placeError answers a name that resolved to nothing, or a place not reached now, or an ID not
 // written whole (bad_id, docs/node.md "身份"); false for any other error, left to the caller.
 func placeError(w http.ResponseWriter, err error) bool {
-	switch {
-	case errors.Is(err, errNoNode):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_node", err.Error())
-	case errors.Is(err, errNoComputer):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", err.Error())
-	case errors.Is(err, errUpdating):
-		w.Header().Set("Retry-After", "1")
-		refuse(w, http.StatusServiceUnavailable, "node_updating", err.Error())
-	case errors.Is(err, errOffline):
-		refuse(w, http.StatusConflict, "offline", err.Error())
-	case errors.Is(err, place.ErrForm):
-		refuse(w, http.StatusUnprocessableEntity, "bad_place", err.Error())
-	case errors.Is(err, ident.ErrShort):
-		refuse(w, http.StatusUnprocessableEntity, "bad_id", err.Error())
-	default:
+	k := fault.Of(err)
+	if k == nil || !slices.ContainsFunc(placeFaults, k.Is) {
 		return false
 	}
+	refuse(w, k, err.Error())
 	return true
+}
+
+// placeFaults are the causes of a place not reached, or not written right.
+var placeFaults = []*fault.Kind{
+	fault.NoSuchNode, fault.NoSuchComputer, fault.BadPlace, fault.BadID, fault.Offline,
+	fault.NodeUpdating, fault.NodeOffline, fault.NodeSessionsDown, fault.PeerOld, fault.HereOld,
 }
 
 // nodes is GET /v1/internal/nodes: this node first, then each Iridium linked here (docs/node.md

@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,10 +16,11 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // ErrNoKey: no DeepSeek API key where dsh looks for one.
-var ErrNoKey = errors.New("dsh: no DeepSeek API key")
+var ErrNoKey = fault.New(fault.AgentSignedOut, "dsh: no DeepSeek API key")
 
 // Balance is the DeepSeek account's balance (GET <base>/user/balance; costs nothing), with the key
 // dsh itself would use: dsh has no quota windows, but the account has money (the user,

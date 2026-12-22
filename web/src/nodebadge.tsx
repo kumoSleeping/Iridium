@@ -81,7 +81,7 @@ export function NodeLine({ node }: { node?: NodeInfo }) {
 }
 
 /** A node's connection refused as of another version (NodeInfo.old), in a word. */
-export const oldText = (old: string) => t(old === "here" ? "link.oldHere" : "link.oldPeer");
+export const oldText = (old: string) => t(old === "here" ? "code.here_old" : "code.peer_old");
 
 /** A group's mark (its server/folder icon) with its linked node's avatar tucked at the lower-right
  *  corner, optionally followed inline by a trailing mark such as the remote group's custom avatar

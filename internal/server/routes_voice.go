@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/kumoSleeping/iridium/internal/access"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/voice"
 )
 
@@ -32,7 +33,7 @@ func (s *Server) voiceRoom(w http.ResponseWriter, r *http.Request) (string, bool
 		return "", false
 	}
 	if !s.seesGuild(callerOf(r), id) {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_guild", "no such folder group")
+		refuse(w, fault.NoSuchGuild, "no such folder group")
 		return "", false
 	}
 	return strconv.FormatInt(id, 10), true
@@ -74,7 +75,7 @@ func (s *Server) carryVoice(room string, members []voice.Member) {
 func (s *Server) voiceConnect(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if c.socket || c.agent || c.session != "" || (c.Login == "" && !c.Host()) {
-		refuse(w, http.StatusForbidden, "no_login", s.told(r, &access.Denied{What: "voice", Need: access.NeedLogin, Rule: "an agent's ir has no voice"}).Error())
+		refuse(w, fault.NoLogin, s.told(r, &access.Denied{What: "voice", Need: access.NeedLogin, Rule: "an agent's ir has no voice"}).Error())
 		return
 	}
 	room, ok := s.voiceRoom(w, r)

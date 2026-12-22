@@ -20,6 +20,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
@@ -99,7 +100,7 @@ func (s *Server) nodeAvatarGet(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(src); err == nil && strings.HasPrefix(u.Path, "/v1/internal/guilds/") {
 		gid, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/v1/internal/guilds/"), "/avatar"), 10, 64)
 		if err != nil || !s.seesRemote(c, app, satori.Audience{Guild: s.cachedGuild(app, gid)}) {
-			refuse(w, http.StatusNotFound, "not_found", "no avatar")
+			refuse(w, fault.NotFound, "no avatar")
 			return
 		}
 	}
@@ -126,21 +127,21 @@ func (s *Server) nodeDecline(w http.ResponseWriter, r *http.Request) {
 	}
 	gid, err := strconv.ParseInt(r.PathValue("guild"), 10, 64)
 	if err != nil || gid <= 0 {
-		refuse(w, http.StatusBadRequest, "bad_request", "guild: not a group's ID")
+		refuse(w, fault.BadRequest, "guild: not a group's ID")
 		return
 	}
 	if !s.seesRemote(c, app, satori.Audience{Guild: s.cachedGuild(app, gid)}) {
-		refuse(w, http.StatusNotFound, "not_found", "no such group shared here")
+		refuse(w, fault.NotFound, "no such group shared here")
 		return
 	}
 	rm := s.far.Remote(app)
 	if !rm.Online() {
-		placeError(w, fmt.Errorf("%w: %s", errOffline, s.nodeName(app)))
+		placeError(w, s.nodeDown(app))
 		return
 	}
 	if err := rm.Decline(r.Context(), gid); err != nil {
 		if errors.Is(err, sessions.ErrOlder) {
-			refuse(w, http.StatusConflict, "older", s.nodeName(app)+" is of an older version, which takes no decline")
+			refuse(w, fault.PeerOld, s.nodeName(app)+" is of an older version, which takes no decline")
 			return
 		}
 		s.error(w, r, err)
@@ -154,7 +155,7 @@ func (s *Server) nodeDecline(w http.ResponseWriter, r *http.Request) {
 func (s *Server) nodeAvatar(w http.ResponseWriter, r *http.Request, app, src string) {
 	img, v, ok := s.nodeFace(r.Context(), app, src)
 	if !ok {
-		refuse(w, http.StatusNotFound, "not_found", "no avatar")
+		refuse(w, fault.NotFound, "no avatar")
 		return
 	}
 	serveFace(w, r, img, v)
@@ -261,7 +262,7 @@ func (s *Server) nodeFile(w http.ResponseWriter, r *http.Request, sub string) bo
 	as := s.linkLogin(callerOf(r), app)
 	resp, err := s.linkc.Fetch(r.Context(), id, path, r.Header, &as)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, s.offlineErr(app))
+		placeError(w, s.nodeDown(app))
 		return true
 	}
 	if err != nil {
@@ -324,7 +325,7 @@ func (s *Server) nodeSession(w http.ResponseWriter, r *http.Request, sub string)
 	as := s.linkLogin(callerOf(r), app)
 	resp, err := s.linkc.Fetch(r.Context(), id, path, nil, &as)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, s.offlineErr(app))
+		placeError(w, s.nodeDown(app))
 		return true
 	}
 	if err != nil {
@@ -411,7 +412,7 @@ func (s *Server) nodeResponse(w http.ResponseWriter, r *http.Request, app, path 
 		var err error
 		// As large as a face's (avatarBody, in base64).
 		if in, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 6<<20)); err != nil {
-			refuse(w, http.StatusBadRequest, "bad_request", "the body: "+err.Error())
+			refuse(w, fault.BadRequest, "the body: "+err.Error())
 			return nil
 		}
 		if body != nil && len(bytes.TrimSpace(in)) > 0 {
@@ -438,7 +439,7 @@ func (s *Server) nodeResponse(w http.ResponseWriter, r *http.Request, app, path 
 	}
 	resp, err := s.linkc.Send(r.Context(), id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, s.offlineErr(app))
+		placeError(w, s.nodeDown(app))
 		return nil
 	}
 	if err != nil {
@@ -461,7 +462,7 @@ func (s *Server) nodeSent(w http.ResponseWriter, r *http.Request, app, path stri
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		placeError(w, s.offlineErr(app))
+		placeError(w, s.nodeDown(app))
 		return
 	}
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
@@ -1087,7 +1088,7 @@ func (s *Server) nodeGet(ctx context.Context, c caller, app, path string, out an
 	as := s.linkLogin(c, app)
 	resp, err := s.linkc.Send(ctx, id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return s.offlineErr(app)
+		return s.nodeDown(app)
 	}
 	if err != nil {
 		return err
@@ -1095,7 +1096,7 @@ func (s *Server) nodeGet(ctx context.Context, c caller, app, path string, out an
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return s.offlineErr(app)
+		return s.nodeDown(app)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return &nodeAnswer{status: resp.StatusCode, body: raw}

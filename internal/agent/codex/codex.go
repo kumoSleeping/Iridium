@@ -23,6 +23,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/transcript"
@@ -66,9 +67,9 @@ var optOut = []string{
 }
 
 // ErrNotAttached: no agent process is attached.
-var ErrNotAttached = errors.New("codex: no agent process attached")
+var ErrNotAttached = fault.New(fault.NotLive, "codex: no agent process attached")
 
-var errReplaced = errors.New("codex: the agent process ended")
+var errReplaced = fault.New(fault.NotLive, "codex: the agent process ended")
 
 // policy is the approvalPolicy for mode.
 func policy(mode string) any {

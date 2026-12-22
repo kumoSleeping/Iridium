@@ -82,7 +82,8 @@ func TestTurnWithdrawalWithoutConfirmation(t *testing.T) {
 				t.Fatal("no hello")
 			}
 			code := asWeb(b, r.kumo, http.MethodDelete, "/v1/internal/sessions/"+id+"/turn/permission", nil, nil)
-			if code != http.StatusConflict {
+			// Refused before it went out, or sent with no answer: it may have run there.
+			if want := map[string]int{"older": 409, "disconnect": 504}[mode]; code != want {
 				t.Fatalf("withdraw: status %d", code)
 			}
 			select {

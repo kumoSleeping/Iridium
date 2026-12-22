@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
@@ -37,17 +38,17 @@ const LimitedHeader = "Iridium-Link-Limited"
 const HopsHeader = "Iridium-Link-Hops"
 
 type Login struct {
-	Limited         bool
-	ID, Name        string
-	Agent           api.Agent
-	Runs            string
-	FaceVersion     string
-	Face            func() []byte
-	For        string
-	ForName    string
-	Holders    []string // nil: omitted (legacy peer); non-nil empty: all revoked
-	HoldersSeq uint64   // monotonic sender sequence so stale requests cannot overwrite newer revokes
-	Hops       []string
+	Limited     bool
+	ID, Name    string
+	Agent       api.Agent
+	Runs        string
+	FaceVersion string
+	Face        func() []byte
+	For         string
+	ForName     string
+	Holders     []string // nil: omitted (legacy peer); non-nil empty: all revoked
+	HoldersSeq  uint64   // monotonic sender sequence so stale requests cannot overwrite newer revokes
+	Hops        []string
 }
 
 // Client is a link as the server's remote channels use it.
@@ -80,7 +81,7 @@ type Client interface {
 var _ Client = (*Manager)(nil)
 
 // ErrOffline: the link's Iridium was not reached.
-var ErrOffline = errors.New("not connected")
+var ErrOffline = fault.New(fault.NodeOffline, "not connected")
 
 // Of is the link whose Iridium is app here.
 func (m *Manager) Of(app string) (string, bool) {
@@ -158,7 +159,7 @@ func (m *Manager) Call(ctx context.Context, id string, as Login, method string, 
 	if len(bytes.TrimSpace(body)) == 0 {
 		obj = map[string]json.RawMessage{}
 	} else if json.Unmarshal(body, &obj) != nil || obj == nil {
-		return nil, &satori.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "the body: a JSON object"}
+		return nil, &satori.Error{Status: http.StatusBadRequest, Code: fault.BadRequest.Code, Message: "the body: a JSON object"}
 	}
 	if as.For != "" {
 		var d map[string]json.RawMessage
@@ -181,7 +182,7 @@ func (m *Manager) Register(ctx context.Context, id string, as Login) error {
 		return ErrNoLink
 	}
 	if !validLogin(as.ID) {
-		return &satori.Error{Status: http.StatusBadRequest, Code: "bad_login", Message: "no login for " + as.ID + " at the other Iridium"}
+		return &satori.Error{Status: http.StatusBadRequest, Code: fault.BadLogin.Code, Message: "no login for " + as.ID + " at the other Iridium"}
 	}
 	// Spoken as the first time: a login there, approved at once (B's gate.ApprovesLogin).
 	if _, err := m.satori(ctx, l, as, "login.get", []byte("{}")); err != nil {

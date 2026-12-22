@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -174,11 +175,11 @@ func (s *Server) socketHandler(mux http.Handler) http.Handler {
 		}
 		if t != nil && t.LinkCommand != nil {
 			if c.script != "" || !s.linkedCommandCaller(&c, t, turn) {
-				refuse(w, http.StatusForbidden, "no_permission", "the Link command's original caller is unavailable on "+s.ownName())
+				refuse(w, fault.NoPermission, "the Link command's original caller is unavailable on "+s.ownName())
 				return
 			}
 		} else if !s.localCommandCaller(r, &c, t, turn) {
-			refuse(w, http.StatusForbidden, "no_permission", "the command on "+s.ownName()+" no longer belongs to the current turn")
+			refuse(w, fault.NoPermission, "the command on "+s.ownName()+" no longer belongs to the current turn")
 			return
 		}
 		ctx := context.WithValue(gate.NewContext(r.Context(), c.Identity), callerKey{}, c)

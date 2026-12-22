@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // This computer as a computer of other Iridiums (docs/exec.md "接到别的 Iridium"; kumo,
@@ -31,7 +32,7 @@ type Joins interface {
 }
 
 // ErrNotJoined: this computer is not joined to that Iridium.
-var ErrNotJoined = errors.New("not joined to it")
+var ErrNotJoined = fault.New(fault.NotJoined, "not joined to it")
 
 func (s *Server) joinedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/joined", s.joinedList)
@@ -47,7 +48,7 @@ func (s *Server) joinsFor(w http.ResponseWriter, r *http.Request, c caller) (Joi
 		return nil, false
 	}
 	if s.Joins == nil {
-		refuse(w, http.StatusUnprocessableEntity, "no_runtime", "this Iridium does not join others (it runs alone: ir start)")
+		refuse(w, fault.NoRuntime, "this Iridium does not join others (it runs alone: ir start)")
 		return nil, false
 	}
 	return s.Joins, true
@@ -82,7 +83,7 @@ func (s *Server) joinedAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	address, err := joinAddress(req.Address)
 	if err != nil {
-		refuse(w, http.StatusBadRequest, "bad_address", err.Error())
+		refuse(w, fault.BadAddress, err.Error())
 		return
 	}
 	if !s.inPerson(c) {
@@ -91,7 +92,7 @@ func (s *Server) joinedAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := j.Join(address)
 	if err != nil {
-		refuse(w, http.StatusUnprocessableEntity, "not_joined", err.Error())
+		refuse(w, fault.NotJoined, err.Error())
 		return
 	}
 	s.logf("server: %s joined this computer to %s", c.Name, address)
@@ -114,7 +115,7 @@ func (s *Server) joinedRemove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if address == "" {
-		refuse(w, http.StatusUnprocessableEntity, "not_joined", ErrNotJoined.Error())
+		refuse(w, fault.NotJoined, ErrNotJoined.Error())
 		return
 	}
 	if !s.inPerson(c) {
@@ -122,7 +123,7 @@ func (s *Server) joinedRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := j.Leave(address); err != nil {
-		refuse(w, http.StatusUnprocessableEntity, "not_joined", err.Error())
+		refuse(w, fault.NotJoined, err.Error())
 		return
 	}
 	s.logf("server: %s took this computer out of %s", c.Name, address)

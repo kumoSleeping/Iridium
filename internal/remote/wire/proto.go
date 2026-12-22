@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Protocol is the version this side speaks.
@@ -43,6 +45,25 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("executor: %s: %s", e.Code, e.Message) }
 
+// Fault is the registered cause of what the executor said.
+func (e *Error) Fault() *fault.Kind {
+	switch e.Code {
+	case CodeNotFound:
+		return fault.NoSuchPath
+	case CodeExists:
+		return fault.Exists
+	case CodeDenied:
+		return fault.Denied
+	case CodeNoPermission:
+		return fault.SystemDenied
+	case CodeBadRequest:
+		return fault.BadRequest
+	case CodeUnsupported:
+		return fault.Unsupported
+	}
+	return fault.Upstream
+}
+
 // IsCode reports whether err is an executor's Error of code.
 func IsCode(err error, code string) bool {
 	var e *Error
@@ -50,7 +71,7 @@ func IsCode(err error, code string) bool {
 }
 
 // ErrOffline: the machine's executor is not connected.
-var ErrOffline = errors.New("executor not connected")
+var ErrOffline = fault.New(fault.Offline, "executor not connected")
 
 // Hello is what an executor says first.
 type Hello struct {

@@ -9,9 +9,10 @@ import { Diagram } from "./diagram";
 import { Code } from "./hl";
 import { Markdown } from "./markdown";
 import { decodeText, parseTable, PREVIEW_BYTES, PREVIEW_ROWS, rangeTotal, type PreviewKind, type TextEncoding } from "./preview-lib";
+import { type Lost, lostText, lostWhy } from "./files";
 import { HTMLPreview } from "./html-preview";
 
-type Got = { text: string; cut: boolean; encoding: TextEncoding } | "binary" | "error";
+type Got = { text: string; cut: boolean; encoding: TextEncoding } | "binary" | { lost: Lost };
 
 /** The preview of the file at url (served inline), of kind. */
 export default function PreviewBody({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
@@ -103,19 +104,19 @@ function TextPreview({ url, name, kind }: { url: string; name: string; kind: Pre
       .then(async (r) => {
         // An empty file has no first byte to give.
         if (r.status === 416) return setGot({ text: "", cut: false, encoding: "utf-8" });
-        if (!r.ok) throw new Error(String(r.status));
+        if (!r.ok) return setGot({ lost: await lostWhy(r) });
         const bytes = new Uint8Array(await r.arrayBuffer());
         const total = r.status === 206 ? rangeTotal(r.headers.get("Content-Range")) : undefined;
         const cut = total !== undefined ? total > bytes.length : bytes.length > PREVIEW_BYTES;
         const decoded = decodeText(cut ? bytes.subarray(0, PREVIEW_BYTES) : bytes, cut);
         setGot(decoded === null ? "binary" : { text: decoded.text, cut, encoding: decoded.encoding });
       })
-      .catch(() => stop.signal.aborted || setGot("error"));
+      .catch(() => stop.signal.aborted || setGot({ lost: "unreadable" }));
     return () => stop.abort();
   }, [url]);
 
   if (got === undefined) return <Spinner className="min-h-40" />;
-  if (got === "error" || got === "binary") return <div className="grid min-h-40 place-items-center text-sm text-ink-3">{t(got === "error" ? "msg.unreadable" : "msg.noPreview")}</div>;
+  if (got === "binary" || "lost" in got) return <div className="grid min-h-40 place-items-center text-sm text-ink-3">{got === "binary" ? t("msg.noPreview") : lostText(got.lost)}</div>;
   const note = [got.cut ? t("msg.previewCut") : "", got.encoding !== "utf-8" ? got.encoding.toUpperCase() : ""].filter(Boolean).join(" · ");
   return (
     <>

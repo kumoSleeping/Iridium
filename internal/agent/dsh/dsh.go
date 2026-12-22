@@ -29,6 +29,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
@@ -78,11 +79,11 @@ var Commands = []agent.Command{
 }
 
 var (
-	ErrNotAttached = errors.New("dsh: no agent process attached")
+	ErrNotAttached = fault.New(fault.NotLive, "dsh: no agent process attached")
 	// ErrNoQuota: dsh reports no quota windows.
-	ErrNoQuota  = errors.New("dsh: no quota windows")
-	errReplaced = errors.New("dsh: the agent process ended")
-	errEnding   = errors.New("dsh: the agent process is stopping after an interrupt; send it again in a moment")
+	ErrNoQuota  = errors.New("dsh: no quota windows") // internal: no windows to show
+	errReplaced = fault.New(fault.NotLive, "dsh: the agent process ended")
+	errEnding   = fault.New(fault.AgentEnding, "dsh: the agent process is stopping after an interrupt; send it again in a moment")
 )
 
 type Options struct {

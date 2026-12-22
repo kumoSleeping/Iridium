@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // DSH Desktop without its window (docs/exec.md): with Desktop closed on this computer, its host
@@ -32,10 +34,10 @@ import (
 
 var (
 	// ErrNoDesktop: no DSH Desktop here whose profile has the dsh plugin.
-	ErrNoDesktop = errors.New("dsh: no DSH Desktop here with the Iridium plugin")
+	ErrNoDesktop = fault.New(fault.NoDesktop, "dsh: no DSH Desktop here with the Iridium plugin")
 	// ErrDesktopRuns: DSH Desktop runs here but is not connected (its plugin off): a second host
 	// would write over its storages.
-	ErrDesktopRuns = errors.New("dsh: DSH Desktop is running but disconnected. Check the local Iridium connection in dsh-remote-iridium")
+	ErrDesktopRuns = fault.New(fault.NoDesktop, "dsh: DSH Desktop is running but disconnected. Check the local Iridium connection in dsh-remote-iridium")
 )
 
 // HeadlessEnv marks the host started here to its plugin: it says so in its hello, and yields

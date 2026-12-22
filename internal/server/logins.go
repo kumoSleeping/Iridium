@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -40,7 +41,7 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			r.Header.Set(serverlink.HopsHeader, joinHops(appendUnique(parseHops(r.Header.Get(serverlink.HopsHeader)), id.App)))
 		}
 		if ok && id.Session == "" && s.computerToken(id) && r.URL.Path != execPath && r.URL.Path != execNamePath && r.URL.Path != execUpgradePath {
-			refuse(w, http.StatusForbidden, "no_permission", "a computer's TOKEN on "+s.ownName()+" is its executor's alone ("+execPath+"): log in with ir login")
+			refuse(w, fault.NoPermission, "a computer's TOKEN on "+s.ownName()+" is its executor's alone ("+execPath+"): log in with ir login")
 			return
 		}
 		if ok && id.App == s.self && id.Session == "" && !id.Local {
@@ -48,7 +49,7 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			// (approved as they did).
 			info, there := s.gate().Seen(login)
 			if login == "" || !there {
-				refuse(w, http.StatusForbidden, "no_such_login", s.ownName()+"'s own app must speak for one of its logins")
+				refuse(w, fault.LoginMismatch, s.ownName()+"'s own app must speak for one of its logins")
 				return
 			}
 			id.Login, id.Name = info.ID, info.Name
@@ -68,13 +69,13 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			}
 		}
 		if !validLogin(login) {
-			refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
+			refuse(w, fault.BadLogin, "a login's ID: 1 to 64 characters, no / and no control characters")
 			return
 		}
 		// Let in as an app since renamed to its node ID or removed: no login of it is made.
 		info, ok := s.gate().Endpoint(id.App)
 		if !ok {
-			refuse(w, http.StatusConflict, "no_such_app", "no such app (renamed or removed): ask again")
+			refuse(w, fault.NoSuchApp.At(http.StatusConflict), "no such app (renamed or removed): ask again")
 			return
 		}
 		if s.ownAgentLogin(id.App, login) {
@@ -145,7 +146,7 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 				return
 			}
 			if !added {
-				refuse(w, http.StatusForbidden, "too_many_pending", "too many logins of this app wait to be approved on "+s.ownName())
+				refuse(w, fault.TooManyPending, "too many logins of this app wait to be approved on "+s.ownName())
 				return
 			}
 			// A concurrent request may have enrolled this login while AddLogin was waiting.
@@ -166,7 +167,7 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			s.logf("server: %s speaks as a new login %s, need %s", info.Name, login, nd.ID)
 			s.terminalsChanged()
 		}
-		refuse(w, http.StatusForbidden, "login_pending", "this login waits to be approved on "+s.ownName())
+		refuse(w, fault.LoginPending, "this login waits to be approved on "+s.ownName())
 	})
 }
 
@@ -218,7 +219,7 @@ func (s *Server) setAppManagedLogins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.On == nil {
-		fail(w, http.StatusBadRequest, "on is required")
+		refuse(w, fault.BadRequest, "on is required")
 		return
 	}
 	s.accessMu.Lock()
@@ -229,7 +230,7 @@ func (s *Server) setAppManagedLogins(w http.ResponseWriter, r *http.Request) {
 	}
 	info, ok := s.appRef(appID)
 	if !ok || !s.appMayManageLogins(info) {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
+		refuse(w, fault.NoSuchApp, "no such app")
 		return
 	}
 	key := managedLoginsPrefix + info.ID

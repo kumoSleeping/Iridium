@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/place"
 )
 
@@ -25,10 +26,13 @@ var (
 
 // ErrOwnName comes with ErrNameTaken where the name taken is this node's own (a node's names are
 // one set, this one's in it): what is to be renamed may be this node.
-var ErrOwnName = errors.New("this node's own name")
+var ErrOwnName = fault.New(fault.NameTaken, "this node's own name")
 
 // NameError says why a name cannot be used.
 type NameError struct{ Code string }
+
+// Fault: bad_name; which rule, the answer's nameError says.
+func (e *NameError) Fault() *fault.Kind { return fault.BadName }
 
 func (e *NameError) Error() string { return "gate: name " + strings.ReplaceAll(e.Code, "_", " ") }
 

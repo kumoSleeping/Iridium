@@ -3,6 +3,7 @@
 // (Markdown, a table, code, plain text) pressed shows over the page, its download key beside; a PDF
 // opens in a tab of its own (2026-11-12, preview.tsx). Only paths the server says the conversation
 // named, and that exist, show; it serves them by the session.
+import { type FaultCode, faultIn, faultText } from "../faults";
 import { Dialog } from "@base-ui/react/dialog";
 import { Download, ExternalLink, FileCode2, FileText, FileX2, Film, Music, X } from "lucide-react";
 import { createContext, lazy, Suspense, useCallback, useContext, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
@@ -96,7 +97,19 @@ function Bare({ session, f }: { session: string; f: FileRef }) {
 
 /** Why a file the server named does not come: its Iridium not connected (409), else not there
  *  (a file gone, a reference no longer known). */
-export type Lost = "offline" | "gone";
+/** away: this Iridium itself did not answer. */
+export type Lost = "gone" | "unreadable" | "away" | FaultCode;
+
+/** Why url did not come (r, its answer): its cause where the page has words for it, else that it
+ *  is gone, or was not read. */
+export const lostWhy = async (r: Response): Promise<Lost> => {
+  const code = await faultIn(r);
+  if (code ? GONE.has(code) : r.status === 404 || r.status === 410) return "gone";
+  return faultText(code) ? code! : "unreadable";
+};
+const GONE: ReadonlySet<FaultCode> = new Set(["no_such_file", "no_such_path", "no_such_image", "not_found"]);
+/** Its words. */
+export const lostText = (why: Lost) => (why === "gone" ? t("msg.fileGone") : why === "away" ? t("status.offline") : (faultText(why) ?? t("msg.unreadable")));
 
 /** What became of a file that did not load from url: asked once more for why, as an element is
  *  not told; given now (it came in between), loaded again once (again: its key, to load anew). */
@@ -107,11 +120,12 @@ export function useLost(url: string): [Lost | undefined, () => void, number] {
     if (url.startsWith("blob:")) return setLost("gone");
     void fetch(url, { cache: "no-store" }).then(
       (r) => {
-        void r.body?.cancel();
+        if (r.ok) void r.body?.cancel();
         if (r.ok && !again) return setAgain(1);
-        setLost(r.status === 409 ? "offline" : "gone");
+        if (r.ok) return setLost("gone");
+        void lostWhy(r).then(setLost);
       },
-      () => setLost("offline"),
+      () => setLost("away"),
     );
   }, [url, again]);
   return [lost, onLost, again];
@@ -121,11 +135,11 @@ export function useLost(url: string): [Lost | undefined, () => void, number] {
  *  the size it would have had. */
 export function Missing({ name, why }: { name: string; why: Lost }) {
   return (
-    <span role="img" aria-label={`${name} · ${t(why === "offline" ? "status.offline" : "msg.fileGone")}`} className="flex h-11 w-44 max-w-full items-center gap-2 rounded-lg px-2.5 text-left shadow-[0_0_0_0.5px_var(--edge)]">
+    <span role="img" aria-label={`${name} · ${lostText(why)}`} className="flex h-11 w-44 max-w-full items-center gap-2 rounded-lg px-2.5 text-left shadow-[0_0_0_0.5px_var(--edge)]">
       <FileX2 size={16} aria-hidden className="shrink-0 text-ink-4" />
       <span className="min-w-0">
         <span className="block truncate text-sm text-ink-3">{name}</span>
-        <span className="block truncate text-xs text-ink-4">{t(why === "offline" ? "status.offline" : "msg.fileGone")}</span>
+        <span className="block truncate text-xs text-ink-4">{lostText(why)}</span>
       </span>
     </span>
   );

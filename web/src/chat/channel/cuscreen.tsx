@@ -1,6 +1,8 @@
 // Top-of-pane live ICU preview and low-bandwidth interactive remote control (desktop + mobile RDP-style).
 // Renders binary dirty-tile JPEG frames onto one persistent <canvas> inside ChannelPage (never portaled
 // into the phone bottom dock and never covering the desktop left sidebar).
+import { faultOf } from "../../faults";
+import { errText } from "../../toast";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -18,7 +20,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, api } from "../../api/client";
+import { api } from "../../api/client";
 import { useQuery } from "../../api/query";
 import type { App, CUAction, CUHostInfo, CUInput, CULiveState } from "../../api/types.gen";
 import { Choose, type ChooseOption } from "../../choose";
@@ -895,10 +897,10 @@ export function CUScreenOverlay({
         }
         return res;
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
+        if (faultOf(err) === "cu_busy") {
           flashNotice(t("cu.busy"));
         } else if (err instanceof Error) {
-          flashNotice(err.message);
+          flashNotice(errText(err));
         }
         return null;
       }

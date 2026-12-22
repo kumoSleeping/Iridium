@@ -23,14 +23,13 @@ import { NodeGroupMark, NodeGroupState } from "../../nodebadge";
 import { useNodeRow, useNodeRows } from "../../noderows";
 import { Crop } from "../../profile";
 import { useList } from "../../store";
-import { toast } from "../../toast";
+import { errText, toast } from "../../toast";
 import { folderSessions, machineOf, type WsNode } from "../../tree";
 import { agentName, ago, Avatar, cn, Lamp, lampOf, sessionStatusText, tilde, titleOf, untitled, useMinute } from "../../ui";
 import { badge, useAt, useQuiet, useUnread } from "../../unread";
 import { isAgent, who } from "../../who";
 import { Face, FaceStack, type StackMember } from "./face";
 import { mayAct, profileQ, useMembers } from "./gate";
-import { memberError } from "./key";
 import { channelLamp, memberLamps } from "./lib";
 import { InlineName, ProfileCard, type CardKey } from "./profilecard";
 
@@ -174,7 +173,7 @@ export function ChannelCard({
       await save({ avatar: v });
       setPicture(undefined);
     } catch (e) {
-      toast(t("me.avatar"), { error: true, description: memberError(e) });
+      toast(t("me.avatar"), { error: true, description: errText(e) });
     } finally {
       setSavingAvatar(false);
     }
@@ -252,7 +251,7 @@ export function ChannelCard({
         <Crop
           src={picture}
           onCancel={() => setPicture(undefined)}
-          onDone={(blob) => void asDataURL(blob).then(saveAvatar, (e) => toast(t("me.avatar"), { error: true, description: memberError(e) }))}
+          onDone={(blob) => void asDataURL(blob).then(saveAvatar, (e) => toast(t("me.avatar"), { error: true, description: errText(e) }))}
         />
       </div>
     );
@@ -354,7 +353,7 @@ export function ChannelCard({
               label={t("profile.name")}
               max={80}
               save={(next) => save({ name: next })}
-              explain={memberError}
+              explain={errText}
             />
           ) : (
             nameDisplay

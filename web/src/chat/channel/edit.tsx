@@ -28,7 +28,6 @@ import type { Editing } from "./editing";
 import { OnSection } from "./onedit";
 import { Face } from "./face";
 import { cardQ, profileQ } from "./gate";
-import { memberError } from "./key";
 import { validNick } from "./lib";
 import { agentOfRecord } from "../../who";
 
@@ -79,7 +78,7 @@ export function EditBody({ editing, back }: { editing: Editing; back?: () => voi
       .then((v) => save({ avatar: v }))
       .then(
         () => setPicture(null),
-        (e) => toast(t("me.avatar"), { error: true, description: memberError(e) }),
+        (e) => toast(t("me.avatar"), { error: true, description: errText(e) }),
       );
   const name = p?.name ?? "";
   if (picture)
@@ -141,7 +140,7 @@ export function EditBody({ editing, back }: { editing: Editing; back?: () => voi
             max={agent ? 32 : 80}
             bad={(v) => (agent ? (v && !validNick(v) ? t("channel.nickBad") : "") : !v.trim() ? " " : "")}
             save={(v) => save(agent ? { name: v } : { name: v.trim() })}
-            explain={memberError}
+            explain={errText}
           />
           {!isFar(channel) && <WorkingDirectory id={agent ?? channel} agent={!!agent} />}
           {agent && <PersonaRow value={p.persona} open={() => setPersona(true)} />}

@@ -2,8 +2,9 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"sync"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // A login of this node bound to a login of a linked node (docs/link.md "账号绑定"): both kept by
@@ -40,7 +41,7 @@ type Bind struct {
 }
 
 // ErrBound: the login here, or the one there, is bound already to another of that node.
-var ErrBound = errors.New("bound already")
+var ErrBound = fault.New(fault.Bound, "bound already")
 
 type bindCache struct {
 	mu   sync.Mutex

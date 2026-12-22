@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
@@ -117,13 +118,13 @@ func (s *Service) typed(ctx context.Context, c Caller, text string) (bool, error
 	return true, s.press(ctx, c, id, strings.TrimSpace(rest))
 }
 
-var noAsk = refuse(http.StatusUnprocessableEntity, "no_such_ask", "the ask is no longer open")
+var noAsk = refuse(fault.NoSuchAsk, "the ask is no longer open")
 
 // press is button id pressed by c (words: what an input button's message said).
 func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 	i := strings.LastIndexByte(id, '#')
 	if i < 0 || cardSession(id) == "" {
-		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button "+id)
+		return refuse(fault.NoSuchButton, "no button "+id)
 	}
 	card, opt := id[:i], id[i+1:]
 	st, err := s.askState(c, cardSession(card))
@@ -158,7 +159,7 @@ func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 		g, err := strconv.Atoi(opt[1:])
 		if err != nil || g < 0 || g >= len(cd.Summary) || words == "" {
 			s.mu.Unlock()
-			return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button "+id)
+			return refuse(fault.NoSuchButton, "no button "+id)
 		}
 		if single {
 			ans = &api.CardAnswer{Card: card, Words: []string{words}}
@@ -175,7 +176,7 @@ func (s *Service) press(ctx context.Context, c Caller, id, words string) error {
 		k := slices.IndexFunc(cd.Options, func(o api.CardOption) bool { return o.ID == opt })
 		if k < 0 {
 			s.mu.Unlock()
-			return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button "+id)
+			return refuse(fault.NoSuchButton, "no button "+id)
 		}
 		if single {
 			ans = &api.CardAnswer{Card: card, Option: opt, Message: words}
@@ -231,12 +232,12 @@ func (s *Service) pressAttached(ctx context.Context, c Caller, rest string) erro
 	} else if kind, after, ok := strings.Cut(rest, ":"); ok && (kind == "m" || kind == "a") {
 		who, bid, ok := strings.Cut(after, ":")
 		if !ok {
-			return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button att:"+rest)
+			return refuse(fault.NoSuchButton, "no button att:"+rest)
 		}
 		from, id = kind+":"+who, bid
 	}
 	if sid == "" || from == "" || id == "" {
-		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button att:"+rest)
+		return refuse(fault.NoSuchButton, "no button att:"+rest)
 	}
 	st, err := s.session(c, sid)
 	if err != nil {
@@ -299,7 +300,7 @@ func (s *Service) forget(card string) {
 func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) error {
 	id := cardSession(ans.Card)
 	if id == "" {
-		return refuse(http.StatusUnprocessableEntity, "no_such_ask", "no ask "+ans.Card)
+		return refuse(fault.NoSuchAsk, "no ask "+ans.Card)
 	}
 	st, err := s.askState(c, id)
 	if err != nil {
@@ -327,11 +328,11 @@ func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) er
 func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name string) {
 	blocks := map[string]method{"block.list": (*Service).blockList, "block.get": (*Service).blockGet, "block.outline": (*Service).blockOutline}[name]
 	if name != "button" && blocks == nil {
-		s.fail(w, refuse(http.StatusNotFound, "no_such_api", "no API internal/"+name))
+		s.fail(w, refuse(fault.NoSuchAPI, "no API internal/"+name))
 		return
 	}
 	if r.Method != http.MethodPost {
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "method", "use POST"))
+		s.fail(w, refuse(fault.Method, "use POST"))
 		return
 	}
 	c, err := s.speaker(r)
@@ -362,7 +363,7 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 		}
 		if g, ok := s.b.(RecordGuard); ok && decode(body, &which) == nil && which.ChannelID != "" {
 			if id, err := s.idOf(c, which.ChannelID); err == nil && !g.MayReadRecord(c, id) {
-				s.fail(w, refuse(http.StatusForbidden, "not_yours", "another agent's record is its own: read the channel (message.list)"))
+				s.fail(w, refuse(fault.NotYours, "another agent's record is its own: read the channel (message.list)"))
 				return
 			}
 		}

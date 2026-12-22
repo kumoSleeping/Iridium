@@ -121,15 +121,15 @@ func TestSatori(t *testing.T) {
 	// The platform is the app's ID; no login, no say; the host and a bad TOKEN are no apps.
 	other := app
 	other.App.ID = "someone-else"
-	if code, e := l.satoriCall(other, "alice", "login.get", nil, nil); code != 403 || e.Code != "no_such_login" {
+	if code, e := l.satoriCall(other, "alice", "login.get", nil, nil); code != 403 || e.Code != "login_mismatch" {
 		t.Errorf("another platform: %d %+v", code, e)
 	}
-	if code, e := l.satoriCall(app, "", "login.get", nil, nil); code != 403 || e.Code != "no_such_login" {
+	if code, e := l.satoriCall(app, "", "login.get", nil, nil); code != 403 || e.Code != "login_mismatch" {
 		t.Errorf("no login: %d %+v", code, e)
 	}
 	// The host's page speaks Satori too, as the person it is logged in as; "local" is no login.
 	var raw string
-	if code := l.do("web", "POST", "/v1/login.get", nil, &raw); code != 403 || !strings.Contains(raw, "no_such_login") {
+	if code := l.do("web", "POST", "/v1/login.get", nil, &raw); code != 403 || !strings.Contains(raw, "login_mismatch") {
 		t.Errorf("the host unnamed: %d %s", code, raw)
 	}
 	hreq, _ := http.NewRequest("POST", l.base+"/v1/login.get", strings.NewReader("{}"))

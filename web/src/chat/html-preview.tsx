@@ -1,6 +1,6 @@
+import { lostText, type Lost, lostWhy } from "./files";
 import { FileX2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { t } from "../i18n";
 import { cn, Spinner } from "../ui";
 
 /** An embedded document's least height, and the height of one not yet measured. Its most is
@@ -43,16 +43,16 @@ export function HTMLPreview({ url, name, embed }: { url: string; name: string; e
   const source = new URL(url, window.location.origin);
   source.searchParams.set("preview", "html");
   const info = /\/files\/[^/]+$/.test(source.pathname) ? `${source.pathname}/info` : "";
-  const [lost, setLost] = useState<"offline" | "gone">();
+  const [lost, setLost] = useState<Lost>();
   useEffect(() => {
     if (!info) return;
     const stop = new AbortController();
     void fetch(info, { cache: "no-store", signal: stop.signal }).then(
       (r) => {
-        void r.body?.cancel();
-        if (!r.ok) setLost(r.status === 409 ? "offline" : "gone");
+        if (r.ok) return void r.body?.cancel();
+        void lostWhy(r).then(setLost);
       },
-      () => stop.signal.aborted || setLost("offline"),
+      () => stop.signal.aborted || setLost("away"),
     );
     return () => stop.abort();
   }, [info]);
@@ -77,7 +77,7 @@ export function HTMLPreview({ url, name, embed }: { url: string; name: string; e
     return (
       <span role="status" className="flex min-h-24 w-full flex-col items-center justify-center gap-1.5 text-xs text-ink-4">
         <FileX2 size={16} aria-hidden />
-        {t(lost === "offline" ? "status.offline" : "msg.fileGone")}
+        {lostText(lost)}
       </span>
     );
   if (!embed)

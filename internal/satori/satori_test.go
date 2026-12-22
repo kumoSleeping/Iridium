@@ -20,6 +20,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/store/storetest"
@@ -352,11 +353,11 @@ func (f *fake) LinkFiles(string) []api.FileRef { return nil }
 
 func (f *fake) Tell(c Caller, method string, err error) error { return err }
 
-func (f *fake) Fault(err error) (int, string) {
+func (f *fake) Fault(err error) *fault.Kind {
 	if errors.Is(err, session.ErrNotFound) {
-		return 422, "no_such_session"
+		return fault.NoSuchSession
 	}
-	return 500, "internal"
+	return fault.Internal
 }
 
 // fakeSessions is the fake as the channels read the sessions.
@@ -467,9 +468,9 @@ func TestErrors(t *testing.T) {
 		{"app1", "app1", "u1", "nope.get", nil, 404, "no_such_api"},
 		{"app1", "app1", "u1", "guild.approve", nil, 404, "no_such_api"},
 		{"", "app1", "u1", "channel.get", nil, 403, "no_login"},
-		{"app1", "app2", "u1", "channel.get", nil, 403, "no_such_login"},
-		{"app1", "app1", "", "channel.get", nil, 403, "no_such_login"},
-		{"app1", "app1", "stranger", "channel.get", nil, 403, "no_such_login"},
+		{"app1", "app2", "u1", "channel.get", nil, 403, "login_mismatch"},
+		{"app1", "app1", "", "channel.get", nil, 403, "login_mismatch"},
+		{"app1", "app1", "stranger", "channel.get", nil, 403, "login_mismatch"},
 		{"app1", "app1", "u1", "channel.get", map[string]string{"channel_id": "nope"}, 422, "no_such_session"},
 		{"app1", "app1", "u1", "channel.get", map[string]string{}, 400, "bad_request"},
 		{"app1", "app1", "u1", "message.get", map[string]string{"channel_id": "c1", "message_id": "99.0"}, 422, "no_such_message"},

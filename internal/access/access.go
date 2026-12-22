@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Need is the right a refusal lacks (docs/access.md "拒绝"; kumo, 2026-12-15).
@@ -43,6 +44,9 @@ type Denied struct {
 	As    string // whom the caller acts as here: "kumo of Kumo-2 through its Link, with User"
 	Grant string // who can grant it, and where
 
+	// Kind: its cause in the register, where it is not no_permission alone.
+	Kind *fault.Kind
+
 	// Said: a refusal as another Iridium told it, whole (its own As and Grant in it).
 	Said string
 
@@ -74,6 +78,9 @@ func (d *Denied) Error() string {
 	}
 	return b.String()
 }
+
+// Fault is why, as the register has it: Kind, else no_permission.
+func (d *Denied) Fault() *fault.Kind { return cmp.Or(d.Kind, fault.NoPermission) }
 
 // Told reports whether d is told for a caller already (For), or another Iridium's (Said).
 func (d *Denied) Told() bool { return d.Said != "" || d.As != "" }

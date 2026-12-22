@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -22,23 +23,23 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	n, err := strconv.Atoi(q.Get("n"))
 	if err != nil {
-		fail(w, http.StatusBadRequest, "n: a picture's place among its result's")
+		refuse(w, fault.BadRequest, "n: a picture's place among its result's")
 		return
 	}
 	mime, data, err := s.ss.Image(r.Context(), r.PathValue("id"), q.Get("at"), n)
 	switch {
 	case errors.Is(err, session.ErrNoImage):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_image", err.Error())
+		refuse(w, fault.NoSuchImage, err.Error())
 		return
 	case errors.Is(err, session.ErrGone):
-		fail(w, http.StatusGone, err.Error())
+		refuse(w, fault.NoSuchImage.At(http.StatusGone), err.Error())
 		return
 	case errors.Is(err, session.ErrNotYet):
 		w.Header().Set("Retry-After", "1")
-		fail(w, http.StatusTooEarly, err.Error())
+		refuse(w, fault.NotYet, err.Error())
 		return
 	case errors.Is(err, session.ErrOffline):
-		fail(w, http.StatusConflict, err.Error())
+		refuse(w, fault.Offline, err.Error())
 		return
 	case err != nil:
 		s.error(w, r, err)

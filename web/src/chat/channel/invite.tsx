@@ -1,5 +1,6 @@
 // Invite agents from this node or a linked one. Each row opens a draft.
 // Only the Invite button submits the selected role, model and settings.
+import { faultText } from "../../faults";
 import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,7 +25,6 @@ import { farNode, isFar, nodeIn } from "../../node";
 import { isAgent } from "../../who";
 import { availableAgents, farKind, sharedKinds } from "../../agentkinds";
 import { useMembers } from "./gate";
-import { memberError } from "./key";
 import { Deeper, POPUP, usePages } from "./pages";
 import { autoIntendChoices, choicesQ, draftDefault, draftEffort, HERE, notePickedModel, pickedEffort, intendChoices, useRememberedModel, type At } from "../choices";
 import { ahead } from "../../prefetch";
@@ -128,7 +128,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
         after?.();
         return ms.members.find((m) => (m.session || isAgent(m.member)) && !before.has(m.member))?.member ?? "";
       },
-      (e) => (toast(memberError(e), { error: true, description: errText(e) }), null),
+      (e) => (toast(errText(e), { error: true }), null),
     );
     joining(id, name, p.finally(() => setBusy(null)));
     done?.();
@@ -450,7 +450,7 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
  *  own are, each with that Iridium's models and efforts beside it (Kind, asked of it: choicesQ
  *  with app and login). A role whose kind it does not share is drawn faint and not pressed. One
  *  added runs there and is a member here as an agent of this Iridium is, any number of times, each
- *  by its own name. Not connected, or too old to run them for this one (App.far): its state at the
+ *  by its own name. Not to be had now (App.far): why (App.why) at the
  *  head, its rows faint. */
 /** Left-aligned host/path bar shown when adding an agent (local tab or a linked node's tab):
  *  subtle read-only look at rest, clickable to open the file browser and change where the added
@@ -559,7 +559,7 @@ export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; 
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
   return (
     <>
-      {!app.far && <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3 select-none">{app.online ? t("far.old") : t("status.offline")}</div>}
+      {!app.far && <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3 select-none">{faultText(app.why) ?? t(app.online ? "code.node_sessions_down" : "code.node_offline")}</div>}
       <AgentLocationRow channel={id} app={app} done={done} />
       {roles.map((r, i) => (
         <RoleRow

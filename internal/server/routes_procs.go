@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/prochost"
 	"github.com/kumoSleeping/iridium/internal/procmon"
@@ -140,7 +140,7 @@ func (s *Server) procsAccess(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) requireProcs(w http.ResponseWriter) *prochost.Manager {
 	if s.Procs == nil {
-		fail(w, http.StatusServiceUnavailable, "managed process host unavailable")
+		refuse(w, fault.NoProcHost, "managed process host unavailable")
 		return nil
 	}
 	return s.Procs
@@ -172,13 +172,13 @@ func convertProcHistory(in []procmon.Sample) []api.ProcSample {
 
 func convertProcEntry(e prochost.Entry) api.ManagedProc {
 	return api.ManagedProc{
-		ID:        e.ID,
-		Name:      e.Name,
-		Kind:      string(e.Kind),
-		State:     e.State,
-		Unit:      e.Unit,
-		Dir:       e.Dir,
-		Version:   e.Version,
+		ID:              e.ID,
+		Name:            e.Name,
+		Kind:            string(e.Kind),
+		State:           e.State,
+		Unit:            e.Unit,
+		Dir:             e.Dir,
+		Version:         e.Version,
 		Argv:            e.Argv,
 		Cwd:             e.Cwd,
 		Env:             e.Env,
@@ -191,14 +191,14 @@ func convertProcEntry(e prochost.Entry) api.ManagedProc {
 		Port:            e.Port,
 		RestartRequired: e.RestartRequired,
 		PID:             e.PID,
-		ExitCode:  e.ExitCode,
-		Signal:    e.Signal,
-		StartedAt: e.StartedAt,
-		UpdatedAt: e.UpdatedAt,
-		Session:   e.Session,
-		Agent:     e.Agent,
-		Latest:    convertProcSample(e.Latest),
-		History:   convertProcHistory(e.History),
+		ExitCode:        e.ExitCode,
+		Signal:          e.Signal,
+		StartedAt:       e.StartedAt,
+		UpdatedAt:       e.UpdatedAt,
+		Session:         e.Session,
+		Agent:           e.Agent,
+		Latest:          convertProcSample(e.Latest),
+		History:         convertProcHistory(e.History),
 	}
 }
 
@@ -270,20 +270,20 @@ func (s *Server) procsCreate(w http.ResponseWriter, r *http.Request) {
 	// a half-created service behind.
 	if req.Mount != nil {
 		if req.Port < 1 || req.Port > 65535 {
-			fail(w, http.StatusBadRequest, "mount requires service port 1..65535")
+			refuse(w, fault.BadRequest, "mount requires service port 1..65535")
 			return
 		}
 		if _, err := validateWebPageAccess(req.Mount.Access); err != nil {
-			fail(w, http.StatusBadRequest, err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 			return
 		}
 		if g := strings.TrimSpace(req.Mount.Guild); g != "" {
 			if gid, err := strconv.ParseInt(g, 10, 64); err != nil || gid <= 0 {
-				fail(w, http.StatusBadRequest, "invalid guild id")
+				refuse(w, fault.BadRequest, "invalid guild id")
 				return
 			}
 		} else if strings.TrimSpace(req.Mount.Channel) == "" && c.session == "" {
-			fail(w, http.StatusBadRequest, "channel or guild is required for mount")
+			refuse(w, fault.BadRequest, "channel or guild is required for mount")
 			return
 		}
 	}
@@ -324,7 +324,7 @@ func (s *Server) procsCreate(w http.ResponseWriter, r *http.Request) {
 		Start:   req.Start,
 	})
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	mp := convertProcEntry(e)
@@ -341,24 +341,18 @@ func (s *Server) procsCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Mount != nil {
-		if code, msg, merr := s.mountProcWebPage(r, c, e, req.Mount); merr != nil {
+		if merr := s.mountProcWebPage(r, c, e, req.Mount); merr != nil {
 			if !existed {
 				_ = ph.DeleteService(r.Context(), e.ID)
 			}
 			s.error(w, r, merr)
-			return
-		} else if code != 0 {
-			if !existed {
-				_ = ph.DeleteService(r.Context(), e.ID)
-			}
-			fail(w, code, msg)
 			return
 		}
 	}
 	reply(w, http.StatusOK, mp)
 }
 
-func (s *Server) mountProcWebPage(r *http.Request, c caller, e prochost.Entry, m *api.ProcMount) (int, string, error) {
+func (s *Server) mountProcWebPage(r *http.Request, c caller, e prochost.Entry, m *api.ProcMount) error {
 	scope, target := "channel", strings.TrimSpace(m.Channel)
 	if g := strings.TrimSpace(m.Guild); g != "" {
 		scope, target = "guild", g
@@ -378,7 +372,7 @@ func (s *Server) mountProcWebPage(r *http.Request, c caller, e prochost.Entry, m
 			}
 		}
 	}
-	_, code, msg, err := s.upsertWebPage(r.Context(), c, api.WebPageUpsert{
+	_, err := s.upsertWebPage(r.Context(), c, api.WebPageUpsert{
 		ID:      existingID,
 		Channel: m.Channel,
 		Guild:   m.Guild,
@@ -388,7 +382,7 @@ func (s *Server) mountProcWebPage(r *http.Request, c caller, e prochost.Entry, m
 		Port:    e.Port,
 		Access:  m.Access,
 	})
-	return code, msg, err
+	return err
 }
 
 func (s *Server) procsPatch(w http.ResponseWriter, r *http.Request) {
@@ -454,7 +448,7 @@ func (s *Server) procsPatch(w http.ResponseWriter, r *http.Request) {
 		Port:    req.Port,
 	})
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, convertProcEntry(e))
@@ -467,7 +461,7 @@ func (s *Server) procsStart(w http.ResponseWriter, r *http.Request) {
 	}
 	e, err := ph.StartService(r.Context(), r.PathValue("id"))
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, convertProcEntry(e))
@@ -495,7 +489,7 @@ func (s *Server) procsStop(w http.ResponseWriter, r *http.Request) {
 	}
 	e, err := ph.StopService(r.Context(), id)
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, convertProcEntry(e))
@@ -508,7 +502,7 @@ func (s *Server) procsRestart(w http.ResponseWriter, r *http.Request) {
 	}
 	e, err := ph.RestartService(r.Context(), r.PathValue("id"))
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, convertProcEntry(e))
@@ -521,17 +515,17 @@ func (s *Server) procsDetect(w http.ResponseWriter, r *http.Request) {
 	}
 	cwd := strings.TrimSpace(req.Cwd)
 	if cwd == "" {
-		fail(w, http.StatusBadRequest, "cwd is required")
+		refuse(w, fault.BadRequest, "cwd is required")
 		return
 	}
 	hp, err := s.hostPath(callerOf(r), cwd)
 	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	items, err := prochost.Detect(hp)
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	out := make([]api.ProcDetectedStart, len(items))
@@ -560,7 +554,7 @@ func (s *Server) procsStdin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ph.SendStdin(r.Context(), r.PathValue("id"), req.Text); err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
@@ -581,13 +575,13 @@ func (s *Server) procsLogsStream(w http.ResponseWriter, r *http.Request) {
 	isSelf := id == "iridium"
 	if !isSelf {
 		if _, _, _, err := ph.Logs(id, 1, "all"); err != nil {
-			s.procErr(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		fail(w, http.StatusInternalServerError, "streaming unsupported")
+		refuse(w, fault.Internal, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -624,7 +618,7 @@ func (s *Server) procsLogs(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("tail"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
-			fail(w, http.StatusBadRequest, "invalid tail parameter")
+			refuse(w, fault.BadRequest, "invalid tail parameter")
 			return
 		}
 		tail = n
@@ -641,7 +635,7 @@ func (s *Server) procsLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	out, errLog, dir, err := ph.Logs(id, tail, stream)
 	if err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, api.ProcLogs{Out: out, Err: errLog, Dir: dir})
@@ -653,7 +647,7 @@ func (s *Server) procsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ph.DeleteService(r.Context(), r.PathValue("id")); err != nil {
-		s.procErr(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
@@ -678,19 +672,4 @@ func (s *Server) procsClearAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reply(w, http.StatusOK, api.ClearAgentsReply{OK: true, Stopped: stopped})
-}
-
-func (s *Server) procErr(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, prochost.ErrNotFound):
-		refuse(w, http.StatusNotFound, "no_such_proc", err.Error())
-	case errors.Is(err, prochost.ErrBadSpec):
-		fail(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, prochost.ErrReadOnly):
-		refuse(w, http.StatusConflict, "read_only_proc", err.Error())
-	case errors.Is(err, prochost.ErrStopTimeout):
-		fail(w, http.StatusGatewayTimeout, err.Error())
-	default:
-		s.error(w, r, err)
-	}
 }

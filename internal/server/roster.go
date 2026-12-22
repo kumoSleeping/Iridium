@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -84,12 +85,12 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if setMaster {
-			fail(w, 400, "a Link has no Master")
+			refuse(w, fault.BadRequest, "a Link has no Master")
 			return
 		}
 		l, ok := s.links.Outgoing(strings.TrimPrefix(m, "link:"))
 		if !ok || l.App == "" {
-			refuse(w, 422, "no_such_link", "no paired Link")
+			refuse(w, fault.NoSuchLink, "no paired Link")
 			return
 		}
 		target.node, target.link = l.App, &l
@@ -103,7 +104,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 		}
 	case m != store.Host:
 		if info, ok := s.gate().Endpoint(m); !ok || !s.isComputer(info) {
-			refuse(w, 422, "no_such_computer", "no such computer")
+			refuse(w, fault.NoSuchComputer, "no such computer")
 			return
 		}
 	}
@@ -152,7 +153,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.rosterLogin(target, user, true) && !(r.Method == http.MethodDelete && hasKey(target.Users, user)) {
-		refuse(w, 422, "no_such_login", "not a valid login for "+s.machineLabel(m))
+		refuse(w, fault.NoSuchLogin, "not a valid login for "+s.machineLabel(m))
 		return
 	}
 	var next *store.Access
@@ -373,11 +374,11 @@ func (s *Server) setMaster(w http.ResponseWriter, r *http.Request, c caller, t r
 		}
 	}
 	if who != "" && !s.rosterLogin(t, who, false) {
-		refuse(w, 422, "no_such_login", "name one login on the target node")
+		refuse(w, fault.NoSuchLogin, "name one login on the target node")
 		return
 	}
 	if who == "" {
-		fail(w, 400, "name a host login")
+		refuse(w, fault.BadRequest, "name a host login")
 		return
 	}
 	if err := s.st.SetHostMaster(who); err != nil {
@@ -404,7 +405,7 @@ func (s *Server) transferMaster(w http.ResponseWriter, r *http.Request, c caller
 		}
 	}
 	if !s.rosterLogin(t, who, false) {
-		refuse(w, 422, "no_such_login", "name one login of this node")
+		refuse(w, fault.NoSuchLogin, "name one login of this node")
 		return
 	}
 	var err error

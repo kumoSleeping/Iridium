@@ -9,10 +9,9 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { ChannelMembers, Trigger } from "../../api/types.gen";
 import { t } from "../../i18n";
-import { toast } from "../../toast";
+import { errText, toast } from "../../toast";
 import { cn, IconKey, MenuPortal, MENU_ITEM } from "../../ui";
 import { useMembers } from "./gate";
-import { memberError } from "./key";
 import { triggerWords, useRecvGroups, useRecvName, type RecvOption } from "./recv";
 import { dailyCron, triggerLine } from "./scripts";
 import { agentOfRecord } from "../../who";
@@ -38,7 +37,7 @@ export function OnSection({ channel, session }: { channel: string; session: stri
         qc.setQueryData<ChannelMembers>(["members", channel], ms);
         if (ms.warn?.length) toast(t("on.loop"), { description: ms.warn.join("\n") });
       },
-      (e) => (was && qc.setQueryData<ChannelMembers>(["members", channel], was), toast(t("err.action"), { error: true, description: memberError(e) })),
+      (e) => (was && qc.setQueryData<ChannelMembers>(["members", channel], was), toast(t("err.action"), { error: true, description: errText(e) })),
     );
   };
   const add = (tr: Trigger) => (setTyping(null), save([...on, tr]));

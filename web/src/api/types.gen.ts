@@ -1018,6 +1018,11 @@ export interface App {
    * each a role or a kind of agent of its own.
    */
   far?: boolean;
+  /**
+   * Why: not Far, the registered cause (internal/fault, its code): node_offline,
+   * node_sessions_down, peer_old, not_shared…
+   */
+  why?: string;
   shares?: string[];
   /**
    * Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);

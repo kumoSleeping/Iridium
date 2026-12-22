@@ -10,6 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/installer"
 )
 
@@ -75,18 +76,18 @@ func (s *Server) programAction(w http.ResponseWriter, r *http.Request) {
 	addonAction := req.Action == "addon-install" || req.Action == "addon-remove"
 	if addonAction {
 		if !installer.SupportsAddon(req.Agent, req.Addon) {
-			fail(w, 400, "unknown addon")
+			refuse(w, fault.BadRequest, "unknown addon")
 			return
 		}
 	} else if req.Addon != "" || !installer.Valid(req.Agent) || !slices.Contains([]string{"check", "upgrade", "reinstall", "install", "uninstall"}, req.Action) {
-		fail(w, 400, "unknown program or action")
+		refuse(w, fault.BadRequest, "unknown program or action")
 		return
 	}
 	p := &s.programs
 	p.mu.Lock()
 	if p.rows[req.Agent].Running != "" {
 		p.mu.Unlock()
-		fail(w, 409, "operation in progress")
+		refuse(w, fault.Busy, "operation in progress")
 		return
 	}
 	row := s.startProgramLocked(req)

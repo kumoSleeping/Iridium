@@ -4,6 +4,7 @@
 // 停用/启用, 编辑, 删除 asked again in place; what a run gave; its latest runs, sliding open); the
 // editor (名称, 介绍, 头像, 命令, 触发), a new one from a template first (唤醒词, 定时提醒, 空白).
 // Opened from a script's face beside what it said, and from the members' list (top.tsx).
+import { faultOf } from "../../faults";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -165,7 +166,7 @@ function ScriptPages({ channel, start, done }: { channel: string; start: ScriptP
 /** A refusal of the server's in the page's words. */
 function why(e: unknown): string {
   if (e instanceof ApiError) {
-    const k = scriptRefusal(e.status, e.message);
+    const k = scriptRefusal(faultOf(e), e.message);
     if (k) return t(`script.why.${k}` as Parameters<typeof t>[0]);
   }
   return errText(e);

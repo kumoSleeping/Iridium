@@ -9,18 +9,19 @@ package harness
 
 import (
 	"context"
-	"errors"
+	"net/http"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // The core's errors, as a channel says them: the session layer's are these.
 var (
-	ErrBadRequest   = errors.New("bad request")
-	ErrOffline      = errors.New("the machine is not connected")
-	ErrNotInstalled = errors.New("agent not installed")
-	ErrGone         = errors.New("no longer there")
+	ErrBadRequest   = fault.New(fault.BadRequest, "bad request")
+	ErrOffline      = fault.New(fault.Offline, "the machine is not connected")
+	ErrNotInstalled = fault.New(fault.NotInstalled, "agent not installed")
+	ErrGone         = fault.New(fault.NoSuchImage.At(http.StatusGone), "no longer there")
 )
 
 // Ref is a session as a channel sees it.

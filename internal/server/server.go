@@ -26,6 +26,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -45,7 +46,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/term"
-	"github.com/kumoSleeping/iridium/internal/transcript"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/voice"
 	"github.com/kumoSleeping/iridium/internal/webapp"
@@ -240,7 +240,7 @@ type Server struct {
 	stopList func()
 	listWG   sync.WaitGroup // list and side subscriptions, including an in-flight side refresh
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
-	links      *serverlink.Manager
+	links       *serverlink.Manager
 	offersCache installedOffersCache
 	// peerCore: the core as webHandler made it, which serves another Iridium's requests on its
 	// connection with this one (ServePeer).
@@ -938,7 +938,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // errFiles wraps what the files service refused of a message's attachments.
-var errFiles = errors.New("attachments")
+var errFiles = fault.New(fault.BadRequest, "attachments")
 
 type fileErr struct{ err error }
 
@@ -1093,7 +1093,7 @@ func (s *Server) stopTask(w http.ResponseWriter, r *http.Request) {
 	s.logf("server: %s: task %s stop asked", id, r.PathValue("task"))
 	err := s.ss.StopTask(ctx, id, r.PathValue("task"))
 	if errors.Is(err, session.ErrBadRequest) {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	s.done(w, r, err)
@@ -1363,60 +1363,23 @@ func (s *Server) done(w http.ResponseWriter, r *http.Request, err error) {
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// fault answers with err, knowing the errors of the session settings and the queue; the
-// rest as s.error does.
-func (s *Server) fault(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, session.ErrBadRequest):
-		fail(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrNoInput):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_input", err.Error())
-	case errors.Is(err, session.ErrGone):
-		fail(w, http.StatusGone, err.Error())
-	default:
-		s.error(w, r, err)
-	}
-}
-
+// error answers with err by its registered cause (fault.Of), the one way every route tells one. One
+// with none is a 500 "internal", logged: register its cause where it is made (docs/faults.md).
 func (s *Server) error(w http.ResponseWriter, r *http.Request, err error) {
-	if placeError(w, err) {
-		return
-	}
 	err = s.told(r, err)
-	switch {
-	case errors.Is(err, store.ErrNickTaken):
-		refuse(w, http.StatusConflict, "nick_taken", err.Error())
-	case errors.Is(err, errRoleAmbiguous):
-		refuse(w, http.StatusConflict, "role_ambiguous", err.Error())
-	case errors.Is(err, session.ErrNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_session", err.Error())
-	case errors.Is(err, transcript.ErrNoBlock):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_message", err.Error())
-	case errors.Is(err, channel.ErrChannel):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_channel", "a session is no channel; speak in a channel it is a member of")
-	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent), errors.Is(err, session.ErrFolderGone):
-		fail(w, http.StatusConflict, err.Error())
-	case errors.Is(err, context.DeadlineExceeded):
-		fail(w, http.StatusGatewayTimeout, "the agent did not answer in time")
-	case errors.Is(err, errBypassMode):
-		refuse(w, http.StatusForbidden, "bypass_mode", err.Error())
-	case errors.Is(err, errLoginNeeded):
-		refuse(w, http.StatusForbidden, "login_needed", err.Error())
-	case access.IsDenied(err):
-		refuse(w, http.StatusForbidden, deniedCode(err), err.Error())
-	case errors.Is(err, session.ErrBadRequest), errors.Is(err, session.ErrColor):
-		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
-	default:
-		s.logf("server: %v", err)
-		fail(w, http.StatusInternalServerError, err.Error())
+	k := fault.Of(err)
+	if k == nil || k.Is(fault.Internal) {
+		s.logf("server: %s %s: %v", r.Method, r.URL.Path, err)
+		k = fault.Internal
 	}
+	refuse(w, k, err.Error())
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		fail(w, http.StatusBadRequest, "bad request body: "+err.Error())
+		refuse(w, fault.BadRequest, "bad request body: "+err.Error())
 		return false
 	}
 	return true
@@ -1429,12 +1392,13 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func fail(w http.ResponseWriter, status int, msg string) { reply(w, status, api.Error{Message: msg}) }
-
-// refuse answers a refusal with its code (decision 8): 403 for what the caller may not do now,
-// 422 for what is not there or not right (decision 28).
-func refuse(w http.ResponseWriter, status int, code, msg string) {
-	reply(w, status, api.Error{Code: code, Message: msg})
+// refuse answers a refusal by its registered cause: its code and status (decision 8, decision 28),
+// msg the detail of this one. No code or status is written anywhere else.
+func refuse(w http.ResponseWriter, k *fault.Kind, msg string) {
+	if k.Is(fault.NodeUpdating) {
+		w.Header().Set("Retry-After", "1")
+	}
+	reply(w, k.Status, api.Error{Code: k.Code, Message: msg})
 }
 
 func (s *Server) matchLocalExec(tok string) bool {
@@ -1479,7 +1443,7 @@ func (s *Server) execRename(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) execConnect(w http.ResponseWriter, r *http.Request) {
 	if s.Remote == nil {
-		refuse(w, http.StatusUnprocessableEntity, "not_here", "no executors here")
+		refuse(w, fault.NotHere, "no executors here")
 		return
 	}
 	c := callerOf(r)
@@ -1491,7 +1455,7 @@ func (s *Server) execConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Login != "" || c.Host() || c.socket || c.session != "" {
-		refuse(w, http.StatusForbidden, "no_permission", "an executor connects to "+s.ownName()+" with a TOKEN")
+		refuse(w, fault.NoPermission, "an executor connects to "+s.ownName()+" with a TOKEN")
 		return
 	}
 	s.Remote.Serve(w, r, c.App, c.Name)

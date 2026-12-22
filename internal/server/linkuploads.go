@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/files"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
 // Files sent into another Iridium's channel (docs/link.md "附件"): an upload into "<node>/<ch>" is
@@ -115,7 +116,7 @@ func (s *Server) forwardNodeUpload(w http.ResponseWriter, r *http.Request, app, 
 	as := s.linkLogin(c, app)
 	resp, err := s.linkc.Send(r.Context(), id, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		placeError(w, s.offlineErr(app))
+		placeError(w, s.nodeDown(app))
 		return
 	}
 	if err != nil {
@@ -125,7 +126,7 @@ func (s *Server) forwardNodeUpload(w http.ResponseWriter, r *http.Request, app, 
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		placeError(w, errOffline)
+		s.error(w, r, fmt.Errorf("%w: %w", sessions.ErrUnanswered, err))
 		return
 	}
 	if rewriteUpload && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusConflict) {
@@ -324,7 +325,7 @@ func (s *Server) uploadThere(ctx context.Context, id, app string, as serverlink.
 		}
 		resp, err := s.linkc.Send(ctx, id, &as, req)
 		if errors.Is(err, serverlink.ErrOffline) {
-			return s.offlineErr(app)
+			return s.nodeDown(app)
 		}
 		if err != nil {
 			return err

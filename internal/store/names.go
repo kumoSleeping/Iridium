@@ -9,12 +9,13 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
 // ErrNickTaken rejects an explicit choice of a name already in use.
-var ErrNickTaken = errors.New("name already in use")
+var ErrNickTaken = fault.New(fault.NickTaken, "name already in use")
 
 // ActiveName is a local login, an active agent's name or its explicit channel nickname.
 type ActiveName struct {

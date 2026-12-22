@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 
 	"context"
@@ -348,15 +349,15 @@ type Machine struct {
 	hub *Hub
 	id  string
 
-	mu     sync.Mutex
-	name   string
-	conn   *wire.Conn
-	hello  *wire.Hello
-	relays map[string]*relay   // by unit
-	runs    map[string]*Run         // command lines running there (run), by ID
-	terms   map[string]TermSink     // who hears of each terminal there, by its ID
-	cuSinks map[string]chan []byte  // live preview frame streams (cu.frame), by stream ID
-	change  chan struct{}           // closed and replaced when the connection comes or goes
+	mu      sync.Mutex
+	name    string
+	conn    *wire.Conn
+	hello   *wire.Hello
+	relays  map[string]*relay      // by unit
+	runs    map[string]*Run        // command lines running there (run), by ID
+	terms   map[string]TermSink    // who hears of each terminal there, by its ID
+	cuSinks map[string]chan []byte // live preview frame streams (cu.frame), by stream ID
+	change  chan struct{}          // closed and replaced when the connection comes or goes
 	// local: it is on this computer (ServeLocal); localExec: connected via
 	// the local loopback credential file; hostAgents: its agents then.
 	local      bool
@@ -834,10 +835,10 @@ func (m *Machine) event(name string, params json.RawMessage) {
 	}
 }
 
-var errStopped = errors.New("relay stopped")
+var errStopped = errors.New("relay stopped") // internal: the relay ends
 
 // ErrNoGrant: the executor takes no grant (an older one): what it may do is set where it runs.
-var ErrNoGrant = errors.New("that computer takes no grant from here: its owner restarts it with --shell or --roots")
+var ErrNoGrant = fault.New(fault.NoGrant, "that computer takes no grant from here: its owner restarts it with --shell or --roots")
 
 // Grant asks the executor for p (wire.GrantParams): it asks the person at its terminal for
 // anything wider, so it may take as long as they do. Allowed, its hello says what it has now and

@@ -19,6 +19,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cmdline"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -32,11 +33,11 @@ import (
 // that speaks it (wire.CapRun), else such a holder.
 
 var (
-	ErrNoShell = errors.New("command lines do not run on that machine")
-	ErrNoRun   = errors.New("no such run")
+	ErrNoShell = fault.New(fault.NoShell, "command lines do not run on that machine")
+	ErrNoRun   = fault.New(fault.NoSuchRun, "no such run")
 	// ErrNoPS: a PowerShell line asked of a Windows computer whose Iridium is from before ir ps
 	// (no wire.CapRunPS): it would run it by cmd.exe.
-	ErrNoPS = errors.New("its Iridium is older: no PowerShell lines")
+	ErrNoPS = fault.New(fault.PSUnsupported, "its Iridium is older: no PowerShell lines")
 )
 
 // shellKeep: how long an ended run's output stays to be read.

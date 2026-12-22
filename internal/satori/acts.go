@@ -3,12 +3,12 @@ package satori
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"strconv"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	channel_ "github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -111,7 +111,7 @@ func (s *Service) withReactions(c Caller, ch string, ms []Message) {
 // own says who took it back, and message-deleted is told.
 func (s *Service) recall(c Caller, st *api.SessionState, m channel_.Message, acts Acts) error {
 	if !channel_.Recallable(m) {
-		return refuse(http.StatusUnprocessableEntity, "no_such_message", channel_.ErrNotWords.Error())
+		return refuse(fault.NoSuchMessage, channel_.ErrNotWords.Error())
 	}
 	who, err := acts.Actor(c, st.ID)
 	if err != nil {
@@ -167,7 +167,7 @@ func (s *Service) reactionTarget(c Caller, body []byte, mustAct bool) (reactionR
 	}
 	acts, ok := s.b.(Acts)
 	if !ok || s.log == nil {
-		return req, nil, channel_.Message{}, User{}, nil, refuse(http.StatusNotFound, "no_such_api", "no reactions here")
+		return req, nil, channel_.Message{}, User{}, nil, refuse(fault.NoSuchAPI, "no reactions here")
 	}
 	if req.MessageID == "" {
 		return req, nil, channel_.Message{}, User{}, nil, bad("message_id")

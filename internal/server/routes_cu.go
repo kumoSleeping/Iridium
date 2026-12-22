@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/cuhost"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -60,11 +61,11 @@ func (s *Server) injectImage(w http.ResponseWriter, r *http.Request) {
 	}
 	var req api.InjectImages
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<20)).Decode(&req); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	if len(req.Images) == 0 || len(req.Images) > 8 {
-		fail(w, http.StatusBadRequest, "inject-image expects 1..8 images")
+		refuse(w, fault.BadRequest, "inject-image expects 1..8 images")
 		return
 	}
 	const maxTotalBytes = 16 << 20
@@ -76,17 +77,17 @@ func (s *Server) injectImage(w http.ResponseWriter, r *http.Request) {
 			mime = "image/jpeg"
 		}
 		if !allowedInjectMIME[mime] {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("image %d: unsupported mimeType %q", i, im.MIME))
+			refuse(w, fault.BadRequest, fmt.Sprintf("image %d: unsupported mimeType %q", i, im.MIME))
 			return
 		}
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(im.Data))
 		if err != nil || len(raw) == 0 {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("image %d: invalid base64 image data", i))
+			refuse(w, fault.BadRequest, fmt.Sprintf("image %d: invalid base64 image data", i))
 			return
 		}
 		total += len(raw)
 		if total > maxTotalBytes {
-			fail(w, http.StatusBadRequest, "inject-image payload exceeds 16 MiB")
+			refuse(w, fault.BadRequest, "inject-image payload exceeds 16 MiB")
 			return
 		}
 		imgs = append(imgs, agent.Image{MediaType: mime, Data: raw})
@@ -149,7 +150,7 @@ func (s *Server) cuRun(w http.ResponseWriter, r *http.Request) {
 		req.Computer = at.ID
 		setJSON(r, req)
 		if !s.toCaller(w, r) {
-			placeError(w, errOffline)
+			placeError(w, s.callerDown(callerOf(r)))
 		}
 	case placeNode:
 		if err := s.mayReachNode(c, at.ID); err != nil {
@@ -220,11 +221,11 @@ func cuSession(c caller, name string) [sha256.Size]byte {
 
 func (s *Server) cuRemoteComputer(w http.ResponseWriter, r *http.Request, c caller, compID string, mc *remote.Machine, req api.CURun) {
 	if strings.TrimSpace(req.Script) == "" {
-		fail(w, http.StatusBadRequest, "empty cu script")
+		refuse(w, fault.BadRequest, "empty cu script")
 		return
 	}
 	if req.MaxWidth < 0 || req.Quality < 0 || req.Quality > 100 {
-		fail(w, http.StatusBadRequest, "maxWidth must be non-negative and quality must be 1..100 (0 for default)")
+		refuse(w, fault.BadRequest, "maxWidth must be non-negative and quality must be 1..100 (0 for default)")
 		return
 	}
 	run := req
@@ -236,16 +237,16 @@ func (s *Server) cuRemoteComputer(w http.ResponseWriter, r *http.Request, c call
 		placeError(w, errOffline)
 		return
 	case wire.IsCode(err, wire.CodeFailed):
-		refuse(w, http.StatusConflict, "cu_busy", err.Error())
+		refuse(w, fault.CUBusy, err.Error())
 		return
 	case wire.IsCode(err, wire.CodeDenied):
-		refuse(w, http.StatusForbidden, "cu_denied", err.Error())
+		refuse(w, fault.CUDenied, err.Error())
 		return
 	case wire.IsCode(err, wire.CodeUnsupported):
 		s.cuUnsupportedComputer(w, c)
 		return
 	default:
-		fail(w, http.StatusBadRequest, s.MaskText(err.Error()))
+		refuse(w, fault.BadRequest, s.MaskText(err.Error()))
 		return
 	}
 	result.Text = s.MaskText(result.Text)
@@ -305,7 +306,7 @@ func (s *Server) cuHostsHint(c caller) string {
 
 func (s *Server) cuUnsupportedComputer(w http.ResponseWriter, c caller) {
 	msg := "cu requires a Link host (host@<node>), a computer connection with Computer Use enabled (<name>@<node>), or a supported local host; plain Lite Bash connections without Computer Use are not supported. " + s.cuHostsHint(c)
-	refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
+	refuse(w, fault.CUNotSupported, msg)
 }
 
 type cuHost struct {
@@ -322,23 +323,23 @@ func (h *cuHost) usable() bool { return h.host != nil && h.host.Usable() }
 
 func (s *Server) cuLocal(w http.ResponseWriter, r *http.Request, c caller, req api.CURun) {
 	if strings.TrimSpace(req.Script) == "" {
-		fail(w, http.StatusBadRequest, "empty cu script")
+		refuse(w, fault.BadRequest, "empty cu script")
 		return
 	}
 	if req.MaxWidth < 0 || req.Quality < 0 || req.Quality > 100 {
-		fail(w, http.StatusBadRequest, "maxWidth must be non-negative and quality must be 1..100 (0 for default)")
+		refuse(w, fault.BadRequest, "maxWidth must be non-negative and quality must be 1..100 (0 for default)")
 		return
 	}
 	if !s.cu.usable() {
 		msg := "native cu requires macOS, Windows, or Linux with DISPLAY set to an X11/VNC session (this host runs " + runtime.GOOS + "); plain Lite Bash connections are not supported, use a supported Link host (host@<node>) or Computer Use connection. " + s.cuHostsHint(c)
-		refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
+		refuse(w, fault.CUNotSupported, msg)
 		return
 	}
 	key := cuSession(c, req.Session)
 	dir := filepath.Join(s.listenConfig().StatePath(), "cu", fmt.Sprintf("%x", key))
 	result, err := s.cu.host.Run(r.Context(), key, dir, req)
 	if errors.Is(err, cuhost.ErrBusy) {
-		refuse(w, http.StatusConflict, "cu_busy", err.Error())
+		refuse(w, fault.CUBusy, err.Error())
 		return
 	}
 	if errors.Is(err, cuhost.ErrDisabled) {
@@ -346,7 +347,7 @@ func (s *Server) cuLocal(w http.ResponseWriter, r *http.Request, c caller, req a
 		return
 	}
 	if err != nil {
-		fail(w, http.StatusBadRequest, s.MaskText(err.Error()))
+		refuse(w, fault.BadRequest, s.MaskText(err.Error()))
 		return
 	}
 	result.Text = s.MaskText(result.Text)
@@ -383,7 +384,7 @@ func (s *Server) cuInput(w http.ResponseWriter, r *http.Request) {
 		req.Computer = at.ID
 		setJSON(r, req)
 		if !s.toCaller(w, r) {
-			placeError(w, errOffline)
+			placeError(w, s.callerDown(callerOf(r)))
 		}
 	case placeNode:
 		if err := s.mayReachNode(c, at.ID); err != nil {
@@ -427,16 +428,16 @@ func (s *Server) cuInput(w http.ResponseWriter, r *http.Request) {
 			placeError(w, errOffline)
 			return
 		case wire.IsCode(err, wire.CodeFailed):
-			refuse(w, http.StatusConflict, "cu_busy", err.Error())
+			refuse(w, fault.CUBusy, err.Error())
 			return
 		case wire.IsCode(err, wire.CodeDenied):
-			refuse(w, http.StatusForbidden, "cu_denied", err.Error())
+			refuse(w, fault.CUDenied, err.Error())
 			return
 		case wire.IsCode(err, wire.CodeUnsupported):
 			s.cuUnsupportedComputer(w, c)
 			return
 		default:
-			fail(w, http.StatusBadRequest, s.MaskText(err.Error()))
+			refuse(w, fault.BadRequest, s.MaskText(err.Error()))
 			return
 		}
 		if c.session != "" {
@@ -450,17 +451,17 @@ func (s *Server) cuInput(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.TrimSpace(req.Kind) == "" {
-			fail(w, http.StatusBadRequest, "missing cu input kind")
+			refuse(w, fault.BadRequest, "missing cu input kind")
 			return
 		}
 		if !s.cu.usable() {
 			msg := "native cu requires macOS, Windows, or Linux with DISPLAY set to an X11/VNC session (this host runs " + runtime.GOOS + "). " + s.cuHostsHint(c)
-			refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
+			refuse(w, fault.CUNotSupported, msg)
 			return
 		}
 		result, err := s.cu.host.Input(r.Context(), req)
 		if errors.Is(err, cuhost.ErrBusy) {
-			refuse(w, http.StatusConflict, "cu_busy", err.Error())
+			refuse(w, fault.CUBusy, err.Error())
 			return
 		}
 		if errors.Is(err, cuhost.ErrDisabled) {
@@ -468,7 +469,7 @@ func (s *Server) cuInput(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			fail(w, http.StatusBadRequest, s.MaskText(err.Error()))
+			refuse(w, fault.BadRequest, s.MaskText(err.Error()))
 			return
 		}
 		if c.session != "" {

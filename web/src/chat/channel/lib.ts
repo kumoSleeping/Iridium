@@ -68,7 +68,7 @@ export type ScriptDone = "add" | "remove" | "enabled" | "disabled" | "changed" |
 
 /** The line's words by event (i18n: channel.event.*), their slots in braces: {nick} {from}
  *  {recv} {people} {seq} {reason} {by} {script} {old}; reasons: the server's usual reasons (余额不足…) in them. */
-export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "approvers" | "everyone" | "added" | "removed" | "undelivered" | "undeliveredPeerOld" | "undeliveredHereOld" | "stopped" | "silent" | "silentWhy" | "silentStopped" | "by" | "sep", string> & {
+export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "wake" | "approvers" | "everyone" | "added" | "removed" | "undelivered" | "undeliveredWhy" | "stopped" | "silent" | "silentWhy" | "silentStopped" | "by" | "sep", string> & {
   /** One joined, said with who brought it in ({by}). */
   joinBy?: string;
   /** One left by itself, rather than removed by another. */
@@ -76,6 +76,8 @@ export type EventWords = Record<"join" | "leave" | "rename" | "recv" | "on" | "w
   /** A script added, removed, turned on or off, changed, renamed: each with who did it in its words. */
   script?: Record<ScriptDone, string>;
   reasons?: Record<string, string>;
+  /** The words of a registered cause (faults.ts), for {reason} of one undelivered. */
+  cause?: (code: string) => string | undefined;
   /** A card changed: a member's, the channel's; each with who did it in its words, and without. */
   profile?: string;
   profileChannel?: string;
@@ -154,10 +156,11 @@ export function eventParts(e: ChEvent, w: EventWords, by?: string, byID?: string
     case "stopped":
       out = fill(w[e.type]);
       break;
-    case "undelivered":
-      // Why where its Iridium and this one refused each other as of their versions.
-      out = fill(e.reason === "peer_old" ? w.undeliveredPeerOld : e.reason === "here_old" ? w.undeliveredHereOld : w.undelivered);
+    case "undelivered": {
+      const why = e.reason && w.cause?.(e.reason);
+      out = fill(why ? w.undeliveredWhy.replace("{reason}", why) : w.undelivered);
       break;
+    }
     case "silent":
       out = fill(e.reason === "stopped" ? w.silentStopped : e.reason ? w.silentWhy : w.silent);
       break;

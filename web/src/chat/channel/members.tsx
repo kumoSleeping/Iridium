@@ -38,7 +38,6 @@ import { useFacePop } from "../facepop";
 import { cardAhead, cardQ, prefetchEdit, profileQ, useMembers } from "./gate";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
-import { memberError } from "./key";
 import { callOf, validNick, type AgentRow } from "./lib";
 import { agentOfRecord, canOf, isAgent, localSession, otherOf, recordOf, who, type Can } from "../../who";
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
@@ -77,7 +76,7 @@ function setMemberOn(qc: QueryClient, channel: string, member: string, on: Trigg
     },
     (e) => {
       if (wakeSeq.get(key) === seq && was) qc.setQueryData<ChannelMembers>(["members", channel], was);
-      toast(t("err.action"), { error: true, description: memberError(e) });
+      toast(t("err.action"), { error: true, description: errText(e) });
     },
   );
 }
@@ -251,7 +250,7 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
       await save({ avatar: v });
       setPicture(undefined);
     } catch (e) {
-      toast(t("me.avatar"), { error: true, description: memberError(e) });
+      toast(t("me.avatar"), { error: true, description: errText(e) });
     } finally {
       setSavingAvatar(false);
     }
@@ -315,7 +314,7 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
   if (editable && picture) {
     return (
       <div className="g-slide p-3.5">
-        <Crop src={picture} onCancel={() => setPicture(undefined)} onDone={(blob) => void asDataURL(blob).then(saveAvatar, (e) => toast(t("me.avatar"), { error: true, description: memberError(e) }))} />
+        <Crop src={picture} onCancel={() => setPicture(undefined)} onDone={(blob) => void asDataURL(blob).then(saveAvatar, (e) => toast(t("me.avatar"), { error: true, description: errText(e) }))} />
       </div>
     );
   }
@@ -372,7 +371,7 @@ export function AgentCard({ channel, a, can = canOf(a), call, record, may, done 
               allowEmpty
               validate={(v) => (v && !validNick(v) ? t("channel.nickBad") : "")}
               save={(next) => save({ name: next })}
-              explain={memberError}
+              explain={errText}
             />
           ) : (
             <Marked color={color} wrap>
@@ -698,7 +697,7 @@ function Items({ channel, a, s, may, call, record, ask, done }: Parameters<typeo
     if (was) qc.setQueryData<ChannelMembers>(["members", channel], { ...was, members: was.members.map((m) => (m.member === a.member ? { ...m, approvers } : m)) });
     void api.patchMember(channel, a.member, { approvers }).then(
       (ms) => membersNow(ms),
-      (e) => (was && qc.setQueryData<ChannelMembers>(["members", channel], was), toast(t("err.action"), { error: true, description: memberError(e) })),
+      (e) => (was && qc.setQueryData<ChannelMembers>(["members", channel], was), toast(t("err.action"), { error: true, description: errText(e) })),
     );
   };
   // Each after a frame: the menu shuts first, and what opens is not shut with it.
@@ -880,7 +879,7 @@ export function RemoveAsk({ channel, member, nick, anchor, open, onOpenChange }:
       else qc.setQueryData<ChannelMembers>(["members", channel], ms);
       done();
     } catch (e) {
-      toast(t("err.action"), { error: true, description: memberError(e) });
+      toast(t("err.action"), { error: true, description: errText(e) });
     } finally {
       setBusy("");
     }

@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -56,7 +56,7 @@ func (m *Manager) HoldDir(unit string) string {
 
 // ErrOtherComputer: the session ran at another computer, by an Iridium before this one: its
 // record stays, its agent is not started again.
-var ErrOtherComputer = errors.New("this session ran at another computer; agents run on Iridium's own computer now")
+var ErrOtherComputer = fault.New(fault.OtherComputer, "this session ran at another computer; agents run on Iridium's own computer now")
 
 // viaMachine is the local executor currently running a local session's proc; nil for OS launcher.
 func (h *Hosted) viaMachine() *remote.Machine {

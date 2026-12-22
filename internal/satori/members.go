@@ -2,11 +2,11 @@ package satori
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"time"
 
 	channel_ "github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
@@ -104,7 +104,7 @@ func (s *Service) guildMemberGet(ctx context.Context, c Caller, body []byte) (an
 	if id, ok := s.sessionOf(req.UserID); ok && req.Data.ChannelID == "" {
 		st, err := s.session(c, id)
 		if err != nil || st.Channel || s.guildOf(st.Session).ID != g {
-			return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no member "+req.UserID)
+			return nil, refuse(fault.NoSuchUser, "no member "+req.UserID)
 		}
 		u := s.agentOf(st.ID)
 		return GuildMember{User: u, JoinedAt: st.CreatedAt}, nil
@@ -118,7 +118,7 @@ func (s *Service) guildMemberGet(ctx context.Context, c Caller, body []byte) (an
 			return m, nil
 		}
 	}
-	return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no member "+req.UserID)
+	return nil, refuse(fault.NoSuchUser, "no member "+req.UserID)
 }
 
 // guildOfRequest is the guild a members request names: guild_id (self: the caller's), which c
@@ -132,7 +132,7 @@ func (s *Service) guildOfRequest(c Caller, guild, channel string) (string, error
 		return "", bad("guild_id")
 	}
 	if !s.guildThere(c, g) {
-		return "", refuse(http.StatusUnprocessableEntity, "no_such_guild", "no guild "+g)
+		return "", refuse(fault.NoSuchGuild, "no guild "+g)
 	}
 	return g, nil
 }

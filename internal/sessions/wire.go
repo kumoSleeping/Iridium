@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -93,15 +94,15 @@ var HelloWait = 30 * time.Second
 // ErrPeerOld: the other Iridium is older than this one: its hello says no version of what the
 // connection carries (Wire), or an older one. It is refused as it connects, never served by
 // halves; said with both versions (greeting), never with a release's, which may not be one.
-var ErrPeerOld = errors.New("the other Iridium is older than this one: upgrade it to link with this one")
+var ErrPeerOld = fault.New(fault.PeerOld, "the other Iridium is older than this one: upgrade it to link with this one")
 
 // ErrHereOld: this Iridium is older than the other one, which refused it as ErrPeerOld (its
 // connection closed, the reason saying so: WS.Read).
-var ErrHereOld = errors.New("this Iridium is older than the other one: upgrade it to link with that one")
+var ErrHereOld = fault.New(fault.HereOld, "this Iridium is older than the other one: upgrade it to link with that one")
 
 // ErrRenamed: the other Iridium's app here was renamed to its node ID as it said it (Hello.Node):
 // the connection ends, and is made again by that ID.
-var ErrRenamed = errors.New("the other Iridium's app here renamed to its node ID: connecting again")
+var ErrRenamed = errors.New("the other Iridium's app here renamed to its node ID: connecting again") // internal: it connects again
 
 // greeting is what hello, the other's, says of it: ErrPeerOld where it is of an older Iridium
 // (Wire; one of WireNow has all the rest: its node ID, what it gives or takes).
@@ -146,6 +147,8 @@ const TakesLinks = "links"
 type Err struct {
 	Code string `json:"code"`
 	Text string `json:"text"`
+	// Fault: its registered cause (fault.Kind.Code), finer than Code; none from an older Iridium.
+	Fault string `json:"fault,omitempty"`
 }
 
 const (
@@ -201,10 +204,23 @@ func errOf(err error) *Err {
 	case errors.Is(err, session.ErrBadRequest):
 		code = codeBad
 	}
-	return &Err{Code: code, Text: err.Error()}
+	e := &Err{Code: code, Text: err.Error()}
+	if k := fault.Of(err); k != nil {
+		e.Fault = k.Code
+	}
+	return e
 }
 
+// err is e as an error of this Iridium's own: what Code stands for (errors.Is), and its cause.
 func (e *Err) err() error {
+	err := e.base()
+	if k := fault.Find(e.Fault); k != nil && !k.Is(fault.Of(err)) {
+		return fault.As(k, err)
+	}
+	return err
+}
+
+func (e *Err) base() error {
 	switch e.Code {
 	case codeNoDefault:
 		return agent.ErrNoDefaultModel
@@ -242,12 +258,15 @@ func (e *Err) err() error {
 
 var (
 	// ErrOffline: the Iridium the session runs at is not connected.
-	ErrOffline = fmt.Errorf("%w: the Iridium it runs at is not connected", session.ErrNotLive)
+	ErrOffline = fault.Under(session.ErrNotLive, fault.NodeOffline, "the session's agent is not running: the Iridium it runs at is not connected")
+	// ErrSessionsDown: an ErrOffline whose link is up (Remote.Linked): the sessions connection alone
+	// is down, slow or connecting again.
+	ErrSessionsDown = fault.Under(ErrOffline, fault.NodeSessionsDown, "the session's agent is not reached: the Iridium it runs at is linked, its sessions connection down")
 	// ErrOlder: it is, but answers no such call (an older version).
-	ErrOlder = fmt.Errorf("%w: the Iridium it runs at is of an older version", session.ErrNotLive)
+	ErrOlder = fault.Under(session.ErrNotLive, fault.PeerOld, "the session's agent is not running: the Iridium it runs at is of an older version")
 	// ErrUnanswered: writing the call to the peer began or succeeded, then no answer came before
 	// the context or connection ended; the peer may still accept and run it.
-	ErrUnanswered = errors.New("the call went out, with no answer before it ended")
+	ErrUnanswered = fault.New(fault.NodeUnanswered, "the call went out, with no answer before it ended")
 )
 
 // Conn is the connection's end: messages read one at a time, written from any goroutine. Ping

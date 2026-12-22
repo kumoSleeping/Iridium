@@ -15,6 +15,7 @@ import (
 	"strconv"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -24,7 +25,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-var errNoExecutors = errors.New("no executors here")
+var errNoExecutors = fault.New(fault.NotHere, "no executors here")
 
 // folder is the files at place at for c: this computer's (placeHere), a connected computer's
 // through its executor, another Iridium's linked here (its host or a bound/shared computer there)
@@ -70,10 +71,10 @@ func (s *Server) nodeFolder(_ context.Context, c caller, node, computer string) 
 	if s.far != nil {
 		rm := s.far.Remote(node)
 		if !rm.Online() {
-			return nil, fmt.Errorf("%w: %s", errOffline, s.nodeName(node))
+			return nil, s.nodeDown(node)
 		}
 		if !rm.Gives(sessions.GivesHTTPFiles) {
-			return nil, fmt.Errorf("%w: %s: 对方版本过旧", errOffline, s.nodeName(node))
+			return nil, fmt.Errorf("%w: %s", errPeerOld, s.nodeName(node))
 		}
 	}
 	linkID, linked := "", false
@@ -81,7 +82,7 @@ func (s *Server) nodeFolder(_ context.Context, c caller, node, computer string) 
 		linkID, linked = s.linkc.Of(node)
 	}
 	if !linked {
-		return nil, fmt.Errorf("%w: %s", errOffline, s.nodeName(node))
+		return nil, s.nodeDown(node)
 	}
 	f := nodeFiles{
 		s:      s,
@@ -146,7 +147,7 @@ func (x nodeFiles) do(ctx context.Context, method, route, path string, q url.Val
 	}
 	resp, err := x.s.linkc.Send(ctx, x.linkID, &as, req)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return nil, x.s.offlineErr(x.node)
+		return nil, x.s.nodeDown(x.node)
 	}
 	if err != nil {
 		return nil, err
@@ -154,7 +155,7 @@ func (x nodeFiles) do(ctx context.Context, method, route, path string, q url.Val
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, sessions.MaxFolderRead+1<<20))
 	if err != nil {
-		return nil, x.s.offlineErr(x.node)
+		return nil, x.s.nodeDown(x.node)
 	}
 	status := resp.StatusCode
 	if status == http.StatusUnauthorized {
@@ -262,7 +263,7 @@ func (s *Server) folderFor(ctx context.Context, c caller, at placeAt, own bool) 
 	switch at.Kind {
 	case placeCaller:
 		if s.calledAt(c) == "" {
-			return nil, errOffline
+			return nil, s.callerDown(c)
 		}
 		fold, err := s.folder(ctx, c, at)
 		if err != nil {
@@ -271,7 +272,7 @@ func (s *Server) folderFor(ctx context.Context, c caller, at placeAt, own bool) 
 		return folder.Checked(fold, func() (bool, []string, error) {
 			ir := s.calledAt(c)
 			if ir == "" {
-				return false, nil, errOffline
+				return false, nil, s.callerDown(c)
 			}
 			if c.byAgent() && c.session != "" && c.linkCommand == nil && s.turnRevoked(c.session) {
 				return false, nil, errNonGuestOnly.Doing("using " + s.nodeName(s.callerApp(ir))).Because("all permissions on this turn were revoked")
@@ -412,7 +413,7 @@ func (s *Server) folderError(w http.ResponseWriter, r *http.Request, err error) 
 		return
 	}
 	if folder.IsComputer(err) {
-		s.remoteFileError(w, err)
+		s.error(w, r, err)
 		return
 	}
 	s.fileError(w, r, err)

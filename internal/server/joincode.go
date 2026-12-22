@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -97,7 +98,7 @@ func (s *Server) joinCodeMake(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	code, ok := s.joins.make(owner, now)
 	if !ok {
-		refuse(w, http.StatusForbidden, "too_many_pending", "too many join codes waiting: try again later")
+		refuse(w, fault.TooManyPending, "too many join codes waiting: try again later")
 		return
 	}
 	reply(w, http.StatusOK, api.JoinCode{Code: code, ExpiresAt: now.Add(JoinCodeTTL).UnixMilli()})
@@ -110,12 +111,12 @@ func (s *Server) pairByCode(w http.ResponseWriter, r *http.Request, m api.PairRe
 	code := m.JoinCode
 	m.JoinCode = ""
 	if m.OS == "" {
-		refuse(w, http.StatusUnprocessableEntity, "bad_code", "a join code is a computer's")
+		refuse(w, fault.BadCode, "a join code is a computer's")
 		return
 	}
 	jc, ok := s.joins.take(code, now)
 	if !ok {
-		refuse(w, http.StatusForbidden, "bad_code", "the join code is used, expired or not one: get a new line from the page")
+		refuse(w, fault.BadCode.At(http.StatusForbidden), "the join code is used, expired or not one: get a new line from the page")
 		return
 	}
 	owner := jc.owner

@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 
@@ -983,7 +984,7 @@ func (s *Server) selfPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.session == "" {
 		if err := s.patchPerson(c, p); err != nil {
-			s.profileFault(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 		out, _ := s.personProfile(c.ID())
@@ -992,21 +993,13 @@ func (s *Server) selfPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.patchAgent(r.Context(), c, c.session, r.URL.Query().Get("channel"), p); err != nil {
-		s.profileFault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, s.agentProfile(r.Context(), c.session))
 }
 
 // profileFault answers with an error of a card's change.
-func (s *Server) profileFault(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, channel.ErrNick), errors.Is(err, channel.ErrNickTaken), errors.Is(err, channel.ErrFarNick):
-		s.memberFault(w, r, err)
-	default:
-		s.error(w, r, err)
-	}
-}
 
 // memberAccessOf returns person's effective access on this node ("host" for a local login, or
 // "link:<id>" for a linked peer's login), plus whether c may change it in place on the card.
@@ -1110,7 +1103,7 @@ func (s *Server) memberCardPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.patchPerson(c, p); err != nil {
-			s.profileFault(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 		out, _ := s.personProfile(person)
@@ -1120,7 +1113,7 @@ func (s *Server) memberCardPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	in := r.URL.Query().Get("channel")
 	if err := s.patchAgent(r.Context(), c, id, in, p); err != nil {
-		s.profileFault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	out := s.agentProfile(r.Context(), id)
@@ -1164,7 +1157,7 @@ func (s *Server) channelProfilePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.patchChannel(r.Context(), c, ch, p); err != nil {
-		s.profileFault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	out := s.channelProfile(ch)
@@ -1285,7 +1278,7 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 	}
 	q := strings.TrimSpace(req.Q)
 	if q == "" {
-		refuse(w, http.StatusBadRequest, "bad_request", "q: the words to look for")
+		refuse(w, fault.BadRequest, "q: the words to look for")
 		return
 	}
 	limit := req.Limit

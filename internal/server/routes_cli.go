@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
@@ -28,7 +29,7 @@ func (s *Server) cliRoutes(mux *http.ServeMux) {
 			return
 		}
 		if s.CLI == nil {
-			refuse(w, http.StatusUnprocessableEntity, "not_here", "no ir here")
+			refuse(w, fault.NotHere, "no ir here")
 			return
 		}
 		var req api.CLIRun

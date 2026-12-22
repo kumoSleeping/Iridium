@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // LoginFile is agy's login in its directory, where the keyring is not there to hold it (agy
@@ -31,7 +32,7 @@ const LoginFile = "antigravity-oauth-token"
 var Endpoint = "https://daily-cloudcode-pa.googleapis.com"
 
 // ErrNoLogin: agy has no login file, or its token has run out (agy renews it only while it runs).
-var ErrNoLogin = errors.New("agy: no valid login")
+var ErrNoLogin = fault.New(fault.AgentSignedOut, "agy: no valid login")
 
 type login struct {
 	Token struct {

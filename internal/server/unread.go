@@ -283,7 +283,7 @@ func (s *Server) readsPost(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	list, err := s.m.List(ctx)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	var chs []string
@@ -294,7 +294,7 @@ func (s *Server) readsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	moved, err := s.st.SetChannelReadsToEnd(s.memberOf(c), s.satoriUser(c).Name, chs)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	for _, ch := range moved {

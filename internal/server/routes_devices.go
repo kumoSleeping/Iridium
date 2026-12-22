@@ -18,6 +18,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
@@ -116,9 +117,9 @@ func (s *Server) deviceDone(w http.ResponseWriter, r *http.Request, err error) b
 	case err == nil:
 		return true
 	case errors.Is(err, webapp.ErrNoDevice):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_device", err.Error())
+		refuse(w, fault.NoSuchDevice, err.Error())
 	case errors.Is(err, webapp.ErrUnboundDevice):
-		refuse(w, http.StatusUnprocessableEntity, "unbound_device", err.Error())
+		refuse(w, fault.UnboundDevice, err.Error())
 	default:
 		s.error(w, r, err)
 	}
@@ -145,7 +146,7 @@ func (s *Server) issueFor(w http.ResponseWriter, r *http.Request, req api.NewInv
 		return
 	}
 	if !ok || info.Kind != gate.KindPanel {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person here")
+		refuse(w, fault.NoSuchLogin, "no such person here")
 		return
 	}
 	if own {
@@ -160,10 +161,10 @@ func (s *Server) issued(w http.ResponseWriter, r *http.Request, c caller, info g
 	link, err := issue()
 	switch {
 	case errors.Is(err, webapp.ErrAddedDevice), errors.Is(err, webapp.ErrNoDevice):
-		refuse(w, http.StatusForbidden, "added_device", err.Error())
+		refuse(w, fault.AddedDevice, err.Error())
 		return
 	case errors.Is(err, webapp.ErrTooManyLinks):
-		refuse(w, http.StatusTooManyRequests, "too_many_links", err.Error())
+		refuse(w, fault.TooManyLinks, err.Error())
 		return
 	}
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/secrets"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -61,7 +62,7 @@ func (s *Server) setAppColor(w http.ResponseWriter, r *http.Request) {
 	}
 	info, ok := s.appRef(id)
 	if !ok || !s.appMayManageLogins(info) {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
+		refuse(w, fault.NoSuchApp, "no such app")
 		return
 	}
 	if err := s.keepAppColor(info.ID, req.Color); err != nil {
@@ -206,7 +207,7 @@ func (s *Server) renewAppToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found || info.Kind != gate.KindChannel || info.Host() || s.isComputer(info) {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app")
+		refuse(w, fault.NoSuchApp, "no such app")
 		return
 	}
 	if agent {
@@ -248,7 +249,7 @@ func (s *Server) askForToken(w http.ResponseWriter, r *http.Request, c caller, n
 		secret = tokenSecretName(nd.Name)
 	}
 	if !secrets.ValidName(secret) {
-		fail(w, http.StatusBadRequest, "a secret's name is capitals, digits and _, a letter first, at most 64")
+		refuse(w, fault.BadRequest, "a secret's name is capitals, digits and _, a letter first, at most 64")
 		return
 	}
 	_, err := s.st.Secret(secret)
@@ -344,7 +345,7 @@ func (s *Server) satoriEndpoint() string {
 // appNameDone answers a name the gate turned down: taken 409, else as gateDone (bad_name 422).
 func (s *Server) appNameDone(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, gate.ErrNameTaken) {
-		refuse(w, http.StatusConflict, "name_taken", err.Error())
+		refuse(w, fault.NameTaken, err.Error())
 		return
 	}
 	s.gateDone(w, r, err)

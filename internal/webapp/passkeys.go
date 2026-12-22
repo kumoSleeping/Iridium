@@ -10,11 +10,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Devices a passkey may be set to (api.Device's); "" is by the browser.
@@ -26,7 +27,7 @@ const (
 )
 
 // ErrNoPasskey: the login has no such passkey.
-var ErrNoPasskey = errors.New("webapp: no such passkey")
+var ErrNoPasskey = fault.New(fault.NoSuchPasskey, "webapp: no such passkey")
 
 type sessionKey struct{}
 
@@ -136,7 +137,7 @@ func (w *Web) SetPasskeyDevice(login, id, device string) error {
 }
 
 // ErrBadDevice: not one of the devices.
-var ErrBadDevice = errors.New("webapp: no such device")
+var ErrBadDevice = fault.New(fault.NoSuchDevice, "webapp: no such device")
 
 func validDevice(d string) bool {
 	switch d {

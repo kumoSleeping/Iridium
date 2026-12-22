@@ -8,6 +8,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -34,7 +35,7 @@ func (s *Server) sessionRoutes(mux *http.ServeMux) {
 
 func (s *Server) settle(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"ok": true})
@@ -46,7 +47,7 @@ func (s *Server) settle(w http.ResponseWriter, r *http.Request, err error) {
 func (s *Server) sessionPatch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, is := s.ch.Channel(id); is {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_session", "a channel: channel.update")
+		refuse(w, fault.NoSuchSession, "a channel: channel.update")
 		return
 	}
 	var p api.SessionPatch
@@ -55,14 +56,14 @@ func (s *Server) sessionPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	p.ByAgent = false
 	if p.Workspace != nil && *p.Workspace < 0 {
-		refuse(w, http.StatusBadRequest, "bad_request", "workspace")
+		refuse(w, fault.BadRequest, "workspace")
 		return
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
 	if err := s.patchAs(ctx, callerOf(r), id, p); err != nil {
 		if errors.Is(err, store.ErrUserNamed) || errors.Is(err, store.ErrNoWorkspace) {
-			s.discoverError(w, err) // its row's own: 409, 422
+			s.discoverError(w, r, err) // its row's own: 409, 422
 		} else {
 			s.error(w, r, err)
 		}
@@ -85,9 +86,9 @@ func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := s.ss.SetModel(ctx, id, req.Model); err != nil {
 		if errors.Is(err, agent.ErrNoDefaultModel) {
-			refuse(w, http.StatusBadRequest, "no_default_model", err.Error())
+			refuse(w, fault.NoDefaultModel, err.Error())
 		} else {
-			s.fault(w, r, err)
+			s.error(w, r, err)
 		}
 		return
 	}
@@ -131,7 +132,7 @@ func (s *Server) presets(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	l, err := s.ss.SessionPresets(ctx, r.PathValue("id"))
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, l)
@@ -164,7 +165,7 @@ func (s *Server) setUltracode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if c.App == "" || c.Web() || c.Host() || c.socket || c.agent || c.session != "" || s.isLinkCaller(c) {
-		refuse(w, http.StatusForbidden, "no_permission", "only apps can attach to a session's page on "+s.ownName())
+		refuse(w, fault.NoPermission, "only apps can attach to a session's page on "+s.ownName())
 		return
 	}
 	var content map[string]string
@@ -175,7 +176,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 		}
 		var err error
 		if content, err = session.AttachContent(req.Content); err != nil {
-			s.fault(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 	}
@@ -203,7 +204,7 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	l, err := s.ss.Rules(ctx, r.PathValue("id"))
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, l)

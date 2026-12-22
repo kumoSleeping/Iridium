@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 )
 
@@ -55,7 +56,7 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 	}
 	if q == nil {
 		ps.mu.Unlock()
-		refuse(w, 422, "no_such_request", "no active Link confirmation")
+		refuse(w, fault.NoSuchRequest, "no active Link confirmation")
 		return
 	}
 	v := q.v2
@@ -102,7 +103,7 @@ func (s *Server) decideLink(w http.ResponseWriter, r *http.Request, req api.Conf
 		back.who, back.name, back.member = v.by.ID, v.by.Name, req.Member
 		if !deferred {
 			if _, _, err := s.backOffer(nd, api.NeedAnswer{}); err != nil {
-				fail(w, 400, err.Error())
+				refuse(w, fault.BadRequest, err.Error())
 				return
 			}
 			back.receive = false

@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -122,7 +123,7 @@ func (s *Server) archiveAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Sessions) == 0 || req.Archived == nil {
-		fail(w, http.StatusBadRequest, "sessions and archived are required")
+		refuse(w, fault.BadRequest, "sessions and archived are required")
 		return
 	}
 	ctx := r.Context()
@@ -135,7 +136,7 @@ func (s *Server) archiveAgents(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		if !a.allowed[id] {
 			if s.nonGuest(c) {
-				refuse(w, http.StatusNotFound, "no_such_session", session.ErrNotFound.Error())
+				refuse(w, fault.NoSuchSession.At(http.StatusNotFound), session.ErrNotFound.Error())
 			} else {
 				s.forbid(w, r, &access.Denied{What: "archiving this session", Need: access.NeedBash, Rule: "without it, only its opener archives it"})
 			}
@@ -150,7 +151,7 @@ func (s *Server) archiveAgents(w http.ResponseWriter, r *http.Request) {
 		s.membersChanged()
 	}
 	if err != nil {
-		s.memberFault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	out := map[string]any{"ok": true}
@@ -172,7 +173,7 @@ func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Channels) == 0 || req.Archived == nil {
-		fail(w, http.StatusBadRequest, "channels and archived are required")
+		refuse(w, fault.BadRequest, "channels and archived are required")
 		return
 	}
 	seen := make(map[string]bool, len(req.Channels))
@@ -182,7 +183,7 @@ func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if _, ok := s.ch.Channel(ch); !ok {
-			refuse(w, http.StatusNotFound, "no_such_session", session.ErrNotFound.Error())
+			refuse(w, fault.NoSuchSession.At(http.StatusNotFound), session.ErrNotFound.Error())
 			return
 		}
 		if err := s.managesChannel(c, ch); err != nil {
@@ -193,11 +194,11 @@ func (s *Server) archiveChannels(w http.ResponseWriter, r *http.Request) {
 		ids = append(ids, ch)
 	}
 	if len(ids) == 0 {
-		fail(w, http.StatusBadRequest, "channels and archived are required")
+		refuse(w, fault.BadRequest, "channels and archived are required")
 		return
 	}
 	if err := s.archiveChannelSet(r.Context(), c, ids, *req.Archived); err != nil {
-		s.memberFault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]bool{"ok": true})

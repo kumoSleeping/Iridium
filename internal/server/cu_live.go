@@ -19,6 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cuhost"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -534,7 +535,7 @@ func (s *Server) cuStream(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(ctx)
 		if !s.cu.usable() {
 			msg := "native cu live stream requires macOS, Windows, or Linux with an X11/VNC or Wayland session (this host runs " + runtime.GOOS + "). " + s.cuHostsHint(c)
-			refuse(w, http.StatusNotImplemented, "cu_not_supported", msg)
+			refuse(w, fault.CUNotSupported, msg)
 			return
 		}
 		s.beginCUStreamHeaders(w)

@@ -10,11 +10,11 @@ import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, FoldVertical, Plug } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Block, NodeRows, SessionState } from "../api/types.gen";
-import { ApiError } from "../api/client";
 import { useApps, useHostAccess } from "../data";
 import { farNode, nodeIn } from "../node";
 import { motion, reduced } from "../motion";
 import { ahead, useAhead } from "../prefetch";
+import { faultOf } from "../faults";
 import { toast } from "../toast";
 import { heldStep, readStep, waitOpen } from "./recordopen";
 import { CAN_ALL, type Can } from "../who";
@@ -234,7 +234,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
       .then(() => { if (active) setUnread(false); }, (e: unknown) => {
         if (!active) return;
         setUnread(true);
-        setRefused(e instanceof ApiError && e.status === 403);
+        setRefused(faultOf(e) === "no_permission");
       });
     return () => { active = false; };
   }, [opens, open, session, from, steps, running, end, thinking, whole, attempt]);

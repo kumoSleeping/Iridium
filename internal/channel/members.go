@@ -1,11 +1,11 @@
 package channel
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -14,15 +14,15 @@ import (
 )
 
 var (
-	ErrNick      = errors.New("a name is letters, digits, _ and -, at most 32")
+	ErrNick      = fault.New(fault.BadNick, "a name is letters, digits, _ and -, at most 32")
 	ErrNickTaken = store.ErrNickTaken
 	// ErrFarNick: another Iridium runs the agent: its name is chosen there.
-	ErrFarNick  = errors.New("another Iridium runs this agent: its name is set there")
-	ErrNoMember = errors.New("no such member")
-	ErrMember   = errors.New("already in the channel")
-	ErrChannel  = errors.New("no such channel")
+	ErrFarNick  = fault.New(fault.FarNick, "another Iridium runs this agent: its name is set there")
+	ErrNoMember = fault.New(fault.NoSuchMember, "no such member")
+	ErrMember   = fault.New(fault.Member, "already in the channel")
+	ErrChannel  = fault.New(fault.NoSuchChannel, "no such channel")
 	// ErrApprovers: invalid approvers list for an agent (self, wildcard agent, bad id, cycle).
-	ErrApprovers = errors.New("bad approvers")
+	ErrApprovers = fault.New(fault.BadApprovers, "bad approvers")
 )
 
 // written makes channel's default people (everyone) a row of its own, once someone changes its
@@ -600,4 +600,4 @@ func (s *Service) SetPeople(channel string, people []string) error {
 }
 
 // ErrPeople: not a way to name people.
-var ErrPeople = errors.New("people: \"*\", \"<node>/*\", \"<node>/<login>\", \"<node>/<app>/*\" or \"<node>/<app>/<login>\"")
+var ErrPeople = fault.New(fault.BadRequest, "people: \"*\", \"<node>/*\", \"<node>/<login>\", \"<node>/<app>/*\" or \"<node>/<app>/<login>\"")

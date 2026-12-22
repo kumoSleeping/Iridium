@@ -10,6 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
@@ -37,7 +38,7 @@ func (s *Server) passkeyRoutes(mux *http.ServeMux) {
 // logins are its people; any other is answered as an app not here.
 func (s *Server) selfApp(w http.ResponseWriter, r *http.Request) bool {
 	if a := r.PathValue("app"); a != s.self {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(a).Error())
+		refuse(w, fault.NoSuchApp, s.appMiss(a).Error())
 		return false
 	}
 	return true
@@ -69,7 +70,7 @@ func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) (gate.Endpoint
 	}
 	info, ok := s.gate().Find(r.PathValue("login"))
 	if !ok || info.Kind != gate.KindPanel {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person here")
+		refuse(w, fault.NoSuchLogin, "no such person here")
 		return info, false
 	}
 	return info, true
@@ -103,13 +104,13 @@ func (s *Server) bindPasskey(w http.ResponseWriter, r *http.Request, login gate.
 	}
 	switch err := s.web().BindPasskey(login.ID, req.Flow, req.Response, r); {
 	case errors.Is(err, webapp.ErrNoFlow):
-		refuse(w, http.StatusConflict, "flow_expired", err.Error())
+		refuse(w, fault.FlowExpired, err.Error())
 		return
 	case errors.Is(err, webapp.ErrTaken):
-		refuse(w, http.StatusConflict, "already_registered", err.Error())
+		refuse(w, fault.AlreadyRegistered, err.Error())
 		return
 	case err != nil:
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	s.logf("server: a passkey bound to %s", login.Name)
@@ -123,7 +124,7 @@ func (s *Server) setPasskeyDevice(w http.ResponseWriter, r *http.Request, login 
 		return
 	}
 	if req.Device != "" && !req.Device.Valid() {
-		fail(w, http.StatusBadRequest, `device is "computer", "laptop", "phone", "none" or "" (by the browser)`)
+		refuse(w, fault.BadRequest, `device is "computer", "laptop", "phone", "none" or "" (by the browser)`)
 		return
 	}
 	if !s.passkeyDone(w, r, s.web().SetPasskeyDevice(login.ID, r.PathValue("passkey"), string(req.Device))) {
@@ -148,9 +149,9 @@ func (s *Server) passkeyDone(w http.ResponseWriter, r *http.Request, err error) 
 	case err == nil:
 		return true
 	case errors.Is(err, webapp.ErrNoPasskey):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_passkey", err.Error())
+		refuse(w, fault.NoSuchPasskey, err.Error())
 	case errors.Is(err, webapp.ErrBadDevice):
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 	default:
 		s.error(w, r, err)
 	}

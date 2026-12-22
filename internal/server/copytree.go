@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
 )
 
@@ -23,7 +24,7 @@ type treeStep struct {
 }
 
 // errTreeTooBig: a copy of folders past treeMost.
-var errTreeTooBig = fmt.Errorf("more than %d files and folders: copy fewer at a time", treeMost)
+var errTreeTooBig = fault.New(fault.TooLarge, fmt.Sprintf("more than %d files and folders: copy fewer at a time", treeMost))
 
 // copyTree is POST /v1/internal/files/copy for a folder, or for several (Copy.Sources; kumo,
 // 2026-12-07): each walked where it is, its folders made and its files written where it goes
@@ -48,7 +49,7 @@ func (s *Server) copyTree(w http.ResponseWriter, r *http.Request, froms []copyEn
 			return
 		}
 		if st.Type != "file" && st.Type != "dir" {
-			fail(w, http.StatusBadRequest, "not a file or a folder: "+f.path)
+			refuse(w, fault.BadRequest, "not a file or a folder: "+f.path)
 			return
 		}
 		srcs = append(srcs, source{f, st.Name, st.Type == "dir", st})
@@ -61,7 +62,7 @@ func (s *Server) copyTree(w http.ResponseWriter, r *http.Request, froms []copyEn
 		return
 	}
 	if there && at.Type != "dir" {
-		fail(w, http.StatusConflict, "there already, not a folder: "+to.path)
+		refuse(w, fault.Exists, "there already, not a folder: "+to.path)
 		return
 	}
 	var steps []treeStep
@@ -75,13 +76,13 @@ func (s *Server) copyTree(w http.ResponseWriter, r *http.Request, froms []copyEn
 		dst := to.path
 		if several || there {
 			if names[src.name] {
-				fail(w, http.StatusConflict, "two named "+src.name)
+				refuse(w, fault.Exists, "two named "+src.name)
 				return
 			}
 			names[src.name] = true
 			dst = to.fold.Join(to.path, src.name)
 			if _, err := to.fold.Stat(ctx, dst); err == nil {
-				fail(w, http.StatusConflict, "there already: "+dst)
+				refuse(w, fault.Exists, "there already: "+dst)
 				return
 			} else if !folder.IsNotExist(err) {
 				s.folderError(w, r, err)
@@ -96,7 +97,7 @@ func (s *Server) copyTree(w http.ResponseWriter, r *http.Request, froms []copyEn
 		n, err := walkTree(ctx, src.end.fold, src.end.path, to.fold, dst, &steps, &total)
 		skipped += n
 		if errors.Is(err, errTreeTooBig) {
-			fail(w, http.StatusRequestEntityTooLarge, err.Error())
+			refuse(w, fault.TooLarge, err.Error())
 			return
 		}
 		if err != nil {
@@ -109,7 +110,7 @@ func (s *Server) copyTree(w http.ResponseWriter, r *http.Request, froms []copyEn
 		if !st.dir {
 			files++
 			if most := to.fold.WriteMax(); most > 0 && st.file.Size > most {
-				fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("%s: %d bytes: to that computer at most %d (its Iridium is older)", st.src, st.file.Size, most))
+				refuse(w, fault.TooLarge, fmt.Sprintf("%s: %d bytes: to that computer at most %d (its Iridium is older)", st.src, st.file.Size, most))
 				return
 			}
 		}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
@@ -83,11 +84,11 @@ func (m piModel) levels() []string {
 }
 
 var (
-	ErrNotAttached = errors.New("pi: no agent process attached")
+	ErrNotAttached = fault.New(fault.NotLive, "pi: no agent process attached")
 	// ErrRestart: the approval extension loads at launch or not at all; the mode switches when
 	// the agent next starts (stop it while idle, and the next message starts it so).
-	ErrRestart  = errors.New("pi: the approval mode switches only with a restart")
-	errReplaced = errors.New("pi: the agent process ended")
+	ErrRestart  = errors.New("pi: the approval mode switches only with a restart") // internal: the caller restarts the agent
+	errReplaced = fault.New(fault.NotLive, "pi: the agent process ended")
 )
 
 // dialogs are extension UI methods that block until answered; others only inform.

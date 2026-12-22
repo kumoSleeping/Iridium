@@ -3,11 +3,12 @@
 // kept in folders two deep (rolefolders.ts): a folder's subfolders first, then its cards.
 // The page keeps its scroll offset while a card is open, and a linked node has its own list and
 // permission checks.
+import { faultOf } from "./faults";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Palette, Pencil, Trash2, UsersRound } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError } from "./api/client";
+import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import { PersonaMax, type Agent, type HostPersona, type Role, type RolePatch } from "./api/types.gen";
 import { MainKey } from "./card";
@@ -34,9 +35,9 @@ import { agentName, AGENTS, ago, CardAvatar, cn, fine, Logo, MENU_ITEM, MenuPort
 const POPUP = "g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none";
 /** What a refused change says: a name taken or not one, else the server's words. */
 const refused = (e: unknown) =>
-  e instanceof ApiError && e.status === 409 ? t("channel.nickTaken") : e instanceof ApiError && e.status === 400 && /^name:/.test(e.message) ? t("role.labelBad") : errText(e);
+  faultOf(e) === "bad_request" && /^name:/.test((e as Error).message) ? t("role.labelBad") : errText(e);
 /** A reserved name another card has reserved (409 agent_name_taken): said under its field. */
-const reservedElsewhere = (e: unknown) => e instanceof ApiError && e.status === 409 && (e.body as { code?: string } | undefined)?.code === "agent_name_taken";
+const reservedElsewhere = (e: unknown) => faultOf(e) === "agent_name_taken";
 /** The filter of the generic role cards (no agent). */
 const GENERIC = "-";
 /** A generic card's agent: none. */

@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
-var errMaintaining = errors.New("agent maintenance in progress")
+var errMaintaining = fault.New(fault.Busy, "agent maintenance in progress")
 
 func (m *Manager) Program(a api.Agent) string { return m.program(a) }
 

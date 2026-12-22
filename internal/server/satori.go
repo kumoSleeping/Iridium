@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -19,15 +19,12 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
-	"github.com/kumoSleeping/iridium/internal/files"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
-	"github.com/kumoSleeping/iridium/internal/pathsafe"
-	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
-	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
 // Satori with ir (package satori, docs/satori.md): /v1/ on the TCP address, behind the gate and the
@@ -56,7 +53,7 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		// A session by its id's start or self (resolve.go).
 		resolved, err := s.withSessionArg(r)
 		if err != nil {
-			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 			return
 		}
 		// A resolved local prefix, name or explicit self ID stays here,
@@ -71,11 +68,11 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/internal/"); ok && rest != "button" && rest != "block.list" && rest != "block.get" && rest != "block.outline" {
 			if c, ok := (satoriBackend{s}).Who(r); ok && !c.Direct {
 				if p := r.Header.Get(satori.HeaderPlatform); p != "" && p != c.App && p != satori.Platform {
-					refuse(w, http.StatusForbidden, "no_such_login", satori.HeaderPlatform+" does not match this caller on "+s.ownName())
+					refuse(w, fault.LoginMismatch, satori.HeaderPlatform+" does not match this caller on "+s.ownName())
 					return
 				}
 				if u := r.Header.Get(satori.HeaderUser); u != "" && c.Login != "" && u != c.Login {
-					refuse(w, http.StatusForbidden, "no_such_login", satori.HeaderUser+" does not match this caller on "+s.ownName())
+					refuse(w, fault.LoginMismatch, satori.HeaderUser+" does not match this caller on "+s.ownName())
 					return
 				}
 			}
@@ -586,62 +583,22 @@ func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool)
 	return b.s.relay.RelayOf(session, blk)
 }
 
-// Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.
-func (b satoriBackend) Fault(err error) (int, string) {
-	switch {
-	case errors.Is(err, ident.ErrShort):
-		return http.StatusUnprocessableEntity, "bad_id" // an ID written short (docs/node.md "身份")
-	case errors.As(err, new(*relay.BehindError)):
-		return http.StatusConflict, "behind" // an agent's ir, before it read the channel
-	case errors.Is(err, errNoNode):
-		return http.StatusUnprocessableEntity, "no_such_node"
-	case errors.Is(err, errUpdating):
-		return http.StatusServiceUnavailable, "node_updating"
-	case errors.Is(err, errOffline):
-		return http.StatusConflict, "offline" // another Iridium's channel, that one not reached
-	case errors.Is(err, store.ErrNickTaken):
-		return http.StatusConflict, "nick_taken"
-	case errors.Is(err, errRoleAmbiguous):
-		return http.StatusConflict, "role_ambiguous"
-	case errors.Is(err, relay.ErrNoMention):
-		return http.StatusUnprocessableEntity, "no_such_member" // an agent's <at> of no one
-	case errors.Is(err, session.ErrNotFound):
-		return http.StatusUnprocessableEntity, "no_such_session"
+// Fault: err's registered cause; the few that Satori's callers know by another.
+func (b satoriBackend) Fault(err error) *fault.Kind {
+	switch k := fault.Of(err); {
 	case errors.Is(err, store.ErrNoInput):
-		return http.StatusUnprocessableEntity, "no_such_message"
+		return fault.NoSuchMessage
 	case errors.Is(err, store.ErrNoWorkspace):
-		return http.StatusUnprocessableEntity, "no_such_guild"
-	case errors.Is(err, session.ErrColor):
-		return http.StatusBadRequest, "bad_request"
-	case errors.Is(err, access.ErrManage):
-		return http.StatusForbidden, "no_permission"
-	case errors.Is(err, transcript.ErrNoBlock):
-		return http.StatusUnprocessableEntity, "no_such_message"
-	case errors.Is(err, session.ErrGone):
-		return http.StatusUnprocessableEntity, "no_such_ask"
-	case errors.Is(err, files.ErrNoRef), errors.Is(err, files.ErrNoUpload), errors.Is(err, os.ErrNotExist), errors.Is(err, files.ErrChanged):
-		return http.StatusUnprocessableEntity, "no_such_file"
-	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
-		return http.StatusConflict, "not_live"
-	case errors.Is(err, store.ErrUserNamed):
-		return http.StatusConflict, "named" // an agent's name over one a person gave
-	case errors.Is(err, session.ErrNoName):
-		return http.StatusBadRequest, "bad_request"
-	case errors.Is(err, context.DeadlineExceeded):
-		return http.StatusGatewayTimeout, "timeout"
-	case errors.Is(err, errLoginNeeded):
-		return http.StatusForbidden, "login_needed"
-	case access.IsDenied(err):
-		return http.StatusForbidden, deniedCode(err)
-	case errors.Is(err, pathsafe.ErrDenied), errors.Is(err, pathsafe.ErrOutside):
-		return http.StatusForbidden, "outside"
-	case errors.Is(err, files.ErrTooLarge), errors.Is(err, files.ErrTooLong):
-		return http.StatusRequestEntityTooLarge, "too_large"
-	case errors.As(err, new(*createError)), errors.Is(err, session.ErrBadRequest), errors.Is(err, files.ErrBad), errors.Is(err, files.ErrNotFile),
-		errors.Is(err, pathsafe.ErrRelative), errors.Is(err, files.ErrChecksum):
-		return http.StatusBadRequest, "bad_request"
+		return fault.NoSuchGuild
+	case k == nil && errors.Is(err, fs.ErrNotExist):
+		return fault.NoSuchFile
+	case k == nil && errors.As(err, new(*createError)):
+		return fault.BadRequest
+	case k == nil:
+		return fault.Internal
+	default:
+		return k
 	}
-	return http.StatusInternalServerError, "internal"
 }
 
 func (b satoriBackend) Create(ctx context.Context, c satori.Caller, req api.NewSession) (string, error) {

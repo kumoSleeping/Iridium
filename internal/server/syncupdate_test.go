@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/kumoSleeping/iridium/internal/sessions"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/sessions"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
@@ -284,7 +285,7 @@ func TestSyncUpdateDialedOlder(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	var e api.Error
-	if code := b.do("web", "PUT", "/v1/internal/apps/"+rm.App+"/sync", api.SyncSet{On: true}, &e); code != 409 || e.Code != "older" {
+	if code := b.do("web", "PUT", "/v1/internal/apps/"+rm.App+"/sync", api.SyncSet{On: true}, &e); code != 409 || e.Code != "peer_old" {
 		t.Fatalf("on with an older A: %d %+v", code, e)
 	}
 	b.want(200, "web", "PUT", "/v1/internal/apps/"+rm.App+"/sync", api.SyncSet{On: false}, nil)

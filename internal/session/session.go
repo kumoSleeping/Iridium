@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -28,6 +27,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ghenv"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/hub"
@@ -91,8 +91,8 @@ type Options struct {
 }
 
 var (
-	ErrNotFound = errors.New("no such session")
-	ErrNotLive  = errors.New("the session's agent is not running")
+	ErrNotFound = fault.New(fault.NoSuchSession, "no such session")
+	ErrNotLive  = fault.New(fault.NotLive, "the session's agent is not running")
 )
 
 type Manager struct {
@@ -152,20 +152,20 @@ type Manager struct {
 	// probeNow: the probes' clock (tests); nil: time.Now.
 	probeNow func() time.Time
 
-	tune     atomic.Pointer[Tunables] // tune.go
-	annotate atomic.Pointer[Annotate] // carry.go
-	uploads  atomic.Pointer[func(string, int64) string]
-	chanOf   atomic.Pointer[func(string) ([]api.ChannelAgent, []string)]
-	spawned  atomic.Pointer[func([]api.Session)]
-	named    atomic.Pointer[func(string) string]                    // SetNamed
-	faced    atomic.Pointer[func(string, *api.SessionState) string] // SetFaced
-	working     atomic.Pointer[func(string) string]                    // SetWorking
-	turnHolders atomic.Pointer[func(string) ([]api.TurnHolder, bool)]  // SetTurnHolders
-	cleared  atomic.Pointer[func(old, next string)]
-	created  atomic.Pointer[func(ctx context.Context, id string, req api.NewSession) (func(), error)]
-	selfOf   atomic.Pointer[func(id string) assemble.Self]
-	chans    atomic.Pointer[channelRows]
-	chanLast atomic.Pointer[func(string, *api.LastSaid) (*api.LastSaid, bool)]
+	tune          atomic.Pointer[Tunables] // tune.go
+	annotate      atomic.Pointer[Annotate] // carry.go
+	uploads       atomic.Pointer[func(string, int64) string]
+	chanOf        atomic.Pointer[func(string) ([]api.ChannelAgent, []string)]
+	spawned       atomic.Pointer[func([]api.Session)]
+	named         atomic.Pointer[func(string) string]                    // SetNamed
+	faced         atomic.Pointer[func(string, *api.SessionState) string] // SetFaced
+	working       atomic.Pointer[func(string) string]                    // SetWorking
+	turnHolders   atomic.Pointer[func(string) ([]api.TurnHolder, bool)]  // SetTurnHolders
+	cleared       atomic.Pointer[func(old, next string)]
+	created       atomic.Pointer[func(ctx context.Context, id string, req api.NewSession) (func(), error)]
+	selfOf        atomic.Pointer[func(id string) assemble.Self]
+	chans         atomic.Pointer[channelRows]
+	chanLast      atomic.Pointer[func(string, *api.LastSaid) (*api.LastSaid, bool)]
 	memberOf      atomic.Pointer[func(session, channel string) bool]
 	titled        atomic.Pointer[func(string) (string, bool)] // SetMemberTitle
 	remote        atomic.Pointer[remote.Hub]

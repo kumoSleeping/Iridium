@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
 
@@ -373,7 +373,7 @@ func paired(blocks []api.Block) []api.Block {
 }
 
 // ErrNoBlock: nothing is at that position.
-var ErrNoBlock = errors.New("transcript: no block there")
+var ErrNoBlock = fault.New(fault.NoSuchMessage, "transcript: no block there")
 
 // Full is the whole text of the block at at ("offset.index"): a tool call's input, a result, a
 // thought, a system line, a message.

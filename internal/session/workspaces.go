@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -19,9 +20,9 @@ import (
 
 var (
 	// ErrColor is an invalid colour tag.
-	ErrColor = errors.New("not a colour tag")
+	ErrColor = fault.New(fault.BadRequest, "not a colour tag")
 	// ErrNoName: an agent's name for its session that is nothing once cleaned.
-	ErrNoName = errors.New("no name")
+	ErrNoName = fault.New(fault.BadRequest, "no name")
 )
 
 var homeLike = regexp.MustCompile(`^(?:[A-Za-z]:/Users/[^/]+|/Users/[^/]+|/home/[^/]+|/root)/?$`)

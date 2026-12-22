@@ -3,11 +3,11 @@ package satori
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
@@ -44,7 +44,7 @@ func (s *Service) inputIDs(c Caller, method string, body []byte) ([]byte, error)
 		id = s.botOwn(c, id)
 		out, err := p.ParseID(id)
 		if err != nil && errors.Is(err, ident.ErrShort) {
-			return "", refuse(http.StatusUnprocessableEntity, "bad_id", err.Error())
+			return "", refuse(fault.BadID, err.Error())
 		}
 		return out, err
 	}

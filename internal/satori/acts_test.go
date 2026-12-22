@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // actsFake keeps the channels' rules as the server does: u1 is one of the channel's people, u2
@@ -29,7 +30,7 @@ func (f *actsFake) Actor(c Caller, ch string) (User, error) {
 		}
 	}
 	if c.Login == "u2" {
-		return User{ID: c.Login, Name: name}, refuse(403, "no_permission", "reads only")
+		return User{ID: c.Login, Name: name}, refuse(fault.NoPermission, "reads only")
 	}
 	return User{ID: c.Login, Name: name}, nil
 }

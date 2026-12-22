@@ -9,7 +9,7 @@ import { ArrowLeft, Check, ChevronRight, Copy, Download, ExternalLink, Eye, File
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FileBrowserHandle } from "./filebrowser-trigger";
 import { makeGroup } from "./guilds";
-import { api, ApiError, queryClient } from "./api/client";
+import { api, queryClient } from "./api/client";
 import type { DirEntry, DirListing } from "./api/types.gen";
 import { nativeAt, placeMention } from "./chat/at";
 import { newChannelAt } from "./create";
@@ -67,14 +67,6 @@ function parent(dir: string) {
   if (!path || /^\/\/[^/]+\/[^/]+$/.test(path)) return "";
   const up = path.slice(0, path.lastIndexOf("/")) || "/";
   return /^[A-Za-z]:$/.test(up) ? up + "/" : up;
-}
-
-/** Why a folder was not made, in a few words: the usual ones by the server's code, else its words. */
-function mkdirWhy(e: unknown): string {
-  const code = e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined;
-  if (e instanceof ApiError && e.status === 403) return errText(e);
-  if (code === "exists" || (e instanceof ApiError && e.status === 409)) return t("err.exists");
-  return errText(e);
 }
 
 /** Ancestor paths from root to dir for the breadcrumb buttons, stopping at parent()'s root. */
@@ -198,7 +190,7 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
       .mkdir({ path: dir, name }, machine || undefined)
       .then(
         () => (void queryClient.invalidateQueries({ queryKey: ["browse-files", machine] }), visit(join(dir, name))),
-        (e) => toast(t("err.mkdir"), { error: true, description: mkdirWhy(e) }),
+        (e) => toast(t("err.mkdir"), { error: true, description: errText(e) }),
       )
       .finally(() => setMaking(false));
   };
@@ -484,13 +476,7 @@ type FolderContentsProps = {
 function FolderStatus({ folders }: { folders: UseQueryResult<DirListing> }) {
   if (folders.isPending) return <Loading />;
   if (folders.isError) {
-    let error = t("msg.unreadable");
-    if (folders.error instanceof ApiError) {
-      const code = (folders.error.body as { code?: string } | undefined)?.code;
-      if (folders.error.status === 403) error = errText(folders.error);
-      else if (code === "scoped_files_unsupported") error = t("browse.updateComputer");
-    }
-    return <p role="status" className="mx-2.5 my-3 text-sm text-ink-2">{error}</p>;
+    return <p role="status" className="mx-2.5 my-3 text-sm text-ink-2">{errText(folders.error)}</p>;
   }
   if (!folders.data?.entries.length) return <p className="mx-2.5 my-3 text-sm text-ink-3">{t("browse.empty")}</p>;
   return null;

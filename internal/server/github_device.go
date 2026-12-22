@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -94,11 +95,11 @@ func (s *Server) beginGitHubDevice(w http.ResponseWriter, r *http.Request) {
 		Desc     string `json:"error_description"`
 	}
 	if err := githubPost(ctx, "/login/device/code", url.Values{"client_id": {s.githubClient()}, "scope": {githubScopes}}, &got); err != nil {
-		refuse(w, http.StatusBadGateway, "github", err.Error())
+		refuse(w, fault.GitHub, err.Error())
 		return
 	}
 	if got.Device == "" {
-		refuse(w, http.StatusBadGateway, "github", cmp.Or(got.Desc, got.Error, "GitHub gave no code"))
+		refuse(w, fault.GitHub, cmp.Or(got.Desc, got.Error, "GitHub gave no code"))
 		return
 	}
 	b := make([]byte, 12)
@@ -143,7 +144,7 @@ func (s *Server) pollGitHubDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	githubFlows.Unlock()
 	if !ok {
-		refuse(w, http.StatusNotFound, "no_flow", "no such binding under way")
+		refuse(w, fault.NoFlow, "no such binding under way")
 		return
 	}
 	if early {
@@ -158,7 +159,7 @@ func (s *Server) pollGitHubDevice(w http.ResponseWriter, r *http.Request) {
 		Interval int    `json:"interval"`
 	}
 	if err := githubPost(ctx, "/login/oauth/access_token", url.Values{"client_id": {s.githubClient()}, "device_code": {f.device}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}, &got); err != nil {
-		refuse(w, http.StatusBadGateway, "github", err.Error())
+		refuse(w, fault.GitHub, err.Error())
 		return
 	}
 	switch got.Error {
@@ -180,11 +181,11 @@ func (s *Server) pollGitHubDevice(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, api.GitHubDeviceState{State: map[string]string{"expired_token": "expired", "access_denied": "denied"}[got.Error]})
 		return
 	default:
-		refuse(w, http.StatusBadGateway, "github", "GitHub: "+got.Error)
+		refuse(w, fault.GitHub, "GitHub: "+got.Error)
 		return
 	}
 	if got.Token == "" {
-		refuse(w, http.StatusBadGateway, "github", "GitHub gave no token")
+		refuse(w, fault.GitHub, "GitHub gave no token")
 		return
 	}
 	githubFlows.Lock()
@@ -192,7 +193,7 @@ func (s *Server) pollGitHubDevice(w http.ResponseWriter, r *http.Request) {
 	githubFlows.Unlock()
 	b, err := s.keepGitHub(ctx, f.member, got.Token)
 	if err != nil {
-		refuse(w, http.StatusBadGateway, "github", err.Error())
+		refuse(w, fault.GitHub, err.Error())
 		return
 	}
 	reply(w, http.StatusOK, api.GitHubDeviceState{State: "done", Binding: &b})

@@ -13,6 +13,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -58,6 +59,22 @@ func (s *Server) callerNode(ir string) (app, name string) {
 func (s *Server) callerApp(ir string) string {
 	app, _ := s.callerNode(ir)
 	return app
+}
+
+// linkDown is nodeDown of the Iridium link ir is to.
+func (s *Server) linkDown(ir string) error {
+	if app := s.callerApp(ir); app != "" {
+		return s.nodeDown(app)
+	}
+	return fmt.Errorf("%w: the Iridium this turn was called from", errNodeOffline)
+}
+
+// callerDown is linkDown of the Iridium that called c's turn, not reached with what goes back to it.
+func (s *Server) callerDown(c caller) error {
+	if c.linkCommand != nil {
+		return s.nodeDown(c.linkCommand.App)
+	}
+	return s.linkDown(s.calledIr(c.session))
 }
 
 // isCallerNode: name names the Iridium of link ir, in a turn it called: by its name here, or by
@@ -192,7 +209,7 @@ func (s *Server) callerDo(ctx context.Context, session, ir, method, route string
 	}
 	w := &bufWriter{h: http.Header{}}
 	if s.ir == nil || !s.ir.Serve(w, req, ir, session) {
-		return nil, fmt.Errorf("%w: the Iridium this turn was called from", errOffline)
+		return nil, s.linkDown(ir)
 	}
 	if w.code == 0 {
 		w.code = http.StatusOK
@@ -297,7 +314,7 @@ func (s *Server) farRoute(w http.ResponseWriter, r *http.Request) (*http.Request
 	if c.byAgent() && c.session != "" && callerGitHub(r) {
 		if s.calledIr(c.session) != "" || (c.linkCommand != nil && c.linkCommand.Callback != "") {
 			if !s.toCaller(w, r) {
-				placeError(w, errOffline)
+				placeError(w, s.callerDown(callerOf(r)))
 			}
 			return r, true
 		}
@@ -401,9 +418,9 @@ func (s *Server) farRun(w http.ResponseWriter, r *http.Request, c caller, ir str
 		return false
 	}
 	var e api.Error
-	if b.code == http.StatusUnprocessableEntity && json.Unmarshal(b.b.Bytes(), &e) == nil && e.Code == "no_such_computer" {
+	if b.code == http.StatusUnprocessableEntity && json.Unmarshal(b.b.Bytes(), &e) == nil && e.Code == fault.NoSuchComputer.Code {
 		msg, _, _ := strings.Cut(e.Message, ". ")
-		refuse(w, b.code, e.Code, msg+". "+s.farPlaces(r.Context(), c, ir))
+		refuse(w, fault.NoSuchComputer, msg+". "+s.farPlaces(r.Context(), c, ir))
 		return true
 	}
 	b.to(w)

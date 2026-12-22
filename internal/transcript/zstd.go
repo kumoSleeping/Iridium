@@ -37,7 +37,7 @@ func decoder() (*zstd.Decoder, error) {
 }
 
 // errFrame: a frame's bytes are not what they were.
-var errFrame = errors.New("transcript: zstd frame changed")
+var errFrame = errors.New("transcript: zstd frame changed") // internal: read again
 
 // frameLen is the length of the frame at the start of b; false if b does not hold all of it yet
 // (or it is not a frame).

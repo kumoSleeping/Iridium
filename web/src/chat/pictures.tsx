@@ -9,7 +9,7 @@ import { api } from "../api/client";
 import type { Image as Picture } from "../api/types.gen";
 import { t } from "../i18n";
 import { cn, Spinner, Tip } from "../ui";
-import { pictureBox, Zoom } from "./files";
+import { type Lost, lostText, lostWhy, pictureBox, Zoom } from "./files";
 import { hasScript, kindOf, pictureName, type Step } from "./fold";
 import { Gallery } from "./gallery";
 import { knownPicDims, rememberPicDims } from "./picdims";
@@ -79,6 +79,7 @@ function One({ url, p, name, tile }: { url: string; p: Picture; name: string; ti
   const [later, setLater] = useState(0); // asked again in this many ms; 0: not
   const [asked, setAsked] = useState(0); // asked again by a press: another address, not the cache's
   const [waited, setWaited] = useState(false); // it was not in the record yet once
+  const [lostFor, setWhy] = useState<Lost>("away"); // why, fate offline
   const [reloaded, setReloaded] = useState(false); // loaded again once, given as it failed
   useEffect(() => {
     if (!later) return;
@@ -90,12 +91,14 @@ function One({ url, p, name, tile }: { url: string; p: Picture; name: string; ti
   const lost = () =>
     void fetch(url, { cache: "no-store" }).then(
       (r) => {
-        void r.body?.cancel();
+        if (r.ok) void r.body?.cancel();
         if (r.ok && !reloaded) return setReloaded(true), setTries((n) => n + 1);
         if (r.status === 425 && tries < TRIES) return setWaited(true), setLater(1000 * 2 ** Math.min(tries, 4));
-        setFate(r.status === 409 ? "offline" : waited && (r.status === 404 || r.status === 410 || r.status === 422) ? "none" : "unreadable");
+        if (r.ok) return setFate("unreadable");
+        const none = waited && (r.status === 404 || r.status === 410 || r.status === 422);
+        void lostWhy(r).then((why) => (setWhy(why), setFate(why !== "gone" ? "offline" : none ? "none" : "unreadable")));
       },
-      () => setFate("offline"),
+      () => (setWhy("away"), setFate("offline")),
     );
   // Its size on the page, where the record tells (or cached from an earlier load): at most MAX_W × MAX_H, clamping extreme strips.
   const [measured, setMeasured] = useState<{ w: number; h: number } | undefined>(() => (p.w && p.h ? undefined : knownPicDims(url)));
@@ -108,7 +111,7 @@ function One({ url, p, name, tile }: { url: string; p: Picture; name: string; ti
   const pos = box?.crop === "top" ? "object-top" : "object-center";
   if (fate === "none") return null;
   if (fate === "unreadable" || fate === "offline") {
-    const why = fate === "offline" ? t("status.offline") : t("msg.unreadable");
+    const why = fate === "offline" ? lostText(lostFor) : t("msg.unreadable");
     return (
       <Tip label={t("msg.retry")}>
         <button

@@ -33,6 +33,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/kumoSleeping/iridium/internal/connectscript"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 )
@@ -77,9 +78,9 @@ const (
 
 // Errors.
 var (
-	ErrNotFound    = errors.New("webapp: no such invite")
-	ErrLastPasskey = errors.New("webapp: cannot remove the last login of this node with a passkey")
-	ErrNotPublic   = errors.New("webapp: no public origin configured")
+	ErrNotFound    = fault.New(fault.NoSuchInvite, "webapp: no such invite")
+	ErrLastPasskey = fault.New(fault.LastPasskey, "webapp: cannot remove the last login of this node with a passkey")
+	ErrNotPublic   = fault.New(fault.NotPublic, "webapp: no public origin configured")
 )
 
 // Config configures a Web.

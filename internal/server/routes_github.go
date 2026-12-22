@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -349,7 +350,10 @@ func (s *Server) peerGitHub(w http.ResponseWriter, r *http.Request) {
 			s.forbid(w, r, err)
 			return
 		}
-		fail(w, status, err.Error())
+		if status == http.StatusBadRequest {
+			err = fault.As(fault.BadRequest, err)
+		}
+		s.error(w, r, err)
 		return
 	}
 	if !found {
@@ -665,14 +669,14 @@ func (s *Server) bindGitHub(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := strings.TrimSpace(req.Token)
 	if tok == "" || len(tok) > 4096 {
-		refuse(w, http.StatusUnprocessableEntity, "bad_token", "no token")
+		refuse(w, fault.BadToken, "no token")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	b, err := s.keepGitHub(ctx, githubMember(c), tok)
 	if err != nil {
-		refuse(w, http.StatusUnprocessableEntity, "bad_token", err.Error())
+		refuse(w, fault.BadToken, err.Error())
 		return
 	}
 	reply(w, http.StatusOK, b)
@@ -729,11 +733,11 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(hits) > 1 {
-			refuse(w, http.StatusConflict, "multiple_github", fmt.Sprintf("multiple GitHub accounts match %q: %s — pick by @login", u, formatGitHubChoices(hits)))
+			refuse(w, fault.MultipleGitHub, fmt.Sprintf("multiple GitHub accounts match %q: %s — pick by @login", u, formatGitHubChoices(hits)))
 			return
 		}
 		if len(errs) > 0 {
-			refuse(w, http.StatusServiceUnavailable, "github_lookup_failed", fmt.Sprintf("cannot resolve GitHub for %q (%s); available: %s", u, strings.Join(errs, "; "), formatGitHubChoices(items)))
+			refuse(w, fault.GitHubLookupFailed, fmt.Sprintf("cannot resolve GitHub for %q (%s); available: %s", u, strings.Join(errs, "; "), formatGitHubChoices(items)))
 			return
 		}
 		if s.st != nil {
@@ -752,7 +756,7 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		refuse(w, http.StatusUnprocessableEntity, "no_github", fmt.Sprintf("no GitHub bound for %q; available: %s", u, formatGitHubChoices(items)))
+		refuse(w, fault.NoGitHub, fmt.Sprintf("no GitHub bound for %q; available: %s", u, formatGitHubChoices(items)))
 		return
 	}
 	if len(errs) > 0 {
@@ -760,7 +764,7 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 		if len(items) > 0 {
 			msg += fmt.Sprintf(" (available: %s — set IR_GITHUB_USER=<name or @login> to pick one)", formatGitHubChoices(items))
 		}
-		refuse(w, http.StatusServiceUnavailable, "github_lookup_failed", msg)
+		refuse(w, fault.GitHubLookupFailed, msg)
 		return
 	}
 	switch len(items) {
@@ -769,7 +773,7 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 	case 1:
 		reply(w, http.StatusOK, api.GitHubToken{Member: items[0].Member, Login: items[0].Login, Token: items[0].token})
 	default:
-		refuse(w, http.StatusConflict, "multiple_github", fmt.Sprintf("multiple GitHub accounts in this turn: %s — set IR_GITHUB_USER=<name or @login>", formatGitHubChoices(items)))
+		refuse(w, fault.MultipleGitHub, fmt.Sprintf("multiple GitHub accounts in this turn: %s — set IR_GITHUB_USER=<name or @login>", formatGitHubChoices(items)))
 	}
 }
 
@@ -831,7 +835,7 @@ func (s *Server) githubPull(w http.ResponseWriter, r *http.Request) {
 	owner, repo := r.PathValue("owner"), r.PathValue("repo")
 	n, err := strconv.Atoi(r.PathValue("number"))
 	if !pullName(owner, repo) || err != nil || n < 1 {
-		refuse(w, http.StatusUnprocessableEntity, "bad_pull", "owner/repo#number")
+		refuse(w, fault.BadPull, "owner/repo#number")
 		return
 	}
 	_, tok, ok, err := s.st.GitHubToken(githubMember(c))
@@ -847,7 +851,7 @@ func (s *Server) githubPull(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	p, status, err := readPull(ctx, tok, owner, repo, n)
 	if err != nil {
-		refuse(w, status, "github", err.Error())
+		refuse(w, fault.GitHub.At(status), err.Error())
 		return
 	}
 	reply(w, http.StatusOK, p)

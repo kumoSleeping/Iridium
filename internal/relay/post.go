@@ -18,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/route"
@@ -424,10 +425,10 @@ func (r *Relay) pausedState(ch string, seq int64) (stopped, resumed bool) {
 }
 
 // ErrNotAgents: what a person went on with is no paused agent message of the channel.
-var ErrNotAgents = errors.New("seq: an agent's paused message of the channel")
+var ErrNotAgents = fault.New(fault.NoSuchMessage, "seq: an agent's paused message of the channel")
 
 // ErrGoneOn: what a person went on with was gone on with already.
-var ErrGoneOn = errors.New("already gone on with")
+var ErrGoneOn = fault.New(fault.AlreadyGoneOn, "already gone on with")
 
 // GoOn: a person (by, as a chain's origin; who, as a member; origin, whose the resumed turns are;
 // may, which agents they may wake) goes on where agents passing message seq of channel ch on were
@@ -834,16 +835,12 @@ func firstGiven(rec assemble.Record, seq int64) int64 {
 	return first
 }
 
-// undelivered says in channel ch that message seq did not reach nick, and why (err): its Reason
-// where its Iridium and this one refused each other as of their versions ("peer_old": that one is
-// older, "here_old": this one; docs/link.md "版本"), which the page says.
+// undelivered says in channel ch that message seq did not reach nick, and why (err): its Reason the
+// registered cause (fault.Kind.Code) the page has words for, "" none.
 func (r *Relay) undelivered(ch string, seq int64, nick string, err error, origin string) {
 	reason := ""
-	switch {
-	case errors.Is(err, sessions.ErrPeerOld):
-		reason = "peer_old"
-	case errors.Is(err, sessions.ErrHereOld):
-		reason = "here_old"
+	if k := fault.Of(err); k != nil && !k.Told {
+		reason = k.Code
 	}
 	r.out.Happened(ch, satori.User{}, fmt.Sprintf("未送达 #%d → @%s：%s", seq, nick, strings.TrimSpace(err.Error())), origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: nick, Reason: reason})
 }

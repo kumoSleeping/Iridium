@@ -3,29 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/folder"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
-
-func (s *Server) remoteFileError(w http.ResponseWriter, err error) {
-	switch {
-	case wire.IsCode(err, wire.CodeNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_path", err.Error())
-	case wire.IsCode(err, wire.CodeDenied):
-		refuse(w, http.StatusForbidden, "denied", err.Error())
-	case errors.Is(err, wire.ErrOffline):
-		fail(w, http.StatusConflict, err.Error())
-	default:
-		fail(w, http.StatusBadGateway, err.Error())
-	}
-}
 
 // copyEnd is one end of a copy: the folder at its place, the path there.
 type copyEnd struct {
@@ -43,7 +29,7 @@ type copyEnd struct {
 func (s *Server) copyOne(w http.ResponseWriter, r *http.Request, from copyEnd, src api.DirEntry, to copyEnd) {
 	ctx := r.Context()
 	if most := to.fold.WriteMax(); most > 0 && src.Size > most {
-		fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d bytes: to that computer at most %d (its Iridium is older)", src.Size, most))
+		refuse(w, fault.TooLarge, fmt.Sprintf("%d bytes: to that computer at most %d (its Iridium is older)", src.Size, most))
 		return
 	}
 	// The target: a new file, in a folder that is there (a folder given takes the source's name).
@@ -51,7 +37,7 @@ func (s *Server) copyOne(w http.ResponseWriter, r *http.Request, from copyEnd, s
 		to.path = to.fold.Join(to.path, src.Name)
 	}
 	if _, err := to.fold.Stat(ctx, to.path); err == nil {
-		fail(w, http.StatusConflict, fmt.Sprintf("%v: %s", files.ErrExists, to.path))
+		refuse(w, fault.Exists, fmt.Sprintf("%v: %s", files.ErrExists, to.path))
 		return
 	} else if !folder.IsNotExist(err) {
 		s.folderError(w, r, err)
@@ -64,7 +50,7 @@ func (s *Server) copyOne(w http.ResponseWriter, r *http.Request, from copyEnd, s
 			return
 		}
 		if err != nil || st.Type != "dir" {
-			fail(w, http.StatusBadRequest, "no folder "+dir)
+			refuse(w, fault.BadRequest, "no folder "+dir)
 			return
 		}
 	}

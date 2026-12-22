@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/cmdline"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -208,7 +209,7 @@ func (s *Server) botWorkCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	g := botGrant{botWorkSpec: spec, By: c.ID(), Created: time.Now(), ID: gate.NewID(24), Approved: s.botApproval(spec.Bot)}
 	if g.Approved.IsZero() || spec.Target == "" {
-		fail(w, 400, "invalid bot or target")
+		refuse(w, fault.BadRequest, "invalid bot or target")
 		return
 	}
 	switch g.Access {
@@ -216,11 +217,11 @@ func (s *Server) botWorkCreate(w http.ResponseWriter, r *http.Request) {
 		g.Access = "read"
 	case "read", "write", "shell":
 	default:
-		fail(w, 400, "invalid bot access")
+		refuse(w, fault.BadRequest, "invalid bot access")
 		return
 	}
 	if !s.matchBotSource(&g, true) {
-		fail(w, 400, "invalid source message")
+		refuse(w, fault.BadRequest, "invalid source message")
 		return
 	}
 	p, ok := s.botPrincipal(g.By)
@@ -239,7 +240,7 @@ func (s *Server) botWorkCreate(w http.ResponseWriter, r *http.Request) {
 	saved, created, err := s.saveBotGrant(g)
 	if err == nil && !created {
 		if saved.Access != g.Access {
-			fail(w, 409, "revoke the existing grant before changing access")
+			refuse(w, fault.Conflict, "revoke the existing grant before changing access")
 			return
 		}
 		reply(w, 200, saved)
@@ -625,20 +626,20 @@ func (s *Server) botWorkUse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Context().Err() != nil {
-		fail(w, 408, "task ended")
+		refuse(w, fault.Ended.At(http.StatusRequestTimeout), "task ended")
 		return
 	}
 	s.logf("bot work: execute %s %q bot=%s by=%s computer=%s", r.PathValue("id"), op.Op, op.Bot, c.ID(), op.Computer)
 	switch op.Op {
 	case "run":
 		if strings.TrimSpace(op.Line) == "" || !cmdline.Known(op.With) {
-			fail(w, 400, "invalid command")
+			refuse(w, fault.BadRequest, "invalid command")
 			return
 		}
 		s.runPlain(w, r, op.Computer, api.TermRun{Line: op.Line, Cwd: op.Cwd, With: op.With})
 	case "read", "commit":
 		if op.Path == "" || (op.Op == "commit") != (op.Base != "") || passthrough.IsVirtual(op.Path) {
-			fail(w, 400, "invalid path or baseline")
+			refuse(w, fault.BadRequest, "invalid path or baseline")
 			return
 		}
 		fold, err := s.localFolder(op.Computer)
@@ -654,6 +655,6 @@ func (s *Server) botWorkUse(w http.ResponseWriter, r *http.Request) {
 		// Leave space for base64 and metadata under the JSON request limit.
 		s.serveFileTool(w, r, fold, path, op.FileRequest, 720<<10)
 	default:
-		fail(w, 400, "invalid operation")
+		refuse(w, fault.BadRequest, "invalid operation")
 	}
 }

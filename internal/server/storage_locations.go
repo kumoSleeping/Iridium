@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
@@ -95,22 +96,22 @@ func (s *Server) writableDir(dir string) error {
 // Called under space.mu. Any outstanding cleanup preview belongs to the previous locations.
 func (s *Server) saveLocations(w http.ResponseWriter, req spaceRequest) {
 	if req.Scratch == nil || req.Cache == nil || req.GoCache == nil {
-		fail(w, 400, "scratch, cache and goCache required")
+		refuse(w, fault.BadRequest, "scratch, cache and goCache required")
 		return
 	}
 	old := s.storageLocations()
 	var next session.StorageLocations
 	var err error
 	if next.Scratch, err = s.storagePath(*req.Scratch, old.DefaultScratch); err != nil {
-		fail(w, 400, "scratch: "+err.Error())
+		refuse(w, fault.BadRequest, "scratch: "+err.Error())
 		return
 	}
 	if next.Cache, err = s.storagePath(*req.Cache, old.DefaultCache); err != nil {
-		fail(w, 400, "cache: "+err.Error())
+		refuse(w, fault.BadRequest, "cache: "+err.Error())
 		return
 	}
 	if next.GoCache, err = s.storagePath(*req.GoCache, ""); err != nil {
-		fail(w, 400, "goCache: "+err.Error())
+		refuse(w, fault.BadRequest, "goCache: "+err.Error())
 		return
 	}
 	dirs := []string{next.Scratch}
@@ -124,12 +125,12 @@ func (s *Server) saveLocations(w http.ResponseWriter, req spaceRequest) {
 	}
 	for _, dir := range dirs {
 		if err := s.writableDir(dir); err != nil {
-			fail(w, 400, err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 			return
 		}
 	}
 	if err := s.m.SetStorageLocations(next); err != nil {
-		fail(w, 500, err.Error())
+		refuse(w, fault.Internal, err.Error())
 		return
 	}
 	s.space.state = spaceReport{}

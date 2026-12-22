@@ -7,7 +7,7 @@ import { MENU_ITEM, MenuPortal, useMenuAt, usePointAnchor } from "./ui";
 
 type Props = {
   labels: { cut: string; copy: string; paste: string; selectAll: string };
-  onError: () => void;
+  onError: (e: unknown) => void;
   readClipboard: (target: HTMLElement) => Promise<DataTransfer>;
   enabled?: () => boolean;
   reload?: string;

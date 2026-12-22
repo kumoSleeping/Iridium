@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // ErrNoWorkspace: no workspace of that id.
-var ErrNoWorkspace = errors.New("no such workspace")
+var ErrNoWorkspace = fault.New(fault.NoSuchWorkspace, "no such workspace")
 
 // Assignment is where a session was put: Workspace 0 is none (未归类). Manual: the user moved it,
 // so discovery never moves it again.
@@ -108,7 +110,7 @@ func (s *Store) UpdateWorkspace(id int64, name, path *string) error {
 
 // ErrNesting: a group put where groups do not go: in itself, in a subgroup, or holding subgroups
 // itself (one level, kumo #477).
-var ErrNesting = errors.New("a group goes in a group at the top, and one with groups in it in none")
+var ErrNesting = fault.New(fault.BadRequest, "a group goes in a group at the top, and one with groups in it in none")
 
 // SetWorkspaceParent puts group id in group parent (0: at the top), one level: parent at the top,
 // id holding none.

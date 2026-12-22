@@ -1652,10 +1652,10 @@ func TestFarTurnDirectSpeakerAndOwnNodeArg(t *testing.T) {
 
 	// 3. Non-direct HTTP callers still must provide matching Satori headers.
 	var raw string
-	if code := r.a.doWith("web", "POST", "/v1/message.list", map[string]any{"channel_id": aCh.ID}, &raw, http.Header{satori.HeaderPlatform: {satori.Platform}, satori.HeaderUser: {"someone-else"}}); code != 403 || !strings.Contains(raw, "no_such_login") {
+	if code := r.a.doWith("web", "POST", "/v1/message.list", map[string]any{"channel_id": aCh.ID}, &raw, http.Header{satori.HeaderPlatform: {satori.Platform}, satori.HeaderUser: {"someone-else"}}); code != 403 || !strings.Contains(raw, "login_mismatch") {
 		t.Fatalf("web HTTP caller with mismatched Satori-User-ID: %d %s", code, raw)
 	}
-	if code := r.a.doWith("web", "GET", "/v1/internal/me", nil, &raw, http.Header{satori.HeaderPlatform: {satori.Platform}, satori.HeaderUser: {"someone-else"}}); code != 403 || !strings.Contains(raw, "no_such_login") {
+	if code := r.a.doWith("web", "GET", "/v1/internal/me", nil, &raw, http.Header{satori.HeaderPlatform: {satori.Platform}, satori.HeaderUser: {"someone-else"}}); code != 403 || !strings.Contains(raw, "login_mismatch") {
 		t.Fatalf("web HTTP caller /v1/internal/me with mismatched Satori-User-ID: %d %s", code, raw)
 	}
 }

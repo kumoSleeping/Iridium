@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // FileName is where the links are kept in the state directory: B's TOKEN with each, so 0600 and
@@ -107,12 +108,12 @@ type NewLink = api.NewServerLink
 
 // ErrBad is a link not right as given; ErrNoLink one not there.
 var (
-	ErrBad    = errors.New("link")
-	ErrNoLink = errors.New("no such link")
+	ErrBad    = fault.New(fault.BadRequest, "link")
+	ErrNoLink = fault.New(fault.NoSuchLink, "no such link")
 	// ErrNameTaken: B's name here is another app's (Local.Peer's).
-	ErrNameTaken = errors.New("its name here is another app's")
+	ErrNameTaken = fault.New(fault.NameTaken, "its name here is another app's")
 	// ErrOwnName comes with ErrNameTaken where B's name here is this Iridium's own.
-	ErrOwnName = errors.New("its name here is this Iridium's own")
+	ErrOwnName = fault.New(fault.NameTaken, "its name here is this Iridium's own")
 )
 
 func bad(format string, a ...any) error {

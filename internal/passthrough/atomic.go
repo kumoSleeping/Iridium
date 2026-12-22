@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 const NewFile = "new"
 
-var ErrChanged = errors.New("remote file changed; read it again before editing")
-var ErrLarge = fmt.Errorf("single-file tools support up to %d bytes; use ir cp", MaxFile)
+var ErrChanged = fault.New(fault.Edited, "remote file changed; read it again before editing")
+var ErrLarge = fault.New(fault.TooLarge, fmt.Sprintf("single-file tools support up to %d bytes; use ir cp", MaxFile))
 
 var destinations [64]sync.Mutex
 

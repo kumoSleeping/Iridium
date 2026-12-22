@@ -37,6 +37,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/transcript"
@@ -79,10 +80,10 @@ func agyMode(mode string) string {
 }
 
 var (
-	ErrNotAttached = errors.New("ACP: no agent process attached")
-	errReplaced    = errors.New("ACP: the agent process ended")
+	ErrNotAttached = fault.New(fault.NotLive, "ACP: no agent process attached")
+	errReplaced    = fault.New(fault.NotLive, "ACP: the agent process ended")
 	// ErrSignedOut: agy has no login (session/new answers "Authentication required").
-	ErrSignedOut = errors.New("agy is not signed in: run agy in a terminal once and sign in with Google")
+	ErrSignedOut = fault.New(fault.AgentSignedOut, "agy is not signed in: run agy in a terminal once and sign in with Google")
 )
 
 type Options struct {

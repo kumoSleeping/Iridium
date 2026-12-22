@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
@@ -124,7 +125,7 @@ func workAt(blocks []api.Block, block string, from *int64, to int64) []int {
 func (s *Server) first(w http.ResponseWriter, r *http.Request) {
 	h, _ := r.Context().Value(firstKey{}).(http.Handler)
 	if h == nil {
-		refuse(w, http.StatusNotFound, "not_found", "no first screen here")
+		refuse(w, fault.NotFound, "no first screen here")
 		return
 	}
 	id := r.PathValue("id")

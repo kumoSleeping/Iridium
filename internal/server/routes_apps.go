@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/secrets"
@@ -113,7 +114,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 			return
 		}
 		if err := s.Flow.Start(req); err != nil {
-			fail(w, http.StatusBadRequest, err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 			return
 		}
 		s.publicState(w, r)
@@ -124,7 +125,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 			return
 		}
 		if err := s.Flow.Answer(req.Host); err != nil {
-			fail(w, http.StatusConflict, err.Error())
+			refuse(w, fault.FlowState, err.Error())
 			return
 		}
 		s.publicState(w, r)
@@ -134,7 +135,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 			return
 		}
 		if err := s.Flow.Retry(); err != nil {
-			fail(w, http.StatusConflict, err.Error())
+			refuse(w, fault.FlowState, err.Error())
 			return
 		}
 		s.publicState(w, r)
@@ -150,7 +151,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
 		if err := s.Flow.Off(ctx); err != nil {
-			fail(w, http.StatusBadGateway, err.Error())
+			refuse(w, fault.PublicFailed, err.Error())
 			return
 		}
 		s.logf("server: %s turned the public address off", callerOf(r).Name)
@@ -168,7 +169,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 		}
 		web := s.web()
 		if web == nil {
-			fail(w, http.StatusConflict, "no web layer here")
+			refuse(w, fault.PublicOff, "no web layer here")
 			return
 		}
 		reply(w, http.StatusOK, api.LocalWindow{
@@ -180,13 +181,13 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// The tunnel made to match public.json now (ir public, after writing or removing it).
 	mux.HandleFunc("POST /v1/internal/public/tunnel", s.publicChange(func(w http.ResponseWriter, r *http.Request) {
 		if s.Tunnel == nil {
-			fail(w, http.StatusConflict, "no tunnel here")
+			refuse(w, fault.PublicOff, "no tunnel here")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if err := s.Tunnel.Check(ctx); err != nil {
-			fail(w, http.StatusBadGateway, err.Error())
+			refuse(w, fault.PublicFailed, err.Error())
 			return
 		}
 		reply(w, http.StatusOK, map[string]bool{"ok": true})
@@ -353,7 +354,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	info, ok := s.gate().Endpoint(c.Endpoint())
 	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app or login")
+		refuse(w, fault.NoSuchApp, "no such app or login")
 		return
 	}
 	reply(w, http.StatusOK, s.meOf(c, info))
@@ -397,7 +398,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		out = publicApps(out, s.self)
 		for i, a := range out.Apps {
 			if a.LinkGrant != nil && len(full.Apps[i].Shares) > 0 {
-				out.Apps[i].Far, out.Apps[i].Shares = full.Apps[i].Far, full.Apps[i].Shares
+				out.Apps[i].Far, out.Apps[i].Why, out.Apps[i].Shares = full.Apps[i].Far, full.Apps[i].Why, full.Apps[i].Shares
 			}
 		}
 		// Another Iridium's person adding to a channel its link shares (?channel=): the apps as
@@ -406,7 +407,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		if ch := r.URL.Query().Get("channel"); ch != "" && s.nonGuestAt(c, ch) {
 			for i := range out.Apps {
 				if j := slices.IndexFunc(full.Apps, func(a api.App) bool { return a.ID == out.Apps[i].ID }); j >= 0 {
-					out.Apps[i].Shares, out.Apps[i].Far = full.Apps[j].Shares, full.Apps[j].Far
+					out.Apps[i].Shares, out.Apps[i].Far, out.Apps[i].Why = full.Apps[j].Shares, full.Apps[j].Far, full.Apps[j].Why
 				}
 			}
 		} else if !s.hasAll(c) {
@@ -514,6 +515,9 @@ func (s *Server) allApps() (api.Apps, error) {
 				app.Path, app.Latency = path, lat
 			}
 			app.Far, app.Shares = s.far.Remote(e.ID).Online(), s.sharesOf(e.ID)
+			if !app.Far {
+				app.Why = fault.Of(s.nodeDown(e.ID)).Code
+			}
 			st := s.standOf(e.ID)
 			app.Version, app.Old = st.Version, st.Old
 		}
@@ -652,7 +656,7 @@ func publicApps(in api.Apps, self string) api.Apps {
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	ref := r.PathValue("id")
 	if gate.IsHostRef(ref) || ref == s.self {
-		refuse(w, http.StatusUnprocessableEntity, "built_in", ref+" is built in")
+		refuse(w, fault.BuiltIn, ref+" is built in")
 		return
 	}
 	if rest, ok := strings.CutPrefix(ref, s.self+"/"); ok && strings.Contains(rest, "/") {
@@ -717,13 +721,13 @@ func (s *Server) removeLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dropLogin(w http.ResponseWriter, r *http.Request, appRef, login string) {
 	info, found := s.appRef(appRef)
 	if !found || info.Kind != gate.KindChannel || info.Host() {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(appRef).Error())
+		refuse(w, fault.NoSuchApp, s.appMiss(appRef).Error())
 		return
 	}
 	// Another Iridium's logins are approved with its link, all of them (kumo, 2026-12-08): the link
 	// is removed, not one of them; one not wanted in a channel is taken out of that channel.
 	if isNode(info) {
-		refuse(w, http.StatusUnprocessableEntity, "node_login", "a linked Iridium's logins go with its link: remove the link")
+		refuse(w, fault.NodeLogin, "a linked Iridium's logins go with its link: remove the link")
 		return
 	}
 	s.accessMu.Lock()
@@ -736,7 +740,7 @@ func (s *Server) dropLogin(w http.ResponseWriter, r *http.Request, appRef, login
 	}
 	s.leaveAll(func(m string) bool { return m == s.loginID(info.ID, login) })
 	if !gone {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+appRef+"/"+login)
+		refuse(w, fault.NoSuchLogin, "no such login: "+appRef+"/"+login)
 		return
 	}
 	if err := s.st.DeleteAvatar(s.loginAvatarKey(info.ID, login)); err != nil {
@@ -757,7 +761,7 @@ func (s *Server) setDevice(w http.ResponseWriter, r *http.Request, ref string) {
 		return
 	}
 	if !req.Device.Valid() {
-		fail(w, http.StatusBadRequest, `device is "computer", "laptop", "phone" or "none"`)
+		refuse(w, fault.BadRequest, `device is "computer", "laptop", "phone" or "none"`)
 		return
 	}
 	c := callerOf(r)
@@ -766,7 +770,7 @@ func (s *Server) setDevice(w http.ResponseWriter, r *http.Request, ref string) {
 	}
 	info, found := s.appRef(ref)
 	if !found {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(ref).Error())
+		refuse(w, fault.NoSuchApp, s.appMiss(ref).Error())
 		return
 	}
 	if !s.ownCard(c, info) && !s.manager(c) {
@@ -774,7 +778,7 @@ func (s *Server) setDevice(w http.ResponseWriter, r *http.Request, ref string) {
 		return
 	}
 	if info.Kind == gate.KindChannel && !info.Host() {
-		refuse(w, http.StatusUnprocessableEntity, "no_device", "only a browser and the host have a device")
+		refuse(w, fault.NoDevice, "only a browser and the host have a device")
 		return
 	}
 	// A browser's own (the settings' key): the passkey it logged in with, its device.
@@ -814,7 +818,7 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.web().Public() {
-		refuse(w, http.StatusForbidden, "not_public", "this machine only ("+s.ownName()+"): set a public address or listen on 0.0.0.0 (ir public)")
+		refuse(w, fault.NotPublic, "this machine only ("+s.ownName()+"): set a public address or listen on 0.0.0.0 (ir public)")
 		return
 	}
 	if req.Login != "" { // 签发 again, for a login there or for itself (routes_devices.go)
@@ -837,7 +841,7 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 	}
 	slot, err := s.slotOf(c, inviteGrant(store.Access{Admin: req.Admin, Bash: req.Bash, All: req.All, Guilds: req.Guilds, Harness: req.Harness}), nil)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	inv, err := s.makeInvite(req.Name, slot)
@@ -880,7 +884,7 @@ func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	slot, err := s.slotOf(c, inviteGrant(store.Access(req)), nil)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	err = s.web().SetInvitePerms(r.PathValue("id"), func(old []byte) ([]byte, error) {
@@ -888,11 +892,11 @@ func (s *Server) editInvite(w http.ResponseWriter, r *http.Request) {
 		return json.Marshal(slot)
 	})
 	if errors.Is(err, webapp.ErrNotFound) {
-		refuse(w, http.StatusNotFound, "no_such_invite", "the invite was taken, revoked or has expired")
+		refuse(w, fault.NoSuchInvite.At(http.StatusNotFound), "the invite was taken, revoked or has expired")
 		return
 	}
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	s.terminalsChanged()
@@ -1023,25 +1027,25 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 			var err error
 			slot, err = s.slotOf(c, inviteGrant(store.Access{Admin: a.Admin, Bash: a.Bash, All: a.All, Guilds: a.Guilds, Harness: a.Harness}), chs)
 			if err != nil {
-				s.fault(w, r, err)
+				s.error(w, r, err)
 				return
 			}
 		case cf.Kind == api.NeedSecretSet && (a.Value == "" || len(a.Value) > secrets.MaxValue):
-			refuse(w, http.StatusUnprocessableEntity, "bad_value", "type the value (64 KiB at most)")
+			refuse(w, fault.BadValue, "type the value (64 KiB at most)")
 			return
 		case cf.Kind == api.NeedAppJoin && !s.checkBackOffer(w, cf, a):
 			return
 		case cf.Kind == api.NeedAppMake || cf.Kind == api.NeedAppToken:
 			// Its TOKEN goes in place of a credential by that name only for who manages it.
 			if !s.mayAnswerSecretSet(c, cf.Secrets[0]) {
-				refuse(w, http.StatusConflict, "name_taken", "the credential "+cf.Secrets[0]+" is another's: ask for the TOKEN under another name")
+				refuse(w, fault.NameTaken, "the credential "+cf.Secrets[0]+" is another's: ask for the TOKEN under another name")
 				return
 			}
 		}
 	}
 	cf, ok = s.asks.take(id)
 	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_need", "no such need waiting")
+		refuse(w, fault.NoSuchNeed, "no such need waiting")
 		return
 	}
 	st := api.NeedState{ID: id, Kind: cf.Kind, Name: cf.Name, State: "denied"}
@@ -1122,14 +1126,14 @@ func (s *Server) needState(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("wait"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			refuse(w, http.StatusUnprocessableEntity, "bad_wait", "bad wait")
+			refuse(w, fault.BadWait, "bad wait")
 			return
 		}
 		d = time.Duration(min(n, 60)) * time.Second
 	}
 	st, ok := s.asks.wait(r.Context(), r.PathValue("id"), d)
 	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_need", "no such need")
+		refuse(w, fault.NoSuchNeed, "no such need")
 		return
 	}
 	reply(w, http.StatusOK, st)
@@ -1197,7 +1201,7 @@ func (s *Server) PublicState(ctx context.Context) api.PublicState {
 // hasFlow answers 409 where there is no flow (a daemon set up without one: tests).
 func (s *Server) hasFlow(w http.ResponseWriter) bool {
 	if s.Flow == nil {
-		fail(w, http.StatusConflict, "no public flow here")
+		refuse(w, fault.PublicOff, "no public flow here")
 		return false
 	}
 	return true
@@ -1221,7 +1225,7 @@ func (s *Server) setPublic(w http.ResponseWriter, r *http.Request, req api.SetPu
 		err = s.SetPublicOrigin(strings.TrimSpace(req.Origin))
 	}
 	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	s.logf("server: %s set public listenAll=%v origin=%q", callerOf(r).Name, req.ListenAll != nil && *req.ListenAll, req.Origin)
@@ -1315,19 +1319,7 @@ func (s *Server) gateDone(w http.ResponseWriter, r *http.Request, err error) {
 	case err == nil:
 		reply(w, http.StatusOK, map[string]any{"ok": true})
 	case errors.As(err, &ne):
-		reply(w, http.StatusUnprocessableEntity, api.Error{Code: "bad_name", Message: err.Error(), NameError: ne.Code})
-	case errors.Is(err, gate.ErrNotFound), errors.Is(err, webapp.ErrNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "not_found", err.Error())
-	case errors.Is(err, webapp.ErrLastPasskey):
-		refuse(w, http.StatusConflict, "last_passkey", err.Error())
-	case errors.Is(err, gate.ErrComputerOwner):
-		refuse(w, http.StatusConflict, "computer_owner", err.Error())
-	case errors.Is(err, store.ErrNoSecret):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_secret", err.Error())
-	case errors.Is(err, webapp.ErrNotPublic):
-		refuse(w, http.StatusForbidden, "not_public", err.Error())
-	case errors.Is(err, gate.ErrLocal), errors.Is(err, gate.ErrBuiltIn):
-		refuse(w, http.StatusUnprocessableEntity, "built_in", err.Error())
+		reply(w, fault.BadName.Status, api.Error{Code: fault.BadName.Code, Message: err.Error(), NameError: ne.Code})
 	default:
 		s.error(w, r, err)
 	}
@@ -1351,7 +1343,7 @@ func (s *Server) loginAvatarURL(app, login string) string {
 func (s *Server) appLogin(w http.ResponseWriter, r *http.Request) (app, login string, ok bool) {
 	info, found := s.appRef(r.PathValue("id"))
 	if !found || info.Kind != gate.KindChannel || info.Host() {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_app", s.appMiss(r.PathValue("id")).Error())
+		refuse(w, fault.NoSuchApp, s.appMiss(r.PathValue("id")).Error())
 		return "", "", false
 	}
 	login = r.PathValue("login")
@@ -1359,7 +1351,7 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request) (app, login st
 		if err != nil {
 			s.error(w, r, err)
 		} else {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+info.Name+"/"+login)
+			refuse(w, fault.NoSuchLogin, "no such login: "+info.Name+"/"+login)
 		}
 		return "", "", false
 	}
@@ -1374,7 +1366,7 @@ func (s *Server) loginAvatarGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		refuse(w, http.StatusNotFound, "not_found", "no avatar")
+		refuse(w, fault.NotFound, "no avatar")
 		return
 	}
 	serveFace(w, r, img, v)
@@ -1397,7 +1389,7 @@ func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.error(w, r, err)
 		} else {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+login)
+			refuse(w, fault.NoSuchLogin, "no such login: "+login)
 		}
 		return
 	}
@@ -1414,7 +1406,7 @@ func (s *Server) ownLoginAvatarPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.changeLogin(c.App, login, loginChange{avatar: img, version: v}); err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"ok": true})
@@ -1444,7 +1436,7 @@ func (s *Server) loginAvatarPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.changeLogin(app, login, change); err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"ok": true})

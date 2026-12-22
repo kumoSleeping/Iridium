@@ -2,10 +2,10 @@ package webapp
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
@@ -25,7 +25,7 @@ const (
 )
 
 // ErrNotPerson: the login named is no approved login of this node.
-var ErrNotPerson = errors.New("webapp: no such person here")
+var ErrNotPerson = fault.New(fault.NoSuchLogin, "webapp: no such person here")
 
 type localLoginKey struct{}
 

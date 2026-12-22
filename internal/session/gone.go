@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -25,7 +26,7 @@ import (
 // is not gone till its turn ends.
 
 // ErrFolderGone: an agent was to start in a folder not on disk.
-var ErrFolderGone = errors.New("路径不存在")
+var ErrFolderGone = fault.New(fault.FolderGone, "路径不存在")
 
 // FolderGoneError is ErrFolderGone with the folder.
 type FolderGoneError struct{ Path string }

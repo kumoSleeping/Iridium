@@ -53,6 +53,7 @@ func (s *Server) wireSessions() {
 		rm.UsageHere = func(u *api.Usage) { s.farUsage(rm.App, u) }
 		rm.Login = func(id string) string { r, _ := s.farOf(id); return r.Login }
 		rm.SetArchived = s.farArchived
+		rm.Linked = func() bool { return s.nodeOnline(rm.App) }
 		rm.Takes = []string{sessions.TakesIr, sessions.TakesLinks} // withAgent, linkAgent; linkThere
 		rm.Name = s.ownName
 		// Its hello says its node ID, and this one's this one's: its app here renamed to it
@@ -739,7 +740,3 @@ var _ serverlink.SessionsServer = linkLocal{}
 // 0.2.108) was kept: its ID here. Read by Open alone, when B asks for it by that ID (B renames
 // it to this one's then). Delete once every Iridium is past 0.2.121.
 func drivesKey(app, id string) string { return "drives:" + app + "/" + id }
-
-// errLinkOld: the Iridium is not connected, or too old to run its agents for this one (409
-// offline).
-var errLinkOld = fmt.Errorf("%w: that Iridium is not connected, or too old for its agents to be added here", errOffline)

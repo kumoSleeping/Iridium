@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,11 +16,11 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
-	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -88,7 +88,7 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 				h(w, r)
 				return
 			}
-			refuse(w, http.StatusForbidden, "no_permission", "file route on "+s.ownName()+" requires ir on the host, or an agent's ir at another computer or Iridium")
+			refuse(w, fault.NoPermission, "file route on "+s.ownName()+" requires ir on the host, or an agent's ir at another computer or Iridium")
 		}
 	}
 	// An agent's file links are made where its channels are: here (linkThere, linkFar).
@@ -188,7 +188,7 @@ func (s *Server) fileThumb(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("size"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 32 || n > 4096 {
-			fail(w, http.StatusBadRequest, "size is 32 to 4096")
+			refuse(w, fault.BadRequest, "size is 32 to 4096")
 			return
 		}
 		side = n
@@ -253,7 +253,7 @@ func (s *Server) uploadGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) uploadPut(w http.ResponseWriter, r *http.Request) {
 	off, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || off < 0 {
-		fail(w, http.StatusBadRequest, "bad offset")
+		refuse(w, fault.BadRequest, "bad offset")
 		return
 	}
 	// A big chunk on a slow link takes a while; the server's own timeouts are for headers.
@@ -400,7 +400,7 @@ func (s *Server) folderFault(w http.ResponseWriter, r *http.Request, err error) 
 	switch {
 	case placeError(w, err):
 	case errors.Is(err, errNoExecutors):
-		refuse(w, http.StatusUnprocessableEntity, "not_here", err.Error())
+		refuse(w, fault.NotHere, err.Error())
 	default:
 		s.folderError(w, r, err)
 	}
@@ -429,11 +429,11 @@ func (s *Server) linkThere(w http.ResponseWriter, r *http.Request, c caller, l a
 // here, where its channels are.
 func (s *Server) linkFar(w http.ResponseWriter, r *http.Request, c caller, ref string) {
 	if !s.viaLink(c) {
-		fail(w, http.StatusBadRequest, "ref: for an agent another Iridium runs, sent on from there")
+		refuse(w, fault.BadRequest, "ref: for an agent another Iridium runs, sent on from there")
 		return
 	}
 	if !files.IsLink(ref) {
-		fail(w, http.StatusBadRequest, "ref: a file link of the Iridium that runs this session; a path there is linked by its own ir")
+		refuse(w, fault.BadRequest, "ref: a file link of the Iridium that runs this session; a path there is linked by its own ir")
 		return
 	}
 	f, src, err := sessions.ReadFile(r.Context(), s.ss, c.session, ref)
@@ -529,7 +529,7 @@ func (s *Server) copyFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Sources) > 0 {
 		if req.From != "" {
-			fail(w, http.StatusBadRequest, "from or sources, not both")
+			refuse(w, fault.BadRequest, "from or sources, not both")
 			return
 		}
 		s.copySeveral(w, r, req)
@@ -559,23 +559,12 @@ func (s *Server) copyFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) fileError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, files.ErrNoRef), errors.Is(err, files.ErrNoUpload), errors.Is(err, os.ErrNotExist), errors.Is(err, session.ErrNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_file", err.Error())
-	case errors.Is(err, pathsafe.ErrDenied), errors.Is(err, pathsafe.ErrOutside):
-		refuse(w, http.StatusForbidden, "outside", err.Error())
-	case errors.Is(err, files.ErrExists), errors.Is(err, files.ErrOffset), errors.Is(err, files.ErrBusy),
-		errors.Is(err, files.ErrIncomplete), errors.Is(err, files.ErrDone):
-		fail(w, http.StatusConflict, err.Error())
-	case errors.Is(err, files.ErrChecksum):
-		fail(w, http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, files.ErrTooLarge), errors.Is(err, files.ErrTooLong):
-		fail(w, http.StatusRequestEntityTooLarge, err.Error())
-	case errors.Is(err, files.ErrChanged):
-		fail(w, http.StatusGone, err.Error())
-	case errors.Is(err, files.ErrNotImage):
-		fail(w, http.StatusUnsupportedMediaType, err.Error())
-	case errors.Is(err, files.ErrBad), errors.Is(err, files.ErrNotFile), errors.Is(err, pathsafe.ErrRelative):
-		fail(w, http.StatusBadRequest, err.Error())
+	case fault.Of(err) != nil:
+		s.error(w, r, err)
+	case errors.Is(err, fs.ErrNotExist):
+		refuse(w, fault.NoSuchFile, err.Error())
+	case errors.Is(err, fs.ErrPermission):
+		refuse(w, fault.SystemDenied, err.Error())
 	default:
 		s.error(w, r, err)
 	}
@@ -587,7 +576,7 @@ func (s *Server) fileError(w http.ResponseWriter, r *http.Request, err error) {
 func (s *Server) viaOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c := callerOf(r); c.via == "" || c.session == "" {
-			refuse(w, http.StatusForbidden, "no_permission", "file route on "+s.ownName()+" requires ir on the host, or an agent's ir at another computer or Iridium")
+			refuse(w, fault.NoPermission, "file route on "+s.ownName()+" requires ir on the host, or an agent's ir at another computer or Iridium")
 			return
 		}
 		h(w, r)

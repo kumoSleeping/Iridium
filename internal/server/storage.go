@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/installer"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/storage"
@@ -32,8 +33,8 @@ const (
 
 type CleanupQueueItem struct {
 	ID          string   `json:"id"`
-	Tier        string   `json:"tier"`        // "safe" | "caution"
-	Scope       string   `json:"scope"`       // "disk" | "db_file" | "db_rows"
+	Tier        string   `json:"tier"`  // "safe" | "caution"
+	Scope       string   `json:"scope"` // "disk" | "db_file" | "db_rows"
 	Count       int64    `json:"count"`
 	Bytes       int64    `json:"bytes"`
 	NeedsVacuum bool     `json:"needsVacuum,omitempty"`
@@ -98,7 +99,7 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !slices.Contains([]string{"locations", "scan", "apply", "thumbs", "links", "backups", "logs", "purge", "vacuum", "repair"}, req.Action) {
-		fail(w, 400, "invalid maintenance action")
+		refuse(w, fault.BadRequest, "invalid maintenance action")
 		return
 	}
 	c := callerOf(r)
@@ -107,7 +108,7 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 	defer j.mu.Unlock()
 	row := j.state
 	if row.Running != "" {
-		fail(w, 409, "operation in progress")
+		refuse(w, fault.Busy, "operation in progress")
 		return
 	}
 	if req.Action == "locations" {
@@ -124,17 +125,17 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 			req.Keep = 3
 		}
 		if days < 0 || days > 36500 || req.Keep < 1 || req.Keep > 100 || req.Agent != "" && !installer.Valid(req.Agent) {
-			fail(w, 400, "invalid scan filter")
+			refuse(w, fault.BadRequest, "invalid scan filter")
 			return
 		}
 		row = spaceReport{owner: c.ID(), Agent: req.Agent, Days: days, Keep: req.Keep}
 	} else {
 		if req.Plan == "" || req.Plan != row.Plan || row.owner != c.ID() || time.Since(time.UnixMilli(row.At)) > 15*time.Minute {
-			fail(w, 409, "preview expired; rescan required")
+			refuse(w, fault.PreviewExpired, "preview expired; rescan required")
 			return
 		}
 		if req.Action == "purge" && row.Eligible.Count == 0 {
-			fail(w, 400, "no eligible archived sessions to purge")
+			refuse(w, fault.BadRequest, "no eligible archived sessions to purge")
 			return
 		}
 		if req.Action == "apply" {
@@ -149,7 +150,7 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 				}
 				it, ok := known[id]
 				if !ok {
-					fail(w, 400, "unknown cleanup queue item: "+id)
+					refuse(w, fault.BadRequest, "unknown cleanup queue item: "+id)
 					return
 				}
 				seen[id] = true
@@ -158,7 +159,7 @@ func (s *Server) spaceAction(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if len(applyIDs) == 0 {
-				fail(w, 400, "no non-empty cleanup items selected")
+				refuse(w, fault.BadRequest, "no non-empty cleanup items selected")
 				return
 			}
 		}

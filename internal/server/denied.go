@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/access"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -315,19 +316,12 @@ func (s *Server) told(r *http.Request, err error) error {
 }
 
 // forbid refuses what r's caller may not do: 403 no_permission, err told for it (told).
-func deniedCode(err error) string {
-	if errors.Is(err, errFourthHop) {
-		return "fourth_hop_refused"
-	}
-	return "no_permission"
-}
-
 func (s *Server) forbid(w http.ResponseWriter, r *http.Request, err error) bool {
 	var d *access.Denied
 	if err != nil && !errors.As(err, &d) {
 		s.logWatchdogDeny(callerOf(r), r.Method+" "+strings.TrimPrefix(r.URL.Path, "/v1/"), err)
 	}
-	refuse(w, http.StatusForbidden, deniedCode(err), s.told(r, err).Error())
+	refuse(w, cmp.Or(fault.Of(err), fault.NoPermission).At(http.StatusForbidden), s.told(r, err).Error())
 	return false
 }
 

@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
-	"errors"
 	"io"
 	"log"
 	"mime"
@@ -23,23 +22,24 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 )
 
 var (
-	ErrNoRef      = errors.New("no such file reference")
-	ErrNotFile    = errors.New("not a regular file")
-	ErrExists     = errors.New("the target exists; files are never overwritten")
-	ErrNoUpload   = errors.New("no such upload")
-	ErrOffset     = errors.New("the chunk's offset is not where the upload is")
-	ErrBusy       = errors.New("another chunk of this upload is being written")
-	ErrIncomplete = errors.New("the upload has not received every byte")
-	ErrChecksum   = errors.New("sha256 mismatch; the upload was discarded, start it again")
-	ErrTooLarge   = errors.New("file too large")
-	ErrTooLong    = errors.New("the chunk goes past the upload's size")
-	ErrDone       = errors.New("the upload is complete")
-	ErrNotImage   = errors.New("not an image that can be thumbnailed")
-	ErrBad        = errors.New("bad request")
+	ErrNoRef      = fault.New(fault.NoSuchFile, "no such file reference")
+	ErrNotFile    = fault.New(fault.NotFile, "not a regular file")
+	ErrExists     = fault.New(fault.Exists, "the target exists; files are never overwritten")
+	ErrNoUpload   = fault.New(fault.NoSuchFile, "no such upload")
+	ErrOffset     = fault.New(fault.UploadState, "the chunk's offset is not where the upload is")
+	ErrBusy       = fault.New(fault.UploadState, "another chunk of this upload is being written")
+	ErrIncomplete = fault.New(fault.UploadState, "the upload has not received every byte")
+	ErrChecksum   = fault.New(fault.Checksum, "sha256 mismatch; the upload was discarded, start it again")
+	ErrTooLarge   = fault.New(fault.TooLarge, "file too large")
+	ErrTooLong    = fault.New(fault.TooLarge, "the chunk goes past the upload's size")
+	ErrDone       = fault.New(fault.UploadState, "the upload is complete")
+	ErrNotImage   = fault.New(fault.NotImage, "not an image that can be thumbnailed")
+	ErrBad        = fault.New(fault.BadRequest, "bad request")
 )
 
 // Sessions is what the service needs of the session manager.

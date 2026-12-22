@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cuhost"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 )
 
@@ -128,7 +129,7 @@ type cuRelay struct {
 	errStatus int
 	errType   string
 	errBody   []byte
-	errCode   string
+	errKind   *fault.Kind
 	errMsg    string
 
 	mu            sync.Mutex
@@ -149,13 +150,19 @@ func (r *cuRelay) markReadyOK() {
 	r.readyOnce.Do(func() { close(r.ready) })
 }
 
-func (r *cuRelay) markReadyErr(status int, contentType string, body []byte, code, msg string) {
+func (r *cuRelay) markReadyErr(status int, contentType string, body []byte) {
 	r.readyOnce.Do(func() {
 		r.errStatus = status
 		r.errType = contentType
 		r.errBody = body
-		r.errCode = code
-		r.errMsg = msg
+		close(r.ready)
+	})
+}
+
+// markReadyFault: it does not start, for cause kind.
+func (r *cuRelay) markReadyFault(kind *fault.Kind, msg string) {
+	r.readyOnce.Do(func() {
+		r.errKind, r.errMsg, r.errStatus = kind, msg, kind.Status
 		close(r.ready)
 	})
 }
@@ -372,12 +379,12 @@ func (r *cuRelay) run(ctx context.Context) {
 
 	for {
 		if ctx.Err() != nil {
-			r.markReadyErr(http.StatusServiceUnavailable, "", nil, "offline", errOffline.Error())
+			r.markReadyFault(fault.Ended, errOffline.Error())
 			return
 		}
 		if r.srv.linkc == nil {
 			if first {
-				r.markReadyErr(http.StatusServiceUnavailable, "", nil, "offline", errNoNode.Error())
+				r.markReadyFault(fault.NoSuchNode, errNoNode.Error())
 				return
 			}
 			r.closeAll(errNoNode.Error())
@@ -399,7 +406,7 @@ func (r *cuRelay) run(ctx context.Context) {
 		if err != nil {
 			attemptCancel()
 			if first {
-				r.markReadyErr(http.StatusInternalServerError, "", nil, "internal", err.Error())
+				r.markReadyFault(fault.Internal, err.Error())
 				return
 			}
 			r.closeAll(err.Error())
@@ -410,7 +417,7 @@ func (r *cuRelay) run(ctx context.Context) {
 		if err != nil {
 			attemptCancel()
 			if ctx.Err() != nil {
-				r.markReadyErr(http.StatusServiceUnavailable, "", nil, "offline", err.Error())
+				r.markReadyFault(fault.Ended, err.Error())
 				return
 			}
 			if r.consumeResync() {
@@ -418,9 +425,10 @@ func (r *cuRelay) run(ctx context.Context) {
 			}
 			if first {
 				if errors.Is(err, serverlink.ErrOffline) {
-					r.markReadyErr(http.StatusServiceUnavailable, "", nil, "offline", errOffline.Error())
+					down := r.srv.nodeDown(r.key.nodeID)
+					r.markReadyFault(fault.Of(down), down.Error())
 				} else {
-					r.markReadyErr(http.StatusBadGateway, "", nil, "upstream", err.Error())
+					r.markReadyFault(fault.Upstream, err.Error())
 				}
 				return
 			}
@@ -443,7 +451,7 @@ func (r *cuRelay) run(ctx context.Context) {
 			attemptCancel()
 
 			if first {
-				r.markReadyErr(status, ct, body, "", "")
+				r.markReadyErr(status, ct, body)
 				return
 			}
 			msg := strings.TrimSpace(string(body))
@@ -584,8 +592,8 @@ func (s *Server) serveLinkedCUStream(
 	}
 
 	if relay.errStatus != 0 {
-		if relay.errCode != "" {
-			refuse(w, relay.errStatus, relay.errCode, relay.errMsg)
+		if relay.errKind != nil {
+			refuse(w, relay.errKind, relay.errMsg)
 			return
 		}
 		w.Header().Set("Content-Type", cmp.Or(relay.errType, "application/json"))

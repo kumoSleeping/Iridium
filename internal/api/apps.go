@@ -48,7 +48,10 @@ type App struct {
 	// Far: another Iridium that takes seats (its agents added to a channel as agents are, POST
 	// internal/channels/{id}/far): it is connected and said so. Shares: the logins it shares here,
 	// each a role or a kind of agent of its own.
-	Far    bool     `json:"far,omitempty"`
+	Far bool `json:"far,omitempty"`
+	// Why: not Far, the registered cause (internal/fault, its code): node_offline,
+	// node_sessions_down, peer_old, not_shared…
+	Why    string   `json:"why,omitempty"`
 	Shares []string `json:"shares,omitempty"`
 	// Version: another Iridium's (a Link's app), its release as it last said (sessions.Hello);
 	// Old: its connection refused as of another version, "peer" (it is older) or "here" (this one

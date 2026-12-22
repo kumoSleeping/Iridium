@@ -10,6 +10,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -94,7 +95,7 @@ func (s *Server) addNamePool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(names) == 0 && len(invalid) == 0 {
-		fail(w, http.StatusBadRequest, "names required")
+		refuse(w, fault.BadRequest, "names required")
 		return
 	}
 	added, err := s.st.AddNamePool(names)
@@ -116,7 +117,7 @@ func (s *Server) removeNamePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Names) == 0 {
-		fail(w, http.StatusBadRequest, "names required")
+		refuse(w, fault.BadRequest, "names required")
 		return
 	}
 	removed, builtin, err := s.st.RemoveNamePool(req.Names)

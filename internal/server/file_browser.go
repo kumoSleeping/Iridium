@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -208,7 +209,7 @@ func (w *browserFileResponse) ReadFrom(src io.Reader) (int64, error) {
 // both the login scope and the browser's path rules are enforced there.
 func (s *Server) browserError(w http.ResponseWriter, r *http.Request, err error) {
 	if wire.IsCode(err, wire.CodeUnsupported) {
-		refuse(w, http.StatusConflict, "scoped_files_unsupported", "update the connected computer to use the file browser")
+		refuse(w, fault.ScopedFilesUnsupported, "update the connected computer to use the file browser")
 		return
 	}
 	s.folderError(w, r, err)

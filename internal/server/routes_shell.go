@@ -10,7 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -137,18 +137,11 @@ func (s *Server) shellStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) shellError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, session.ErrNoRun), errors.Is(err, fs.ErrNotExist), wire.IsCode(err, wire.CodeNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_path", err.Error())
-	case errors.Is(err, session.ErrNoShell):
-		refuse(w, http.StatusForbidden, "no_shell", err.Error())
-	case errors.Is(err, session.ErrOffline):
-		fail(w, http.StatusConflict, err.Error())
-	case errors.As(err, new(*wire.Error)):
-		fail(w, http.StatusBadRequest, err.Error())
-	default:
-		s.error(w, r, err)
+	if errors.Is(err, fs.ErrNotExist) {
+		refuse(w, fault.NoSuchPath, err.Error())
+		return
 	}
+	s.error(w, r, err)
 }
 
 // roughly is d as a person says it: 40s, 12m, 3h, 2d.

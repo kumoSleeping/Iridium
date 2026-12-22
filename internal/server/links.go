@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/computer/join"
+	"github.com/kumoSleeping/iridium/internal/fault"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
@@ -44,7 +45,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		l, err := serverlink.Check(req)
 		if err != nil {
-			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 			return
 		}
 		if len(l.Users) > 0 {
@@ -57,13 +58,13 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 				login := u.Who
 				if node, rest, cut := strings.Cut(u.Who, "/"); cut {
 					if node == "" || rest == "" || strings.Contains(rest, "/") {
-						refuse(w, http.StatusBadRequest, "bad_request", "users: invalid login "+u.Who)
+						refuse(w, fault.BadRequest, "users: invalid login "+u.Who)
 						return
 					}
 					login = rest
 				}
 				if login != "*" && (!serverlink.ValidLogin(login) || api.Agent(login).Known() || strings.HasPrefix(login, ident.AgentPrefix)) {
-					refuse(w, http.StatusBadRequest, "bad_request", "users: invalid login "+u.Who)
+					refuse(w, fault.BadRequest, "users: invalid login "+u.Who)
 					return
 				}
 				if login == "*" && (u.Admin || u.Bash) {
@@ -99,17 +100,17 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 				return
 			}
 			if req.Back != nil && login == api.HostID {
-				refuse(w, http.StatusUnprocessableEntity, "no_login", "this Iridium has no login to use the other one as: share this Iridium instead")
+				refuse(w, fault.NoOwnLogin, "this Iridium has no login to use the other one as: share this Iridium instead")
 				return
 			}
 			if req.Back != nil && req.Back.Only && (req.Member || len(l.Users) > 0) {
-				fail(w, http.StatusBadRequest, "member, users: this Link shares nothing of this Iridium")
+				refuse(w, fault.BadRequest, "member, users: this Link shares nothing of this Iridium")
 				return
 			}
 			l.By = &api.PairLogin{ID: s.personID(login), Name: name}
 			l.Requested, l.Member = req.Back, req.Member
 		} else if req.V > 1 || req.Back != nil || req.Member {
-			fail(w, 400, "unsupported pairing version")
+			refuse(w, fault.BadRequest, "unsupported pairing version")
 			return
 		}
 		v, err := s.links.Add(l)
@@ -137,16 +138,16 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		id := r.PathValue("id")
 		if req.On != nil || req.Declined != nil {
 			if _, ok := s.links.Outgoing(id); !ok {
-				refuse(w, 422, "no_such_link", serverlink.ErrNoLink.Error())
+				refuse(w, fault.NoSuchLink, serverlink.ErrNoLink.Error())
 				return
 			}
 			if err := s.links.SetScope(id, req); err != nil {
 				if errors.Is(err, serverlink.ErrBad) {
-					fail(w, 400, err.Error())
+					refuse(w, fault.BadRequest, err.Error())
 					return
 				}
 				if errors.Is(err, serverlink.ErrNoLink) {
-					refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
+					refuse(w, fault.NoSuchLink, err.Error())
 					return
 				}
 				s.error(w, r, err)
@@ -158,7 +159,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		vs := s.linkViews(callerOf(r))
 		i := slices.IndexFunc(vs, func(v serverlink.View) bool { return v.ID == id })
 		if i < 0 {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_link", serverlink.ErrNoLink.Error())
+			refuse(w, fault.NoSuchLink, serverlink.ErrNoLink.Error())
 			return
 		}
 		reply(w, http.StatusOK, vs[i])
@@ -178,9 +179,9 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		switch err := s.links.Pair(r.PathValue("id"), as); {
 		case errors.Is(err, serverlink.ErrNoLink):
-			refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
+			refuse(w, fault.NoSuchLink, err.Error())
 		case errors.Is(err, serverlink.ErrBad):
-			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 		case err != nil:
 			s.error(w, r, err)
 		default:
@@ -197,7 +198,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		if err := s.removeLink(id); err != nil {
 			if errors.Is(err, serverlink.ErrNoLink) {
-				refuse(w, http.StatusUnprocessableEntity, "no_such_link", err.Error())
+				refuse(w, fault.NoSuchLink, err.Error())
 				return
 			}
 			s.error(w, r, err)

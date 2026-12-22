@@ -27,7 +27,6 @@ import { appPrefixAt, isAgent, localSession, oneID, pairOf, recordOf, selfNode }
 import { nodeStateAhead, sessionQuotaQ } from "../../chats";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
-import { memberError } from "./key";
 import { farShared } from "../../agentkinds";
 import { AddAgents, farAt, FarRows, intendFarChoices, ITEM, POPUP, type Wake } from "./invite";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
@@ -614,7 +613,7 @@ export function BotList({ id }: { id: string }) {
       qc.setQueryData<ChannelMembers>(["members", id], ms);
     }
   };
-  const run = (f: () => Promise<ChannelMembers>) => void f().then(set, (e) => toast(memberError(e), { error: true }));
+  const run = (f: () => Promise<ChannelMembers>) => void f().then(set, (e) => toast(errText(e), { error: true }));
   const people = peopleOf(members, farPeopleOf(members));
   const hostLabel = far ? nodeIn(node!, localData?.apps).name : t("bot.local");
   const remoteBots = botEntriesOf(d?.apps ?? [], d?.logins ?? [], node, hostLabel);

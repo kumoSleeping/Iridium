@@ -23,6 +23,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 )
@@ -31,10 +32,10 @@ import (
 const MaxLine = 64 << 20
 
 // ErrNotAttached: no agent process is attached.
-var ErrNotAttached = errors.New("claude: no agent process attached")
+var ErrNotAttached = fault.New(fault.NotLive, "claude: no agent process attached")
 
 // errReplaced fails a request whose process was replaced or ended before it answered.
-var errReplaced = errors.New("claude: the agent process ended")
+var errReplaced = fault.New(fault.NotLive, "claude: the agent process ended")
 
 // Options configure a Driver.
 type Options struct {

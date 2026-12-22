@@ -12,6 +12,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
@@ -33,7 +34,7 @@ import (
 var bypassModes = []string{"bypassPermissions", "dontAsk", "danger-full-access"}
 
 // errBypassMode: a guest asked for a mode that asks nobody.
-var errBypassMode = &access.Denied{What: "a mode that asks nobody (bypassPermissions, dontAsk, danger-full-access)", Need: access.NeedBash, Rule: "without it, a mode that asks or is stricter"}
+var errBypassMode = &access.Denied{Kind: fault.BypassMode, What: "a mode that asks nobody (bypassPermissions, dontAsk, danger-full-access)", Need: access.NeedBash, Rule: "without it, a mode that asks or is stricter"}
 
 // errNonGuestHere: a guest would archive a channel someone not a guest is in.
 var errNonGuestHere = &access.Denied{What: "archiving this channel", Need: access.NeedBash, Rule: "someone with it is in the channel"}

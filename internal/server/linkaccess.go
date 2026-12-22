@@ -13,6 +13,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -664,7 +665,9 @@ func (s *Server) receivedView(c caller, a *api.App) {
 	a.LinkGrant = &g
 	shares := receivedShares(grant, access.Offered)
 	if len(shares) == 0 {
-		a.Far = false
+		if a.Far {
+			a.Far, a.Why = false, fault.NotShared.Code
+		}
 		a.Shares = nil
 	} else {
 		a.Shares = shares

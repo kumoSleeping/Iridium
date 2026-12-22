@@ -32,6 +32,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/cron"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/relay"
@@ -93,7 +94,7 @@ func (s *Server) scriptsGet(w http.ResponseWriter, r *http.Request) {
 	}
 	xs, err := s.st.Scripts(ch)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	out := []api.Script{}
@@ -122,7 +123,7 @@ func (s *Server) scriptRunsGet(w http.ResponseWriter, r *http.Request) {
 	}
 	runs, err := s.st.ScriptRuns(ch, x.Name, store.ScriptRunsKept)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	out := []api.ScriptRun{}
@@ -137,11 +138,11 @@ func (s *Server) scriptRunsGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) scriptFound(w http.ResponseWriter, r *http.Request, ch, name string) (store.Script, bool) {
 	x, ok, err := s.st.Script(ch, name)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return x, false
 	}
 	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_script", "no script "+name+" in the channel")
+		refuse(w, fault.NoSuchScript, "no script "+name+" in the channel")
 		return x, false
 	}
 	return x, true
@@ -161,7 +162,7 @@ func (s *Server) scriptAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.scriptHere(ch); err != nil {
-		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	if !req.Color.Normalize() {
@@ -181,10 +182,10 @@ func (s *Server) scriptAdd(w http.ResponseWriter, r *http.Request) {
 	by := s.scriptBy(c)
 	x.Made, x.Changed = by, by
 	if err := s.st.AddScript(x); errors.Is(err, store.ErrScriptTaken) {
-		refuse(w, http.StatusConflict, "name_taken", err.Error())
+		refuse(w, fault.NameTaken, err.Error())
 		return
 	} else if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	s.tellMembers(c, ch, fmt.Sprintf("添加了命令「%s」", x.Name), channel.Event{Type: "script", Name: x.Name, What: []string{"add"}})
@@ -248,7 +249,7 @@ func (s *Server) scriptPatch(w http.ResponseWriter, r *http.Request) {
 			x.Color = string(*p.Color)
 			if len(what) == 0 {
 				if err := s.st.PutScript(was.Name, x); err != nil {
-					s.fault(w, r, err)
+					s.error(w, r, err)
 					return
 				}
 				s.scriptsChanged(ch)
@@ -262,15 +263,15 @@ func (s *Server) scriptPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkScript(x); err != nil {
-		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	x.Changed, x.ChangedAt = s.scriptBy(c), time.Now().UnixMilli()
 	if err := s.st.PutScript(was.Name, x); errors.Is(err, store.ErrScriptTaken) {
-		refuse(w, http.StatusConflict, "name_taken", err.Error())
+		refuse(w, fault.NameTaken, err.Error())
 		return
 	} else if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	text := fmt.Sprintf("修改了命令「%s」", x.Name)
@@ -326,7 +327,7 @@ func (s *Server) scriptRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.removeScript(ch, x.Name); err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	s.tellMembers(c, ch, fmt.Sprintf("删除了命令「%s」", x.Name), channel.Event{Type: "script", Name: x.Name, What: []string{"remove"}})
@@ -370,7 +371,7 @@ func (s *Server) scriptHere(ch string) error {
 	return nil
 }
 
-var errScriptAway = errors.New("scripts run at the host: this channel's folder is at another computer")
+var errScriptAway = fault.New(fault.ScriptAway, "scripts run at the host: this channel's folder is at another computer")
 
 // checkScript: a script's own fields are as they may be.
 func checkScript(x store.Script) error {
@@ -399,10 +400,10 @@ func scriptOnFault(w http.ResponseWriter, err error) {
 		return // an id written short: 422 bad_id
 	}
 	if errors.Is(err, channel.ErrOn) {
-		refuse(w, http.StatusUnprocessableEntity, "bad_on", err.Error())
+		refuse(w, fault.BadOn, err.Error())
 		return
 	}
-	refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+	refuse(w, fault.BadRequest, err.Error())
 }
 
 func encodeTriggers(on []api.Trigger) string {
@@ -490,8 +491,8 @@ type scriptRuns struct {
 	busy    map[string]bool
 	next    map[string]*scriptJob
 	links   map[string]relay.Link
-	running map[string]caller // scriptKey -> active caller whose permissions this run uses
-	woken   map[string]string // woken agent sessionID -> scriptKey
+	running map[string]caller    // scriptKey -> active caller whose permissions this run uses
+	woken   map[string]string    // woken agent sessionID -> scriptKey
 	cron    map[string]time.Time // the minute each script's cron last fired
 }
 

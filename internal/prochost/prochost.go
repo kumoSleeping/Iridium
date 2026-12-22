@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/procmon"
@@ -45,10 +46,10 @@ const (
 )
 
 var (
-	ErrNotFound    = errors.New("prochost: process not found")
-	ErrBadSpec     = errors.New("prochost: invalid spec")
-	ErrReadOnly    = errors.New("prochost: external process cannot be modified here")
-	ErrStopTimeout = errors.New("prochost: process did not stop within timeout")
+	ErrNotFound    = fault.New(fault.NoSuchProc, "prochost: process not found")
+	ErrBadSpec     = fault.New(fault.BadRequest, "prochost: invalid spec")
+	ErrReadOnly    = fault.New(fault.ReadOnlyProc, "prochost: external process cannot be modified here")
+	ErrStopTimeout = fault.New(fault.StopTimeout, "prochost: process did not stop within timeout")
 )
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
@@ -99,16 +100,16 @@ func (f SourceFunc) Procs() []External { return f() }
 
 // Options configures a Manager.
 type Options struct {
-	Dir         string            // state directory holding per-service subdirs (required)
-	Launcher    platform.Launcher // unit launcher (required to run services)
-	Exe         string            // binary implementing `hold`; "" uses os.Executable()
-	UnitPrefix    string                 // "" uses DefaultUnitPrefix
-	BaseEnv       func() []string        // optional base environment; nil uses a safe minimal subset of os.Environ
+	Dir           string                      // state directory holding per-service subdirs (required)
+	Launcher      platform.Launcher           // unit launcher (required to run services)
+	Exe           string                      // binary implementing `hold`; "" uses os.Executable()
+	UnitPrefix    string                      // "" uses DefaultUnitPrefix
+	BaseEnv       func() []string             // optional base environment; nil uses a safe minimal subset of os.Environ
 	ResolveSecret func(string) (string, bool) // optional secret resolver (values injected at launch, never written to meta.json)
-	MaxLogBytes   int64                  // <=0 uses DefaultMaxLogBytes
-	Logf        func(string, ...any)
-	Poll        time.Duration // restart monitor cadence; 0 uses defaultPoll
-	Procmon     procmon.Options
+	MaxLogBytes   int64                       // <=0 uses DefaultMaxLogBytes
+	Logf          func(string, ...any)
+	Poll          time.Duration // restart monitor cadence; 0 uses defaultPoll
+	Procmon       procmon.Options
 }
 
 // ServiceSpec defines or replaces a managed service.
@@ -119,7 +120,7 @@ type ServiceSpec struct {
 	Cwd     string            `json:"cwd,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
 	Secrets []string          `json:"secrets,omitempty"`
-	Mode    string            `json:"mode,omitempty"` // "service" | "console"
+	Mode    string            `json:"mode,omitempty"`   // "service" | "console"
 	Health  string            `json:"health,omitempty"` // "" | "port" | "http:/path"
 	StopCmd string            `json:"stopCmd,omitempty"`
 	Restart RestartPolicy     `json:"restart,omitempty"`
@@ -160,13 +161,13 @@ type External struct {
 
 // Entry is the unified view of a managed or registered process.
 type Entry struct {
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Kind            Kind             `json:"kind"`
-	State           string           `json:"state"`
-	Unit            string           `json:"unit,omitempty"`
-	Dir             string           `json:"dir,omitempty"`
-	Version         string           `json:"version,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Kind            Kind              `json:"kind"`
+	State           string            `json:"state"`
+	Unit            string            `json:"unit,omitempty"`
+	Dir             string            `json:"dir,omitempty"`
+	Version         string            `json:"version,omitempty"`
 	Argv            []string          `json:"argv,omitempty"`
 	Cwd             string            `json:"cwd,omitempty"`
 	Env             map[string]string `json:"env,omitempty"`
@@ -176,17 +177,17 @@ type Entry struct {
 	HealthState     string            `json:"healthState,omitempty"`
 	StopCmd         string            `json:"stopCmd,omitempty"`
 	Restart         RestartPolicy     `json:"restart,omitempty"`
-	Port            int              `json:"port,omitempty"`
-	RestartRequired bool             `json:"restartRequired,omitempty"`
-	PID             int              `json:"pid,omitempty"`
-	ExitCode        *int             `json:"exitCode,omitempty"`
-	Signal          string           `json:"signal,omitempty"`
-	StartedAt       int64            `json:"startedAt,omitempty"`
-	UpdatedAt       int64            `json:"updatedAt,omitempty"`
-	Session         string           `json:"session,omitempty"`
-	Agent           string           `json:"agent,omitempty"`
-	Latest          procmon.Sample   `json:"latest"`
-	History         []procmon.Sample `json:"history,omitempty"`
+	Port            int               `json:"port,omitempty"`
+	RestartRequired bool              `json:"restartRequired,omitempty"`
+	PID             int               `json:"pid,omitempty"`
+	ExitCode        *int              `json:"exitCode,omitempty"`
+	Signal          string            `json:"signal,omitempty"`
+	StartedAt       int64             `json:"startedAt,omitempty"`
+	UpdatedAt       int64             `json:"updatedAt,omitempty"`
+	Session         string            `json:"session,omitempty"`
+	Agent           string            `json:"agent,omitempty"`
+	Latest          procmon.Sample    `json:"latest"`
+	History         []procmon.Sample  `json:"history,omitempty"`
 }
 
 // Snapshot aggregates process-tree totals and all entries.

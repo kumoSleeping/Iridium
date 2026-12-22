@@ -2,9 +2,10 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Profiles and roles (docs/channels.md "资料", "角色").
@@ -323,7 +324,7 @@ type Role struct {
 }
 
 // ErrAgentName: another role card keeps the agentName.
-var ErrAgentName = errors.New("another role card keeps that agentName")
+var ErrAgentName = fault.New(fault.AgentNameTaken, "another role card keeps that agentName")
 
 // PutRole writes r, in place of the one with its id; ErrAgentName if another keeps its agentName.
 func (s *Store) PutRole(r Role) error {

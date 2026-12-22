@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
@@ -69,7 +70,7 @@ type SecretUse struct {
 func SecretMachine(name string) string { return "secret:" + name }
 
 // ErrNoSecret: no secret by that name.
-var ErrNoSecret = errors.New("no such secret")
+var ErrNoSecret = fault.New(fault.NoSuchSecret, "no such secret")
 
 // secretKey is the key the values are sealed with: read from the key file, or made there the
 // first time (0600, 32 random bytes).

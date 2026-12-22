@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
@@ -96,7 +97,7 @@ func IsComputer(err error) bool {
 }
 
 // errReadOnly: a Browser folder is asked to write.
-var errReadOnly = errors.New("the file browser writes nothing")
+var errReadOnly = fault.New(fault.BadRequest, "the file browser writes nothing")
 
 // piece is the buffer a write of size bytes is copied through: wire.MaxRead at most.
 func piece(size int64) int { return int(max(1, min(size, wire.MaxRead))) }

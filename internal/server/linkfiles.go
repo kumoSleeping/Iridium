@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -134,7 +135,7 @@ func (s *Server) overWire(w http.ResponseWriter, r *http.Request) {
 		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, sessions.MaxFolderRead))
 		if err != nil {
-			fail(w, http.StatusRequestEntityTooLarge, err.Error())
+			refuse(w, fault.TooLarge, err.Error())
 			return
 		}
 		if s.commitFile(w, r, fold, name, q.Get("base"), data) {

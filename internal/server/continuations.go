@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/relay"
 )
@@ -24,7 +25,7 @@ func (s *Server) continuationResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !result.Valid() {
-		fail(w, http.StatusBadRequest, "invalid continuation result")
+		refuse(w, fault.BadRequest, "invalid continuation result")
 		return
 	}
 	far, ok := s.farOf(result.Session)
@@ -33,7 +34,7 @@ func (s *Server) continuationResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.relay.AcceptContinuation(result, c.App) {
-		fail(w, http.StatusServiceUnavailable, "could not keep the continuation")
+		refuse(w, fault.Unavailable, "could not keep the continuation")
 		return
 	}
 	reply(w, http.StatusOK, struct{}{})

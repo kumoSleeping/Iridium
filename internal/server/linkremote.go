@@ -22,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
@@ -98,7 +99,7 @@ func (s *Server) linkEntry(w http.ResponseWriter, r *http.Request, method string
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, satori.MaxBody))
 	if err != nil {
-		refuse(w, http.StatusBadRequest, "bad_request", "the body: "+err.Error())
+		refuse(w, fault.BadRequest, "the body: "+err.Error())
 		return r, false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -128,7 +129,7 @@ func (s *Server) linkRecordEntry(w http.ResponseWriter, r *http.Request, method 
 	if r.Body != nil {
 		var err error
 		if body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, satori.MaxBody)); err != nil {
-			refuse(w, http.StatusBadRequest, "bad_request", "the body: "+err.Error())
+			refuse(w, fault.BadRequest, "the body: "+err.Error())
 			return r, false
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -138,7 +139,7 @@ func (s *Server) linkRecordEntry(w http.ResponseWriter, r *http.Request, method 
 	}
 	_ = json.Unmarshal(body, &req)
 	if s.may(callerOf(r), store.Host, access.NeedBash) != nil || !s.linkRecord(l, req.ChannelID) {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_session", "no such session")
+		refuse(w, fault.NoSuchSession, "no such session")
 		return r, false
 	}
 	return r.WithContext(context.WithValue(r.Context(), linkRecordKey{}, req.ChannelID)), true
@@ -291,7 +292,7 @@ func (s *Server) ownLoginProfilePut(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.error(w, r, err)
 		} else {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+login)
+			refuse(w, fault.NoSuchLogin, "no such login: "+login)
 		}
 		return
 	}
@@ -314,7 +315,7 @@ func (s *Server) ownLoginProfilePut(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Avatar) > 0 {
 		if len(req.Avatar) > 4<<20 {
-			refuse(w, http.StatusRequestEntityTooLarge, "too_large", "avatar: at most 4 MB")
+			refuse(w, fault.TooLarge, "avatar: at most 4 MB")
 			return
 		}
 		sum := sha256.Sum256(req.Avatar)
@@ -556,7 +557,7 @@ func (s *Server) forwardTo(ctx context.Context, c caller, app, method string, bo
 	n := s.nodeIDs(app)
 	raw, err := s.linkc.Call(ctx, id, as, method, body)
 	if errors.Is(err, serverlink.ErrOffline) {
-		return nil, s.offlineErr(app)
+		return nil, s.nodeDown(app)
 	}
 	if c.session != "" {
 		var e *satori.Error
@@ -1055,13 +1056,26 @@ func (s *Server) nodeUpdating(app string) bool {
 	return s.links != nil && !s.nodeOnline(app) && s.links.PeerUpdating(app)
 }
 
-// offlineErr returns errUpdating while app is within its update-restart window, else errOffline.
-func (s *Server) offlineErr(app string) error {
-	if s.nodeUpdating(app) {
-		return fmt.Errorf("%w: %s", errUpdating, s.Tag(app))
+// nodeDown is why Iridium app does not answer now, the one place that says it: restarting for an
+// update, refused as of another version, its link down, or its link up and its sessions connection
+// down. Asked with all of them up: the connection went as it was used.
+func (s *Server) nodeDown(app string) error {
+	why := errNodeOffline
+	switch old := s.standOf(app).Old; {
+	case s.nodeUpdating(app):
+		why = errUpdating
+	case old == "peer":
+		why = errPeerOld
+	case old == "here":
+		why = errHereOld
+	case s.nodeOnline(app) && s.far != nil && !s.far.Remote(app).Online():
+		why = errSessionsDown
 	}
-	return fmt.Errorf("%w: %s", errOffline, s.Tag(app))
+	return fmt.Errorf("%w: %s", why, s.Tag(app))
 }
+
+// notReached: err is a linked Iridium not answering now (nodeDown), for what goes on without it.
+func notReached(err error) bool { return errors.Is(err, errOffline) || errors.Is(err, errUpdating) }
 
 const (
 	remoteRefreshWait = 15 * time.Second
@@ -2244,11 +2258,11 @@ func (s *Server) remoteReadPost(w http.ResponseWriter, r *http.Request, app, id 
 		seq = min(seq, end.End)
 	}
 	if seq < 1 {
-		refuse(w, http.StatusBadRequest, "bad_request", "seq: the number of a message of the channel")
+		refuse(w, fault.BadRequest, "seq: the number of a message of the channel")
 		return
 	}
 	if moved, err := s.st.SetChannelRead(id, s.memberOf(c), s.satoriUser(c).Name, seq); err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	} else if moved {
 		s.unreadSoon(id)

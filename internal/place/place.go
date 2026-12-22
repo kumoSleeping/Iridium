@@ -10,11 +10,12 @@
 package place
 
 import (
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Prefix begins every written place.
@@ -42,7 +43,7 @@ func At(computer, node string) string {
 }
 
 // ErrForm: what is written where a place is is not one whole (/@ir/<computer>@<node>/<path>).
-var ErrForm = errors.New("a place is written /@ir/<computer>@<node>/<path>")
+var ErrForm = fault.New(fault.BadPlace, "a place is written /@ir/<computer>@<node>/<path>")
 
 // Whole is the error for what, written where a place is, is not whole: what to write (want, a
 // place's prefix as it would be whole: "pc@Kumo-2", "host@otae").
@@ -163,4 +164,3 @@ func FromKey(k string) Place {
 func IsDrive(s string) bool {
 	return len(s) >= 2 && s[1] == ':' && (s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z') && (len(s) == 2 || s[2] == '/' || s[2] == '\\')
 }
-

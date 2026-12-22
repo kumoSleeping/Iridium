@@ -18,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
@@ -67,9 +68,12 @@ type BehindError struct{ Text string }
 
 func (e *BehindError) Error() string { return e.Text }
 
+// Fault: behind.
+func (e *BehindError) Fault() *fault.Kind { return fault.Behind }
+
 // ErrNoMention refuses an agent's ir: its words mention, by <at>, no member of the channel
 // (docs/inputs.md "@"); its error lists the members' names.
-var ErrNoMention = errors.New("no such member")
+var ErrNoMention = fault.New(fault.NoSuchMember, "no such member")
 
 // Wakes are the agents of ch a message with words text wakes (deliver.Route), said by from,
 // whose turn (an agent's, a script's) stands at l in the channel's run. Whom it names is read from
@@ -451,8 +455,10 @@ func farWhy(err error) string {
 	switch {
 	case errors.Is(err, files.ErrTooLarge):
 		return "文件过大"
-	case errors.Is(err, sessions.ErrOlder):
+	case fault.Of(err).Is(fault.PeerOld):
 		return "本机 Iridium 版本过旧"
+	case fault.Of(err).Is(fault.NodeSessionsDown):
+		return "本机 Iridium 会话通道已断开"
 	case errors.Is(err, sessions.ErrOffline):
 		return "本机 Iridium 未连接"
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, files.ErrNotFile):

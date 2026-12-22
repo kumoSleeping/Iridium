@@ -3,9 +3,9 @@ package session
 import (
 	"cmp"
 	"context"
-	"errors"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -13,10 +13,10 @@ import (
 )
 
 // ErrElsewhere: another process runs the session, so it is read-only here.
-var ErrElsewhere = errors.New("the session runs elsewhere")
+var ErrElsewhere = fault.New(fault.Elsewhere, "the session runs elsewhere")
 
 // ErrSubagent: the session is a subagent's, which only its parent talks to: read-only here.
-var ErrSubagent = errors.New("a subagent's session is read-only; talk to its parent")
+var ErrSubagent = fault.New(fault.Subagent, "a subagent's session is read-only; talk to its parent")
 
 // found is the channel of id, if Iridium does not host a session of that id.
 func (m *Manager) found(id string) (api.Session, *transcript.File, bool) {

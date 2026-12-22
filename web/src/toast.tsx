@@ -5,6 +5,7 @@ import { CircleAlert, Download, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { ApiError, noAnswer } from "./api/client";
 import type { Agent } from "./api/types.gen";
+import { faultOf, faultText } from "./faults";
 import { t } from "./i18n";
 import { Logo } from "./ui";
 
@@ -23,9 +24,6 @@ export function toast(title: string, { description, timeout, ...data }: Data & {
   return toasts.add({ title, description, timeout: timeout ?? (data.error ? 8000 : data.undo || data.open ? 6000 : 2500), data });
 }
 
-/** The codes of a refusal for access, whose message says why and who can grant it. */
-const told = new Set(["no_permission", "forbidden"]);
-
 /** An error's words for a toast. */
 /** What went wrong, for people: the network gone, the service down a moment (a gateway's 502-504,
  *  as while it restarts), a bare status said as one; else the server's own words. */
@@ -33,15 +31,10 @@ export const errText = (e: unknown) => {
   if (e instanceof TypeError) return t("err.offline");
   if (noAnswer(e)) return t("err.noAnswer");
   if (e instanceof ApiError && /^\d+$/.test(e.message)) return e.status >= 502 && e.status <= 504 ? t("err.unavailable") : t("err.status", { code: e.status });
-  // The server's code in this page's words where they are written (code.<code>), else its own
-  // (kumo, 2026-12-02: 「gate: name taken」 shown as it came). A refusal for access is told whole:
-  // why, and who can grant it (kumo, 2026-12-15).
-  if (e instanceof ApiError) {
-    const code = (e.body as { code?: unknown } | null | undefined)?.code;
-    if (code === "node_updating") return t("top.updating");
-    const said = typeof code === "string" && !told.has(code) ? (t as (k: string) => string | undefined)(`code.${code}`) : undefined;
-    if (said) return said;
-  }
+  // Its registered cause in this page's words; one told whole (an access refusal: why, and who can
+  // grant it; what was wrong with what was asked) as the server says it (faults.ts).
+  const said = faultText(faultOf(e));
+  if (said) return said;
   return e instanceof Error ? e.message : String(e);
 };
 

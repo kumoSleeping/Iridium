@@ -11,6 +11,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -205,7 +206,7 @@ func (s *Server) grantNeed(ctx context.Context, n api.Need, by string) error {
 }
 
 // errGrantDeclined: the person at the computer said no, or was not there to say.
-var errGrantDeclined = errors.New("not allowed at that computer: declined, or no one answered there")
+var errGrantDeclined = fault.New(fault.Declined, "not allowed at that computer: declined, or no one answered there")
 
 // grantAt asks machine for p, waiting up to grantWait for the person there.
 func (s *Server) grantAt(ctx context.Context, machine string, p wire.GrantParams) (wire.Grant, error) {
@@ -246,7 +247,7 @@ func (s *Server) postGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, root := range req.Roots {
 		if root == "" || !remote.IsAbs(sepOf(root), root) {
-			refuse(w, http.StatusUnprocessableEntity, "bad_path", "a whole path there: "+root)
+			refuse(w, fault.BadPath, "a whole path there: "+root)
 			return
 		}
 	}
@@ -260,16 +261,16 @@ func (s *Server) postGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, errGrantDeclined):
-		refuse(w, http.StatusForbidden, "declined", err.Error())
+		refuse(w, fault.Declined, err.Error())
 		return
 	case errors.Is(err, remote.ErrNoGrant):
-		refuse(w, http.StatusUnprocessableEntity, "no_grant", err.Error())
+		refuse(w, fault.NoGrant, err.Error())
 		return
 	case errors.Is(err, wire.ErrOffline):
-		refuse(w, http.StatusConflict, "offline", s.offlineText(id))
+		refuse(w, fault.Offline, s.offlineText(id))
 		return
 	case err != nil:
-		s.remoteError(w, err)
+		s.error(w, r, err)
 		return
 	}
 	m := s.computerOf(id)

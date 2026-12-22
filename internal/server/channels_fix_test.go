@@ -44,8 +44,8 @@ func TestRetryNamedInvitation(t *testing.T) {
 	path := "/v1/internal/channels/" + ch + "/members"
 	req := api.NewMember{Agent: api.AgentClaude, Nick: "Mio"}
 	var failure api.Error
-	l.want(500, "web", "POST", path, req, &failure)
-	if !strings.Contains(failure.Message, agent.ErrNoProgram.Error()) {
+	l.want(400, "web", "POST", path, req, &failure)
+	if failure.Code != "not_installed" || !strings.Contains(failure.Message, agent.ErrNoProgram.Error()) {
 		t.Fatalf("start error: %+v", failure)
 	}
 	var agents []api.ManagedAgent

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // scriptsSchema is part of migration 44: the scripts of a channel (docs/channels.md "脚本"),
@@ -54,7 +56,7 @@ type Script struct {
 }
 
 // ErrScriptTaken: the channel has a script of that name.
-var ErrScriptTaken = errors.New("the channel has a script of that name")
+var ErrScriptTaken = fault.New(fault.ScriptNameTaken, "the channel has a script of that name")
 
 const scriptCols = `channel, name, run, triggers, enabled, color, made, changed, created_at, changed_at`
 

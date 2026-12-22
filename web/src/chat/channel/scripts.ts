@@ -1,6 +1,7 @@
 // A channel's subscriptions (docs/channels.md "订阅事件"): what wakes an agent beside @, what runs
 // a command (a script of its IR), what the page reads and writes of them, pure for tests: an
 // agent's in short words, a trigger in words, a cron line read, why the server refused one.
+import { type FaultCode } from "../../faults";
 import type { Trigger } from "../../api/types.gen";
 
 /** A sender list as an older line of the channel may still say it (a receive set; before
@@ -164,12 +165,10 @@ export const splitWords = (s: string) => s.split(/[,，、\s]+/).map((x) => x.tr
  *  else is in it dropped. */
 export const asName = (s: string) => [...s.replace(/[^\p{L}\p{N}_-]/gu, "")].slice(0, 32).join("");
 
-/** Why the server refused a script, as a key of the page's words (by its status and the field
- *  its message begins with); none: its own message. */
-export function scriptRefusal(status: number, message: string): string | undefined {
-  if (status === 409) return "taken";
-  if (status === 403) return "forbidden";
-  if (/another computer/.test(message)) return "away";
+/** Which field of a script the server refused (bad_request, bad_on: its message begins with it), as
+ *  a key of the page's words; none: another cause (faults.ts). */
+export function scriptRefusal(code: FaultCode | undefined, message: string): string | undefined {
+  if (code !== "bad_request" && code !== "bad_on") return undefined;
   const on = /^on(?:\[\d+\])?(?:\.([a-z]+(?:\.[a-z]+)?))?\b/.exec(message);
   const field = on ? (on[1] ? `on.${on[1]}` : "on") : /^([a-z.]+):/.exec(message)?.[1];
   const known: Record<string, string> = { name: "name", run: "run", intro: "intro", avatar: "avatar", on: "on", "on.message.from": "from", "on.message": "from", "on.command": "command", "on.cron": "cron", "on.event": "event", "on.text": "text", "on.each": "on" };

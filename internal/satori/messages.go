@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	channel_ "github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Messages: a session's transcript, a message per block (blocks.go); ids are the blocks' places
@@ -141,7 +142,7 @@ func (s *Service) blockGet(_ context.Context, c Caller, body []byte) (any, error
 	if err != nil {
 		return nil, err
 	}
-	noMessage := refuse(http.StatusUnprocessableEntity, "no_such_message", "no message "+req.MessageID)
+	noMessage := refuse(fault.NoSuchMessage, "no message "+req.MessageID)
 	if e, ok := s.out.message(st.ID, req.MessageID); ok {
 		ev := s.render(e, c.App, c.Login)
 		m := *ev.Message
@@ -689,7 +690,7 @@ func (s *Service) uploadCreate(r *http.Request, c Caller) (map[string]string, er
 // codes: 400 not a URL, 404 no such login, 403 any other URL (no proxy_urls).
 func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, raw string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		s.fail(w, refuse(http.StatusMethodNotAllowed, "method", "use GET"))
+		s.fail(w, refuse(fault.Method, "use GET"))
 		return
 	}
 	c, ok := s.b.Who(r)
@@ -699,20 +700,20 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, raw string)
 	}
 	if !strings.HasPrefix(raw, "internal:") {
 		if u, err := url.Parse(raw); err != nil || u.Scheme == "" {
-			s.fail(w, refuse(http.StatusBadRequest, "bad_url", "not a URL"))
+			s.fail(w, refuse(fault.BadURL, "not a URL"))
 			return
 		}
-		s.fail(w, refuse(http.StatusForbidden, "not_proxied", "only internal: URLs"))
+		s.fail(w, refuse(fault.NotProxied, "only internal: URLs"))
 		return
 	}
 	app, login, path, ok := parseInternal(raw)
 	if !ok {
-		s.fail(w, refuse(http.StatusBadRequest, "bad_url", "internal:{platform}/{user}/{path}"))
+		s.fail(w, refuse(fault.BadURL, "internal:{platform}/{user}/{path}"))
 		return
 	}
-	notFound := refuse(http.StatusNotFound, "no_such_file", "not found")
+	notFound := refuse(fault.NoSuchFile.At(http.StatusNotFound), "not found")
 	if app != c.App || !slices.ContainsFunc(s.b.Logins(app), func(l LoginInfo) bool { return l.ID == login }) {
-		s.fail(w, refuse(http.StatusNotFound, "no_such_login", "no such login"))
+		s.fail(w, refuse(fault.NoSuchLogin.At(http.StatusNotFound), "no such login"))
 		return
 	}
 	c.Login, c.LoginName = login, login
@@ -862,7 +863,7 @@ func (s *Service) queued(c Caller, st *api.SessionState, id, text string) (any, 
 		return nil, err
 	}
 	if n == 0 {
-		return nil, refuse(http.StatusUnprocessableEntity, "no_such_message", "not waiting in a queue: "+id)
+		return nil, refuse(fault.NoSuchMessage, "not waiting in a queue: "+id)
 	}
 	if err := s.log.Edit(st.ID, m.Seq, text); err != nil {
 		s.logf("satori: channel %s: message %d: %v", st.ID, m.Seq, err)

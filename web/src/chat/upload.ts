@@ -3,7 +3,8 @@
 // 8MB and are sized from the speed seen to take some 15 s each, between 8MB and 50MB, less only on
 // a link too slow for 8MB in a minute. The task is kept by file in localStorage, so the same file
 // picked again after a reload goes on from where it stopped.
-import { api, ApiError, notThere } from "../api/client";
+import { faultOf } from "../faults";
+import { api, ApiError } from "../api/client";
 import type { FileRef, Upload } from "../api/types.gen";
 import { keep, kept } from "../ui";
 import { Sha256 } from "./sha256";
@@ -30,11 +31,10 @@ const pause = (ms: number, signal?: AbortSignal) =>
     const timer = setTimeout(() => (signal?.removeEventListener("abort", onAbort), resolve()), ms);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
-/** What the server has, from a 409's body (an offset that was not its own). */
-const received = (e: unknown) => (e instanceof ApiError && e.status === 409 ? (e.body as Partial<Upload> | undefined)?.received : undefined);
+/** What the server has, as it said an offset was not its own. */
+const received = (e: unknown) => (faultOf(e) === "upload_state" ? ((e as ApiError).body as Partial<Upload> | undefined)?.received : undefined);
 /** Peer node is restarting for an update (503 node_updating): pause and retry without counting failures. */
-const isNodeUpdating = (e: unknown) =>
-  e instanceof ApiError && e.status === 503 && (e.body as { code?: unknown } | undefined)?.code === "node_updating";
+const isNodeUpdating = (e: unknown) => faultOf(e) === "node_updating";
 
 /** Repeats call while the peer answers 503 node_updating, pausing 1 s each time without counting failures. */
 async function untilUp<T>(call: () => Promise<T>, signal?: AbortSignal, onRetry?: () => Promise<void>): Promise<T> {
@@ -72,7 +72,7 @@ export async function upload(session: string, f: File, progress: (sent: number, 
       if (u.done && u.file) return (keep(key, null), u.file);
       at = u.received;
     } catch (e) {
-      if (!notThere(e)) throw e;
+      if (faultOf(e) !== "no_such_file") throw e;
       id = null;
     }
   }
@@ -136,7 +136,7 @@ export async function upload(session: string, f: File, progress: (sent: number, 
   } catch (e) {
     // Not the file it was: what came is dropped; once more from the start.
     keep(key, null);
-    if (again && e instanceof ApiError && e.status === 422) return upload(session, f, progress, signal, false);
+    if (again && (faultOf(e) === "no_such_file" || faultOf(e) === "checksum")) return upload(session, f, progress, signal, false);
     throw e;
   }
 }

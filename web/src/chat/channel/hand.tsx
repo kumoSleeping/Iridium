@@ -56,7 +56,6 @@ import { farAt, wakeOn } from "./invite";
 import { defaultFirst } from "./pick";
 import { joining } from "./joining";
 import { repick, setFocusPick, toggle, undeal, useDealt, useFocusPick, usePicks } from "./picks";
-import { memberError } from "./key";
 
 /** A card: what it shows, and who it brings in (a role, or a kind with its default model or, model
  *  set, with that one: its name). decor: a decoration card applied onto a picked card (appearance
@@ -95,7 +94,7 @@ export function inviteOnly(ch: string, cards: Card[]) {
     const p = chain.then(() =>
       api.addMember(ch, { ...c.body, on: ons[i], greet: true }).then(
         (ms) => (queryClient.setQueryData<ChannelMembers>(["members", ch], ms), void queryClient.invalidateQueries({ queryKey: ["roles"] }), ""),
-        (e) => (toast(memberError(e), { error: true, description: errText(e) }), null),
+        (e) => (toast(errText(e), { error: true }), null),
       ),
     );
     chain = p;
@@ -2902,7 +2901,7 @@ export function CardKey({
                     if (on) retune(withState(effort, pickedDir?.place, dataUrl));
                     closeCrop();
                   },
-                  (e) => toast(t("me.avatar"), { error: true, description: memberError(e) }),
+                  (e) => toast(t("me.avatar"), { error: true, description: errText(e) }),
                 )
               }
             />

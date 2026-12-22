@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -180,7 +181,7 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(req.Name)
 	if !folderName(name) {
-		fail(w, http.StatusBadRequest, "not a folder name")
+		refuse(w, fault.BadRequest, "not a folder name")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), folder.BrowseTimeout)
@@ -200,7 +201,7 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 	// One there is said so: a computer's fs.mkdir makes what is missing, and takes one there.
 	p := fold.Join(dir, name)
 	if _, err := fold.Stat(ctx, p); err == nil {
-		refuse(w, http.StatusConflict, "exists", p+": already there")
+		refuse(w, fault.Exists, p+": already there")
 		return
 	}
 	if err := fold.Mkdir(ctx, p); err != nil {
@@ -223,9 +224,9 @@ func folderName(name string) bool {
 func (s *Server) pickerError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case folder.IsNotExist(err):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_path", err.Error())
-	case errors.Is(err, pathsafe.ErrDenied), errors.Is(err, pathsafe.ErrOutside), errors.Is(err, fs.ErrPermission):
-		refuse(w, http.StatusForbidden, "outside", err.Error())
+		refuse(w, fault.NoSuchPath, err.Error())
+	case errors.Is(err, fs.ErrPermission), refusedThere(err):
+		refuse(w, fault.SystemDenied, err.Error())
 	default:
 		s.folderError(w, r, err)
 	}
@@ -235,10 +236,8 @@ func (s *Server) pickerError(w http.ResponseWriter, r *http.Request, err error) 
 // refuses 403 no_permission; else as pickerError.
 func (s *Server) mkdirError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, fs.ErrExist), wire.IsCode(err, wire.CodeExists):
-		refuse(w, http.StatusConflict, "exists", err.Error())
-	case errors.Is(err, fs.ErrPermission), wire.IsCode(err, wire.CodeNoPermission), refusedThere(err):
-		refuse(w, http.StatusForbidden, "no_permission", err.Error())
+	case errors.Is(err, fs.ErrExist):
+		refuse(w, fault.Exists, err.Error())
 	default:
 		s.pickerError(w, r, err)
 	}

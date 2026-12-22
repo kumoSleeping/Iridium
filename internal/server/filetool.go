@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/access"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -24,12 +25,12 @@ func (s *Server) fileTool(w http.ResponseWriter, r *http.Request) {
 	}
 	var req passthrough.FileRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6<<20)).Decode(&req); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	path, err := passthrough.Place(req.Path)
 	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	if name, p, ok := place.Split(path); ok && !strings.Contains(name, "@") {
@@ -44,7 +45,7 @@ func (s *Server) fileTool(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveFileTool(w http.ResponseWriter, r *http.Request, fold folder.Folder, p string, req passthrough.FileRequest, limit int) {
 	if len(req.Data) > limit {
-		fail(w, http.StatusRequestEntityTooLarge, passthrough.ErrLarge.Error())
+		refuse(w, fault.TooLarge, passthrough.ErrLarge.Error())
 		return
 	}
 	if req.Base != "" {
@@ -63,7 +64,7 @@ func (s *Server) serveFileTool(w http.ResponseWriter, r *http.Request, fold fold
 		return
 	}
 	if len(data) > limit {
-		fail(w, http.StatusRequestEntityTooLarge, passthrough.ErrLarge.Error())
+		refuse(w, fault.TooLarge, passthrough.ErrLarge.Error())
 		return
 	}
 	reply(w, http.StatusOK, passthrough.FileReply{Data: data})
@@ -71,7 +72,7 @@ func (s *Server) serveFileTool(w http.ResponseWriter, r *http.Request, fold fold
 
 func (s *Server) commitFile(w http.ResponseWriter, r *http.Request, fold folder.Folder, path, base string, data []byte) bool {
 	if len(data) > passthrough.MaxFile {
-		fail(w, http.StatusRequestEntityTooLarge, passthrough.ErrLarge.Error())
+		refuse(w, fault.TooLarge, passthrough.ErrLarge.Error())
 		return false
 	}
 	err := fold.Commit(r.Context(), path, base, data)
@@ -79,7 +80,7 @@ func (s *Server) commitFile(w http.ResponseWriter, r *http.Request, fold folder.
 	case err == nil:
 		return true
 	case errors.Is(err, passthrough.ErrChanged), errors.Is(err, fs.ErrExist), wire.IsCode(err, wire.CodeExists):
-		fail(w, http.StatusConflict, passthrough.ErrChanged.Error())
+		refuse(w, fault.Edited, passthrough.ErrChanged.Error())
 	default:
 		s.folderFault(w, r, err)
 	}

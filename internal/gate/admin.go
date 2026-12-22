@@ -8,17 +8,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/place"
 )
 
 // Admin errors.
 var (
-	ErrNotFound      = errors.New("gate: no such app or login")
-	ErrComputerOwner = errors.New("gate: a computer is shared by the one who owns it now; one with no owner by nobody")
-	ErrLocal         = errors.New("gate: the host is built in and has no profile")
-	ErrBuiltIn       = errors.New("gate: this node's own app is built in")
+	ErrNotFound      = fault.New(fault.NoSuchApp, "gate: no such app or login")
+	ErrComputerOwner = fault.New(fault.ComputerOwner, "gate: a computer is shared by the one who owns it now; one with no owner by nobody")
+	ErrLocal         = fault.New(fault.BuiltIn, "gate: the host is built in and has no profile")
+	ErrBuiltIn       = fault.New(fault.BuiltIn, "gate: this node's own app is built in")
 	// ErrIDTaken: an app of another kind has the ID asked for (CreateAppID).
-	ErrIDTaken = errors.New("gate: the ID is another app's")
+	ErrIDTaken = fault.New(fault.NameTaken, "gate: the ID is another app's")
 )
 
 // EndpointInfo is an app or a login of this node as listed: no secrets, no avatar bytes.

@@ -534,7 +534,7 @@ func TestPlaceForms(t *testing.T) {
 	}
 	// An app by that name alone: neither, each said whole.
 	var e api.Error
-	if code := l.do("socket", "DELETE", "/v1/internal/apps/otae", nil, &e); code != 422 || e.Code != "not_found" || !strings.Contains(e.Message, "write otae@"+own+" or host@otae") {
+	if code := l.do("socket", "DELETE", "/v1/internal/apps/otae", nil, &e); code != 422 || e.Code != "no_such_app" || !strings.Contains(e.Message, "write otae@"+own+" or host@otae") {
 		t.Errorf("removed by a bare name: %d %+v", code, e)
 	}
 }

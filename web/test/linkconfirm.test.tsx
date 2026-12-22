@@ -133,9 +133,9 @@ describe("LinkConfirmDialog", () => {
   test("error states show concise status and close button", async () => {
     await draw(<LinkConfirmDialog code="" onClose={() => {}} />);
     expect(mount.textContent).toContain(t("link.confirmMissing"));
-    await draw(<LinkConfirmDialog code="bad" error={new ApiError(422, "gone")} onClose={() => {}} />);
+    await draw(<LinkConfirmDialog code="bad" error={new ApiError(422, "gone", { code: "no_such_request" })} onClose={() => {}} />);
     expect(mount.textContent).toContain(t("link.confirmInvalid"));
-    await draw(<LinkConfirmDialog code="bad" error={new ApiError(403, "no")} onClose={() => {}} />);
+    await draw(<LinkConfirmDialog code="bad" error={new ApiError(403, "no", { code: "no_permission" })} onClose={() => {}} />);
     expect(mount.textContent).toContain(t("link.confirmAuth"));
   });
 

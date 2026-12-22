@@ -7,13 +7,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
@@ -495,7 +495,7 @@ func GetEnv(env []string, k string) string {
 }
 
 // ErrNoProgram: the agent's program is not there, as for a few seconds while it updates itself.
-var ErrNoProgram = errors.New("agent program not found")
+var ErrNoProgram = fault.New(fault.NotInstalled, "agent program not found")
 
 // HashBytes returns a short 12-hex-digit fingerprint of parts (used for driver tool contracts).
 func HashBytes(parts ...[]byte) string {

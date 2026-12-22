@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -43,6 +44,7 @@ func (s *Server) turnIdentity(c caller) (gate.Identity, bool) {
 
 // errFourthHop refuses forwarding onto a fourth Iridium node (#135, #169, #176).
 var errFourthHop = &access.Denied{
+	Kind: fault.FourthHopRefused,
 	What: "going on to a fourth Iridium",
 	Need: access.NeedRule,
 	Rule: "exceeds 3-node hop limit; connect directly with public auth",

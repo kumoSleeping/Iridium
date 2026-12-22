@@ -11,8 +11,8 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/harness"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // putAgentConfig is PUT /v1/internal/computers/local/{agent}/config: updates an agent's
@@ -21,7 +21,7 @@ import (
 func (s *Server) putAgentConfig(w http.ResponseWriter, r *http.Request) {
 	ag := api.Agent(r.PathValue("agent"))
 	if _, ok := agents.Get(ag); !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_agent", "no agent "+string(ag))
+		refuse(w, fault.NoSuchAgent, "no agent "+string(ag))
 		return
 	}
 	var req api.ComputerAgentConfig
@@ -33,7 +33,7 @@ func (s *Server) putAgentConfig(w http.ResponseWriter, r *http.Request) {
 	st, err := s.m.SetAgentComputerConfig(ctx, ag, harness.ComputerConfig{Sync: req.Sync, Path: req.Path})
 	if err != nil {
 		if errors.Is(err, harness.ErrBadRequest) {
-			fail(w, http.StatusBadRequest, err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 			return
 		}
 		s.error(w, r, err)
@@ -74,7 +74,7 @@ func (s *Server) adoptExternal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ID == "" || req.Agent == "" {
-		fail(w, http.StatusBadRequest, "id and agent required")
+		refuse(w, fault.BadRequest, "id and agent required")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -82,26 +82,13 @@ func (s *Server) adoptExternal(w http.ResponseWriter, r *http.Request) {
 	if err := s.m.AdoptExternal(ctx, req); err != nil {
 		switch {
 		case errors.Is(err, harness.ErrBadRequest):
-			fail(w, http.StatusBadRequest, err.Error())
+			refuse(w, fault.BadRequest, err.Error())
 		case errors.Is(err, os.ErrNotExist):
-			refuse(w, http.StatusUnprocessableEntity, "no_such_session", err.Error())
+			refuse(w, fault.NoSuchSession, err.Error())
 		default:
-			s.remoteError(w, err)
+			s.error(w, r, err)
 		}
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"id": req.ID, "ok": true})
-}
-
-func (s *Server) remoteError(w http.ResponseWriter, err error) {
-	switch {
-	case wire.IsCode(err, wire.CodeNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_path", err.Error())
-	case wire.IsCode(err, wire.CodeDenied):
-		refuse(w, http.StatusForbidden, "denied", err.Error())
-	case wire.IsCode(err, wire.CodeBadRequest):
-		fail(w, http.StatusBadRequest, err.Error())
-	default:
-		fail(w, http.StatusBadGateway, err.Error())
-	}
 }

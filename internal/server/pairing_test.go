@@ -241,7 +241,7 @@ func TestExecPair(t *testing.T) {
 			t.Fatal(err)
 		}
 		e = api.Error{}
-		if l.want(403, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(m.ID, locked), Name: "x"}, &e); e.Code != "no_permission" {
+		if l.want(403, "socket", "POST", "/v1/internal/folders", api.NewFolder{Path: atComputer(m.ID, locked), Name: "x"}, &e); e.Code != "system_denied" {
 			t.Errorf("refused by the system there: %+v", e)
 		}
 	}

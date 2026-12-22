@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/fault"
 
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/version"
@@ -57,6 +58,7 @@ var bg = context.Background()
 // Iridium: where they are, and not here.
 type Remote struct {
 	OnAccess func(api.LinkAccess)
+	Linked   func() bool // the link with that Iridium is up (offErr)
 	Actor    func(context.Context) (string, bool)
 	App      string // that Iridium, as an app here
 	// Notify is told each notice of its sessions; OnState, each state of one ({key, value}, the
@@ -392,11 +394,17 @@ func (r *Remote) dropCalls() {
 	}
 }
 
-// offErr is ErrOffline, with why where that Iridium and this one refused each other (refused).
-// r.mu held.
+// offErr is why that Iridium is not connected: refused as of another version, or its link up and
+// this connection alone down, else ErrOffline. r.mu not held (Linked).
 func (r *Remote) offErr() error {
-	if r.refused != nil {
-		return fmt.Errorf("%w (%w)", ErrOffline, r.refused)
+	r.mu.Lock()
+	refused := r.refused
+	r.mu.Unlock()
+	switch {
+	case refused != nil:
+		return fault.Under(fmt.Errorf("%w (%w)", ErrOffline, refused), fault.Of(refused), fmt.Sprintf("%v (%v)", ErrOffline, refused))
+	case r.Linked != nil && r.Linked():
+		return ErrSessionsDown
 	}
 	return ErrOffline
 }
@@ -495,7 +503,7 @@ func (r *Remote) call(ctx context.Context, method string, out []any, args ...any
 		}
 		if !time.Now().Before(reconnectBy) {
 			r.mu.Unlock()
-			return ErrOffline
+			return r.offErr()
 		}
 		r.mu.Unlock()
 		timer := time.NewTimer(time.Until(reconnectBy))
@@ -506,14 +514,13 @@ func (r *Remote) call(ctx context.Context, method string, out []any, args ...any
 			timer.Stop()
 			return ctx.Err()
 		case <-timer.C:
-			return cmp.Or(ctx.Err(), ErrOffline)
+			return cmp.Or(ctx.Err(), r.offErr())
 		}
 	}
 	c := r.conn
 	if c == nil {
-		err := r.offErr()
 		r.mu.Unlock()
-		return err
+		return r.offErr()
 	}
 	if !slices.Contains(r.hello.Methods, method) {
 		r.mu.Unlock()
@@ -686,9 +693,8 @@ func (r *Remote) readState(id string, refresh bool) (*api.SessionState, error) {
 		r.mu.Lock()
 		c, read, last := r.conn, r.reads[id], r.last[id]
 		if c == nil {
-			err := r.offErr()
 			r.mu.Unlock()
-			return last, err
+			return last, r.offErr()
 		}
 		if read != nil && !refresh {
 			if done := read.done; done != nil {
@@ -916,6 +922,7 @@ func (r *Remote) UploadPart(ctx context.Context, id, upload, name string, size, 
 	err = r.call(ctx, "UploadPart", []any{&u}, id, upload, name, size, offset, data, sum)
 	return
 }
+
 // InputState asks the peer for the delivery state of input ("pending", "accepted", "absent", or "unknown").
 func (r *Remote) InputState(ctx context.Context, id, input string) (string, error) {
 	var state string

@@ -6,9 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kumoSleeping/iridium/internal/deliver"
 	"strings"
 	"testing"
+
+	"github.com/kumoSleeping/iridium/internal/deliver"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"

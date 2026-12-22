@@ -6,6 +6,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
@@ -25,7 +26,7 @@ func (s *Server) serverFaceRoutes(mux *http.ServeMux) {
 // "名字"; Apps.ownName), set by a person who manages it, as its face.
 func (s *Server) ownNamePut(w http.ResponseWriter, r *http.Request) {
 	if !s.panel(callerOf(r)) {
-		refuse(w, http.StatusForbidden, "forbidden", s.told(r, &access.Denied{What: "naming " + s.ownName(), Need: access.NeedAdmin}).Error())
+		refuse(w, fault.Forbidden, s.told(r, &access.Denied{What: "naming " + s.ownName(), Need: access.NeedAdmin}).Error())
 		return
 	}
 	var req api.OwnName
@@ -37,11 +38,11 @@ func (s *Server) ownNamePut(w http.ResponseWriter, r *http.Request) {
 		var ne *gate.NameError
 		switch {
 		case errors.Is(err, gate.ErrNameTaken):
-			reply(w, http.StatusConflict, api.Error{Code: "name_taken", Message: err.Error(), NameError: "taken"})
+			reply(w, http.StatusConflict, api.Error{Code: fault.NameTaken.Code, Message: err.Error(), NameError: "taken"})
 		case errors.As(err, &ne):
-			reply(w, http.StatusUnprocessableEntity, api.Error{Code: "bad_name", Message: err.Error(), NameError: ne.Code})
+			reply(w, http.StatusUnprocessableEntity, api.Error{Code: fault.BadName.Code, Message: err.Error(), NameError: ne.Code})
 		default:
-			s.fault(w, r, err)
+			s.error(w, r, err)
 		}
 		return
 	}
@@ -53,11 +54,11 @@ func (s *Server) ownNamePut(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serverFaceGet(w http.ResponseWriter, r *http.Request) {
 	img, v, ok, err := s.st.Avatar(serverFaceKey)
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	if !ok {
-		refuse(w, http.StatusNotFound, "not_found", "no face set")
+		refuse(w, fault.NotFound, "no face set")
 		return
 	}
 	serveFace(w, r, img, v)
@@ -65,12 +66,12 @@ func (s *Server) serverFaceGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serverFacePut(w http.ResponseWriter, r *http.Request) {
 	if !s.panel(callerOf(r)) {
-		refuse(w, http.StatusForbidden, "forbidden", s.told(r, &access.Denied{What: "setting " + s.ownName() + "'s face", Need: access.NeedAdmin}).Error())
+		refuse(w, fault.Forbidden, s.told(r, &access.Denied{What: "setting " + s.ownName() + "'s face", Need: access.NeedAdmin}).Error())
 		return
 	}
 	if r.Method == http.MethodDelete {
 		if err := s.st.DeleteAvatar(serverFaceKey); err != nil {
-			s.fault(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 	} else {
@@ -79,7 +80,7 @@ func (s *Server) serverFacePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.st.PutAvatar(serverFaceKey, img, v); err != nil {
-			s.fault(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 	}

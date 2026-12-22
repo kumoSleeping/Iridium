@@ -18,6 +18,7 @@ import (
 	_ "golang.org/x/image/webp" // registers the WebP decoder
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // The pictures a tool's result gave the model (api.Image): each format finds them in its
@@ -167,11 +168,11 @@ func sized(img *api.Image, b64 string) {
 }
 
 // ErrNoImage: the result has no such picture, or its bytes are not where the record says.
-var ErrNoImage = errors.New("transcript: no such picture")
+var ErrNoImage = fault.New(fault.NoSuchImage, "transcript: no such picture")
 
 // ErrNotYet: the record names where the picture will be, and that is not written yet (a script
 // still running).
-var ErrNotYet = errors.New("transcript: the picture is not in the record yet")
+var ErrNotYet = fault.New(fault.NotYet, "transcript: the picture is not in the record yet")
 
 // Image is picture n of the result at at, read again whole: with its bytes where the record has
 // them (on that line, or on a later one), else with only img.Handle, for the agent's channel.

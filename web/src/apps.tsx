@@ -1,6 +1,7 @@
 // What 管理 (manage.tsx) takes of the old 应用管理: adding a computer (its join line), a computer's
 // folders, a login's passkeys, renaming in place, removing, and the helpers they share. 配对's
 // requests and a grant's wait as cards (confirms.tsx). No TOKEN is handed out here.
+import { faultOf } from "./faults";
 import { preapproveGrant, selfComputer } from "./irapp";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -21,7 +22,7 @@ import {
   X,
   type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, api, queryClient } from "./api/client";
+import { api, queryClient } from "./api/client";
 import type {
   App,
   Computer,
@@ -337,10 +338,7 @@ export function useGrant(a: App) {
       if (more) toast(t("grant.done"));
       return true;
     } catch (e) {
-      const code =
-        e instanceof ApiError
-          ? (e.body as { code?: string } | undefined)?.code
-          : undefined;
+      const code = faultOf(e);
       toast(
         code === "declined"
           ? t("grant.declined", { name: a.name })
@@ -349,7 +347,7 @@ export function useGrant(a: App) {
             : code === "offline"
               ? t("new.offline", { name: a.name })
               : t("err.action"),
-        { error: true, description: code ? undefined : errText(e) },
+        { error: true, description: code === "declined" || code === "no_grant" || code === "offline" ? undefined : errText(e) },
       );
       return false;
     } finally {

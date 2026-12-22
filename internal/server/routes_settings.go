@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
@@ -86,13 +87,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if p.IdleReap != nil {
 		d, err := parseDuration(*p.IdleReap)
 		if err != nil {
-			fail(w, http.StatusBadRequest, "idleReap: "+err.Error())
+			refuse(w, fault.BadRequest, "idleReap: "+err.Error())
 			return
 		}
 		reap = d
 	}
 	if p.Lang != nil && *p.Lang != "zh" && *p.Lang != "en" {
-		fail(w, http.StatusBadRequest, `lang: "zh" or "en"`)
+		refuse(w, fault.BadRequest, `lang: "zh" or "en"`)
 		return
 	}
 	if p.LinkDirect != nil {
@@ -104,7 +105,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			for _, n := range *p.LinkDirect.Nets {
 				gw := strings.ToLower(strings.TrimSpace(n.GW))
 				if gw != "" && !isValidDirectGW(gw) {
-					fail(w, http.StatusBadRequest, fmt.Sprintf("linkDirect.nets: invalid gateway id %q", n.GW))
+					refuse(w, fault.BadRequest, fmt.Sprintf("linkDirect.nets: invalid gateway id %q", n.GW))
 					return
 				}
 			}
@@ -113,11 +114,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	for a, mode := range p.Modes {
 		info, ok := agents.Get(api.Agent(a))
 		if !ok {
-			fail(w, http.StatusBadRequest, "modes: no agent "+a)
+			refuse(w, fault.BadRequest, "modes: no agent "+a)
 			return
 		}
 		if mode != "" && !slices.Contains(info.Caps.Modes, mode) {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("modes: %s has no approval mode %q (%s)", info.Name, mode, strings.Join(info.Caps.Modes, ", ")))
+			refuse(w, fault.BadRequest, fmt.Sprintf("modes: %s has no approval mode %q (%s)", info.Name, mode, strings.Join(info.Caps.Modes, ", ")))
 			return
 		}
 	}

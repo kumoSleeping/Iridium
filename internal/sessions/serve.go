@@ -436,7 +436,9 @@ func answer(ctx context.Context, local Sessions, feed *Feed, p Peer, m Msg, repl
 		if err := json.Unmarshal(m.A[1], &keys); err != nil {
 			return nil, fmt.Errorf("%w: RevokeTurn: bad keys", session.ErrBadRequest)
 		}
-		if r, ok := p.(interface{ RevokeTurn(id string, keys []string) }); ok {
+		if r, ok := p.(interface {
+			RevokeTurn(id string, keys []string)
+		}); ok {
 			r.RevokeTurn(id, keys)
 		}
 		return nil, nil
@@ -642,4 +644,4 @@ func missing(h Hello) []string {
 	return out
 }
 
-var errClosed = errors.New("the connection ended")
+var errClosed = errors.New("the connection ended") // internal: the connection ends

@@ -1,13 +1,13 @@
 package store
 
 import (
-	"errors"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // ---- the queue, more ----
 
 // ErrNoInput: no such input waits in the queue.
-var ErrNoInput = errors.New("no such queued message")
+var ErrNoInput = fault.New(fault.NoSuchInput, "no such queued message")
 
 // EditInput changes the text of an input not sent yet.
 func (s *Store) EditInput(id, text string) error {

@@ -12,8 +12,9 @@
 package ident
 
 import (
-	"errors"
 	"strings"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 const (
@@ -238,7 +239,7 @@ func Matches(set, id string) bool {
 }
 
 // ErrShort: an ID taken as input is not written whole. Error says the whole form.
-var ErrShort = errors.New("bad_id")
+var ErrShort = fault.New(fault.BadID, "bad_id")
 
 // ShortError is an ID written short (docs/node.md "身份"): Full, the form it is written in whole.
 type ShortError struct {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 	"github.com/kumoSleeping/iridium/internal/update"
@@ -254,7 +255,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux) {
 func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.computerInfo(r.PathValue("id"))
 	if !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
+		refuse(w, fault.NoSuchComputer, "no such computer")
 		return
 	}
 	var req api.SetOwner

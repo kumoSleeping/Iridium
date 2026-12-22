@@ -1,23 +1,12 @@
-// Why a change of a channel's members was refused, and the line shown in the composer's place to
+// The line shown in the composer's place to
 // one who is not of its people (docs/channels.md).
 import { useState } from "react";
-import { api, ApiError } from "../../api/client";
+import { api } from "../../api/client";
 import type { Session } from "../../api/types.gen";
 import { t, useLang } from "../../i18n";
 import { useMachine } from "../../machines";
 import { errText, toast } from "../../toast";
 import { tilde } from "../../ui";
-
-/** Why a change of the members was refused, in the page's words. */
-export function memberError(e: unknown): string {
-  if (e instanceof ApiError) {
-    const code = (e.body as { code?: string } | undefined)?.code;
-    if (e.status === 409 && code === "nick_taken") return t("channel.nickTaken");
-    if (e.status === 400 && /a name is letters/.test(e.message)) return t("channel.nickBad");
-    if (e.status === 422 && code === "bad_approvers" && /loop/.test(e.message)) return t("approve.loopRefused");
-  }
-  return errText(e);
-}
 
 /** Where the composer would be, for one not of the channel's people: 未加入. */
 export function NotJoined() {

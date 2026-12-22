@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -488,7 +488,7 @@ func (s *Service) noteIn(ch, session, kind, text, ref, origin string) (channel.M
 }
 
 var errNoMessage = func(id string) error {
-	return refuse(http.StatusUnprocessableEntity, "no_such_message", "no message "+id)
+	return refuse(fault.NoSuchMessage, "no message "+id)
 }
 
 func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, error) {

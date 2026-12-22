@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"image"
 	"image/draw"
 	"image/jpeg"
@@ -13,6 +12,8 @@ import (
 
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // registers the WebP decoder
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Avatar limits: uploads up to MaxAvatarBytes of PNG, JPEG or WebP; stored as a
@@ -25,8 +26,8 @@ const (
 )
 
 var (
-	ErrAvatarTooLarge = errors.New("gate: avatar larger than 2 MB")
-	ErrAvatarFormat   = errors.New("gate: avatar must be a PNG, JPEG or WebP image")
+	ErrAvatarTooLarge = fault.New(fault.AvatarTooLarge, "gate: avatar larger than 2 MB")
+	ErrAvatarFormat   = fault.New(fault.AvatarFormat, "gate: avatar must be a PNG, JPEG or WebP image")
 )
 
 // MakeAvatar is makeAvatar for what is not the gate's own: a session's face, a channel's.

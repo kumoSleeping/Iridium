@@ -81,7 +81,7 @@ func (g *Gate) serveProfile(w http.ResponseWriter, r *http.Request, id string, m
 	}
 }
 
-var errMediaType = errors.New("unsupported media type")
+var errMediaType = errors.New("unsupported media type") // internal: answered as unsupported_media_type
 
 func readProfile(r *http.Request) (Profile, error) {
 	var p Profile

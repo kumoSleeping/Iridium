@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -423,7 +423,7 @@ func (s *Service) channelCreate(ctx context.Context, c Caller, body []byte) (any
 	g := req.GuildID
 	if g != "" && g != Loose {
 		if !s.guildThere(c, g) {
-			return nil, refuse(http.StatusUnprocessableEntity, "no_such_guild", "no guild "+g)
+			return nil, refuse(fault.NoSuchGuild, "no guild "+g)
 		}
 		n.Workspace, _ = strconv.ParseInt(g, 10, 64)
 	}

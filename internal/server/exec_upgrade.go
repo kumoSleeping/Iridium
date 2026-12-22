@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -42,7 +43,7 @@ func (s *Server) execUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	nodeID := strings.TrimSpace(req.Node)
 	if !ident.ValidNode(nodeID) || nodeID == s.self {
-		refuse(w, http.StatusUnprocessableEntity, "bad_node", "valid peer node ID required")
+		refuse(w, fault.BadNode, "valid peer node ID required")
 		return
 	}
 	if info.Owner == "" {

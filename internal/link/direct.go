@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/yamux"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 )
 
@@ -64,7 +65,7 @@ var (
 )
 
 // ErrDirectOff is returned by HandleDirect when direct links are disabled locally.
-var ErrDirectOff = errors.New("direct link is off")
+var ErrDirectOff = fault.New(fault.DirectOff, "direct link is off")
 
 // DirectMsg is the JSON body of POST /v1/internal/link/direct (both offer and ask).
 type DirectMsg struct {

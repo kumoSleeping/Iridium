@@ -14,15 +14,16 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
 // Errors.
 var (
-	ErrNoDevice      = errors.New("webapp: no such device")
-	ErrUnboundDevice = errors.New("webapp: unbound device cannot be renewed")
-	ErrNoFlow        = errors.New("webapp: the passkey's ceremony is over; begin again")
-	ErrTaken         = errors.New("webapp: that passkey is bound already")
+	ErrNoDevice      = fault.New(fault.NoSuchDevice, "webapp: no such device")
+	ErrUnboundDevice = fault.New(fault.UnboundDevice, "webapp: unbound device cannot be renewed")
+	ErrNoFlow        = fault.New(fault.FlowExpired, "webapp: the passkey's ceremony is over; begin again")
+	ErrTaken         = fault.New(fault.AlreadyRegistered, "webapp: that passkey is bound already")
 )
 
 // DeviceInfo is a device's login as listed: no cookie, no key.
@@ -129,9 +130,9 @@ const MaxOwnLinks = 5
 
 var (
 	// ErrAddedDevice: a device that came in by another's allowing (添加设备) lets no more in.
-	ErrAddedDevice = errors.New("webapp: a device added by another's allowing lets no device in")
+	ErrAddedDevice = fault.New(fault.AddedDevice, "webapp: a device added by another's allowing lets no device in")
 	// ErrTooManyLinks: MaxOwnLinks links issued for itself wait unused already.
-	ErrTooManyLinks = errors.New("webapp: too many issued links wait unused")
+	ErrTooManyLinks = fault.New(fault.TooManyLinks, "webapp: too many issued links wait unused")
 )
 
 // IssueOwnLink is 签发 by login for itself, from its device (its device's login's ID): as

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // The shells a command line is run by, as api.TermRun.With and wire.RunParams.Shell name them:
@@ -26,9 +28,9 @@ func ForWindows(with string) bool { return with == Cmd || with == PS }
 
 var (
 	// ErrWindows: sh asked of Windows, which takes cmd or ps.
-	ErrWindows = errors.New("a Windows computer runs no sh: cmd or ps")
+	ErrWindows = fault.New(fault.UseCmdOrPS, "a Windows computer runs no sh: cmd or ps")
 	// ErrNotWindows: cmd or ps asked of a system that is not Windows, which takes sh.
-	ErrNotWindows = errors.New("cmd and ps run on Windows only: sh")
+	ErrNotWindows = fault.New(fault.UseSh, "cmd and ps run on Windows only: sh")
 )
 
 // Fits: with ("": sh) is a shell of system goos (runtime.GOOS's names; "": not known, any is).

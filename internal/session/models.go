@@ -46,10 +46,10 @@ func probeBackoff(n int) time.Duration {
 
 // ErrNoProbe: the agent says its models only in a session of its own (agy: session/new's answer),
 // which a probe would leave behind; known once a session of it ran.
-var ErrNoProbe = errors.New("its models are said only in a session")
+var ErrNoProbe = errors.New("its models are said only in a session") // internal: the models kept are shown
 
 // ErrNotProbed: nothing is known of the models, and a reading does not ask.
-var ErrNotProbed = errors.New("its models not asked for")
+var ErrNotProbed = errors.New("its models not asked for") // internal: the models kept are shown
 
 type modelProbe struct {
 	done    chan struct{}

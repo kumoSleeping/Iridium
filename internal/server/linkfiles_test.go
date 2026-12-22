@@ -15,6 +15,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/passthrough"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -300,7 +301,7 @@ func TestLinkComputerFolders(t *testing.T) {
 
 // Stage 4 (#22 category 1 & capability check):
 // Cross-Link ~/Downloads multi-file copy, list, file tool read/edit, web browser, folder mkdir,
-// 403 refusal never becoming {missing: true}, and older-peer Hello.Gives refusal ("对方版本过旧").
+// 403 refusal never becoming {missing: true}, and older-peer Hello.Gives refusal (peer_old).
 func TestLinkHTTPFilesHomeOlderPeerAndToolRefusal(t *testing.T) {
 	aHome := t.TempDir()
 	if err := os.Mkdir(filepath.Join(aHome, "Downloads"), 0o755); err != nil {
@@ -374,7 +375,7 @@ func TestLinkHTTPFilesHomeOlderPeerAndToolRefusal(t *testing.T) {
 	}
 	b.want(403, asAgentB, "GET", "/v1/internal/files?path="+url.QueryEscape(destPlace), nil, nil)
 
-	// Older peer without GivesHTTPFiles must report "对方版本过旧".
+	// Older peer without GivesHTTPFiles must report peer_old.
 	a.s.links.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -394,9 +395,9 @@ func TestLinkHTTPFilesHomeOlderPeerAndToolRefusal(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	var oldErr string
-	if code := b.do(asAgentB, "GET", "/v1/internal/files?path="+url.QueryEscape(destPlace), nil, &oldErr); code != 409 || !strings.Contains(oldErr, "对方版本过旧") {
-		t.Fatalf("older peer without GivesHTTPFiles: got %d %s, want 409 containing 对方版本过旧", code, oldErr)
+	var oldErr api.Error
+	if code := b.do(asAgentB, "GET", "/v1/internal/files?path="+url.QueryEscape(destPlace), nil, &oldErr); code != 409 || oldErr.Code != fault.PeerOld.Code {
+		t.Fatalf("older peer without GivesHTTPFiles: got %d %+v, want 409 peer_old", code, oldErr)
 	}
 	cancel()
 	<-done

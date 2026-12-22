@@ -11,15 +11,16 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 )
 
 func (s *Server) peerRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/internal/link/peer", s.linkPeerAccept)       // link.PeerPath
-	mux.HandleFunc("POST /v1/internal/link/direct", s.linkDirect)        // link.DirectPath
-	mux.HandleFunc("POST /v1/internal/link/updating", s.linkUpdating)    // link.UpdatingPath
+	mux.HandleFunc("GET /v1/internal/link/peer", s.linkPeerAccept)    // link.PeerPath
+	mux.HandleFunc("POST /v1/internal/link/direct", s.linkDirect)     // link.DirectPath
+	mux.HandleFunc("POST /v1/internal/link/updating", s.linkUpdating) // link.UpdatingPath
 }
 
 // peerApp authenticates a control request that arrived exclusively over an open yamux peer
@@ -62,9 +63,9 @@ func (s *Server) linkDirect(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, serverlink.ErrDirectOff):
-		refuse(w, http.StatusConflict, "direct_off", err.Error())
+		refuse(w, fault.DirectOff, err.Error())
 	default:
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 	}
 }
 

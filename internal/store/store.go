@@ -24,6 +24,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // Schema is the schema version this binary migrates a database to: how many migrations it has.
@@ -1143,7 +1144,7 @@ func (s *Store) SetName(session, name string) error {
 }
 
 // ErrUserNamed: the session has a name the user gave, which its agent's does not replace.
-var ErrUserNamed = errors.New("用户起的名，不改")
+var ErrUserNamed = fault.New(fault.Named, "用户起的名，不改")
 
 // SetAgentName gives a session the name its agent chose (ir rename): over its title, under a name
 // the user gave (ErrUserNamed).

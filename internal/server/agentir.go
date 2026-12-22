@@ -312,7 +312,7 @@ func (s *Server) serveTarget(w http.ResponseWriter, r *http.Request, at idAt) bo
 		s.forbid(w, r, s.thirdHopErr(target, s.effectiveHops(callerOf(r))))
 	case idViaCaller:
 		if !s.toCaller(w, r) {
-			placeError(w, errOffline)
+			placeError(w, s.callerDown(callerOf(r)))
 		}
 	case idCaller:
 		return s.toCaller(w, r)

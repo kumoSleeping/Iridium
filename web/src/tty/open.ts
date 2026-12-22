@@ -4,8 +4,9 @@
 // detail, an ir sh step's card, the file browser's key beside 在此新建 (a shell in the folder
 // shown), the home's capsule. What it draws is here before it opens: the list (kept fresh by the
 // stream's count "terms") and the window's code.
+import { faultOf } from "../faults";
 import { useEffect, useSyncExternalStore } from "react";
-import { api, ApiError, queryClient } from "../api/client";
+import { api, queryClient } from "../api/client";
 import { useQuery } from "../api/query";
 import type { App, Me, Term } from "../api/types.gen";
 import { t } from "../i18n";
@@ -111,7 +112,7 @@ export async function closeTab(x: Term): Promise<void> {
     try {
       await api.termStop(x.id);
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 422 && (e.body as { code?: string })?.code === "no_such_terminal")) {
+      if (!(faultOf(e) === "no_such_terminal")) {
         toast(t("tty.untabFailed"), { error: true, description: errText(e) });
         return;
       }

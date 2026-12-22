@@ -23,6 +23,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cmdline"
 	"github.com/kumoSleeping/iridium/internal/ctx/ledger"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -57,7 +58,7 @@ func (s *Server) termRoutes(mux *http.ServeMux) {
 
 // errNoTerm: no terminal opens at that computer (no pseudo-terminals there, or an executor from
 // before them): a command line runs there the older way.
-var errNoTerm = errors.New("no terminals at that computer")
+var errNoTerm = fault.New(fault.NoTerminal, "no terminals at that computer")
 
 // termsAt: c may open and use the terminals at computer ("" Iridium's own): where it may run
 // command lines. Iridium's own: one not a guest; another Iridium's people (#4334); an agent run
@@ -123,7 +124,7 @@ func (s *Server) termComputer(c caller, ref string) (placeAt, error) {
 		}
 		err = fmt.Errorf("%w: %s is used in its owner's turns at %s only", errNoComputer, place.At(at.Computer, s.nodeName(at.ID)), s.nodeName(at.ID))
 	case at.Kind == placeCaller:
-		err = fmt.Errorf("%w: %s, at the Iridium this turn was called from", errOffline, at.ID)
+		err = s.callerDown(c)
 	}
 	return at, err
 }
@@ -209,7 +210,7 @@ func (s *Server) nodeTermList(w http.ResponseWriter, r *http.Request, node strin
 	}
 	if id, linked := "", false; s.linkc != nil {
 		if id, linked = s.linkc.Of(app); linked && !s.linkc.Online(id) {
-			placeError(w, fmt.Errorf("%w: %s", errOffline, s.nodeName(app)))
+			placeError(w, s.nodeDown(app))
 			return true
 		}
 	}
@@ -313,7 +314,7 @@ func (s *Server) nodeTermSocket(w http.ResponseWriter, r *http.Request, app, pat
 	far, resp, err := websocket.Dial(ctx, "ws://node"+path, &websocket.DialOptions{HTTPClient: via})
 	if err != nil {
 		if resp == nil {
-			placeError(w, errOffline)
+			placeError(w, s.nodeDown(app))
 			return
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -383,7 +384,7 @@ func (s *Server) termOf(h func(http.ResponseWriter, *http.Request, *term.Termina
 		t := s.terms.Get(r.PathValue("id"))
 		if t == nil || s.termsAt(c, t.Computer) != nil {
 			// One of a computer not the caller's is not there for it.
-			refuse(w, http.StatusUnprocessableEntity, "no_such_terminal", "no such terminal for this login. Check GET internal/me and GET internal/terms. A restart or expiry can remove the screen. Check the command result before repeating it")
+			refuse(w, fault.NoSuchTerminal, "no such terminal for this login. Check GET internal/me and GET internal/terms. A restart or expiry can remove the screen. Check the command result before repeating it")
 			return
 		}
 		h(w, r, t)
@@ -489,12 +490,12 @@ func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !cmdline.Known(req.With) {
-		fail(w, http.StatusBadRequest, "with: sh, cmd or ps")
+		refuse(w, fault.BadRequest, "with: sh, cmd or ps")
 		return
 	}
 	req.Line = strings.TrimSpace(req.Line)
 	if req.Line == "" && (!req.Shell || cmdline.ForWindows(req.With)) {
-		fail(w, http.StatusBadRequest, "no command")
+		refuse(w, fault.BadRequest, "no command")
 		return
 	}
 	if req.Line != "" && c.session != "" && s.relay != nil && s.route != nil && s.relay.TermEvent != nil {
@@ -546,7 +547,7 @@ func (s *Server) termRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if cmdline.ForWindows(req.With) {
 		if n, most := cmdline.TooLong(req.With, req.Line); most != 0 {
-			refuse(w, http.StatusUnprocessableEntity, "line_too_long", fmt.Sprintf("the command line is %d characters: ir %s takes at most %d (Windows' limit on a command line). Copy a script there (ir cp) and run that", n, req.With, most))
+			refuse(w, fault.LineTooLong, fmt.Sprintf("the command line is %d characters: ir %s takes at most %d (Windows' limit on a command line). Copy a script there (ir cp) and run that", n, req.With, most))
 			return
 		}
 		s.runPlain(w, r, computer, req)
@@ -684,7 +685,7 @@ func (s *Server) termScreen(w http.ResponseWriter, r *http.Request, t *term.Term
 	if v := q.Get("tail"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			fail(w, http.StatusBadRequest, "tail takes a number of lines")
+			refuse(w, fault.BadRequest, "tail takes a number of lines")
 			return
 		}
 		tail = n
@@ -723,7 +724,7 @@ func (s *Server) termInput(w http.ResponseWriter, r *http.Request, t *term.Termi
 	for _, k := range req.Keys {
 		b, ok := term.Key(k)
 		if !ok {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("no key %q: enter, tab, esc, space, backspace, delete, up, down, left, right, home, end, pageup, pagedown, ctrl-<letter>", k))
+			refuse(w, fault.BadRequest, fmt.Sprintf("no key %q: enter, tab, esc, space, backspace, delete, up, down, left, right, home, end, pageup, pagedown, ctrl-<letter>", k))
 			return
 		}
 		typed.WriteString(b)
@@ -794,31 +795,32 @@ func (s *Server) dropTerm(t *term.Terminal) {
 func (s *Server) termError(w http.ResponseWriter, r *http.Request, computer string, err error) {
 	switch {
 	case errors.Is(err, errNoComputer):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", err.Error()+". "+s.termPlaces(r.Context(), callerOf(r)))
+		refuse(w, fault.NoSuchComputer, err.Error()+". "+s.termPlaces(r.Context(), callerOf(r)))
 	case errors.Is(err, errNotOwner):
-		refuse(w, http.StatusForbidden, "no_permission", s.told(r, err).Error()+" "+s.termPlaces(r.Context(), callerOf(r)))
+		refuse(w, fault.NoPermission, s.told(r, err).Error()+" "+s.termPlaces(r.Context(), callerOf(r)))
 	case errors.Is(err, errNoTerm):
-		refuse(w, http.StatusUnprocessableEntity, "no_terminal", "no terminal opens at that computer (its Iridium is older): only a command line run to its end, ir sh <computer> -- <command line>")
+		refuse(w, fault.NoTerminal, "no terminal opens at that computer (its Iridium is older): only a command line run to its end, ir sh <computer> -- <command line>")
 	case errors.Is(err, cmdline.ErrWindows):
 		name := s.termName(computer)
-		refuse(w, http.StatusUnprocessableEntity, "use_cmd_or_ps", fmt.Sprintf("%s is Windows: no sh, no terminals there. ir cmd %s -- <command line> runs it by cmd.exe, ir ps %s -- <command line> by PowerShell", name, name, name))
+		refuse(w, fault.UseCmdOrPS, fmt.Sprintf("%s is Windows: no sh, no terminals there. ir cmd %s -- <command line> runs it by cmd.exe, ir ps %s -- <command line> by PowerShell", name, name, name))
 	case errors.Is(err, cmdline.ErrNotWindows):
 		name := s.termName(computer)
-		refuse(w, http.StatusUnprocessableEntity, "use_sh", fmt.Sprintf("%s is not Windows (%s): ir cmd and ir ps are for Windows; ir sh %s -- <command line>", name, cmp.Or(s.systemOf(computer), "not known"), name))
+		refuse(w, fault.UseSh, fmt.Sprintf("%s is not Windows (%s): ir cmd and ir ps are for Windows; ir sh %s -- <command line>", name, cmp.Or(s.systemOf(computer), "not known"), name))
 	case errors.Is(err, session.ErrNoPS):
 		name := s.termName(computer)
-		refuse(w, http.StatusUnprocessableEntity, "ps_unsupported", fmt.Sprintf("the Iridium at %s is older, from before ir ps: update it there. ir cmd %s -- <command line> runs by cmd.exe meanwhile", name, name))
+		refuse(w, fault.PSUnsupported, fmt.Sprintf("the Iridium at %s is older, from before ir ps: update it there. ir cmd %s -- <command line> runs by cmd.exe meanwhile", name, name))
+	case fault.Of(err) != fault.Offline && placeError(w, err):
 	case errors.Is(err, session.ErrOffline), errors.Is(err, wire.ErrOffline), errors.Is(err, errOffline):
-		refuse(w, http.StatusConflict, "offline", s.offlineText(computer))
+		refuse(w, fault.Offline, s.offlineText(computer))
 	case errors.Is(err, session.ErrNoShell), wire.IsCode(err, wire.CodeDenied):
 		name := computer
 		if info, ok := s.gate().Endpoint(computer); ok {
 			name = info.Name
 		}
 		asked := s.machineDenied(r.Context(), computer, true, "")
-		refuse(w, http.StatusForbidden, "no_shell", noShellText(name, asked))
+		refuse(w, fault.NoShell, noShellText(name, asked))
 	case errors.As(err, new(*wire.Error)):
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 	default:
 		s.error(w, r, err)
 	}
@@ -1311,7 +1313,7 @@ func (s *Server) runPlain(w http.ResponseWriter, r *http.Request, computer strin
 			scancel()
 			if r.Context().Err() != nil {
 				// Server-side cancellation (for example a revoked grant) can leave the HTTP connection open.
-				fail(w, http.StatusConflict, "task ended")
+				refuse(w, fault.Ended, "task ended")
 				return
 			}
 			out.Error = "it had not ended after " + roughly(total) + ": it was stopped (no terminal opens at that computer to leave it running in)"

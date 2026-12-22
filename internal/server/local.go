@@ -14,6 +14,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
@@ -31,7 +32,7 @@ const HeaderLocalLogin = "X-Iridium-Login"
 
 // errLoginNeeded: this machine's own way in, as no one, would speak or act in a channel, or keep
 // what is a person's (403 login_needed).
-var errLoginNeeded = &access.Denied{Need: access.NeedLogin, Rule: "this machine's ir and window speak as no one"}
+var errLoginNeeded = &access.Denied{Kind: fault.LoginNeeded, Need: access.NeedLogin, Rule: "this machine's ir and window speak as no one"}
 
 // errSeveral: a local login asked for no one by name, where several people are (409 several).
 type errSeveral struct{ names []string }
@@ -234,13 +235,13 @@ func (s *Server) localLogin(w http.ResponseWriter, r *http.Request) {
 	var bad *gate.NameError
 	switch {
 	case errors.As(err, &several):
-		refuse(w, http.StatusConflict, "several", err.Error())
+		refuse(w, fault.Several, err.Error())
 		return
 	case errors.Is(err, gate.ErrNotFound):
-		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such person of this node: "+req.Login)
+		refuse(w, fault.NoSuchLogin, "no such person of this node: "+req.Login)
 		return
 	case errors.As(err, &bad):
-		reply(w, http.StatusUnprocessableEntity, api.Error{Code: "bad_name", Message: err.Error(), NameError: bad.Code})
+		reply(w, http.StatusUnprocessableEntity, api.Error{Code: fault.BadName.Code, Message: err.Error(), NameError: bad.Code})
 		return
 	case err != nil:
 		s.error(w, r, err)
@@ -275,7 +276,7 @@ func (s *Server) localLoginNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.Local || c.web == "" {
-		refuse(w, http.StatusNotFound, "not_logged_in", "not logged in here")
+		refuse(w, fault.NotLoggedIn, "not logged in here")
 		return
 	}
 	reply(w, http.StatusOK, api.LocalLoginReply{Login: c.Login, Name: c.Name, Device: c.web})

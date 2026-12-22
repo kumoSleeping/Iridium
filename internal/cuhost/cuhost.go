@@ -25,6 +25,7 @@ import (
 	cu "github.com/kumoSleeping/iridium/icu"
 	cucli "github.com/kumoSleeping/iridium/icu/cli"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 const (
@@ -34,10 +35,10 @@ const (
 )
 
 // ErrBusy reports that another cu script is currently controlling this host.
-var ErrBusy = errors.New("another cu script is controlling this host")
+var ErrBusy = fault.New(fault.CUBusy, "another cu script is controlling this host")
 
 // ErrDisabled reports that Computer Use is turned off on this host.
-var ErrDisabled = errors.New("computer use is turned off on this host")
+var ErrDisabled = fault.New(fault.CUDenied, "computer use is turned off on this host")
 
 // TierSpec configures live preview dimensions, JPEG quality, and frame intervals.
 type TierSpec struct {

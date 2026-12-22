@@ -2,8 +2,9 @@
 // (api.Guilds: the groups in the order they were dragged to, the folders' colour, pin and the key
 // each was dragged to). The list reads them as it always did: the groups (Workspace[]), where the
 // rows were put (Places) and the folders' colours, each made once per state.
+import { faultOf } from "./faults";
 import { useSyncExternalStore } from "react";
-import { api, ApiError, queryClient, sat } from "./api/client";
+import { api, queryClient, sat } from "./api/client";
 import type { Color, FolderPatch, Guilds, Workspace, NewGuild } from "./api/types.gen";
 import { t } from "./i18n";
 import { type Place } from "./places";
@@ -82,14 +83,7 @@ export const freshTaken = () => tellFresh(null);
 /** Why a group was not made, in the page's words: its folder not there, its computer not connected,
  *  not its owner's (kumo, 2026-12-08); else the server's. */
 export function groupWhy(e: unknown): string {
-  if (e instanceof ApiError) {
-    const code = (e.body as { code?: unknown } | null | undefined)?.code;
-    if (e.status === 422 || code === "no_such_path") return t("row.gone");
-    if (code === "offline") return t("group.offline");
-    if (e.status === 409) return t("group.conflict");
-    if (e.status === 403) return errText(e);
-  }
-  return errText(e);
+  return faultOf(e) === "exists" ? t("group.conflict") : errText(e);
 }
 
 /** Publish the changed group without dropping folder marks or a concurrent stream update. */

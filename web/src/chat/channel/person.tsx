@@ -1,6 +1,7 @@
 // A person's card in a channel (the user, 2026-11-13: people, apps and agents are peers): their
 // face pressed opens it, as an agent's does (members.tsx Card). Their face and name; and 提及,
 // "@name" in the composer.
+import { faultOf } from "../../faults";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { AtSign, ChevronLeft, ChevronRight } from "lucide-react";
@@ -29,7 +30,7 @@ const selfNameError = (e: unknown) => {
   if (e instanceof ApiError) {
     const code = (e.body as { nameError?: string } | undefined)?.nameError;
     if (code) return code === "taken" ? t("me.nameTaken") : t("me.nameBad");
-    if ((e.body as { code?: string } | undefined)?.code === "built_in") return t("me.localOnly");
+    if (faultOf(e) === "built_in") return t("me.localOnly");
   }
   return errText(e);
 };

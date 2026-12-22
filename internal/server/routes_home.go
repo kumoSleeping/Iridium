@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
@@ -19,7 +20,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("offset"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < -maxOffset || n > maxOffset {
-			fail(w, http.StatusBadRequest, "offset is seconds east of UTC, -50400 to 50400")
+			refuse(w, fault.BadRequest, "offset is seconds east of UTC, -50400 to 50400")
 			return
 		}
 		offset = n
@@ -27,7 +28,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	out := api.Home{Days: []api.HomeDay{}, Quota: []api.HomeWindow{}, Version: s.updateState().Current}
 	u, err := s.usedUsage(r.Context(), sessions.UsageAsk{Days: 7, Offset: offset})
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	sum := map[string]int64{}
@@ -46,7 +47,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	}
 	all, err := s.allApps()
 	if err != nil {
-		s.fault(w, r, err)
+		s.error(w, r, err)
 		return
 	}
 	for _, a := range all.Apps {

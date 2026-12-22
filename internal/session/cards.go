@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
@@ -112,7 +113,7 @@ func (m *Manager) AnswerCard(ctx context.Context, ans api.CardAnswer) error {
 	}
 	h.mu.Unlock()
 	if i < 0 {
-		return fmt.Errorf("%w: the card is no longer open", ErrGone)
+		return fault.Under(ErrGone, fault.NoSuchAsk, "the card is no longer open")
 	}
 	a := api.Answer{RequestID: request, Kind: ask.Kind, Message: ans.Message}
 	choices := ans.Choices

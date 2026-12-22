@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 )
 
 // File links (docs/api.md "文件链接"): ir attach <path> gives a file an id, and a reply puts it in
@@ -29,7 +29,7 @@ import (
 const linkCopyMax = 64 << 20
 
 var (
-	ErrChanged = errors.New("the file changed or went away since it was attached")
+	ErrChanged = fault.New(fault.FileChanged, "the file changed or went away since it was attached")
 
 	// linkRef is an id as a reply writes it.
 	linkRef = regexp.MustCompile(`\bir:([a-z2-7]{10})\b`)

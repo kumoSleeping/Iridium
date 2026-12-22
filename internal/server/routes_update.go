@@ -10,6 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/changelog"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
@@ -21,21 +22,21 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/changelog", func(w http.ResponseWriter, r *http.Request) {
 		all, err := changelog.All()
 		if err != nil {
-			s.fault(w, r, err)
+			s.error(w, r, err)
 			return
 		}
 		reply(w, http.StatusOK, all)
 	})
 	mux.HandleFunc("POST /v1/internal/update/check", s.bashPerson(func(w http.ResponseWriter, r *http.Request) {
 		if s.Updater == nil {
-			fail(w, http.StatusConflict, "no updater")
+			refuse(w, fault.NoUpdater, "no updater")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		st, err := s.Updater.Check(ctx)
 		if err != nil {
-			fail(w, http.StatusBadGateway, err.Error())
+			refuse(w, fault.UpdateFailed, err.Error())
 			return
 		}
 		reply(w, http.StatusOK, st)
@@ -46,15 +47,15 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 			return
 		}
 		if s.Updater == nil {
-			fail(w, http.StatusConflict, "no updater")
+			refuse(w, fault.NoUpdater, "no updater")
 			return
 		}
 		st, err := s.Updater.ApplyWithTarget(r.Context(), req.Force, s.notifySyncUpdate)
 		switch {
-		case errors.Is(err, update.ErrUpToDate):
-			fail(w, http.StatusConflict, err.Error())
+		case fault.Of(err) != nil:
+			s.error(w, r, err) // the latest already, or one under way
 		case err != nil:
-			fail(w, http.StatusBadGateway, err.Error())
+			refuse(w, fault.UpdateFailed, err.Error())
 		default:
 			s.logf("server: %s installed %s; restarting", callerOf(r).Name, st.Latest)
 			reply(w, http.StatusOK, st)
@@ -69,12 +70,12 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 func (s *Server) runtimeUpdate(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.machine() || !c.bare() {
-		fail(w, http.StatusForbidden, "local runtime only")
+		refuse(w, fault.NoPermission, "local runtime only")
 		return
 	}
 	q := r.URL.Query()
 	if q.Get("pid") != strconv.Itoa(os.Getpid()) {
-		fail(w, http.StatusConflict, "not the inherited server")
+		refuse(w, fault.Conflict, "not the inherited server")
 		return
 	}
 	if q.Get("prepare") == "1" {
@@ -83,15 +84,15 @@ func (s *Server) runtimeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Updater == nil {
-		fail(w, http.StatusConflict, "not the inherited server")
+		refuse(w, fault.Conflict, "not the inherited server")
 		return
 	}
 	err := s.Updater.RestartOnDisk(r.Context(), q.Get("version"))
 	switch {
 	case errors.Is(err, update.ErrBusy):
-		fail(w, http.StatusServiceUnavailable, err.Error())
+		refuse(w, fault.Busy.At(http.StatusServiceUnavailable), err.Error())
 	case err != nil:
-		fail(w, http.StatusConflict, err.Error())
+		refuse(w, fault.UpdateFailed.At(http.StatusConflict), err.Error())
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

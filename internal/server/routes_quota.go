@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
@@ -17,13 +18,13 @@ func (s *Server) quota(w http.ResponseWriter, r *http.Request) {
 		return
 	case "used":
 	default:
-		fail(w, http.StatusBadRequest, "scope is agents or used")
+		refuse(w, fault.BadRequest, "scope is agents or used")
 		return
 	}
 
 	_, offset, err := usageClock(r)
 	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
+		refuse(w, fault.BadRequest, err.Error())
 		return
 	}
 	out := s.m.Quota()

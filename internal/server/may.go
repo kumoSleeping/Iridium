@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -360,7 +361,7 @@ func (s *Server) receiveFarHolders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(push.Agent, ident.AgentPrefix) || push.Holders == nil {
-		fail(w, http.StatusBadRequest, "invalid holders update")
+		refuse(w, fault.BadRequest, "invalid holders update")
 		return
 	}
 	if s.setFarTurn(c.App, push.Agent, strings.Join(push.Holders, " "), true, push.Seq) {

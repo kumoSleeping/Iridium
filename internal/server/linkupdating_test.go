@@ -164,7 +164,7 @@ func TestLinkUpdatingNoticeAndForwardErrors(t *testing.T) {
 		t.Fatalf("nodeRowsFor(offline).Nodes[%s] = %q, want %q", c.s.self, nrOffline.Nodes[c.s.self], api.NodeStateOffline)
 	}
 	code, _, body = postWeb(t, d, "/v1/internal/sessions/"+url.PathEscape(c.s.self+"/ch1")+"/uploads", api.NewUpload{Name: "a.txt", Size: 5})
-	if code != http.StatusConflict || !strings.Contains(body, `"offline"`) {
+	if code != http.StatusConflict || !strings.Contains(body, `"node_offline"`) {
 		t.Fatalf("upload while plain offline: status=%d body=%s", code, body)
 	}
 }

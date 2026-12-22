@@ -3,7 +3,7 @@ import { textPaste } from "./editmenu";
 import { FieldMenu } from "./fieldmenu";
 import { t, useLang } from "./i18n";
 import { inApp } from "./irapp";
-import { toast } from "./toast";
+import { errText, toast } from "./toast";
 
 export function PageMenu() {
   useLang();
@@ -13,7 +13,7 @@ export function PageMenu() {
       labels={{ cut: t("edit.cut"), copy: t("msg.copy"), paste: t("edit.paste"), selectAll: t("edit.selectAll") }}
       reload={t("top.reload")}
       readClipboard={serverPaste}
-      onError={() => toast(t("err.action"), { error: true })}
+      onError={(e) => toast(t("err.action"), { error: true, description: errText(e) })}
     />
   );
 }

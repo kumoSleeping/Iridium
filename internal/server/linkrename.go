@@ -1,9 +1,9 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 
+	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -17,7 +17,7 @@ import (
 
 // errNodeTaken: the node ID another Iridium says is another app's here: not renamed, the link
 // refused.
-var errNodeTaken = errors.New("its node ID is another app's here")
+var errNodeTaken = fault.New(fault.NameTaken, "its node ID is another app's here")
 
 // peerNode takes node, the node ID another Iridium says in its hello, of app, its app here ("":
 // none): that app renamed to it where it is not yet (renameApp: sessions.ErrRenamed, the
