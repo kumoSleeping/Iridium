@@ -118,6 +118,7 @@ func (s *Server) farGoesOn(id string) {
 	s.farPage.Lock()
 	st, _ := s.far.FarLast(id)
 	if st != nil {
+		s.farHere(st) // what is kept here may have changed since it was said
 		s.hub.Set("session:"+id, *st)
 		s.farListed.Delete(id) // what the list shows of it changed not by a state it said (farState)
 	}
