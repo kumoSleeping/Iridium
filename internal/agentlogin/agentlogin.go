@@ -27,15 +27,19 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/agent/codex"
+	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
-// Where is where an agent keeps its files: the user's home and the agents' environment (the
-// homes they are pointed at: CLAUDE_CONFIG_DIR, CODEX_HOME, DSH_HOME, PI_CODING_AGENT_DIR).
+// Where is where an agent keeps its files: the user's home, the agents' environment (the
+// homes they are pointed at: CLAUDE_CONFIG_DIR, CODEX_HOME, DSH_HOME, PI_CODING_AGENT_DIR),
+// and optional configured binary overrides (Config.Programs).
 type Where struct {
-	Home string
-	Env  []string
+	Home     string
+	Env      []string
+	Programs map[string]string
 }
 
 func (w Where) env(k string) string {
@@ -45,6 +49,91 @@ func (w Where) env(k string) string {
 		}
 	}
 	return ""
+}
+
+func (w Where) hasEnv(k string) bool {
+	for i := len(w.Env) - 1; i >= 0; i-- {
+		if len(w.Env[i]) > len(k) && w.Env[i][len(k)] == '=' && strings.EqualFold(w.Env[i][:len(k)], k) {
+			return true
+		}
+	}
+	return false
+}
+
+// programStamp fingerprints kind's resolved CLI binary (and its package.json when installed under
+// node_modules or a package bin folder) so upgrading an agent CLI invalidates stale model catalogs
+// without altering Marker.Account.
+func (w Where) programStamp(kind api.Agent) string {
+	var candidates []string
+	if p := w.Programs[string(kind)]; p != "" {
+		candidates = []string{p}
+	} else if info, ok := agents.Get(kind); ok && len(info.Proc.Programs) > 0 {
+		candidates = info.Proc.Programs
+	} else {
+		candidates = []string{string(kind)}
+	}
+	env := w.Env
+	if !w.hasEnv("PATH") {
+		env = append(slices.Clone(env), "PATH="+os.Getenv("PATH"), "PATHEXT="+os.Getenv("PATHEXT"))
+	}
+	var exe string
+	for _, cand := range candidates {
+		if p, err := agent.LookPath(cand, env); err == nil {
+			exe = p
+			break
+		}
+	}
+	if exe == "" {
+		return "-"
+	}
+	resolved := exe
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		resolved = r
+	}
+	var out strings.Builder
+	out.WriteString(resolved)
+	out.WriteByte(0)
+	out.WriteString(stamp(resolved))
+	appendPkg := func(pkg string) bool {
+		fi, err := os.Stat(pkg)
+		if err != nil || fi.IsDir() {
+			return false
+		}
+		out.WriteByte(0)
+		out.WriteString(stamp(pkg))
+		var meta struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		}
+		if readJSON(pkg, &meta) && (meta.Name != "" || meta.Version != "") {
+			out.WriteByte(0)
+			out.WriteString(meta.Name + "@" + meta.Version)
+		}
+		return true
+	}
+	// Wrapper scripts in node_modules/.bin: stamp package.json right above node_modules/.bin if present.
+	if filepath.Base(filepath.Dir(exe)) == ".bin" && filepath.Base(filepath.Dir(filepath.Dir(exe))) == "node_modules" {
+		_ = appendPkg(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(exe))), "package.json"))
+	}
+	// Symlinked or direct scripts under node_modules/<pkg>/... or <pkg>/bin/<cli>: stamp nearest package.json.
+	if strings.Contains(filepath.ToSlash(resolved), "/node_modules/") || strings.Contains(filepath.ToSlash(exe), "/node_modules/") || filepath.Base(filepath.Dir(resolved)) == "bin" {
+		home := ""
+		if w.Home != "" {
+			home = filepath.Clean(w.Home)
+		}
+		dir := filepath.Dir(resolved)
+		for range 4 {
+			clean := filepath.Clean(dir)
+			if clean == "" || clean == "." || clean == filepath.Dir(clean) || (home != "" && clean == home) {
+				break
+			}
+			if appendPkg(filepath.Join(clean, "package.json")) {
+				break
+			}
+			dir = filepath.Dir(clean)
+		}
+	}
+	return out.String()
 }
 
 func (w Where) dir(envKey string, def ...string) string {
@@ -292,6 +381,7 @@ func (m *Marker) Mark(kind api.Agent) string {
 	for _, k := range src.env {
 		put(m.w.env(k))
 	}
+	put(m.w.programStamp(kind))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 

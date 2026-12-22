@@ -1397,3 +1397,102 @@ func TestSubagentToolCallDoesNotSplitStreamingButton(t *testing.T) {
 		t.Fatalf("background subagent tool_call woke idle parent: state=%v", r.d.State())
 	}
 }
+
+func TestDirectModelsAndGroupingParity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake CLI")
+	}
+	// 1. Verify modelsFromOptions produces the exact same model attributes as ACP opened.catalog()
+	// on recorded ACP session/new frames (including single-variant gpt-oss-120b-medium NoEffort).
+	var o opened
+	if err := json.Unmarshal([]byte(openedJSON), &o); err != nil {
+		t.Fatal(err)
+	}
+	acpCatalog := o.catalog()
+	rawOpts := make([]configOpt, 0, len(o.Models.Available))
+	for _, a := range o.Models.Available {
+		rawOpts = append(rawOpts, configOpt{Value: a.ID, Name: a.Name})
+	}
+	directCatalog, directEfforts := modelsFromOptions(rawOpts, o.Models.Current)
+	if !slices.Equal(directEfforts, Efforts) {
+		t.Fatalf("directEfforts = %v, want %v", directEfforts, Efforts)
+	}
+	acpByVal := map[string]agent.Model{}
+	for _, m := range acpCatalog {
+		acpByVal[m.Value] = m
+	}
+	if len(directCatalog) != len(acpCatalog) {
+		t.Fatalf("directCatalog len = %d (%+v), want %d (%+v)", len(directCatalog), directCatalog, len(acpCatalog), acpCatalog)
+	}
+	for _, m := range directCatalog {
+		want, ok := acpByVal[m.Value]
+		if !ok || m.Name != want.Name || m.Default != want.Default || m.NoEffort != want.NoEffort || !slices.Equal(m.Efforts, want.Efforts) {
+			t.Fatalf("model %q mismatch: got %+v, want %+v", m.Value, m, want)
+		}
+	}
+
+	// 2. Verify DirectModels runs `<agy> --output-format json models` with AGY_CLI_DISABLE_AUTO_UPDATE=1,
+	// strips parent Claude vars, marks DefaultModel (gemini-4-hydrogen) default, and maps auth failures.
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "env.txt")
+	prog := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+printf "AUTO=%s\nANTHROPIC=%s\nARGS=%s\n" "$AGY_CLI_DISABLE_AUTO_UPDATE" "$ANTHROPIC_API_KEY" "$*" > "` + envFile + `"
+if [ "$FAKE_AGY_AUTH_ERR" = "1" ]; then
+  echo '{"conversation_id":"","status":"ERROR","error":"Authentication required"}'
+  exit 0
+fi
+cat <<'EOF'
+{"conversation_id":"","status":"SUCCESS","command":{"name":"models","data":{"models":[
+  {"id":"gemini-4-neon-high","label":"Gemini Neon (High)"},
+  {"id":"gemini-4-neon-xhigh","label":"Gemini Neon (XHigh)"},
+  {"id":"gemini-4-neon-medium","label":"Gemini Neon (Medium)"},
+  {"id":"gemini-4-neon-low","label":"Gemini Neon (Low)"},
+  {"id":"gemini-4-hydrogen-high","label":"Gemini Hydrogen (High)"},
+  {"id":"gemini-4-hydrogen-low","label":"Gemini Hydrogen (Low)"},
+  {"id":"gemini-pro-orchestrator-neon","label":"Orchestrator (Neon)"}
+]}}}
+EOF
+`
+	if err := os.WriteFile(prog, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	models, efforts, err := DirectModels(context.Background(), agent.SpawnOptions{
+		Program: prog,
+		Env:     []string{"PATH=" + os.Getenv("PATH"), "ANTHROPIC_API_KEY=secret"},
+	})
+	if err != nil {
+		t.Fatalf("DirectModels: %v", err)
+	}
+	if !slices.Equal(efforts, Efforts) {
+		t.Fatalf("efforts = %v, want %v", efforts, Efforts)
+	}
+	if len(models) != 3 {
+		t.Fatalf("models = %+v, want 3 families", models)
+	}
+	if models[0].Value != "gemini-4-neon" || models[0].Name != "Gemini Neon" || !slices.Equal(models[0].Efforts, []string{"low", "medium", "high", "xhigh"}) || models[0].Default || models[0].NoEffort {
+		t.Errorf("neon = %+v", models[0])
+	}
+	if models[1].Value != DefaultModel || models[1].Name != "Gemini Hydrogen" || !slices.Equal(models[1].Efforts, []string{"low", "high"}) || !models[1].Default || models[1].NoEffort {
+		t.Errorf("hydrogen = %+v", models[1])
+	}
+	if models[2].Value != "gemini-pro-orchestrator-neon" || models[2].Name != "Orchestrator (Neon)" || !models[2].NoEffort || len(models[2].Efforts) != 0 || models[2].Default {
+		t.Errorf("orchestrator = %+v", models[2])
+	}
+	envBytes, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotEnv := string(envBytes)
+	if !strings.Contains(gotEnv, "AUTO=1\n") || !strings.Contains(gotEnv, "ANTHROPIC=\n") || !strings.Contains(gotEnv, "ARGS=--output-format json models\n") {
+		t.Errorf("unexpected command invocation:\n%s", gotEnv)
+	}
+
+	_, _, err = DirectModels(context.Background(), agent.SpawnOptions{
+		Program: prog,
+		Env:     []string{"PATH=" + os.Getenv("PATH"), "FAKE_AGY_AUTH_ERR=1"},
+	})
+	if err != ErrSignedOut {
+		t.Fatalf("signed out err = %v, want ErrSignedOut", err)
+	}
+}

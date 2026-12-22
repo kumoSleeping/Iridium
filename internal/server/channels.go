@@ -1379,12 +1379,16 @@ func (s *Server) choicesOf(ctx context.Context, c caller, kind api.Agent, probe 
 		if out.Stale && probe {
 			if _, running := s.choosing.LoadOrStore(refresh, true); !running {
 				started = true
+				parent := s.lctx
+				if parent == nil {
+					parent = context.Background()
+				}
 				go func() {
 					defer s.choosing.Delete(refresh)
-					ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.probeWait, probeWait)+10*time.Second)
+					ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 					defer cancel()
 					if got, _ := s.askChoices(ctx, c, kind, machine); got == nil {
-						s.probeChoices(ctx, kind, true)
+						s.probeChoicesWithin(ctx, kind, true, 45*time.Second)
 					}
 				}()
 			}
@@ -1392,8 +1396,9 @@ func (s *Server) choicesOf(ctx context.Context, c caller, kind api.Agent, probe 
 		// Started here: refreshing, though it may be done already (the page asks once more and
 		// has what it kept).
 		_, running := s.choosing.Load(refresh)
-		out.Refreshing = out.Stale && (started || running)
+		out.Refreshing = out.Stale && (started || running || s.m.ProbingModels(kind))
 	} else {
+		refresh := "refresh:" + choicesKey(kind, machine)
 		got, err := s.askChoices(ctx, c, kind, machine)
 		if err != nil {
 			return out, err
@@ -1403,6 +1408,13 @@ func (s *Server) choicesOf(ctx context.Context, c caller, kind api.Agent, probe 
 		}
 		if got != nil {
 			out = *got
+		} else {
+			started := false
+			if s.m.ProbingModels(kind) {
+				started = s.warmChoices(kind)
+			}
+			_, running := s.choosing.Load(refresh)
+			out.Refreshing = started || running || s.m.ProbingModels(kind)
 		}
 	}
 	out.Presets = s.presetsAt(ctx, kind, machine)
@@ -1608,21 +1620,45 @@ func (s *Server) saidNow(st *api.SessionState) bool {
 
 // probeChoices are the models and efforts of kind as the agent says them (session.ProbeModels),
 // kept (choicesKey). OpenCode deletes its temporary ACP session. No choices on timeout,
-// unsupported probes (agy) or during backoff. start: asked for on intent (?probe=1: the page's + pointed at or
+// unsupported probes or during backoff. start: asked for on intent (?probe=1: the page's + pointed at or
 // pressed), its process started if need be; else only what a probe said lately, nothing started
 // (a page's reading ahead as it idles).
 func (s *Server) probeChoices(ctx context.Context, kind api.Agent, start bool) *api.AgentChoices {
+	return s.probeChoicesWithin(ctx, kind, start, cmp.Or(s.probeWait, probeWait))
+}
+
+func (s *Server) probeChoicesWithin(ctx context.Context, kind api.Agent, start bool, wait time.Duration) *api.AgentChoices {
 	const machine = ""
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.probeWait, probeWait))
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	// Kept under the mark it was asked under, which may be one from before a login changed.
 	models, efforts, mark, err := s.m.ProbeModels(ctx, kind, start)
-	if err != nil || len(models) == 0 {
+	if err != nil || len(models) == 0 || ctx.Err() != nil {
 		return nil
 	}
 	out := api.AgentChoices{Models: models, Efforts: append([]string{}, efforts...)}
 	s.keepChoicesOf(kind, machine, mark, out)
 	return &out
+}
+
+// warmChoices pre-warms or finishes persisting kind's probed model catalog in the background
+// (singleflight per kind on s.choosing).
+func (s *Server) warmChoices(kind api.Agent) bool {
+	refresh := "refresh:" + choicesKey(kind, "")
+	if _, running := s.choosing.LoadOrStore(refresh, true); running {
+		return false
+	}
+	parent := s.lctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	go func() {
+		defer s.choosing.Delete(refresh)
+		ctx, cancel := context.WithTimeout(parent, 45*time.Second)
+		defer cancel()
+		s.probeChoicesWithin(ctx, kind, true, 45*time.Second)
+	}()
+	return true
 }
 
 // knownModels are the models kept for agent a at machine (keepChoices); nil if none.

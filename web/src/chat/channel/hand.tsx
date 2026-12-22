@@ -46,9 +46,9 @@ import { errText, toast } from "../../toast";
 import { useCarried, useList, useListRow, useSession } from "../../store";
 import { MenuItems, type MenuItem } from "../../sidebar";
 import { agentName, AGENTS, CardAvatar, cn, DialogPortal, fine, keep, kept, Logo, MenuPortal, PeerFace, PHONE, tilde, useLongPress, useMedia, useMenuAt, usePointAnchor } from "../../ui";
-import { type At, choicesQ, draftDefault, draftEffort, HERE, knownModel, notePicked, pickedEffort } from "../choices";
+import { type At, autoIntendChoices, choicesQ, draftDefault, draftEffort, HERE, intendChoices, knownModel, notePicked, pickedEffort } from "../choices";
 import { CardEffortLine, CardQuotaBars, CardRunsLine, featKeys, nextPick, pickedKey, presetName, startKeys } from "../meters";
-import { addingAt, pressAdd } from "./adding";
+import { addingAt, justMade, pressAdd } from "./adding";
 import { DRILL_BACK, DRILL_CHIP, DRILL_ON, genericHeld } from "./generics";
 import { anyOf, drawDecorCards, drawHandIdentity, handNameCandidates, hasIdentity, moreNames, nameHeld, seeded } from "./handname";
 import { availableAgents } from "../../agentkinds";
@@ -596,6 +596,7 @@ export function agentModelCards(
  *  Iridiums it links with their roles and shared kinds, this person's recent uses as it keeps them;
  *  node IDs as it names them. */
 function useHandData(phone: boolean, channel: string, at: At, drill: HandDrill, preset: string, attach: string) {
+  const qc = useQueryClient();
   // The channel the reads go through: another node's (its own reads answered there), else none.
   const via = isFar(channel) ? channel : undefined;
   const me = useMe().data;
@@ -684,6 +685,14 @@ function useHandData(phone: boolean, channel: string, at: At, drill: HandDrill, 
     ...choicesQ(drill.level === "agent" ? drill.agent : "claude", drillAt),
     enabled: drill.level === "agent",
   }).data;
+  const freshChannel = justMade(channel);
+  useEffect(() => {
+    if (!freshChannel) return;
+    for (const k of kinds) autoIntendChoices(qc, k, at);
+  }, [qc, freshChannel, kinds.join(" "), at.channel]);
+  useEffect(() => {
+    if (drill.level === "agent") autoIntendChoices(qc, drill.agent, drillAt);
+  }, [qc, drill.level, drill.level === "agent" ? drill.agent : "", drillAt.channel, drillAt.node, drillAt.login]);
 
   const recommended = handOf(
     roles,
@@ -2272,7 +2281,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
                 onRecommended={backToRecommended}
                 onServer={enterServer}
                 onAgent={enterAgent}
-                onPrefetchAgent={(node, agent) => void qc.prefetchQuery(choicesQ(agent, node ? farAt(node, agent, where.channel) : where))}
+                onPrefetchAgent={(node, agent) => void intendChoices(qc, [agent], node ? farAt(node, agent, where.channel) : where)}
                 onPreset={setDrillPreset}
                 onAttach={setDrillAttach}
               />
@@ -2300,7 +2309,7 @@ export function Hand({ channel, show: blank }: { channel: string; show: boolean 
             onRecommended={backToRecommended}
             onServer={enterServer}
             onAgent={enterAgent}
-            onPrefetchAgent={(node, agent) => void qc.prefetchQuery(choicesQ(agent, node ? farAt(node, agent, where.channel) : where))}
+            onPrefetchAgent={(node, agent) => void intendChoices(qc, [agent], node ? farAt(node, agent, where.channel) : where)}
             onPreset={setDrillPreset}
             onAttach={setDrillAttach}
           />

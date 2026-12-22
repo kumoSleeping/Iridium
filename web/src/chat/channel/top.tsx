@@ -29,7 +29,7 @@ import { ContextMark } from "../meters";
 import { mayAct, useMembers, useStates } from "./gate";
 import { memberError } from "./key";
 import { farShared } from "../../agentkinds";
-import { AddAgents, farAt, FarRows, ITEM, POPUP, type Wake } from "./invite";
+import { AddAgents, farAt, FarRows, intendFarChoices, ITEM, POPUP, type Wake } from "./invite";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
@@ -211,7 +211,7 @@ export function TopRight({ id }: { id: string }) {
     return onAskAdd(take);
   }, [id, may, phone]);
   // ⋯'s 添加 Agent on a phone: the computer's + panel, under the members' key.
-  useEffect(() => onPressAdd((at) => at === id && may && (ahead(), setAdding(true))));
+  useEffect(() => onPressAdd((at) => at === id && may && (ahead(), intend(), setAdding(true))));
   // Asked for as the bar is drawn: the list and each card open whole (a non-guest's).
   useScripts(id);
   // Phone 3A merge: single right-side Activity/Members capsule shows live working agents when active
@@ -690,6 +690,7 @@ export function BotList({ id }: { id: string }) {
 
 /** Invite agents from this channel's node or an Iridium linked to it. */
 export function InviteBody({ id, done }: { id: string; done: () => void }) {
+  const qc = useQueryClient();
   const members = useMembers(id);
   const full = useHostAccess();
   const d = useAppsAt(id).data;
@@ -704,7 +705,16 @@ export function InviteBody({ id, done }: { id: string; done: () => void }) {
       wake={wake}
       setWake={setWake}
       done={done}
-      tabs={peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />, name: a.name, body: <FarRows id={id} app={a} logins={(d?.logins ?? []).filter((l) => l.app === a.id)} wake={wake} setWake={setWake} done={done} /> }))}
+      tabs={peers.map((a) => {
+        const logins = (d?.logins ?? []).filter((l) => l.app === a.id);
+        return {
+          id: a.id,
+          face: <PeerFace src={a.avatar} size={14} id={a.id} name={a.name} />,
+          name: a.name,
+          intend: () => intendFarChoices(qc, id, a, logins, true),
+          body: <FarRows id={id} app={a} logins={logins} wake={wake} setWake={setWake} done={done} />,
+        };
+      })}
       footer={full && !members?.limited ? <BotList id={id} /> : undefined}
     />
   );

@@ -3,15 +3,16 @@
 // for as the members' menu opens (prefetchChoices), kept in this browser for the next visit, and
 // the server answers with what it kept (../choices.ts).
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { useQuery } from "../../api/query";
 import { Check } from "lucide-react";
 import type { Agent, Model, Preset } from "../../api/types.gen";
 import { t, useLang } from "../../i18n";
 import { cn } from "../../ui";
-import { choicesQ, notePicked, type At } from "../choices";
+import { autoIntendChoices, choicesQ, notePicked, type At } from "../choices";
 import { featKeys, ModelList, modelView, nextPick, presetName, startKeys } from "../meters";
 
-export { choicesQ, draftDefault, intendChoices, prefetchChoices } from "../choices";
+export { autoIntendChoices, choicesQ, draftDefault, intendChoices, prefetchChoices } from "../choices";
 
 /** models with def first; listed in groups (dsh's providers), its group first, def at its head. */
 export function defaultFirst(models: Model[], def?: Model): Model[] {
@@ -35,7 +36,11 @@ export type Draft = { model?: string; effort?: string; preset?: string; attach?:
 export function useDraft({ agent, at, model, effort, preset, attach, set, preferred }: { agent: Agent; at: At; model: string; effort: string; preset?: string; attach: string; set: (p: Draft) => void | Promise<boolean>; preferred?: string }) {
   const lang = useLang();
   const qc = useQueryClient();
-  const asked = useQuery(choicesQ(agent, at)).data;
+  const { data: asked, isFetched, isFetching } = useQuery(choicesQ(agent, at));
+  const needsProbe = isFetched && !isFetching && (!asked?.models.length || (!!asked.stale && !asked.refreshing));
+  useEffect(() => {
+    if (agent && needsProbe) autoIntendChoices(qc, agent, at);
+  }, [qc, agent, at.channel, at.node, at.login, needsProbe]);
   const known = asked?.models.length ? asked.models : undefined;
   const effective = model || preferred || "";
   const v = modelView({ agent, models: known, efforts: asked?.efforts, pick: effective, model: effective, effort, ran: asked?.ran });

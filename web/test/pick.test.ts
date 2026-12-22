@@ -163,4 +163,36 @@ describe("choices asked on intent", () => {
     expect(qc.getQueryData<AgentChoices>(["agent-choices", "codex", ""])?.models.length).toBe(1);
   });
 
+  test("forgetAgentChoices clears localStorage and resets cooldown so post-upgrade autoIntendChoices probes immediately", async () => {
+    const { autoIntendChoices, forgetAgentChoices } = await import("../src/chat/choices");
+    const v1 = { models: [{ value: "old-model", name: "Old Model", default: true }], efforts: [] };
+    const v2 = { models: [{ value: "gemini-4-hydrogen", name: "Gemini Hydrogen", default: true }], efforts: ["low", "high"] };
+    const other = { models: [{ value: "haiku", name: "Haiku" }], efforts: [] };
+
+    let upgraded = false;
+    const asked = vi.spyOn(api, "agentChoices").mockImplementation(async (agent, _at, probe) => {
+      if (agent === "claude") return other as never;
+      if (!upgraded) return (probe ? v1 : { models: [], efforts: [] }) as never;
+      return (probe ? v2 : { models: [], efforts: [] }) as never;
+    });
+
+    const qc = new QueryClient();
+    await choicesQ("claude", {}).queryFn();
+    autoIntendChoices(qc, "agy", {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(qc.getQueryData<AgentChoices>(["agent-choices", "agy", ""])?.models[0]?.value).toBe("old-model");
+    expect(choicesQ("agy", {}).initialData()?.models[0]?.value).toBe("old-model");
+
+    // Upgrading agy in Settings clears agy's localStorage and cooldown while keeping claude's.
+    upgraded = true;
+    asked.mockClear();
+    await forgetAgentChoices(qc, "agy");
+    expect(choicesQ("agy", {}).initialData()).toBeUndefined();
+    expect(choicesQ("claude", {}).initialData()?.models[0]?.value).toBe("haiku");
+
+    autoIntendChoices(qc, "agy", {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked.mock.calls.some((c) => c[0] === "agy" && c[2] === true)).toBe(true);
+    expect(qc.getQueryData<AgentChoices>(["agent-choices", "agy", ""])?.models[0]?.value).toBe("gemini-4-hydrogen");
+  });
 });

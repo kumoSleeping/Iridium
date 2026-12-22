@@ -155,11 +155,19 @@ func (s *Server) runProgram(req programRequest, row programState) {
 			// Only new sessions load the addon. Leave running and idle sessions alone.
 			publish("execute")
 			err = run()
+			for _, key := range []string{choicesKey(a, ""), choicesMarkKey(a, "")} {
+				_ = s.st.ForgetKept(key)
+			}
+			s.m.ResetProbe(a)
+			row.Changed = time.Now().UnixMilli()
 			publish("verify")
 			inspect()
 			addon := row.Addon(req.Addon)
 			if err == nil && (addon == nil || addon.Installed != (req.Action == "addon-install")) {
 				err = fmt.Errorf("unexpected addon state after %s", req.Action)
+			}
+			if err == nil && req.Action == "addon-install" {
+				s.warmChoices(a)
 			}
 			break
 		}
@@ -172,6 +180,7 @@ func (s *Server) runProgram(req programRequest, row programState) {
 			row.Changed = time.Now().UnixMilli()
 			return err
 		})
+		s.m.ResetProbe(a)
 		if row.Changed != previous {
 			publish("verify")
 			inspect()
@@ -179,6 +188,9 @@ func (s *Server) runProgram(req programRequest, row programState) {
 			s.publishAllLinkAccess()
 			if err == nil && (row.Path == "") != (req.Action == "uninstall") {
 				err = fmt.Errorf("unexpected executable after %s: %s", req.Action, row.Path)
+			}
+			if err == nil && req.Action != "uninstall" {
+				s.warmChoices(a)
 			}
 		}
 	}

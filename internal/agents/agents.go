@@ -45,6 +45,8 @@ type Info struct {
 	QuotaByProvider bool
 	// ProbeModels and ProbeQuota permit a temporary holder for a catalog or quota.
 	ProbeModels, ProbeQuota bool
+	// DirectModels asks the CLI for its model catalog independently of a session.
+	DirectModels func(context.Context, agent.SpawnOptions) ([]agent.Model, []string, error)
 	// DirectQuota asks the CLI independently of a session. Its quota belongs to
 	// the currently active provider account and is live only on that provider.
 	DirectQuota func(context.Context, agent.SpawnOptions) (*agent.Usage, error)
@@ -175,7 +177,7 @@ var all = []Info{
 	{
 		// agy acp (1.5.9): the Agent Client Protocol; model, level and mode at once
 		// (session/set_config_option). Only subagents are read from its SQLite store.
-		Agent: api.AgentAgy, Name: "Antigravity",
+		Agent: api.AgentAgy, Name: "Antigravity", DirectModels: agy.DirectModels,
 		Caps: agent.Caps{
 			MidTurnInput: true,
 			Modes:        agy.Modes, DefaultMode: agy.DefaultMode, ModeSwitch: "now", Efforts: agy.Efforts, ModelEfforts: true,

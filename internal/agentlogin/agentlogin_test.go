@@ -198,3 +198,114 @@ func TestAccountIsTheLoginAlone(t *testing.T) {
 		t.Errorf("dsh: %q", got)
 	}
 }
+
+func TestMarkFollowsProgramBinaryAndSymlinksWhileAccountStays(t *testing.T) {
+	home := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Native symlink upgrade (e.g. ~/.local/bin/claude -> versions/2.1.318 -> 2.1.319).
+	v1 := filepath.Join(home, "versions", "2.1.318")
+	v2 := filepath.Join(home, "versions", "2.1.319")
+	if err := os.MkdirAll(filepath.Dir(v1), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{v1, v2} {
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho "+filepath.Base(p)+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Identical size and mtime on v1 and v2: symlink target path change alone must move Mark!
+	fixed := time.Unix(499162500, 0)
+	_ = os.Chtimes(v1, fixed, fixed)
+	_ = os.Chtimes(v2, fixed, fixed)
+
+	claudeLink := filepath.Join(bin, "claude")
+	if err := os.Symlink(v1, claudeLink); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, ".claude.json"), map[string]any{
+		"oauthAccount": map[string]any{"accountUuid": "u1", "organizationUuid": "org", "planDisplayName": "Max"},
+	})
+
+	// 2. Direct binary replacement (e.g. agy update).
+	agyBin := filepath.Join(bin, "agy")
+	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\necho 1.5.9\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(agyBin, fixed, fixed)
+	write(t, filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), map[string]any{
+		"auth_method": "oauth", "id_token_email": "kumo@example.com",
+	})
+
+	// 3. Wrapper script in node_modules/.bin with package.json right above it (npm fixed mtime & equal size).
+	nmRoot := filepath.Join(home, "npmprefix")
+	nmBin := filepath.Join(nmRoot, "node_modules", ".bin")
+	if err := os.MkdirAll(nmBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	piScript := filepath.Join(nmBin, "pi")
+	if err := os.WriteFile(piScript, []byte("#!/bin/sh\necho pi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(piScript, fixed, fixed)
+	pkgJSON := filepath.Join(nmRoot, "package.json")
+	if err := os.WriteFile(pkgJSON, []byte(`{"name":"pi","version":"0.1.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(pkgJSON, fixed, fixed)
+	write(t, filepath.Join(home, ".pi", "agent", "auth.json"), map[string]any{
+		"deepseek": map[string]any{"type": "api_key", "key": "sk-1"},
+	})
+
+	m := NewMarker([]byte("key"), Where{
+		Home:     home,
+		Env:      []string{"PATH=" + bin + string(os.PathListSeparator) + nmBin},
+		Programs: map[string]string{"agy": agyBin},
+	})
+
+	claudeMark1, claudeAcct1 := m.Mark(api.AgentClaude), m.Account(api.AgentClaude)
+	agyMark1, agyAcct1 := m.Mark(api.AgentAgy), m.Account(api.AgentAgy)
+	piMark1, piAcct1 := m.Mark(api.AgentPi), m.Account(api.AgentPi)
+	if claudeAcct1 == "" || agyAcct1 == "" || piAcct1 == "" {
+		t.Fatalf("expected non-empty account marks: claude=%q agy=%q pi=%q", claudeAcct1, agyAcct1, piAcct1)
+	}
+
+	// Re-point claude symlink to v2: Mark must change, Account must stay identical.
+	_ = os.Remove(claudeLink)
+	if err := os.Symlink(v2, claudeLink); err != nil {
+		t.Fatal(err)
+	}
+	if m.Mark(api.AgentClaude) == claudeMark1 {
+		t.Error("claude symlink target upgraded, Mark did not change")
+	}
+	if m.Account(api.AgentClaude) != claudeAcct1 {
+		t.Error("claude symlink target upgraded, Account mark changed")
+	}
+
+	// Update agy binary mtime/size: Mark must change, Account must stay identical.
+	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\necho 1.5.16-upgraded\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if m.Mark(api.AgentAgy) == agyMark1 {
+		t.Error("agy binary upgraded, Mark did not change")
+	}
+	if m.Account(api.AgentAgy) != agyAcct1 {
+		t.Error("agy binary upgraded, Account mark changed")
+	}
+
+	// Upgrade package.json above node_modules/.bin/pi with identical byte length and fixed npm mtime:
+	// Mark must change, Account must stay identical.
+	if err := os.WriteFile(pkgJSON, []byte(`{"name":"pi","version":"0.2.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(pkgJSON, fixed, fixed)
+	if m.Mark(api.AgentPi) == piMark1 {
+		t.Error("package.json above node_modules/.bin/pi upgraded, Mark did not change")
+	}
+	if m.Account(api.AgentPi) != piAcct1 {
+		t.Error("package.json above node_modules/.bin/pi upgraded, Account mark changed")
+	}
+}

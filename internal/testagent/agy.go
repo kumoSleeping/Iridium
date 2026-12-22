@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -27,6 +28,24 @@ const AgySteer = "steer:"
 func Agy() int {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println(AgyVersion)
+		return 0
+	}
+	if slices.Contains(os.Args[1:], "models") {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"conversation_id": "",
+			"status":          "SUCCESS",
+			"command": map[string]any{
+				"name": "models",
+				"data": map[string]any{
+					"models": []map[string]any{
+						{"id": "fake-flash-low", "label": "Fake Flash (Low)"},
+						{"id": "fake-flash-high", "label": "Fake Flash (High)"},
+						{"id": "fake-pro-low", "label": "Fake Pro (Low)"},
+						{"id": "fake-pro-high", "label": "Fake Pro (High)"},
+					},
+				},
+			},
+		})
 		return 0
 	}
 	in := bufio.NewScanner(os.Stdin)

@@ -152,6 +152,31 @@ func (m *Manager) ProbeModels(ctx context.Context, a api.Agent, start bool) ([]a
 	}
 }
 
+// ResetProbe forgets any cached model probe result or failure backoff for agent a so a subsequent
+// probe asks the newly installed or upgraded CLI immediately.
+func (m *Manager) ResetProbe(a api.Agent) {
+	m.probeMu.Lock()
+	delete(m.probes, string(a))
+	m.probeMu.Unlock()
+}
+
+// ProbingModels reports whether a model probe for agent a under its current login mark is in flight.
+func (m *Manager) ProbingModels(a api.Agent) bool {
+	mark := m.LoginMark(a)
+	m.probeMu.Lock()
+	p := m.probes[string(a)]
+	m.probeMu.Unlock()
+	if p == nil || p.mark != mark {
+		return false
+	}
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+
 // probeModels is ProbeModels' asking, once.
 func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []string, error) {
 	info, ok := agents.Get(a)
@@ -172,6 +197,20 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []
 			out[i].Default = out[i].Default || (cat.Default != "" && out[i].Value == cat.Default)
 		}
 		return out, efforts, nil
+	}
+	if info.DirectModels != nil {
+		ms, es, err := info.DirectModels(ctx, agent.SpawnOptions{
+			Probe:   true,
+			Env:     agent.UnsetEnv(m.agentEnv(), "IRIDIUM_TOKEN"),
+			Program: m.o.Config.Programs[string(a)],
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(es) > 0 {
+			efforts = slices.Clone(es)
+		}
+		return apiModels(ms), efforts, nil
 	}
 	// Only agents that leave no session behind after a catalog probe.
 	if !info.ProbeModels {

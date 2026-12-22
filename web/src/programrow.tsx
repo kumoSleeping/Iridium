@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { write } from "./api/client";
 import { useQuery } from "./api/query";
+import { forgetAgentChoices } from "./chat/choices";
 import { t } from "./i18n";
 import { programsPath, programsQ, type Action, type Program } from "./programs";
 import { errText, toast } from "./toast";
@@ -17,7 +18,8 @@ export function usePrograms(enabled: boolean) {
     for (const row of data ?? []) {
       if (!row.changed || row.running || seen.current.get(row.agent) === row.changed) continue;
       seen.current.set(row.agent, row.changed);
-      for (const key of ["agents", "apps", "agent-choices"]) void qc.invalidateQueries({ queryKey: [key] });
+      void forgetAgentChoices(qc, row.agent);
+      for (const key of ["agents", "apps"]) void qc.invalidateQueries({ queryKey: [key] });
     }
   }, [data, enabled, qc]);
   return enabled ? data : undefined;

@@ -184,16 +184,100 @@ export function prefetchChoices(qc: QueryClient, kinds: Agent[], at: At) {
   for (const k of kinds) void qc.prefetchQuery(choicesQ(k, at));
 }
 
+const AUTO_PROBE_COOLDOWN_MS = 30_000;
+const inFlightIntents = new WeakMap<QueryClient, Map<string, Promise<AgentChoices | undefined>>>();
+const autoProbeCooldowns = new WeakMap<QueryClient, Map<string, number>>();
+const watchedClients = new WeakSet<QueryClient>();
+
+function keyFromQueryKey(k: readonly unknown[]): string | undefined {
+  if (k[0] !== "agent-choices" || typeof k[1] !== "string") return undefined;
+  const scope = typeof k[2] === "string" ? k[2] : "";
+  const far = k.length > 3 ? `::${String(k[3] ?? "")}/${String(k[4] ?? "")}` : "";
+  return `${PREFIX}${k[1]}::${scope}${far}`;
+}
+
+function clientCooldowns(qc: QueryClient): Map<string, number> {
+  let map = autoProbeCooldowns.get(qc);
+  if (!map) {
+    map = new Map();
+    autoProbeCooldowns.set(qc, map);
+  }
+  if (!watchedClients.has(qc)) {
+    watchedClients.add(qc);
+    qc.getQueryCache().subscribe((ev) => {
+      if (ev.type !== "removed") return;
+      const ck = keyFromQueryKey(ev.query.queryKey);
+      if (ck) map!.delete(ck);
+    });
+  }
+  return map;
+}
+
 /** Each kind's choices as one is about to be added (kumo, 2026-12-01: the + pointed at or
  *  pressed): those not known, or said under a login or settings changed since (stale; otae-c,
  *  2026-12-05), are asked of the agent, which starts it once (the server: a probe, kept after;
  *  after a failure, not again for a while). A reading under way is let end first. */
 export function intendChoices(qc: QueryClient, kinds: Agent[], at: At) {
-  for (const k of kinds)
-    void (async () => {
-      const read = await qc.fetchQuery(choicesQ(k, at)).catch(() => undefined);
-      if (!read?.models.length || (read.stale && !read.refreshing)) await qc.fetchQuery({ ...choicesQ(k, at, true), staleTime: 0 }).catch(() => undefined);
+  let inflight = inFlightIntents.get(qc);
+  if (!inflight) {
+    inflight = new Map();
+    inFlightIntents.set(qc, inflight);
+  }
+  const cooldowns = clientCooldowns(qc);
+  for (const k of kinds) {
+    const key = keyOf(k, at);
+    if (inflight.has(key)) continue;
+    cooldowns.set(key, Date.now());
+    const run = (async () => {
+      try {
+        const q = choicesQ(k, at);
+        const read = await qc.fetchQuery(q).catch(() => undefined);
+        if (!read?.models.length || (read.stale && !read.refreshing)) {
+          const got = named(await api.agentChoices(askOf(k, at), { channel: at.channel, node: at.node }, true));
+          if (got.models.length) keepChoices(key, got);
+          await qc.cancelQueries({ queryKey: q.queryKey });
+          qc.setQueryData<AgentChoices>(q.queryKey, got);
+          return got;
+        }
+        return read;
+      } catch {
+        return undefined;
+      } finally {
+        inflight.delete(key);
+      }
     })();
+    inflight.set(key, run);
+  }
+}
+
+/** Auto-probe agent's choices once per cooldown window when an invite card or role picker mounts
+ *  with an empty or stale catalog. */
+export function autoIntendChoices(qc: QueryClient, agent: Agent, at: At) {
+  const key = keyOf(agent, at);
+  const cooldowns = clientCooldowns(qc);
+  const last = cooldowns.get(key) ?? 0;
+  if (Date.now() - last < AUTO_PROBE_COOLDOWN_MS) return;
+  intendChoices(qc, [agent], at);
+}
+
+/** Drop cached browser choices and cooldowns for agent after CLI install, upgrade or removal. */
+export async function forgetAgentChoices(qc: QueryClient, agent: Agent) {
+  const prefix = `${PREFIX}${agent}::`;
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(prefix)) localStorage.removeItem(k);
+    }
+    const order = (JSON.parse(localStorage.getItem(ORDER) ?? "[]") as string[]).filter((k) => !k.startsWith(prefix));
+    localStorage.setItem(ORDER, JSON.stringify(order));
+  } catch {
+    // Ignore closed/private localStorage.
+  }
+  const cooldowns = clientCooldowns(qc);
+  for (const ck of [...cooldowns.keys()]) {
+    if (ck.startsWith(prefix)) cooldowns.delete(ck);
+  }
+  await qc.resetQueries({ queryKey: ["agent-choices", agent] });
+  await qc.invalidateQueries({ queryKey: ["agent-choices"] });
 }
 
 /** Send the model shown on the invite. Prefers a model deliberately picked for this kind (when

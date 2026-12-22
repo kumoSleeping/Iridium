@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -412,9 +413,11 @@ func (m *Manager) loginMarker() *agentlogin.Marker {
 				}
 			}
 		}
-		w := agentlogin.Where{Home: m.o.LoginHome}
+		w := agentlogin.Where{Home: m.o.LoginHome, Programs: maps.Clone(m.o.Config.Programs)}
 		if m.o.LoginEnv {
 			w.Env = m.agentEnv()
+		} else if m.o.Config.Path != "" {
+			w.Env = []string{"PATH=" + m.o.Config.Path}
 		}
 		m.marker = agentlogin.NewMarker(key, w)
 	})

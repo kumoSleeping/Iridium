@@ -26,7 +26,7 @@ import { availableAgents, farKind, sharedKinds } from "../../agentkinds";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, POPUP, usePages } from "./pages";
-import { choicesQ, draftDefault, draftEffort, HERE, notePickedModel, pickedEffort, intendChoices, useRememberedModel, type At } from "../choices";
+import { autoIntendChoices, choicesQ, draftDefault, draftEffort, HERE, notePickedModel, pickedEffort, intendChoices, useRememberedModel, type At } from "../choices";
 import { ahead } from "../../prefetch";
 import { PagedRow } from "../../pagedrow";
 import { ProfileCard } from "./profilecard";
@@ -164,7 +164,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
 }
 
 /** A tab beside Iridium's own (AddAgents): its key at the top (face, name) and what it shows. */
-export type AddTab = { id: string; face: ReactNode; name: string; body: ReactNode };
+export type AddTab = { id: string; face: ReactNode; name: string; body: ReactNode; intend?: () => void };
 
 /** One tab per node. Show its roles above the available harnesses. */
 export function AddAgents({ id, wake, setWake, done, tabs = [], footer }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; tabs?: AddTab[]; footer?: ReactNode }) {
@@ -200,9 +200,14 @@ export function AddAgents({ id, wake, setWake, done, tabs = [], footer }: { id: 
   const off = busy !== null;
   // Iridium's key pointed at or pressed: one is about to be added, its kinds' models asked of its
   // agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked as its rows ask (Kind).
-  const intend = () => intendChoices(qc, kinds, own ? HERE : { channel: id });
   // A channel whose folder is at another computer: one added runs at Iridium's, its scratch folder.
   const to = m && own ? m : undefined;
+  const localAt: At = to ? HERE : { channel: id };
+  const intend = () => intendChoices(qc, kinds, localAt);
+  useEffect(() => {
+    if (tab) tab.intend?.();
+    else for (const k of kinds) autoIntendChoices(qc, k, localAt);
+  }, [qc, tab?.id, kinds.join(" "), localAt.channel]);
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
   // is drawn: one pointed at is there to be drawn.
   useEffect(() => () => panelGone(), []);
@@ -222,7 +227,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [], footer }: { id: 
               </button>
             )}
             {tabs.map((x) => (
-              <button key={x.id} type="button" aria-pressed={tab?.id === x.id} onClick={() => setPicked(x.id)} className={CHIP}>
+              <button key={x.id} type="button" aria-pressed={tab?.id === x.id} onClick={() => setPicked(x.id)} className={CHIP} {...(x.intend ? ahead(x.intend) : {})}>
                 {x.face}
                 <span className="max-w-32 truncate">{x.name}</span>
               </button>
@@ -327,7 +332,12 @@ export function RoleConfirm({
   busy: boolean;
   add: (as: RoleAs, who?: string) => void;
 } & Waking) {
-  const asked = useQuery(choicesQ(role.agent, at)).data;
+  const qc = useQueryClient();
+  const { data: asked, isFetched, isFetching } = useQuery(choicesQ(role.agent, at));
+  const needsProbe = isFetched && !isFetching && (!asked?.models.length || (!!asked.stale && !asked.refreshing));
+  useEffect(() => {
+    if (role.agent && needsProbe) autoIntendChoices(qc, role.agent, at);
+  }, [qc, role.agent, at.channel, at.node, at.login, needsProbe]);
   const [draft, setDraft] = useState<Draft>({});
   const [decor, setDecor] = useState<Role | undefined>(undefined);
   const [pickingCard, setPickingCard] = useState(false);
@@ -516,9 +526,23 @@ export function AgentLocationRow({ channel, app, done }: { channel: string; app?
   );
 }
 
+export function intendFarChoices(qc: ReturnType<typeof useQueryClient>, id: string, app: App, logins: Login[], force = false) {
+  if (!app.far) return;
+  const ch = isFar(id) ? id : undefined;
+  for (const l of sharedKinds(app, logins)) {
+    const at = farAt(app.id, l.id, ch);
+    if (force) intendChoices(qc, [l.id], at);
+    else autoIntendChoices(qc, l.id, at);
+  }
+}
+
 export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; app: App; logins: Login[]; done?: () => void } & Waking) {
+  const qc = useQueryClient();
   const ch = isFar(id) ? id : undefined;
   const kinds = sharedKinds(app, logins);
+  useEffect(() => {
+    intendFarChoices(qc, id, app, logins);
+  }, [qc, id, app.id, !!app.far, kinds.map((l) => l.id).join(" ")]);
   const all = useRoles(app.id, ch);
   const localDecors = useRoles().filter(isDecor);
   const roles = all.filter((r) => !isDecor(r) && r.agent);

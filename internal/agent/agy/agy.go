@@ -390,13 +390,15 @@ type opened struct {
 	} `json:"_meta"`
 }
 
+type configOpt struct {
+	Value string `json:"value"`
+	Name  string `json:"name"`
+}
+
 type configOption struct {
-	ID      string `json:"id"`
-	Current string `json:"currentValue"`
-	Options []struct {
-		Value string `json:"value"`
-		Name  string `json:"name"`
-	} `json:"options"`
+	ID      string      `json:"id"`
+	Current string      `json:"currentValue"`
+	Options []configOpt `json:"options"`
 }
 
 func (o *opened) option(id string) *configOption {
@@ -415,31 +417,11 @@ func (o *opened) catalog() []agent.Model {
 	if mo == nil || o.Models == nil {
 		return nil
 	}
-	def := ""
-	var out []agent.Model
-	for _, opt := range mo.Options {
-		m := agent.Model{Value: opt.Value, Name: opt.Name}
-		for _, a := range o.Models.Available {
-			if lvl, ok := strings.CutPrefix(a.ID, opt.Value+"-"); ok && slices.Contains(Efforts, lvl) {
-				m.Efforts = append(m.Efforts, lvl)
-				if a.ID == o.Models.Current {
-					def = opt.Value
-				}
-			} else if a.ID == opt.Value && a.ID == o.Models.Current {
-				def = opt.Value
-			}
-		}
-		slices.SortFunc(m.Efforts, func(a, b string) int { return slices.Index(Efforts, a) - slices.Index(Efforts, b) })
-		m.NoEffort = len(m.Efforts) == 0
-		out = append(out, m)
+	opts := make([]configOpt, 0, len(o.Models.Available))
+	for _, a := range o.Models.Available {
+		opts = append(opts, configOpt{Value: a.ID, Name: a.Name})
 	}
-	// Iridium's default, where agy has it, in place of agy's own.
-	if slices.ContainsFunc(out, func(m agent.Model) bool { return m.Value == DefaultModel }) {
-		def = DefaultModel
-	}
-	for i := range out {
-		out[i].Default = out[i].Value == def
-	}
+	out, _ := modelsFromCatalog(mo.Options, opts, o.Models.Current)
 	return out
 }
 
