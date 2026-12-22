@@ -541,8 +541,9 @@ function Placed({ children, side, align, sideOffset, anchor, still, className }:
 /** A list that scrolls inside a popup: its edges fade where there is more to see; opened, the
  *  checked item is brought into view. */
 /** bar: its scrollbar seen, thin (the phone's layout: what may be scrolled said so, kumo
- *  2026-11-25). */
-export function Scrolled({ className, bar, children }: { className?: string; bar?: boolean; children: ReactNode }) {
+ *  2026-11-25); "soft": fainter, inset from the popup's edge and corners, its room always kept so
+ *  nothing moves as it comes (otae, 2026-12-22). It takes 7px of the right padding. */
+export function Scrolled({ className, bar, children }: { className?: string; bar?: boolean | "soft"; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [edge, setEdge] = useState({ top: false, bottom: false });
@@ -567,7 +568,7 @@ export function Scrolled({ className, bar, children }: { className?: string; bar
   }, []);
   const mask = `linear-gradient(to bottom, ${edge.top ? "transparent" : "#000"}, #000 24px, #000 calc(100% - 24px), ${edge.bottom ? "transparent" : "#000"})`;
   return (
-    <div ref={ref} onScroll={look} className={cn("relative overflow-y-auto overscroll-contain", bar ? "thin-bar" : "no-bar", className)} style={{ maskImage: mask, WebkitMaskImage: mask }}>
+    <div ref={ref} onScroll={look} className={cn("relative overscroll-contain", bar === "soft" ? "soft-bar" : cn("overflow-y-auto", bar ? "thin-bar" : "no-bar"), className)} style={{ maskImage: mask, WebkitMaskImage: mask }}>
       <div ref={inner}>{children}</div>
     </div>
   );

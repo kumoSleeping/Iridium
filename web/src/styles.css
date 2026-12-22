@@ -761,6 +761,32 @@ body {
   border-radius: 3px;
   background: var(--ink-4);
 }
+/* A popup's quiet bar (ui.tsx Scrolled, bar="soft"): 3px, 4px in from the edge, its ends clear of the
+   round corners. Its room is there whether or not it scrolls (scroll, not auto), and it is the
+   page's own bar on every system (scrollbar-width and -color auto), so html needs no classic-bars
+   for it (otae, 2026-12-22). */
+.soft-bar {
+  overflow-y: scroll;
+  margin-right: 4px;
+}
+@supports selector(::-webkit-scrollbar) {
+  .soft-bar {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .soft-bar::-webkit-scrollbar {
+    width: 3px;
+  }
+  .soft-bar::-webkit-scrollbar-track {
+    margin-block: 12px;
+    background: transparent;
+  }
+  .soft-bar::-webkit-scrollbar-thumb {
+    border: 0;
+    border-radius: 3px;
+    background: color-mix(in oklch, var(--ink-4) 60%, transparent);
+  }
+}
 .no-bar {
   scrollbar-width: none;
 }

@@ -18,7 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { KIND_HUES } from "../hues";
 import { Segmented } from "../segmented";
-import { IrMark, PopSurface, Switch, TerminalIcon, cn } from "../ui";
+import { IrMark, PopSurface, Scrolled, Switch, TerminalIcon, cn } from "../ui";
 import { WinKeyPair } from "../winkey";
 import { ask, clipboardKeys, followTheme, onAnswer, whenReady } from "./bridge";
 import { takeAppLang, useWords, w } from "./words";
@@ -1366,9 +1366,11 @@ export function ConsolePage({
         side="bottom"
         align="start"
         sideOffset={8}
-        className="flex w-[264px] flex-col gap-1 rounded-[14px] p-2.5"
+        className="flex max-h-[min(560px,var(--available-height))] w-[264px] flex-col rounded-[14px]"
       >
-        {renderPopBody(kind)}
+        <Scrolled bar="soft" className="min-h-0 py-2.5 pr-[3px] pl-2.5">
+          <div className="flex flex-col gap-1">{renderPopBody(kind)}</div>
+        </Scrolled>
       </PopSurface>
     </Popover.Root>
   );
@@ -1827,18 +1829,20 @@ export function ConsolePage({
                       side="bottom"
                       align="start"
                       sideOffset={8}
-                      className="no-bar max-h-[min(560px,78vh)] w-[356px] max-w-[calc(100vw-32px)] overflow-y-auto overscroll-contain rounded-[14px] p-3"
+                      className="flex max-h-[min(560px,var(--available-height))] w-[356px] max-w-[calc(100vw-32px)] flex-col rounded-[14px]"
                     >
-                      <PeerDetailContent
-                        peer={p}
-                        hostName={st.host}
-                        onPatchPeer={patchPeer}
-                        onRemoved={() => {
-                          const gone = p.url;
-                          setDetailUrl("");
-                          commitState((cur) => ({ ...cur, peers: cur.peers.filter((x) => x.url !== gone) }));
-                        }}
-                      />
+                      <Scrolled bar="soft" className="min-h-0 py-3 pr-[5px] pl-3">
+                        <PeerDetailContent
+                          peer={p}
+                          hostName={st.host}
+                          onPatchPeer={patchPeer}
+                          onRemoved={() => {
+                            const gone = p.url;
+                            setDetailUrl("");
+                            commitState((cur) => ({ ...cur, peers: cur.peers.filter((x) => x.url !== gone) }));
+                          }}
+                        />
+                      </Scrolled>
                     </PopSurface>
                   </Popover.Root>
                 );
