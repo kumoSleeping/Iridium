@@ -12,6 +12,8 @@ import { cn } from "./ui";
 
 /** The copy key's words: copy, and copied. */
 export type CodeWords = { copy: string; copied: string };
+/** Copies a code block's words, then says so. */
+export type CopyCode = (text: string, done: () => void) => void;
 
 /** A table cell's least width, em of its type (kumo, 2026-12-01: on a phone a column squeezed to
  *  one letter a line): as wide as its words, a CJK letter 1em and another 0.75em (a wide fallback face too), up to CELL_MIN,
@@ -47,10 +49,9 @@ export function CodeText({ children }: { children: ReactNode }) {
   );
 }
 
-const clip = (text: string) => void navigator.clipboard?.writeText(text);
-
-/** A code block's frame: a line at its left, a copy key at its top right (the language its tip). */
-export function CodeFrame({ code, lang, words, copy = clip, children }: { code: string; lang?: string; words: CodeWords; copy?: (text: string) => void; children: ReactNode }) {
+/** A code block's frame: a line at its left, a copy key at its top right (the language its tip);
+ *  copy says done once the words are copied. */
+export function CodeFrame({ code, lang, words, copy, children }: { code: string; lang?: string; words: CodeWords; copy: CopyCode; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="group/code relative my-1 shadow-[inset_1px_0_0_var(--edge)]">
@@ -58,11 +59,7 @@ export function CodeFrame({ code, lang, words, copy = clip, children }: { code: 
         type="button"
         aria-label={copied ? words.copied : words.copy}
         title={lang}
-        onClick={() => {
-          copy(code);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
+        onClick={() => copy(code, () => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
         className="g-press absolute top-1 right-1 grid size-7 place-items-center rounded-sm text-ink-3 opacity-0 transition-opacity group-hover/code:opacity-100 hover:g-picked hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100"
       >
         {copied ? <Check size={14} /> : <Copy size={14} />}
@@ -102,7 +99,7 @@ export function markdownBase(code: Code): Partial<StreamdownProps> {
 
 /** The base's options for words alone: code blocks as plain words in their frame. Made once per
  *  words, so a text is not drawn anew (Streamdown's memo). */
-export function plainMarkdown(words: CodeWords, copy?: (text: string) => void): Partial<StreamdownProps> {
+export function plainMarkdown(words: CodeWords, copy: CopyCode): Partial<StreamdownProps> {
   return markdownBase((p) => {
     if (!("data-block" in p)) return <defaultComponents.code {...p} />;
     const { code, lang } = codeOf(p);

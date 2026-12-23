@@ -27,6 +27,7 @@ import { atNode, createAt, formatPlace, nodeArg } from "./places";
 import { Crop } from "./profile";
 import { openChat } from "./route";
 import { errText, toast } from "./toast";
+import { writeText } from "./clipboard";
 import { lazyAhead } from "./prefetch";
 import { Avatar, cn, lampOf, PeerFace, PopSurface, Tip } from "./ui";
 
@@ -209,7 +210,7 @@ export function GroupCard({ g, made, link, done, back }: { g: CardGroup; made: R
   // The path as a place is written (places.ts formatPlace): "/@ir/<computer>@<node>/<path>".
   const sp = shownPath(g.root, g.m ? [g.m] : []);
   const path = formatPlace({ machine: g.m?.id, path: sp.real }, (id) => (id && g.m?.name ? atNode(g.m.name) : undefined));
-  const copy = () => void navigator.clipboard.writeText(path).then(() => toast(t("toast.copied")), (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }));
+  const copy = () => void writeText(path).then(() => toast(t("toast.copied")), (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) }));
   const keys: CardKey[] = [
     // The file browser at its folder (not kept in it, as 新建子文件夹 is); a channel made there in it.
     ...(g.browses && g.root && !g.node ? [{ key: "open", icon: <FolderOpen size={15} />, label: t("group.openFolder"), run: () => (done(), createAt({ ...place(), within: undefined })), ahead: () => warmFileBrowser(place()) }] : []),

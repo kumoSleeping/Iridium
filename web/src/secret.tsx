@@ -8,6 +8,8 @@ import { CardFrame } from "./card";
 import { t, useLang } from "./i18n";
 import { showSecret, useSecret, type Secret } from "./secrets";
 import { cn, IconKey } from "./ui";
+import { failed } from "./toast";
+import { writeText } from "./clipboard";
 
 /** The secret made or allowed here (at: a session's id, or "terminals"), if there is one. */
 export function SecretHere({ at }: { at: string }) {
@@ -22,7 +24,7 @@ function SecretCard({ secret }: { secret: Secret }) {
   const invite = "invite" in secret ? secret.invite : null;
   const token = "token" in secret ? secret.token : null;
   const value = invite?.url ?? token?.token ?? "";
-  const copy = () => void navigator.clipboard?.writeText(value).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)));
+  const copy = () => void writeText(value).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), failed);
   const until = invite ? new Date(invite.expiresAt).toLocaleTimeString(lang === "zh" ? "zh-CN" : "en", { hour: "2-digit", minute: "2-digit" }) : "";
   const close = () => (setLeaving(true), setTimeout(() => showSecret(null), 140));
   const title = invite ? t("secret.invite") : t("secret.token");

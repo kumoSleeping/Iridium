@@ -6,6 +6,7 @@
 // written in the words as a link (ir:forward/<channel>/<numbers>); sent, the messages are read
 // from the server and go as the merged forward 转发 sends (forward.ts forwardContent).
 import { api, escapeSatori, type ChannelPage } from "../api/client";
+import { copyAs } from "../clipboard";
 import { msgOf } from "./channel/lib";
 import { fileOwners, forwardContent, fwdMsgOf, type FwdMsg } from "./forward";
 import { FWD_MIME, FWD_TYPE, fwdRefs } from "./fwdlink";
@@ -83,16 +84,7 @@ export async function writeClip(c: { json: string; html: string; plain: string }
       // Below.
     }
   }
-  const put = (e: ClipboardEvent) => {
-    e.preventDefault();
-    e.clipboardData?.setData("text/plain", c.plain);
-    e.clipboardData?.setData("text/html", c.html);
-    e.clipboardData?.setData(FWD_TYPE, c.json);
-  };
-  document.addEventListener("copy", put, { once: true });
-  const ok = document.execCommand("copy");
-  document.removeEventListener("copy", put);
-  if (!ok) throw new Error("copy");
+  copyAs({ "text/plain": c.plain, "text/html": c.html, [FWD_TYPE]: c.json });
 }
 
 type Get = (id: string, q: { after?: number; limit?: number }) => Promise<ChannelPage>;

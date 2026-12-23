@@ -76,7 +76,8 @@ import { RoleBoard } from "./roleboard";
 import { secretNow, showSecret, useSecret } from "./secrets";
 import { SecretHere } from "./secret";
 import { useConfirms } from "./store";
-import { errText, nameError, toast } from "./toast";
+import { errText, failed, nameError, toast } from "./toast";
+import { writeText } from "./clipboard";
 import { AGENTS, agentName, ago, Avatar, AvatarKey, Bars, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, PHONE, ServerFace, SureKey, Switch, Tip, useLongPress, useMedia, usePhone, useSure } from "./ui";
 import { useQuery } from "./api/query";
 import { AccessPopover, BindPicker, type BindTo, canEditAccess, GroupChip, tierLabel, useShownGroups } from "./guest";
@@ -2796,7 +2797,7 @@ function LinkDirectBlock({ ld }: { ld: LinkDirectSettings }) {
 function CopyConfirmKey({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <MainKey onClick={() => void navigator.clipboard.writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1800)))}>
+    <MainKey onClick={() => void writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1800)), failed)}>
       {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       <span>{copied ? t("msg.copied") : t("link.copyConfirm")}</span>
     </MainKey>

@@ -14,6 +14,7 @@ import type { BindGitHub, GitHubDevice, GitHubList } from "./api/types.gen";
 import { useQuery } from "./api/query";
 import { keptQuery, useMe } from "./data";
 import { MainKey, SecondKey } from "./card";
+import { writeText } from "./clipboard";
 import { t } from "./i18n";
 import { Pills } from "./pills";
 import { ago, Avatar, CopyKey, SureKey } from "./ui";
@@ -185,7 +186,7 @@ function Bind({ done, cancel }: { done: () => void; cancel?: () => void }) {
           <LoaderCircle size={13} className="shrink-0 animate-spin" />
           {t("github.waiting")}
         </span>
-        <a href={flow.uri} target="_blank" rel="noreferrer" onClick={() => void navigator.clipboard?.writeText(flow.code).catch(() => {})} className="g-press flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-ink px-3 text-sm font-medium text-on-ink pointer-coarse:h-10">
+        <a href={flow.uri} target="_blank" rel="noreferrer" onClick={() => void writeText(flow.code).catch(() => {})} className="g-press flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-ink px-3 text-sm font-medium text-on-ink pointer-coarse:h-10">
           {t("github.open")}
           <ExternalLink size={13} />
         </a>

@@ -51,7 +51,7 @@ describe("the plain Markdown", () => {
   const words = { copy: "复制", copied: "已复制" };
   test("draws what a plan uses in the page's look, and nothing heavy", async () => {
     const copied: string[] = [];
-    const options = plainMarkdown(words, (t) => copied.push(t));
+    const options = plainMarkdown(words, (t, done) => (copied.push(t), done()));
     const plan = [
       "# 计划",
       "",

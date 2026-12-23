@@ -14,7 +14,8 @@ import { Copy } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
-import { toast } from "../toast";
+import { failed, toast } from "../toast";
+import { writeText } from "../clipboard";
 import { caretAt, cn, MENU_ITEM, SHELL, SHELL_LINE } from "../ui";
 import { Joystick, LAYER, paneOf, type End } from "./joystick";
 import { plainText } from "./copytext";
@@ -393,7 +394,7 @@ export function PickText({ msg, caret, at, done }: { msg: HTMLElement; caret: { 
     if (!r) return done();
     const text = copyText(r, scroller);
     done();
-    void navigator.clipboard.writeText(text).then(() => toast(t("msg.copied")));
+    void writeText(text).then(() => toast(t("msg.copied")), failed);
   };
   // Pressing a key of the bar neither takes the focus nor changes what is chosen.
   const still = (e: React.SyntheticEvent) => e.preventDefault();

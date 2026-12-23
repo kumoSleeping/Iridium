@@ -27,6 +27,7 @@ import { NODE_TYPE, nodeIn } from "./node";
 import { MenuItems, type MenuItem } from "./sidebar";
 import { opened } from "./stream";
 import { errText, toast } from "./toast";
+import { writeText } from "./clipboard";
 import { mayShell, openShell, termAhead } from "./tty/open";
 import { cn, IconKey, PHONE, ServerFace, Spinner, TerminalIcon, Tip, useLongPress, useMedia, useMenuAt, usePointAnchor, MenuPortal } from "./ui";
 import { useDockFold } from "./file-window";
@@ -53,7 +54,7 @@ const fileDownload = (machine: string, path: string, name: string) => ({
 
 async function copyText(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeText(text);
     toast(t("toast.copied"));
   } catch (e) {
     toast(t("err.action"), { error: true, description: errText(e) });

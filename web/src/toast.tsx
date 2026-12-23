@@ -38,6 +38,9 @@ export const errText = (e: unknown) => {
   return e instanceof Error ? e.message : String(e);
 };
 
+/** An action's failure told. */
+export const failed = (e: unknown) => void toast(t("err.action"), { error: true, description: errText(e) });
+
 /** Why the gate refused a name (bad_name, its nameError) in this page's words; "" another error. */
 export const badName = (e: unknown) => {
   const code = e instanceof ApiError ? (e.body as { nameError?: string } | undefined)?.nameError : undefined;

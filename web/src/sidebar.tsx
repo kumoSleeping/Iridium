@@ -38,6 +38,7 @@ import { Paged } from "./chat/channel/pages";
 import { LinkDot } from "./link";
 import { useLastSaid } from "./livepreview";
 import { errText, toast } from "./toast";
+import { writeText } from "./clipboard";
 import { saveAsRole } from "./roles";
 import { canUseAll, canUseHost, manages, useApps, useMachines, useMe, useSaidLine, useHostAccess, useUpdate } from "./data";
 import { jeb } from "./fun";
@@ -1870,7 +1871,7 @@ function WsRow({ avatar, groupColor, flip, id, name, root, sessions, hung, machi
       ? [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) }]
       : []),
     ...(real && root
-      ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(root, machines).real).then(() => toast(t("toast.copied")), failed) }]
+      ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void writeText(shownPath(root, machines).real).then(() => toast(t("toast.copied")), failed) }]
       : []),
     ...(id > 0 && !node && !scratch && manages(me)
       ? [{ icon: <Trash2 size={15} />, label: t("group.delete"), sure: t("group.deleteSure"), run: () => void api.deleteGuild(id).catch(failed) }]
@@ -2514,7 +2515,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
       ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
       { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
       { icon: <Pencil size={15} />, label: t("menu.rename"), run: rename },
-      { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => navigator.clipboard.writeText(s.id), t("toast.copied")) },
+      { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => writeText(s.id), t("toast.copied")) },
     ];
   // A guest, of a channel it is in (docs/api.md "身份"): its own 收藏, 标为已读 and 免打扰, the
   // channel's pin and name (local only), the ID; not its archiving (one not a guest may be in it).
@@ -2527,7 +2528,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
       ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
       { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
       ...(s.archived || remote ? [] : [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: rename }]),
-      { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => navigator.clipboard.writeText(s.id), t("toast.copied")) },
+      { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => writeText(s.id), t("toast.copied")) },
     ];
   const following = s.agents?.filter((a) => a.archiveWith);
   const detail = following?.length ? (
@@ -2562,7 +2563,7 @@ export function sessionActions(s: Session, rename: () => void, full = true, onPi
     // 存为角色 (roles.tsx saveAsRole; kumo, 2026-12-08: in every agent's menu): an agent's own
     // session, a new role; one kept over a role from 编辑资料 or a channel's agent menu.
     ...(!s.channel && !s.subagent ? [{ icon: <Contact size={15} />, label: t("profile.roleSave"), run: () => void saveAsRole(s.id) }] : []),
-    { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => navigator.clipboard.writeText(s.id), t("toast.copied")) },
+    { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => writeText(s.id), t("toast.copied")) },
     ...(s.live && WORKING.has(s.status) ? [{ icon: <Square size={14} />, label: t("menu.stop"), run: run(() => api.stop(s.id), t("toast.stopped")) }] : []),
   ];
 }
@@ -2665,7 +2666,7 @@ function FolderRow({ f, depth, label, hung, open, prepare, onToggle, foldBack, n
       : []),
     ...(foldBack ? [{ icon: <ListCollapse size={15} />, label: t("menu.foldSessions"), run: foldBack }] : []),
     ...(newSub ? [{ icon: <FolderPlus size={15} />, label: t("new.subFolder"), run: newSub }] : []),
-    ...(real ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) }] : []),
+    ...(real ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) }] : []),
     // Pinned: above the sessions at its group's root (reorder.ts).
     ...(movable ? [f.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: () => pin(f.path, false) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: () => pin(f.path, true) }] : []),
   ];

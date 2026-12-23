@@ -13,8 +13,10 @@ import { currentMemberID } from "./api/client";
 import { useServer } from "./at";
 import { InPopup } from "./api/inpopup";
 import type { Agent, ChannelNeed, Status } from "./api/types.gen";
+import { writeText } from "./clipboard";
 import { t } from "./i18n";
 import { useCarried } from "./store";
+import { failed } from "./toast";
 import { oneID } from "./who";
 import { AGY_DATA_URI, CLAUDE, DSH, DSH_VIEWBOX, OPENAI, OPENAI_VIEWBOX, OPENCODE, OPENCODE_INSET, PI, PI_VIEWBOX } from "./logos";
 
@@ -422,7 +424,7 @@ export function CopyKey({ text }: { text: string }) {
   return (
     <IconKey
       label={copied ? t("msg.copied") : t("msg.copy")}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
+      onClick={() => void writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), failed)}
       className="-my-2 size-6 pointer-coarse:size-8"
     >
       {copied ? <Check size={13} /> : <Copy size={13} />}

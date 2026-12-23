@@ -9,7 +9,9 @@ import { createContext, memo, useContext, useEffect, type ComponentProps } from 
 import { defaultComponents, defaultUrlTransform, Streamdown, useIsCodeFenceIncomplete, type ExtraProps, type StreamdownProps } from "streamdown";
 import { InPopup } from "../api/inpopup";
 import type { FileRef } from "../api/types.gen";
+import { writeText } from "../clipboard";
 import { t } from "../i18n";
+import { failed } from "../toast";
 import { cn } from "../ui";
 import { CodeFrame, CodeText, codeOf, markdownBase, textOf } from "../mdbase";
 import { Diagram, wantDiagrams } from "./diagram";
@@ -57,7 +59,7 @@ function CodeBlock(p: ComponentProps<"code"> & ExtraProps) {
     </CodeText>
   );
   return (
-    <CodeFrame code={code} lang={lang} words={{ copy: t("msg.copy"), copied: t("msg.copied") }}>
+    <CodeFrame code={code} lang={lang} words={{ copy: t("msg.copy"), copied: t("msg.copied") }} copy={(text, done) => void writeText(text).then(done, failed)}>
       {mermaid && !incomplete ? <Diagram source={code} fallback={source} /> : source}
     </CodeFrame>
   );

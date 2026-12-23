@@ -16,7 +16,8 @@ import { createContext, useContext, useRef, useState, type ComponentType, type R
 import { createPortal } from "react-dom";
 import { FoldMenu } from "./foldstate";
 import { t } from "../i18n";
-import { toast } from "../toast";
+import { failed, toast } from "../toast";
+import { writeText } from "../clipboard";
 import { caretAt, cn, lastTouched, own, useEver, useLongPress, useMedia, usePointAnchor, MenuPortal, MENU_ITEM, PHONE } from "../ui";
 import { PickText, pickingText } from "./picktext";
 import { offerPickText } from "./picktext-lib";
@@ -227,7 +228,7 @@ export function Copyable({ copy, children, className, quote, edit, act, who, tou
                 )}
                 <Menu.Item
                   onClick={() => {
-                    if (typeof target === "string") void navigator.clipboard.writeText(target).then(() => toast(t("msg.copied")));
+                    if (typeof target === "string") void writeText(target).then(() => toast(t("msg.copied")), failed);
                     else void copyImage(target.image);
                   }}
                   className={ITEM}

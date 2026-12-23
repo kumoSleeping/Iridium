@@ -19,7 +19,7 @@ type DetailState = { serial: number; detail: Detail; notice: NoticeCard; failed:
 
 /** Markdown's options in the app's words (mdbase.tsx: the page's look, no math, diagrams or
  *  colours), a code block copied through the app. */
-const markdownIn = () => plainMarkdown({ copy: w("复制"), copied: w("已复制") }, (text) => ask("ir:copy:" + text));
+const markdownIn = () => plainMarkdown({ copy: w("复制"), copied: w("已复制") }, (text, done) => (ask("ir:copy:" + text), done()));
 
 function tell(op: string, more: Record<string, unknown> = {}) {
   ask("ir:detail:" + JSON.stringify({ op, ...more }));

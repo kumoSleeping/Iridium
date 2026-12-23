@@ -26,7 +26,8 @@ import { useState, type ReactNode } from "react";
 import { guideContent, guideTopicById, type GuideActionTarget, type GuideTopic, type GuideTopicId } from "./guidetopics";
 import { t, useLang } from "./i18n";
 import { Block, Field, KEY } from "./rows";
-import { toast } from "./toast";
+import { failed, toast } from "./toast";
+import { writeText } from "./clipboard";
 import { cn, PopoverPortal } from "./ui";
 
 const TOPIC_ICON: Record<GuideTopicId, LucideIcon> = {
@@ -188,11 +189,11 @@ function TopicRow({ topic, onOpen }: { topic: GuideTopic; onOpen: () => void }) 
 function CalloutRow({ code, note }: { code: string; note: string }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    void navigator.clipboard?.writeText(code).then(() => {
+    void writeText(code).then(() => {
       setCopied(true);
       toast(t("msg.copied"));
       setTimeout(() => setCopied(false), 1600);
-    });
+    }, failed);
   };
   return (
     <div
