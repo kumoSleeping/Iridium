@@ -1520,7 +1520,6 @@ export const zh = {
   "usage.tokensMetric": "Token",
   "usage.netShort": "净增 {n}",
   "usage.cacheShort": "缓存读取 {n}",
-  "usage.unpriced": "含未定价模型",
   "usage.view": "图表",
   "usage.bars": "柱状图",
   "usage.heat": "热点图",

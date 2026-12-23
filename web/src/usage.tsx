@@ -626,12 +626,11 @@ export function UsagePage() {
   // The last one shown taken out: everyone back, never an empty chart.
   const toggle = (id: string) => on(id) && shown.length === 1 ? everyone() : setFilter((current) => ({ ...current, toggled: flip(current.toggled, id) }));
   const sum = zero();
-  // What the figure counts, and with it the tag and the models: the channels left in once one is
-  // out, else the logins.
+  // What the figure counts, and with it the models: the channels left in once one is out, else
+  // the logins.
   const picked = byChannel && !!cq.data && !chAll;
   const active = picked ? cs.byChannel.filter((x) => chOn(x.id)) : s.byLogin.filter((x) => on(x.id));
   for (const x of active) add(sum, x.sum);
-  const hasUnpriced = active.some((x) => x.models.some((md) => totalOf(md.sum) > 0 && !(md.sum.cost > 0)));
   const whole = s.byLogin.reduce((a, x) => a + m.value(x.sum), 0);
   const chWhole = cs.byChannel.reduce((a, x) => a + m.value(x.sum), 0);
   const hit = hitRate(sum);
@@ -790,12 +789,7 @@ export function UsagePage() {
       color={loginColor} name={(id) => who(u?.terminals[id] ? u : weekU?.terminals[id] ? weekU : hourU?.terminals[id] ? hourU : monthU, id).name}
       nodes={nodes ? { order: groups.map((g) => g.id), name: groupName, avatar: (id) => u?.terminals[id]?.avatar || nodeIn(id, apps?.apps).face } : undefined} />
   );
-  const figure = u && (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-      <Figure value={m.value(sum)} k={metric} />
-      {hasUnpriced && <span data-unpriced="" className="g-tag shrink-0 rounded-sm px-1 text-[length:calc(11px*var(--s))] leading-4 text-need">{t("usage.unpriced")}</span>}
-    </div>
-  );
+  const figure = u && <Figure value={m.value(sum)} k={metric} />;
   const chart = !u ? (
     <StacksWaiting days={days} h={chartH} />
   ) : heat ? (
@@ -998,7 +992,6 @@ export function UsagePage() {
                 {u ? (
                   <div className="g-fade flex flex-col">
                     <div className="flex items-end justify-between gap-2">
-                      {/* The figure leads: proportional digits, as a figure that stands alone. */}
                       {figure}
                       {metricPills}
                     </div>
@@ -1527,7 +1520,8 @@ function Hit({ s }: { s: Sum }) {
 }
 
 /** The figure: another measure is another figure, so it comes again rather than glide. It glides in
- *  here, not in the page: each frame of it draws these few words again and nothing else. */
+ *  here, not in the page: each frame of it draws these few words again and nothing else. Its digits
+ *  are all as wide, so it holds still as it runs. */
 function Figure({ value, k }: { value: number; k: Metric }) {
   const v = useGlide(value, k);
   const ref = useRef<HTMLDivElement>(null);
@@ -1540,7 +1534,7 @@ function Figure({ value, k }: { value: number; k: Metric }) {
     el.animate([{ opacity: 0.15 }, { opacity: 1 }], { duration: motion.dur(2), easing: motion.ease("out") });
   }, [k]);
   return (
-    <div ref={ref} className="min-w-0 truncate text-[length:calc(30px*var(--s))] leading-9 font-semibold tracking-tight" aria-live="polite">
+    <div ref={ref} className="min-w-0 truncate text-[length:calc(30px*var(--s))] leading-9 font-semibold tracking-tight tabular-nums" aria-live="polite">
       {k === "cost" ? dollars(v) : tokens(Math.round(v))}
     </div>
   );

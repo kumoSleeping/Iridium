@@ -184,7 +184,7 @@ test("keeps an opened offline linked node selectable and lets the user return to
   expect(document.querySelector(`[aria-label="${t("usage.scope")}"]`)).not.toBeNull();
 });
 
-test("supports 按频道 dimension, 净增 vs 缓存读取 metric toggle, unpriced warning badge, and tap-to-open model breakdown", async () => {
+test("supports 按频道 dimension, 净增 vs 缓存读取 metric toggle, and tap-to-open model breakdown, a model with no price a dash", async () => {
   usageSpy.mockImplementation(async (_days?: number, _term?: string, by?: string) => {
     if (by === "channel") {
       return {
@@ -210,8 +210,7 @@ test("supports 按频道 dimension, 净增 vs 缓存读取 metric toggle, unpric
   mount(localOnlyApps);
   await flush();
 
-  // Unpriced warning tag and net vs cache breakdown render under Cost metric.
-  expect(document.querySelector("[data-unpriced]")?.textContent).toBe(t("usage.unpriced"));
+  // Net vs cache breakdown renders under Cost metric.
   expect(document.body.textContent).toContain("5.7k"); // net tokens: 4000+1000+500+200
   expect(document.body.textContent).toContain("25k"); // cacheRead: 25000
 
@@ -228,6 +227,8 @@ test("supports 按频道 dimension, 净增 vs 缓存读取 metric toggle, unpric
   act(() => modelsBtn!.click());
   await flush();
   expect(document.body.textContent).toContain("Orchestrator");
+  const unpriced = document.querySelector('[title="custom-local-model"]');
+  expect(unpriced?.parentElement?.lastElementChild?.textContent).toBe("—");
 
   // Switch dimension to 按频道 (by=channel).
   const chRadio = document.querySelector<HTMLButtonElement>(`[aria-label="${t("usage.dimension")}"] [aria-label="${t("usage.byChannel")}"]`);
@@ -241,7 +242,7 @@ test("supports 按频道 dimension, 净增 vs 缓存读取 metric toggle, unpric
   expect(chSection!.textContent).toContain(t("usage.noChannel"));
 });
 
-test("hundreds of channels: only the rows in view are drawn, and the figure, models and tag count the same rows", async () => {
+test("hundreds of channels: only the rows in view are drawn, and with all of them in the figure is the days'", async () => {
   const day = "2026-12-21";
   const row = { terminal: "kumo", agent: "claude" as const, model: "claude-opus-5-5", turns: 1, input: 100, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 1 };
   usageSpy.mockImplementation(async (_days: number, _term: unknown, by: unknown) =>
@@ -257,6 +258,5 @@ test("hundreds of channels: only the rows in view are drawn, and the figure, mod
   expect(items.length).toBeGreaterThan(5);
   expect(items.length).toBeLessThan(40);
   expect(document.querySelector('[role="listitem"]')!.getAttribute("aria-setsize")).toBe("301");
-  // All in: the figure is the days', which has no unpriced model.
-  expect(document.querySelector("[data-unpriced]")).toBeNull();
+  expect(document.querySelector('[aria-live="polite"]')!.textContent).toBe("$300");
 });

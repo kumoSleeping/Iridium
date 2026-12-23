@@ -1520,7 +1520,6 @@ export const en: Dict = {
   "usage.tokensMetric": "Tokens",
   "usage.netShort": "Net {n}",
   "usage.cacheShort": "Cache read {n}",
-  "usage.unpriced": "Unpriced models",
   "usage.view": "Chart",
   "usage.bars": "Bars",
   "usage.heat": "Heat map",
