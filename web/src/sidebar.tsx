@@ -37,7 +37,7 @@ import { listKept } from "./chat/channel/adding";
 import { Paged } from "./chat/channel/pages";
 import { LinkDot } from "./link";
 import { useLastSaid } from "./livepreview";
-import { errText, toast } from "./toast";
+import { errText, failed, toast } from "./toast";
 import { writeText } from "./clipboard";
 import { saveAsRole } from "./roles";
 import { canUseAll, canUseHost, manages, useApps, useMachines, useMe, useSaidLine, useHostAccess, useUpdate } from "./data";
@@ -1846,7 +1846,6 @@ function WsRow({ avatar, groupColor, flip, id, name, root, sessions, hung, machi
   const menu = useRef(false);
   const lp = useLongPress((p) => menu.current && setAt({ x: p.x, y: p.y }), { onHeldMove: movable ? (row, from, pid) => (setAt(null), touchDrag({ kind: "ws", id: wkey, lane }, row, from, pid)) : undefined });
   const anchor = usePointAnchor(at);
-  const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
   // The group's voice, its way in (kumo, 2026-11-16).
   const voice = useVoiceItem(id);
   const hk = hiddenKey(id, node?.id);
@@ -2654,7 +2653,6 @@ function FolderRow({ f, depth, label, hung, open, prepare, onToggle, foldBack, n
   // Held and moved: dragged among the folders of its group, as with a mouse (reorder.ts touchDrag).
   const lp = useLongPress((p) => setAt({ x: p.x, y: p.y }), { onHeldMove: movable ? (row, from, pid) => (setAt(null), touchDrag({ kind: "f", id: f.path, lane }, row, from, pid)) : undefined });
   const done = (what: string) => () => toast(what);
-  const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
   const color = useFolderColors()[f.path];
   const tags: Tags | undefined = movable ? { value: color, set: (c) => void api.markFolder(f.path, { color: c as Color }).catch(failed) } : undefined;
   // Archive first, as in a session's menu (the user, 2026-11-06); those of the folders in it too

@@ -21,5 +21,5 @@ export function copyAs(data: Record<string, string>): void {
   document.addEventListener("copy", copy, { once: true });
   document.execCommand("copy");
   document.removeEventListener("copy", copy);
-  if (!put) throw new Error("copy");
+  if (!put) throw new Error(); // no words: "Action failed" says it all
 }
