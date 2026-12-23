@@ -56,6 +56,7 @@ import { SaveSecret } from "./savesecret";
 import { clipFrom, FWD_TYPE, sendForm } from "./fwdclip";
 import { fwdLink, hasFwd } from "./fwdlink";
 import { filesOver, focusOver, keepFilesOver, keepOver, over, takeOver } from "../keepover";
+import { uuid } from "../uuid";
 
 /** How long after an input method's composing ended its own events may still come (ms): its
  *  commit's input and keydown come at once, a key pressed after it never so soon. */
@@ -273,7 +274,7 @@ const nextFrame = () =>
 function attachTo(id: string, files: File[]) {
   const isWhole = whole.has(id);
   const add = files.map((file): Att => {
-    const key = crypto.randomUUID();
+    const key = uuid();
     const canSqueeze = squeezable(file);
     const ctrl: AttCtrl = {
       orig: file,
@@ -782,13 +783,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     // Its id chosen here: the transcript's block is found by it as it comes, whenever the answer does.
     const cards = takePicks(s.id);
     const sent: Sent = {
-      key: crypto.randomUUID(),
+      key: uuid(),
       made: Date.now(),
       text: words,
       ...(content ? { content } : {}),
       files,
       from: 0,
-      input: crypto.randomUUID(),
+      input: uuid(),
       ...(quote ? { quote: quote.n } : {}),
       ...(cards.length ? { members: cards.map((c) => c.body) } : {}),
       ...(needsUpload ? { prepare: () => prepareUploads(true) } : {}),

@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { useMachines } from "../data";
 import { IconKey, TerminalIcon } from "../ui";
+import { uuid } from "../uuid";
 
 type Run = { key: string; line: string; cwd: string; run?: string; out: string; done: boolean; code?: number; signal?: string; err?: string; stopping?: boolean };
 type Shell = { cwd?: string; runs: Run[] };
@@ -38,7 +39,7 @@ export function useShellable(s: LiveSession): boolean {
 /** Runs line at session s; resolves once it started (its output comes on by itself). */
 export async function runShell(s: LiveSession, line: string): Promise<void> {
   const sh = shells.get(s.id) ?? { runs: [] };
-  const r: Run = { key: crypto.randomUUID(), line, cwd: sh.cwd ?? s.cwd, out: "", done: false };
+  const r: Run = { key: uuid(), line, cwd: sh.cwd ?? s.cwd, out: "", done: false };
   let st;
   try {
     st = await api.shell(s.id, line, sh.cwd);

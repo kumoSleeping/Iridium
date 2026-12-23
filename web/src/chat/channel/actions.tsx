@@ -16,6 +16,7 @@ import { useListRow } from "../../store";
 import { isColor } from "../../tagcolor";
 import { errText, toast } from "../../toast";
 import { cn, focusIn, needForMe, Tip } from "../../ui";
+import { uuid } from "../../uuid";
 import { who } from "../../who";
 import { ChoiceMark } from "../said";
 import { MemberFace } from "./face";
@@ -150,13 +151,13 @@ export function ReplyActions({
       const cached = qc.getQueryData<ChannelMembers>(["members", channel]);
       const mention = needsMention(cached, author, text, viewer);
       const sent: Sent = {
-        key: crypto.randomUUID(),
+        key: uuid(),
         made: Date.now(),
         text: mention ? `${atWords(author)} ${text}` : text,
         ...(mention ? { content: `<at id="${escapeSatori(author)}"/> ${escapeSatori(text)}` } : {}),
         files: [],
         from: 0,
-        input: crypto.randomUUID(),
+        input: uuid(),
         ...(seq !== undefined ? { choice: seq } : {}),
       };
       setSentIdx(idx);
