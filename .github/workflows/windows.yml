@@ -34,3 +34,5 @@ jobs:
         run: |
           go test ./internal/apppath ./internal/install
           go test ./internal/update -run TestReplaceInstalledBinaryOnlyAllUsersSetup
+      - name: ICU cursors and turns
+        run: go test ./icu -run "WinP|Pointer|Turns" -v

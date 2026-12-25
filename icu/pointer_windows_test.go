@@ -93,3 +93,38 @@ func TestWinPatchShowsCoveredWindow(t *testing.T) {
 	})
 	run(false, "gone", func() bool { return p.opacity.v == 0 && !visible() })
 }
+
+// Each session's cursor has a window of its own, as wide as its name needs.
+func TestWinPointerForEachSession(t *testing.T) {
+	count := func() (n int) {
+		cb := windows.NewCallback(func(h, _ uintptr) uintptr {
+			if v, _, _ := procIsWindowVisible.Call(h); v != 0 && winClassName(windows.HWND(h)) == winPointerClsName {
+				n++
+			}
+			return 1
+		})
+		user32.NewProc("EnumWindows").Call(cb, 0)
+		return n
+	}
+	until := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); count() != want; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d cursors shown, want %d", count(), want)
+			}
+		}
+	}
+	a, b := Cursor{ID: "a", Name: "Hideki", Color: 0xEC7C0E}, Cursor{ID: "b", Name: "Eito", Color: 0x33AC5A}
+	showPointer(a, FloatPoint{X: 200, Y: 200}, true, 0)
+	until(1)
+	showPointer(b, FloatPoint{X: 300, Y: 300}, false, 0)
+	until(2)
+	showPointer(a, FloatPoint{X: 220, Y: 200}, false, 0)
+	a.Name = "Hideki 2" // takes the place of the one before
+	showPointer(a, FloatPoint{X: 240, Y: 200}, false, 0)
+	time.Sleep(200 * time.Millisecond)
+	until(2)
+	if w := pointerArt(a, 1, 1).Rect.Dx(); w <= pointerSizePt {
+		t.Errorf("no name beside the cursor: %d wide", w)
+	}
+}
