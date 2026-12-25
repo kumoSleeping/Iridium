@@ -1119,7 +1119,8 @@ func (s *Server) needState(w http.ResponseWriter, r *http.Request) {
 	}
 	// An agent can poll its own request but cannot decide it.
 	readsOwn := (c.socket || c.commandSocket) && c.byAgent() &&
-		(!found || c.session == n.Session && (n.CommandTerm == "" || n.CommandTerm == c.commandTerm))
+		(!found || c.session == n.Session && (n.CommandTerm == "" || n.CommandTerm == c.commandTerm)) ||
+		c.member && c.byAgent() && found && n.Session == "" && n.Origin == c.ID() // over a Link (setSecret)
 	if !s.mayHandleNeed(c, n) && !readsOwn {
 		s.forbid(w, r, needRefusal(c, n))
 		return

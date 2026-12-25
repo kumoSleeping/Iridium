@@ -151,15 +151,15 @@ func (s *Server) computerNodeNeeds() []api.Need {
 }
 
 // answersComputerNode: c is the owner a computer_node card is for, in person.
-func answersComputerNode(c caller, id string) bool {
+func (s *Server) answersComputerNode(c caller, id string) bool {
 	owner, _, ok := strings.Cut(strings.TrimPrefix(id, computerNodeNeed), ":")
-	return ok && owner != "" && webPerson(c) && c.Login == owner
+	return ok && owner != "" && webPerson(c) && s.loginHere(c) == owner
 }
 
 // answerComputerNode is the owner's answer: allowed, kept (dropComputerNode takes it back);
 // denied, the card is gone and the next use asks again.
 func (s *Server) answerComputerNode(w http.ResponseWriter, r *http.Request, c caller, id string, allow bool) {
-	if !answersComputerNode(c, id) {
+	if !s.answersComputerNode(c, id) {
 		s.forbid(w, r, needRefusal(c, api.Need{Kind: api.NeedComputerNode}))
 		return
 	}
@@ -206,11 +206,12 @@ func (s *Server) computerNodes(owner string) []api.ComputerNode {
 // node's word for others at their computers; what runs on it stops.
 func (s *Server) dropComputerNode(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	if !webPerson(c) || c.Login == "" {
+	owner := s.loginHere(c)
+	if !webPerson(c) || owner == "" {
 		s.forbid(w, r, errNotOwner)
 		return
 	}
-	if err := s.st.ForgetKept(computerNodePrefix + computerNodeKey(c.Login, r.PathValue("node"))); err != nil {
+	if err := s.st.ForgetKept(computerNodePrefix + computerNodeKey(owner, r.PathValue("node"))); err != nil {
 		s.error(w, r, err)
 		return
 	}

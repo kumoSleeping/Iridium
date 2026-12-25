@@ -53,6 +53,17 @@ type RosterMember struct {
 	PC     *RosterRow   `json:"pc,omitempty"`
 	Node   *RosterRow   `json:"node,omitempty"`
 	Bound  []RosterBind `json:"bound,omitempty"`
+	// Of: another Iridium's, linked there (RosterPlace.Peers); As: the login there it is bound to,
+	// whose rights at the computer it has.
+	Of string `json:"of,omitempty"`
+	As string `json:"as,omitempty"`
+}
+
+// RosterPeer is an Iridium linked to a place, whose people may be let use the computer there too.
+type RosterPeer struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // RosterPlace is an Iridium's card. URL "": 本机.
@@ -65,7 +76,9 @@ type RosterPlace struct {
 	Waiting bool           `json:"waiting,omitempty"` // not joined or linked yet: a roster is still to come
 	Error   string         `json:"error,omitempty"`
 	Members []RosterMember `json:"members"`
+	Peers   []RosterPeer   `json:"peers,omitempty"`
 
+	node           string // its own ID
 	computer, link string // the machine of each roster
 }
 
@@ -159,14 +172,19 @@ func (u *ui) face(s apiSite, at, path string) string {
 	return data
 }
 
-// people are the logins of s's own node, as members with no row yet.
-func (u *ui) people(s apiSite, at, node string, apps api.Apps) []RosterMember {
-	var logins []api.Login
-	for _, l := range apps.Logins {
-		if l.App == node && l.ID != "local" && (l.ApprovedAt > 0 || l.Master) && !strings.ContainsAny(l.ID, ":") {
-			logins = append(logins, l)
+// peopleOf are the people of node among logins.
+func peopleOf(node string, logins []api.Login) []api.Login {
+	var out []api.Login
+	for _, l := range logins {
+		if l.App == node && l.ID != "local" && (l.ApprovedAt > 0 || l.Master) && !strings.ContainsAny(l.ID, ":") && !api.Agent(l.ID).Known() {
+			out = append(out, l)
 		}
 	}
+	return out
+}
+
+// people are logins of s, as members with no row yet.
+func (u *ui) people(s apiSite, at string, logins []api.Login) []RosterMember {
 	slices.SortStableFunc(logins, func(a, b api.Login) int {
 		switch {
 		case a.Master == b.Master:
@@ -180,7 +198,7 @@ func (u *ui) people(s apiSite, at, node string, apps api.Apps) []RosterMember {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for i, l := range logins {
-		out[i] = RosterMember{Who: l.App + "/" + l.ID, Name: cmp.Or(l.Name, l.ID)}
+		out[i] = RosterMember{Who: l.App + "/" + l.ID, Name: cmp.Or(l.Name, l.ID), As: l.Bound}
 		wg.Go(func() {
 			slots <- struct{}{}
 			out[i].Avatar = u.face(s, at, l.Avatar)
@@ -202,8 +220,11 @@ func (p *RosterPlace) member(who string) *RosterMember {
 			return &p.Members[i]
 		}
 	}
-	_, login, _ := strings.Cut(who, "/")
+	node, login, _ := strings.Cut(who, "/")
 	m := RosterMember{Who: who, Name: login, Every: login == "*"}
+	if node != p.node {
+		m.Of = node
+	}
 	if m.Every {
 		p.Members = slices.Insert(p.Members, 0, m)
 		return &p.Members[0]
@@ -253,6 +274,35 @@ func (p *RosterPlace) fault(err error) {
 	}
 }
 
+// readPeers adds to p the people of each Iridium linked there, for the computer's roster to name.
+func (u *ui) readPeers(ctx context.Context, there apiSite, p *RosterPlace, apps api.Apps) {
+	var peers []api.App
+	for _, a := range apps.Apps {
+		if a.Type == "iridium" {
+			peers = append(peers, a)
+		}
+	}
+	found := make([][]RosterMember, len(peers))
+	p.Peers = make([]RosterPeer, len(peers))
+	var wg sync.WaitGroup
+	for i, a := range peers {
+		wg.Go(func() {
+			p.Peers[i] = RosterPeer{ID: a.ID, Name: a.Name, Avatar: u.face(there, p.URL, a.Avatar)}
+			logins := peopleOf(a.ID, apps.Logins)
+			var live []api.Login
+			if a.Online && there.do(ctx, "GET", "nodes/"+url.PathEscape(a.ID)+"/logins", nil, &live) == nil {
+				logins = peopleOf(a.ID, live)
+			}
+			found[i] = u.people(there, p.URL, logins)
+			for j := range found[i] {
+				found[i][j].Of = a.ID
+			}
+		})
+	}
+	wg.Wait()
+	p.Members = append(p.Members, slices.Concat(found...)...)
+}
+
 // readPlace reads s's card: its people, the computer's roster there, the Link's here. joined: this
 // computer was connected there before the reading.
 func (u *ui) readPlace(ctx context.Context, c Config, s Server, own *apiSite, links ownLinks, joined bool) RosterPlace {
@@ -268,7 +318,8 @@ func (u *ui) readPlace(ctx context.Context, c Config, s Server, own *apiSite, li
 		p.fault(err)
 	} else {
 		p.Invite = me.Admin
-		p.Members = u.people(there, s.URL, me.Node, apps)
+		p.node = me.Node
+		p.Members = u.people(there, s.URL, peopleOf(me.Node, apps.Logins))
 		// This computer there: the one of its name, which no other has.
 		for _, a := range apps.Apps {
 			if a.Type == api.TypeComputer && a.Name == s.computerName() && c.joinWanted(s) {
@@ -281,10 +332,16 @@ func (u *ui) readPlace(ctx context.Context, c Config, s Server, own *apiSite, li
 			if err := there.do(ctx, "GET", machinePath(p.computer), nil, &list); err != nil {
 				p.fault(err)
 			} else {
-				p.HasPC, p.EditPC = true, list.Master == me.ID
+				p.HasPC = true
+				p.EditPC = list.Master == me.ID || slices.ContainsFunc(list.Users, func(x api.MachineMember) bool { return x.Who == me.ID && x.Admin })
+				if p.EditPC {
+					u.readPeers(ctx, there, &p, apps)
+				}
 				for _, x := range list.Users {
-					p.member(x.Who).PC = rosterRow(x)
-					p.EditPC = p.EditPC || x.Who == me.ID && x.Admin
+					// Another Iridium's everyone gives nothing at a computer (docs/access.md).
+					if node, login, _ := strings.Cut(x.Who, "/"); login != "*" || node == me.Node {
+						p.member(x.Who).PC = rosterRow(x)
+					}
 				}
 				if list.Master != "" {
 					p.member(list.Master).Owner = true
@@ -303,6 +360,7 @@ func (u *ui) readPlace(ctx context.Context, c Config, s Server, own *apiSite, li
 		p.Waiting = true
 	default:
 		p.link = "link:" + l.ID
+		p.node = cmp.Or(p.node, l.App) // its page logged out: its members are its own still
 		var list api.MachineAccess
 		if err := own.do(ctx, "GET", machinePath(p.link), nil, &list); err != nil {
 			p.fault(err)
@@ -328,7 +386,8 @@ func (u *ui) readHere(ctx context.Context, c Config, own apiSite, me api.Me) Ros
 	var list api.MachineAccess
 	err := own.do(ctx, "GET", "apps", nil, &apps)
 	if err == nil {
-		p.Members = u.people(own, "", me.Node, apps)
+		p.node = me.Node
+		p.Members = u.people(own, "", peopleOf(me.Node, apps.Logins))
 		err = own.do(ctx, "GET", machinePath("host"), nil, &list)
 	}
 	if err != nil {

@@ -177,7 +177,7 @@ func (s *Server) computerOwner(id string) string {
 // nobody owns, nobody (none is asked: nobody uses it, kumo #4755, #4790).
 func (s *Server) seesGrant(c caller, n api.Need) bool {
 	owner := s.computerOwner(n.Computer)
-	return owner != "" && webPerson(c) && c.Login == owner
+	return owner != "" && webPerson(c) && s.loginHere(c) == owner
 }
 
 // agentShown is the agent's name, or its ID prefix before channels load.

@@ -25,7 +25,7 @@ func (s *Server) ownComputer(c caller, ref string) bool {
 		return false
 	}
 	info, ok := s.computerInfo(ref)
-	return ok && info.Owner == c.Login
+	return ok && info.Owner != "" && info.Owner == s.loginHere(c)
 }
 
 // errNotOwner: a computer is its users' alone to use; usesComputer says why not
@@ -69,11 +69,11 @@ func (s *Server) owns(param string) func(c caller, r *http.Request) bool {
 // ownBot reports whether c is the creator (owner) of Bot ref, or an agent in a turn of theirs
 // (inPerson).
 func (s *Server) ownBot(c caller, ref string) bool {
-	if !s.actsInPerson(c) || c.Login == "" || ref == "" {
+	if !s.actsInPerson(c) || ref == "" {
 		return false
 	}
 	info, ok := s.appRef(ref)
-	return ok && isBot(info) && info.Owner != "" && info.Owner == c.Login
+	return ok && isBot(info) && info.Owner != "" && info.Owner == s.loginHere(c)
 }
 
 // ownBotMember reports whether who is a Bot of this node ("<self>/bot:<id>") owned by c.

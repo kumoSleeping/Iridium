@@ -127,6 +127,10 @@ export type RosterMember = {
   /** Its row at the Link (本机: at the host). */
   node?: RosterRow;
   bound?: { node: string; name: string }[];
+  /** Another Iridium's, linked there (RosterPlace.peers). */
+  of?: string;
+  /** The login there it is bound to, whose rights at the computer it has. */
+  as?: string;
 };
 
 /** An Iridium's card; url "": 本机. */
@@ -140,6 +144,8 @@ export type RosterPlace = {
   waiting?: boolean;
   error?: string;
   members: RosterMember[];
+  /** The Iridiums linked there, whose people the computer's roster may name. */
+  peers?: { id: string; name: string; avatar?: string }[];
 };
 
 export type NodeProc = { id: string; name: string; state: string; restart?: string; port?: number; cpu: number; mem: number };

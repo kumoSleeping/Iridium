@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -71,7 +72,8 @@ func (s *Server) nodeSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // settingsMember is r's caller as a Member here, where r is of a linked Iridium's page of these
-// settings and the caller's Link row makes it one (Admin with Bash).
+// settings and its person's Link row makes them one (Admin with Bash). An agent there is the person
+// its turn is for, whose rights those are, and by an agent still: a person's own acts are refused it.
 func (s *Server) settingsMember(r *http.Request) (caller, bool) {
 	by := r.Header.Get(headerSettings)
 	path, ok := strings.CutPrefix(r.URL.Path, "/v1/internal/")
@@ -79,11 +81,25 @@ func (s *Server) settingsMember(r *http.Request) (caller, bool) {
 		return caller{}, false
 	}
 	c := callerOf(r)
-	if c.byAgent() || c.Login == "" || !s.isLinkCaller(c) || s.may(c, store.Host, access.NeedAdmin) != nil || s.may(c, store.Host, access.NeedBash) != nil {
+	if c.byAgent() || c.Login == "" || !s.isLinkCaller(c) {
 		return caller{}, false
 	}
-	c.member, c.agent = true, by == "agent"
-	return c, true
+	s.recordFarTurn(c)
+	hs, _ := s.holders(c)
+	for _, h := range hs {
+		who, ok := s.turnIdentity(h)
+		if !ok || who.App != c.App {
+			continue
+		}
+		who.Name = s.peerLoginName(who.App, who.Login, h)
+		m := h
+		m.Identity, m.linkFor = who, ""
+		if s.may(m, store.Host, access.NeedAdmin) == nil && s.may(m, store.Host, access.NeedBash) == nil {
+			m.member, m.agent = true, by == "agent"
+			return m, true
+		}
+	}
+	return caller{}, false
 }
 
 // canHost is what c may do on this host: its row, or a settingsMember's of its Link.
@@ -95,16 +111,20 @@ func (s *Server) canHost(c caller) store.Access {
 	return s.can(c.Identity, store.Host)
 }
 
-// loginFor is the login of this node what a settingsMember makes here is kept by (a Bot's and a
-// computer's owner, who a Link is made by): the one bound to it, else the Master.
-func (s *Server) loginFor(c caller) string {
-	if b, ok := s.boundOf(c.ID()); ok {
-		if _, login, ok := ident.Login(b.Here); ok {
-			return login
-		}
+// loginHere is the login of this node c is, whose computers, Bots and credentials are c's own: a
+// person's, or the one bound to a settingsMember (docs/link.md "账号绑定"); "" none.
+func (s *Server) loginHere(c caller) string {
+	if !c.member {
+		return c.Login
 	}
-	return s.hostMasterLogin()
+	b, _ := s.boundOf(c.ID())
+	_, login, _ := ident.Login(b.Here)
+	return login
 }
+
+// loginFor is the login of this node what a settingsMember makes here is kept by (a Bot's, a
+// computer's and a credential's owner, who a Link is made by): the one bound to it, else the Master.
+func (s *Server) loginFor(c caller) string { return cmp.Or(s.loginHere(c), s.hostMasterLogin()) }
 
 // guildsGet is GET internal/guilds: the folder groups as the stream carries them ("guilds").
 func (s *Server) guildsGet(w http.ResponseWriter, r *http.Request) {

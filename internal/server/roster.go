@@ -37,7 +37,17 @@ func (s *Server) rosterRole(c caller, machine string, list store.MachineAccess) 
 		return c.Host() || list.Master != "" && who == list.Master, s.canHost(c)
 	}
 	host := strings.HasPrefix(machine, "secret:")
-	return c.Host() && host || list.Master != "" && who == list.Master, s.can(c.Identity, machine)
+	return c.Host() && host || s.ownsRoster(c, list), s.can(c.Identity, machine)
+}
+
+// ownsRoster: the Master of list, a computer's or a credential's, is c, or the login bound to a
+// settingsMember.
+func (s *Server) ownsRoster(c caller, list store.MachineAccess) bool {
+	who := c.ID()
+	if c.member {
+		who = s.oneID(who)
+	}
+	return list.Master != "" && who == list.Master
 }
 
 // useRoster: machine is a Computer or a credential, whose rows are use (bash) and, with admin,
@@ -134,7 +144,7 @@ func (s *Server) machineAccess(w http.ResponseWriter, r *http.Request) {
 			out.Master = target.Master
 		}
 		if own && webPerson(c) && useRoster(m) && !strings.HasPrefix(m, "secret:") {
-			out.Nodes = s.computerNodes(c.Login)
+			out.Nodes = s.computerNodes(s.loginHere(c))
 		}
 		for id, a := range target.Users {
 			if own || grant.Admin || id == who {
@@ -399,7 +409,7 @@ func (s *Server) setMaster(w http.ResponseWriter, r *http.Request, c caller, t r
 // transferMaster gives computer or credential t to another login of this node: only its Master
 // in person; its roster is cleared (a computer's by the store's Apply, a credential's with it).
 func (s *Server) transferMaster(w http.ResponseWriter, r *http.Request, c caller, t roster, who string) {
-	if t.Master == "" || c.ID() != t.Master || !webPerson(c) {
+	if !webPerson(c) || !s.ownsRoster(c, t.MachineAccess) {
 		s.forbid(w, r, &access.Denied{What: "giving it to another login", Need: access.NeedOwner})
 		return
 	}

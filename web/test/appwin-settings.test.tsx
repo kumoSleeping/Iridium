@@ -145,6 +145,37 @@ describe("应用设置", () => {
     await p.close();
   });
 
+  test("the people of an Iridium linked there have a card in it: given the computer, not the Link's rights; a bound one follows its account there", async () => {
+    const whole = roster(true);
+    const place = whole.places![0]!;
+    place.members[1]!.pc = {};
+    place.peers = [{ id: "c", name: "Gamma" }, { id: "d", name: "Empty" }];
+    place.members.push({ who: "c/zoe", name: "Zoe", of: "c" }, { who: "c/ann", name: "Ann C", of: "c", as: "b/ann" });
+    const p = await open({ console: sample({ mod: { ...sample().mod, agent: { on: true } } }), roster: whole, focusServer: "https://beta.example" });
+    const main = p.host.querySelector("main")!;
+    expect(main.textContent).toContain("来自 Gamma 的成员");
+    expect(main.textContent).not.toContain("Empty");
+    expect(p.host.querySelector('main [aria-label="Beta"] > [role=button]')!.textContent).toContain("2 个");
+    const card = p.host.querySelector<HTMLElement>('[data-member="of:c"]')!;
+    await act(async () => card.querySelector<HTMLElement>("[role=button]")!.click());
+    const at = async (who: string) => {
+      const el = card.querySelector<HTMLElement>(`[data-member="${who}"]`)!;
+      await act(async () => el.querySelector<HTMLElement>("[role=button]")!.click());
+      return el;
+    };
+    const zoe = await at("c/zoe");
+    expect(zoe.textContent).toContain("无权限");
+    expect(p.key("Claude", zoe)).toBeUndefined();
+    await p.press("终端与文件", zoe);
+    expect(p.sent("grant")).toEqual([{ url: "https://beta.example", pc: true, rows: [{ who: "c/zoe", shell: true, icu: false }] }]);
+    expect(zoe.textContent).not.toContain("无权限");
+    const ann = await at("c/ann");
+    expect(ann.textContent).toContain("已绑定的账号BetaAnn");
+    expect((p.key("终端与文件", ann) as HTMLButtonElement).disabled).toBe(true);
+    expect(ann.querySelector('[role=button] [aria-label="终端与文件"]')).toBeTruthy();
+    await p.close();
+  });
+
   test("a roster still to come says so, not that nobody has access; it fills as it comes", async () => {
     const whole = roster();
     const early = { ...whole, places: whole.places!.map((x) => ({ ...x, hasPc: false, editPc: false, waiting: true, members: [{ who: "b/ann", name: "Ann" }] })) };

@@ -11,6 +11,35 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
+// A request raised in another Iridium's settings is waited for there.
+func TestWaitFarNeed(t *testing.T) {
+	t.Parallel()
+	const at = "/v1/internal/nodes/Bee/settings/"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "PUT " + at + "secrets/KEY":
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(api.Pending{Need: api.Need{ID: "n1", Kind: api.NeedSecretSet}})
+		case "GET " + at + "needs/n1":
+			_ = json.NewEncoder(w).Encode(api.NeedState{ID: "n1", Kind: api.NeedSecretSet, State: "allowed"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	hc := srv.Client()
+	orig := hc.Transport
+	hc.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.URL.Host = strings.TrimPrefix(srv.URL, "http://")
+		return orig.RoundTrip(clone)
+	})
+	var out, errBuf bytes.Buffer
+	if code := RunAt([]string{"api", "PUT", "internal/nodes/Bee/settings/secrets/KEY", "note=x", "--wait"}, &out, &errBuf, hc, At{Machine: "m1", Session: "s1", Cwd: "/"}); code != 0 || !strings.Contains(out.String(), "allowed") {
+		t.Fatalf("code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+}
+
 func TestUtilsNamesCLI(t *testing.T) {
 	t.Parallel()
 	var lastAdd api.NamePoolAdd

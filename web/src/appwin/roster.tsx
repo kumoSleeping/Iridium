@@ -66,19 +66,24 @@ const PC = [
   { k: "icu", name: "Computer Use", icon: (n: number) => <Monitor size={n} strokeWidth={2} /> },
 ] as const;
 
-function Member({ p, m, mods, groups, grant }: { p: RosterPlace; m: RosterMember; mods: ConsoleMods; groups: Shown[]; grant: Grant }) {
+function Member({ p, name, m, mods, groups, grant }: { p: RosterPlace; name: string; m: RosterMember; mods: ConsoleMods; groups: Shown[]; grant: Grant }) {
   const here = p.url === "";
   const everyone = p.members.find((x) => x.every);
-  const node = p.hasNode && !m.every;
+  // Another Iridium's has a row at the Link only where the Link's own page gave it one.
+  const node = p.hasNode && !m.every && (!m.of || !!m.node);
+  // Bound to a login there: that one's rights at the computer, changed at its row.
+  const one = m.as ? p.members.find((x) => x.who === m.as) : undefined;
+  const as = m.pc ? undefined : one;
   const row = rowOf(m.node);
   // What one with no row has (docs/access.md "默认配置").
-  const deflt = here ? HOST_DEFAULT : (rowOf(everyone?.node) ?? EMPTY_LINK_DEFAULT);
+  const deflt = here ? HOST_DEFAULT : ((m.of ? undefined : rowOf(everyone?.node)) ?? EMPTY_LINK_DEFAULT);
 
   // Its Master and one who runs the computer there have both, whatever is written; what everyone
   // has, each has.
-  const whole = !!m.owner || !!m.pc?.admin;
-  const wide = m.every ? undefined : everyone?.pc;
-  const has = { shell: whole || !!m.pc || !!wide, icu: whole || !!m.pc?.icu || !!wide?.icu };
+  const at = as ?? m;
+  const whole = !!at.owner || !!at.pc?.admin;
+  const wide = m.every || (m.of && !as) ? undefined : everyone?.pc;
+  const has = { shell: whole || !!at.pc || !!wide, icu: whole || !!at.pc?.icu || !!wide?.icu };
   const flip = (k: "shell" | "icu") => {
     const on = !has[k];
     grant(p.url, true, [{ who: m.who, shell: k === "icu" || on, icu: k === "icu" && on }]);
@@ -90,7 +95,7 @@ function Member({ p, m, mods, groups, grant }: { p: RosterPlace; m: RosterMember
     <Part title={w("电脑")}>
       <div role="group" aria-label={w("电脑")} className="flex flex-wrap gap-1.5">
         {lent.map((x) => {
-          const held = !p.editPc || whole || !!(x.k === "shell" ? wide || (has.icu && mods.icu.on) : wide?.icu);
+          const held = !p.editPc || !!as || whole || !!(x.k === "shell" ? wide || (has.icu && mods.icu.on) : wide?.icu);
           return <GroupChip key={x.k} on={has[x.k]} face={x.icon(14)} name={w(x.name)} {...(held ? { disabled: true } : { onClick: () => flip(x.k) })} />;
         })}
       </div>
@@ -106,7 +111,7 @@ function Member({ p, m, mods, groups, grant }: { p: RosterPlace; m: RosterMember
       ))}
     </span>
   );
-  const rank = m.master || (m.owner && !node) ? "Master" : (node ? row?.admin : m.pc?.admin) ? w("管理员") : "";
+  const rank = m.master || (at.owner && !node) ? "Master" : (node ? row?.admin : at.pc?.admin) ? w("管理员") : "";
   const lead = (rank || icons) && (
     <span className="flex items-center gap-2">
       {rank && <span>{rank}</span>}
@@ -118,7 +123,7 @@ function Member({ p, m, mods, groups, grant }: { p: RosterPlace; m: RosterMember
   ) : (
     <span className="flex h-[18px] items-center text-[11.5px] text-ink-3">{lead || (p.hasPc && !p.waiting && w("无权限"))}</span>
   );
-  const bound = m.bound ?? [];
+  const bound = m.bound ?? (one ? [{ node: name, name: one.name }] : []);
   return (
     <MemberCard
       who={m.who}
@@ -136,7 +141,7 @@ function Member({ p, m, mods, groups, grant }: { p: RosterPlace; m: RosterMember
       first={pc}
       {...(here ? {} : { noRights: !node })}
       {...(node ? {} : { admin: whole })}
-      {...(bound.length ? { tag: <BoundTag n={bound.length} hue={p.members.filter((x) => x.bound?.length).indexOf(m)} /> } : {})}
+      {...(bound.length ? { tag: <BoundTag n={bound.length} hue={Math.max(0, p.members.filter((x) => x.bound?.length).indexOf(one ?? m))} /> } : {})}
       bound={
         bound.length > 0 && (
           <Part title={w("已绑定的账号")}>
@@ -161,7 +166,12 @@ function PlaceCard({ p, peer, st, groups, grant, open }: { p: RosterPlace | unde
     setOn(true);
     box.current?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
-  const members = p?.members.filter((m) => !m.every || m.pc) ?? [];
+  const members = p?.members.filter((m) => !m.of && (!m.every || m.pc)) ?? [];
+  // Those of other Iridiums, a card each: linked there, or named by a row alone.
+  const others = p?.members.filter((m) => m.of) ?? [];
+  const peers = [...(p?.peers ?? []), ...[...new Set(others.map((m) => m.of!))].filter((id) => !p?.peers?.some((x) => x.id === id)).map((id) => ({ id, name: id, avatar: undefined }))]
+    .map((x) => ({ ...x, members: others.filter((m) => m.of === x.id) }))
+    .filter((x) => x.members.length > 0);
   const everyone = p?.hasNode ? p.members.find((m) => m.every) : undefined;
   const name = peer?.name ?? w("本机");
   // It opens on what is in it, whole: pressed before that is read, it opens as it comes.
@@ -189,7 +199,7 @@ function PlaceCard({ p, peer, st, groups, grant, open }: { p: RosterPlace | unde
       >
         <div className="flex flex-col gap-1">
           {p && everyone && <DefaultCard who={`default:${everyone.who}`} row={rowOf(everyone.node) ?? EMPTY_LINK_DEFAULT} kinds={AGENTS} groups={groups} write={(next) => grant(p.url, false, [{ who: everyone.who, ...rosterRow(next) }])} />}
-          {p && members.map((m) => <Member key={m.who} p={p} m={m} mods={st.mod} groups={groups} grant={grant} />)}
+          {p && members.map((m) => <Member key={m.who} p={p} name={name} m={m} mods={st.mod} groups={groups} grant={grant} />)}
           {p?.invite && (
             <button type="button" onClick={() => ask("ir:console:people:" + p.url)} className="g-press flex h-[52px] w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm text-ink-3 hover:g-picked hover:text-ink">
               <span className="g-disc grid size-8 shrink-0 place-items-center rounded-full">
@@ -198,6 +208,27 @@ function PlaceCard({ p, peer, st, groups, grant, open }: { p: RosterPlace | unde
               {p.url ? w("添加成员") : w("邀请")}
             </button>
           )}
+          {p && peers.map((x) => (
+            <FoldCard
+              key={x.id}
+              who={`of:${x.id}`}
+              defaultOpen={x.members.some((m) => m.pc || m.node)}
+              bodyClass="pr-1 pb-2 pl-[42px] @max-[600px]:pl-1.5"
+              head={
+                <>
+                  <ServerCorner srv={{ title: x.name, ...(x.avatar ? { face: x.avatar } : {}) }} size={32} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm leading-5">{w("来自 {name} 的成员", { name: x.name })}</span>
+                    <span className="h-[18px] truncate text-[11.5px] text-ink-3">{w("{n} 个", { n: x.members.length })}</span>
+                  </span>
+                </>
+              }
+            >
+              <div className="flex flex-col gap-1">
+                {x.members.map((m) => <Member key={m.who} p={p} name={name} m={m} mods={st.mod} groups={groups} grant={grant} />)}
+              </div>
+            </FoldCard>
+          ))}
         </div>
       </FoldCard>
     </div>

@@ -59,7 +59,8 @@ func TestRosterOfAnIridium(t *testing.T) {
 	const node = "bbbbbbbbbbbbbbbb"
 	rows := map[string]api.MachineMember{node + "/ann": {Who: node + "/ann", Bash: true}}
 	var sent []string
-	name := "" // this computer's there; "": not joined yet
+	name := ""          // this computer's there; "": not joined yet
+	var peers []api.App // the Iridiums linked there
 	mux := http.NewServeMux()
 	json200 := func(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 	mux.HandleFunc("GET /v1/internal/me", func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +72,7 @@ func TestRosterOfAnIridium(t *testing.T) {
 	})
 	mux.HandleFunc("GET /v1/internal/apps", func(w http.ResponseWriter, r *http.Request) {
 		json200(w, api.Apps{
-			Apps:   []api.App{{ID: "other", Name: "desk", Type: api.TypeComputer}, {ID: "pc", Name: name, Type: api.TypeComputer}},
+			Apps:   append([]api.App{{ID: "other", Name: "desk", Type: api.TypeComputer}, {ID: "pc", Name: name, Type: api.TypeComputer}}, peers...),
 			Logins: []api.Login{{App: node, ID: "ann", Name: "Ann", ApprovedAt: 1}, {App: node, ID: "kumo", Name: "kumo", ApprovedAt: 1, Master: true}, {App: node, ID: "late"}, {App: "elsewhere", ID: "x", ApprovedAt: 1}},
 		})
 	})
@@ -95,6 +96,9 @@ func TestRosterOfAnIridium(t *testing.T) {
 		sent = append(sent, r.PathValue("who")+" gone")
 		delete(rows, r.PathValue("who"))
 		json200(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /v1/internal/nodes/far/logins", func(w http.ResponseWriter, r *http.Request) {
+		json200(w, []api.Login{{App: "far", ID: "zoe", Name: "Zoe", ApprovedAt: 1}, {App: "far", ID: "ann2", Name: "Ann F", ApprovedAt: 1, Bound: node + "/ann"}, {App: "far", ID: "claude", ApprovedAt: 1}})
 	})
 	var linked []api.MachineMember // the Link's
 	mux.HandleFunc("GET /v1/internal/machines/link:l1/access", func(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +169,22 @@ func TestRosterOfAnIridium(t *testing.T) {
 	if got, _ := json.Marshal(sent); string(got) != func() string { b, _ := json.Marshal(want); return string(b) }() {
 		t.Fatalf("written: %s", got)
 	}
+	// The people of the Iridiums linked there: asked of one connected, known of one that is not; one
+	// with a row alone is there by it, another's everyone is no one.
+	peers = []api.App{{ID: "far", Name: "Far", Type: "iridium", Online: true}, {ID: "elsewhere", Name: "Else", Type: "iridium"}}
+	rows = map[string]api.MachineMember{"far/zoe": {Who: "far/zoe", Bash: true}, "gone/y": {Who: "gone/y", Bash: true}, "far/*": {Who: "far/*", Bash: true}}
+	p = card()
+	of := map[string]string{}
+	for _, m := range p.Members {
+		of[m.Who] = m.Of + " " + m.As
+	}
+	if len(p.Peers) != 2 || p.Peers[0].Name != "Far" || len(of) != 6 || of[node+"/ann"] != " " || of["far/zoe"] != "far " || of["far/ann2"] != "far "+node+"/ann" || of["elsewhere/x"] != "elsewhere " || of["gone/y"] != "gone " {
+		t.Fatalf("other Iridiums' people: %v %v", p.Peers, of)
+	}
+	if m := p.member("far/zoe"); m.PC == nil || m.Name != "Zoe" {
+		t.Fatalf("one of them given it: %+v", m)
+	}
+	peers, rows = nil, map[string]api.MachineMember{}
 	// There, and its page's login is not shown it.
 	name = "another"
 	if p := u.readPlace(t.Context(), c, c.Servers[0], nil, ownLinks{}, true); p.Waiting || p.Error != "读取失败" {
@@ -189,7 +209,10 @@ func TestRosterOfAnIridium(t *testing.T) {
 	if p := u.readPlace(t.Context(), c, c.Servers[0], &own, links, true); len(p.Members) != 3 || p.Members[0].Node == nil || p.Members[1].Node != nil || p.Members[2].Node == nil {
 		t.Fatalf("a default, one with a row, one with none: %+v", p)
 	}
-	cookie = ""
+	own.cookie, cookie = "in=1", ""
+	if p := u.readPlace(t.Context(), c, c.Servers[0], &own, links, true); p.Error != "未登录" || len(p.Members) != 2 || p.Members[1].Of != "" {
+		t.Fatalf("logged out, linked: %+v", p)
+	}
 	if p := card(); p.Error != "未登录" {
 		t.Fatalf("logged out: %+v", p)
 	}

@@ -168,6 +168,9 @@ func (s *Server) secretOwner(name string) string {
 // secretMaster is who becomes the Master of a credential c stores first: c's login, any login of
 // this node; the host's Master for the host's own entry.
 func (s *Server) secretMaster(c caller) string {
+	if c.member {
+		return s.personID(s.loginFor(c))
+	}
 	if c.Web() {
 		return c.ID()
 	}
@@ -280,7 +283,11 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 		if req.Note != nil {
 			note = strings.TrimSpace(*req.Note)
 		}
-		cf := s.askToStoreSecret(api.Need{Kind: api.NeedSecretSet, Name: name, Note: note, Replace: exists, Asker: c.Name, Session: c.session})
+		n := api.Need{Kind: api.NeedSecretSet, Name: name, Note: note, Replace: exists, Asker: c.Name, Session: c.session}
+		if c.member { // its session is another Iridium's: known by its person
+			n.Origin = c.ID()
+		}
+		cf := s.askToStoreSecret(n)
 		s.logf("server: %s asks a person for the secret %s, need %s", c.Name, name, cf.ID)
 		reply(w, http.StatusAccepted, api.Pending{Need: cf})
 		return

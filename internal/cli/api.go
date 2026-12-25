@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -589,7 +590,8 @@ func (e *env) then(c *apiCall, raw []byte) int {
 		fmt.Fprintf(e.err, "等你决定：%s（%s）\n", p.Need.ID, p.Need.Kind)
 		for {
 			var st api.NeedState
-			if err := e.do("GET", "/v1/internal/needs/"+url.PathEscape(p.Need.ID)+"?wait=60", nil, &st); err != nil {
+			// Raised in another Iridium's settings: it waits there.
+			if err := e.do("GET", cmp.Or(farSettings.FindString(c.path), "/v1/internal/")+"needs/"+url.PathEscape(p.Need.ID)+"?wait=60", nil, &st); err != nil {
 				return e.fail(err)
 			}
 			if st.State == "pending" {
@@ -760,6 +762,9 @@ func (e *env) afterSend(id string, sent api.SendReply, wait bool, before api.Mes
 
 // sessionPath is GET internal/sessions/{id}: --wait waits for its turn to end.
 var sessionPath = regexp.MustCompile(`^/v1/internal/sessions/[^/?]+$`)
+
+// farSettings begins a path in another Iridium's settings (docs/link.md "管对方的设置").
+var farSettings = regexp.MustCompile(`^/v1/internal/nodes/[^/?]+/settings/`)
 
 // follow prints a command line's output (internal/shell/{run}) until it ends: its exit code.
 func (e *env) follow(run string) int {

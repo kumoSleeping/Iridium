@@ -600,10 +600,15 @@ func (w *accessWorld) do(k byte, method, path string, body []byte, ctype string)
 		req.Header.Set(HeaderLogin, w.bot.App.ID)
 	case 'C':
 		req.Header.Set("Authorization", "Bearer "+w.pc.Token)
-	case 'L', 'K', 'R', 'E':
+	case 'L', 'K', 'R', 'E', 'F':
 		peer, login := w.peer, "mio"
 		if k == 'E' { // L, by its page of these settings (nodesettings.go)
 			req.Header.Set(headerSettings, "person")
+		}
+		if k == 'F' { // an agent there in a turn of E
+			req.Header.Set(headerSettings, "agent")
+			req.Header.Set(serverlink.ForHeader, w.l.s.loginID(peer.App.ID, login))
+			login = "agent:peer-session"
 		}
 		if k == 'K' {
 			login = "reader"
@@ -702,7 +707,7 @@ type target struct {
 // requested channel and a channel outside the grant, plus individual agents.
 func (w *accessWorld) targets(k byte, p string, r accessRow) []target {
 	session := strings.HasPrefix(p, "internal/sessions/{id}")
-	if strings.Contains("HMSE", string(k)) {
+	if strings.Contains("HMSEF", string(k)) {
 		t := target{id: w.c, ch: w.c, agent: w.helperC, name: "C"}
 		if session {
 			t.id = w.helperC
@@ -758,7 +763,7 @@ func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) stri
 			if strings.HasPrefix(p, "internal/github/") {
 				return w.l.s.personID(w.l.s.meID())
 			}
-			if strings.Contains("HMSE", string(k)) && method != "PATCH" || method == "DELETE" {
+			if strings.Contains("HMSEF", string(k)) && method != "PATCH" || method == "DELETE" {
 				return ident.AgentOf(w.l.s.self, "nobody") // not to take C's agent, or A's, out
 			}
 			return ident.AgentOf(w.l.s.self, t.agent)
