@@ -52,6 +52,9 @@ func runICUWith(
 		}
 		text += "error: " + rep.Error
 	}
+	if text, err = withVideo(text, rep.VideoBase64); err != nil {
+		return passthrough.Result{}, err
+	}
 	out := passthrough.Result{Text: text}
 	imgB64 := cmp.Or(rep.MarkedBase64, rep.RawBase64)
 	if imgB64 != "" && !req.NoImage {
@@ -66,6 +69,22 @@ func runICUWith(
 		out.Image = "data:" + mime + ";base64," + imgB64
 	}
 	return out, nil
+}
+
+// withVideo puts a recording in a file on this computer and says where after text.
+func withVideo(text, video string) (string, error) {
+	if video == "" {
+		return text, nil
+	}
+	b, err := base64.StdEncoding.DecodeString(video)
+	if err != nil {
+		return "", fmt.Errorf("icu: decode the recording: %w", err)
+	}
+	path, err := cu.SaveRecording(b)
+	if err != nil {
+		return "", fmt.Errorf("icu: save the recording: %w", err)
+	}
+	return strings.TrimSpace(text + "\nvideo: " + path), nil
 }
 
 func normalizeICUComputer(raw string) string {

@@ -57,7 +57,7 @@ type icuCLIOpts struct {
 var cuCommands = map[string]bool{
 	"status": true, "windows": true, "shot": true, "zoom": true,
 	"click": true, "hover": true, "drag": true, "down": true, "move": true, "up": true, "scroll": true,
-	"type": true, "key": true, "display": true,
+	"type": true, "key": true, "display": true, "record": true,
 }
 
 func isICUTarget(arg string) bool {
@@ -183,6 +183,10 @@ func runICUCLIWith(
 			text += "\n"
 		}
 		text += "error: " + rep.Error
+	}
+
+	if text, err = withVideo(text, rep.VideoBase64); err != nil {
+		return err
 	}
 
 	imgB64 := cmp.Or(rep.MarkedBase64, rep.RawBase64)

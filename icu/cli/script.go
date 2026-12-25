@@ -72,6 +72,16 @@ func runScriptCmd(ctx context.Context, eng *cu.Engine, args []string, plain bool
 		return finish(nil, err, plain)
 	}
 	code := finish(res, nil, plain)
+	if eng.Recording() == nil {
+		_, _ = eng.RecordStop() // the script has left it to its end
+	}
+	if film := eng.Recording(); film != nil {
+		path, err := cu.SaveRecording(film.Video)
+		if err != nil {
+			return finish(nil, err, plain)
+		}
+		fmt.Fprintln(os.Stderr, "video:", path)
+	}
 	if res.StoppedReason != "" {
 		return 1
 	}
@@ -148,6 +158,9 @@ func RunScript(ctx context.Context, eng *cu.Engine, r io.Reader, stopNoChange, s
 		// The final step or an interception needs an image. Earlier steps
 		// only need coordinates unless the CLI requested every frame.
 		eng.SetScriptFastMode(!saveAll && i+1 < len(lines), i > 0)
+		if filmed[cmd] {
+			eng.NoteStep(line)
+		}
 		out, err := dispatchAction(ctx, eng, cmd, rest)
 		eng.SetScriptFastMode(false, false)
 		step.ElapsedMS = time.Since(start).Milliseconds()
@@ -199,6 +212,12 @@ func RunScript(ctx context.Context, eng *cu.Engine, r io.Reader, stopNoChange, s
 		res.FinalMarked = path
 	}
 	return res, nil
+}
+
+// filmed are the commands a recording lists: those that do something to be seen in it.
+var filmed = map[string]bool{
+	"click": true, "hover": true, "move": true, "drag": true, "down": true, "up": true,
+	"scroll": true, "pinch": true, "type": true, "key": true,
 }
 
 // splitScriptLine parses a single command line with basic single/double quotes and backslash escapes.

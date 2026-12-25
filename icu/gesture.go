@@ -126,6 +126,7 @@ func (e *Engine) glide(ctx context.Context, in Input, from *FloatPoint, to Float
 	}
 	for _, p := range glidePath(*from, to) {
 		in.Point(p, false)
+		e.showPointer(p, false)
 		if err := sleepCtx(ctx, glideFrame); err != nil {
 			return err
 		}
@@ -134,7 +135,7 @@ func (e *Engine) glide(ctx context.Context, in Input, from *FloatPoint, to Float
 }
 
 // dragTo moves a pressed button along a line, each step a drag event.
-func dragTo(ctx context.Context, in Input, btn Button, from, to FloatPoint) error {
+func (e *Engine) dragTo(ctx context.Context, in Input, btn Button, from, to FloatPoint) error {
 	pts := dragPath(from, to)
 	for i, p := range pts {
 		pause := glideFrame
@@ -147,6 +148,7 @@ func dragTo(ctx context.Context, in Input, btn Button, from, to FloatPoint) erro
 		if err := in.DragMove(p, btn); err != nil {
 			return err
 		}
+		e.showPointer(p, true)
 	}
 	return nil
 }
@@ -169,6 +171,7 @@ func (e *Engine) approach(ctx context.Context, target string, checkGuard, trackD
 		in.Done()
 		return nil, res, disp, win, nil, nil, nil, nil, nil, err
 	}
+	e.showPointer(res.Screen, false)
 	return st, res, disp, win, in, baseThumb, ROIThumbnail(baseImg, &res.PixelPt), track, nil, nil
 }
 
@@ -193,6 +196,7 @@ func (e *Engine) Click(ctx context.Context, target string, p Press) (StepResult,
 	act := buildTargetAction(p.op(), target, res, track)
 	method := "mouse"
 	handled := false
+	e.showPointer(res.Screen, true)
 	if p.Button == ButtonLeft && p.Count == 1 && p.Hold == 0 && len(p.Mods) == 0 {
 		if np, ok := in.(NamedPresser); ok {
 			var m string
@@ -238,6 +242,7 @@ func (e *Engine) Click(ctx context.Context, target string, p Press) (StepResult,
 		}
 	}
 	in.Done()
+	e.showPointer(res.Screen, false)
 	return e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb, roi: roi, at: &res.PixelPt}, act, method)
 }
 
@@ -325,6 +330,7 @@ func (e *Engine) Drag(ctx context.Context, targets []string, p Press) (StepResul
 	if err := in.MouseButton(from.Screen, p.Button, true, 1); err != nil {
 		return StepResult{}, err
 	}
+	e.showPointer(from.Screen, true)
 	last := from.Screen
 	release := func() { _ = in.MouseButton(last, p.Button, false, 1) }
 	if err := sleepCtx(ctx, max(p.Hold, 50*time.Millisecond)); err != nil {
@@ -332,7 +338,7 @@ func (e *Engine) Drag(ctx context.Context, targets []string, p Press) (StepResul
 		return StepResult{}, err
 	}
 	for i, r := range path {
-		if err := dragTo(ctx, in, p.Button, last, r.Screen); err != nil {
+		if err := e.dragTo(ctx, in, p.Button, last, r.Screen); err != nil {
 			release()
 			return StepResult{}, err
 		}
@@ -354,6 +360,7 @@ func (e *Engine) Drag(ctx context.Context, targets []string, p Press) (StepResul
 	if err := in.MouseButton(last, p.Button, false, 1); err != nil {
 		return StepResult{}, err
 	}
+	e.showPointer(last, false)
 	end := path[len(path)-1]
 	method := inputMethodOf(in, "mouse")
 	act := buildTargetAction("drag", targets[0], end, track)
@@ -388,6 +395,7 @@ func (e *Engine) Down(ctx context.Context, target string, p Press) (StepResult, 
 		return StepResult{}, err
 	}
 	e.held = &held{in: in, btn: p.Button, at: res.Screen}
+	e.showPointer(res.Screen, true)
 	if err := sleepCtx(ctx, p.Hold); err != nil {
 		return StepResult{}, err
 	}
@@ -422,7 +430,7 @@ func (e *Engine) dragHeld(ctx context.Context, op, target string, stay time.Dura
 		return *intercepted, nil
 	}
 	if target != "" {
-		if err := dragTo(ctx, h.in, h.btn, h.at, res.Screen); err != nil {
+		if err := e.dragTo(ctx, h.in, h.btn, h.at, res.Screen); err != nil {
 			return StepResult{}, err
 		}
 		h.at = res.Screen
@@ -439,6 +447,7 @@ func (e *Engine) dragHeld(ctx context.Context, op, target string, stay time.Dura
 		if err != nil {
 			return StepResult{}, err
 		}
+		e.showPointer(h.at, false)
 	}
 	act := buildTargetAction(op, cmpTarget(target), res, nil)
 	return e.waitAndCommit(ctx, disp, win, win != nil, st, before{thumb: baseThumb}, act, method)
@@ -455,6 +464,7 @@ func cmpTarget(target string) string {
 // Release lets go, when a script ends, of a button still down and of the app it acted in.
 func (e *Engine) Release() {
 	defer e.endTurn()
+	defer e.liftPointer()
 	if h := e.held; h != nil {
 		e.held = nil
 		h.in.Hold(nil)

@@ -3036,6 +3036,7 @@ export interface CUResult {
   outW?: number /* int */;
   outH?: number /* int */;
   marks?: CUMark[];
+  videoBase64?: string; // the WebM of a recording that ended
   changed?: boolean;
   error?: string;
   hostOs?: string;

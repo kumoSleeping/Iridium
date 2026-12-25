@@ -57,6 +57,8 @@ Commands:
   resolve <target>                        Show resolved coordinates without acting
   run <script.txt|-> [--stop-on-no-change] [--save-all]
                                           Execute a multi-step script in one session (stops on intercept/error)
+  record start | stop                     Film the window last shot, with the pointer (script; 10 min at most):
+                                          stop gives a WebM video and when each command began
   display up [--no-pip] [--hidpi] | status | move <app> | pull <app> | down
                                           Opt-in isolated virtual display + PiP monitor (macOS only)
   version                                 Print version
@@ -216,6 +218,10 @@ func Main(args []string) int {
 		return runScriptCmd(ctx, eng, rest, g.plain)
 	}
 
+	if cmd == "record" {
+		fmt.Fprintln(os.Stderr, "ir cu: record works in a script: ir cu run")
+		return 2
+	}
 	res, err := dispatchAction(ctx, eng, cmd, rest)
 	eng.Release()
 	if err != nil {
@@ -253,6 +259,15 @@ func dispatchAction(ctx context.Context, eng *cu.Engine, cmd string, rest []stri
 
 	case "display":
 		return dispatchDisplay(eng, rest)
+
+	case "record":
+		if len(rest) == 1 && rest[0] == "start" {
+			return eng.RecordStart()
+		}
+		if len(rest) == 1 && rest[0] == "stop" {
+			return eng.RecordStop()
+		}
+		return nil, usageError{"usage: record start | stop, in a script, after a shot"}
 
 	case "shot":
 		fs := newFS("shot")
@@ -444,7 +459,7 @@ func dispatchAction(ctx context.Context, eng *cu.Engine, cmd string, rest []stri
 // scriptCommands are what a line of a script may begin with.
 var scriptCommands = map[string]bool{
 	"help": true, "-h": true, "--help": true, "version": true, "status": true, "windows": true, "display": true,
-	"shot": true, "zoom": true, "resolve": true, "click": true, "hover": true, "move": true, "drag": true,
+	"record": true, "shot": true, "zoom": true, "resolve": true, "click": true, "hover": true, "move": true, "drag": true,
 	"down": true, "up": true, "scroll": true, "pinch": true, "type": true, "key": true,
 }
 

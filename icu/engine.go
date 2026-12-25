@@ -37,7 +37,8 @@ type Options struct {
 	NoOverlay  bool // Skip drawing cursor/last-action markers (uimark boxes still drawn).
 	Force      bool // Skip visual drift checks, never change the input destination.
 	Cursor     Cursor
-	Turns      *Turns // Set where scripts of other sessions run beside this one.
+	Turns      *Turns                  // Set where scripts of other sessions run beside this one.
+	Open       func() (Backend, error) // For what outlives a script, a recording; nil: NewNativeBackend.
 }
 
 // MemorySession holds only the current full-resolution capture and the coordinates
@@ -45,6 +46,7 @@ type Options struct {
 type MemorySession struct {
 	state *FrameState
 	full  image.Image
+	rec   *recorder // the film being made
 }
 
 // SessionSnapshot is a read-only summary of the latest captured target and action
@@ -122,6 +124,8 @@ type Engine struct {
 	now           bool        // tests: a picture right after the action
 	free          func()      // gives up the turn the script has
 	turnOf        turnKey     // the app it is of
+	rec           *recorder   // the film being made, where Memory does not keep it
+	film          *Recording  // and the one made
 
 	// While a script runs, a mark in it means the one in the picture its author
 	// saw: the last before the script, or of a shot or zoom in it. Later steps
@@ -1361,6 +1365,7 @@ func (e *Engine) commitFrame(
 		}
 	}
 	st.Cursor = curOut
+	e.filmFollows(disp, winCopy, st.CursorScr)
 	if render && !e.opts.NoOverlay && markedImg != nil {
 		DrawMarkers(markedImg, curOut, actOut)
 	}

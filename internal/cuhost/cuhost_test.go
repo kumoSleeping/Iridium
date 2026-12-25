@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -579,5 +582,42 @@ func TestStreamStartsDuringScript(t *testing.T) {
 	held.release()
 	if got := within(t, "the script", script); got.err != nil || !got.res.OK {
 		t.Fatalf("script failed: %+v %v", got.res, got.err)
+	}
+}
+
+// A recording goes on between its session's scripts, whatever other sessions do, and comes back
+// with the one that stops it; turned off, Computer Use keeps none.
+func TestRecordingAcrossScripts(t *testing.T) {
+	h := NewWith(func() (cu.Backend, error) { return &appsBackend{}, nil }, func() bool { return true })
+	run := func(as, script string) api.CUResult {
+		t.Helper()
+		got := within(t, script, runScript(t, h, as, script))
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		return got.res
+	}
+	if res := run("a", "shot --window 3\nrecord start"); !res.OK || res.VideoBase64 != "" {
+		t.Fatalf("%+v", res)
+	}
+	if state, _ := h.State(); state != "running" {
+		t.Errorf("while it records: %s", state)
+	}
+	for i := range 12 {
+		run(string(rune('b'+i)), "shot --window 3")
+	}
+	res := run("a", "click 50,50\nrecord stop")
+	video, _ := base64.StdEncoding.DecodeString(res.VideoBase64)
+	if !res.OK || http.DetectContentType(video) != "video/webm" || !strings.Contains(res.Text, " click 50,50") {
+		t.Fatalf("%s: %d bytes", res.Text, len(video))
+	}
+	if state, _ := h.State(); state != "sleeping" {
+		t.Errorf("after it: %s", state)
+	}
+	run("a", "record start")
+	h.SetEnabled(false)
+	h.SetEnabled(true)
+	if res := run("a", "record stop"); res.OK || !strings.Contains(res.Error, "nothing is being recorded") {
+		t.Errorf("after Computer Use was off: %+v", res)
 	}
 }

@@ -175,6 +175,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		SessionDir: sessDir,
 		NoZones:    args.NoZones,
 		Force:      args.Force,
+		Open:       open,
 	})
 	if err != nil {
 		return errResponse(err)
@@ -186,6 +187,13 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	}
 
 	text := run.Text()
+	if film := eng.Recording(); film != nil {
+		path, err := icu.SaveRecording(film.Video)
+		if err != nil {
+			return errResponse(err)
+		}
+		text += "\nvideo: " + path
+	}
 	var content []object
 	if text != "" {
 		content = append(content, object{"type": "text", "text": text})

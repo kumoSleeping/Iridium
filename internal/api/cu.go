@@ -45,6 +45,7 @@ type CUResult struct {
 	OutW         int      `json:"outW,omitempty"`
 	OutH         int      `json:"outH,omitempty"`
 	Marks        []CUMark `json:"marks,omitempty"`
+	VideoBase64  string   `json:"videoBase64,omitempty"` // the WebM of a recording that ended
 	Changed      *bool    `json:"changed,omitempty"`
 	Error        string   `json:"error,omitempty"`
 	HostOS       string   `json:"hostOs,omitempty"`

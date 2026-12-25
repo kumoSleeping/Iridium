@@ -244,7 +244,7 @@ func (h *Host) Sleep() {
 		h.idleTimer.Stop()
 		h.idleTimer = nil
 	}
-	h.recent = nil
+	h.dropLocked()
 	h.winPixels = nil
 	if len(h.running) == 0 {
 		h.lastTarget = ""
@@ -270,7 +270,7 @@ func (h *Host) State() (string, string) {
 	}
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
-	if len(h.running) > 0 || len(h.producers) > 0 {
+	if len(h.running) > 0 || len(h.producers) > 0 || h.recordingLocked() {
 		return "running", h.lastTarget
 	}
 	return "sleeping", ""
@@ -325,13 +325,28 @@ func (h *Host) armIdleLocked() {
 	}
 	h.idleTimer = time.AfterFunc(dur, func() {
 		h.stateMu.Lock()
-		if len(h.running) == 0 && len(h.producers) == 0 {
-			h.recent = nil
+		h.idleTimer = nil
+		if h.recordingLocked() {
+			h.armIdleLocked()
+		} else if len(h.running) == 0 && len(h.producers) == 0 {
+			h.dropLocked()
 			h.lastTarget = ""
 		}
-		h.idleTimer = nil
 		h.stateMu.Unlock()
 	})
+}
+
+// dropLocked forgets the sessions kept, and ends their recordings.
+func (h *Host) dropLocked() {
+	for i := range h.recent {
+		h.recent[i].mem.Close()
+	}
+	h.recent = nil
+}
+
+// recordingLocked reports whether a session between two scripts is being recorded.
+func (h *Host) recordingLocked() bool {
+	return slices.ContainsFunc(h.recent, func(s sessionEntry) bool { return s.mem.Recording() })
 }
 
 func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
@@ -366,16 +381,22 @@ func (h *Host) finishSession(session sessionEntry, target string) {
 	if h.enabled.Load() {
 		if size := session.mem.ImageBytes(); size > 0 {
 			h.recent = slices.Insert(h.recent, 0, session)
-			for i := 1; i < len(h.recent); i++ {
-				size += h.recent[i].mem.ImageBytes()
-				if i == maxSessions || size > maxBytes {
-					h.recent = slices.Delete(h.recent, i, len(h.recent))
-					break
+			// The latest stay, and those being recorded.
+			n := 1
+			older := slices.DeleteFunc(h.recent[1:], func(s sessionEntry) bool {
+				b := s.mem.ImageBytes()
+				if s.mem.Recording() || n < maxSessions && size+b <= maxBytes {
+					n, size = n+1, size+b
+					return false
 				}
-			}
+				s.mem.Close()
+				return true
+			})
+			h.recent = h.recent[:1+len(older)]
 		}
 	} else {
-		h.recent = nil
+		session.mem.Close()
+		h.dropLocked()
 	}
 	h.armIdleLocked()
 }
@@ -470,7 +491,7 @@ func (h *Host) Run(ctx context.Context, key [sha256.Size]byte, dir string, req a
 		Memory: &session.mem, SessionDir: dir, Format: req.Format,
 		MaxWidth: req.MaxWidth, Quality: req.Quality, KeepRaw: req.Raw,
 		NoZones: req.NoZones, NoOverlay: req.NoOverlay, Force: req.Force,
-		Cursor: cursor(key, req.By), Turns: &h.turns,
+		Cursor: cursor(key, req.By), Turns: &h.turns, Open: h.open,
 	})
 	if err != nil {
 		return api.CUResult{}, err
@@ -509,6 +530,9 @@ func (h *Host) Run(ctx context.Context, key [sha256.Size]byte, dir string, req a
 				out.ActionHasPt = true
 			}
 		}
+	}
+	if film := eng.Recording(); film != nil {
+		out.VideoBase64 = base64.StdEncoding.EncodeToString(film.Video)
 	}
 	frame := eng.Frame()
 	if len(frame.Marked) != 0 {
