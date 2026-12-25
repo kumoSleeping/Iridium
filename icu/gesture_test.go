@@ -25,6 +25,7 @@ func gestureEngine(t *testing.T, presser bool) (*Engine, *fakeWindowBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	eng.now = true
 	if _, err := eng.ShotWindow(context.Background(), "Zen"); err != nil {
 		t.Fatal(err)
 	}
@@ -32,35 +33,33 @@ func gestureEngine(t *testing.T, presser bool) (*Engine, *fakeWindowBackend) {
 	return eng, fb
 }
 
-var quick = WaitSpec{Until: WaitFixed}
-
 func near(a, b FloatPoint) bool { return math.Hypot(a.X-b.X, a.Y-b.Y) < 1 }
 
 func TestClickPressesThroughAccessibility(t *testing.T) {
 	eng, fb := gestureEngine(t, true)
 	ctx := context.Background()
-	res, err := eng.Click(ctx, "%200,200", Press{}, quick)
+	res, err := eng.Click(ctx, "%200,200", Press{})
 	if err != nil || res.InputMethod != "ax_press" || !slices.Equal(fb.events, []string{"move", "ax_press"}) {
 		t.Fatalf("plain click: method=%q events=%v err=%v", res.InputMethod, fb.events, err)
 	}
 	// A press the tree cannot give goes as mouse events.
 	fb.events = nil
-	res, err = eng.Click(ctx, "%800,800", Press{Button: ButtonRight}, quick)
+	res, err = eng.Click(ctx, "%800,800", Press{Button: ButtonRight})
 	if err != nil || res.InputMethod != "mouse" || !slices.Equal(fb.events, []string{"move", "right", "right"}) {
 		t.Fatalf("right click: method=%q events=%v err=%v", res.InputMethod, fb.events, err)
 	}
 	fb.events = nil
-	if _, err = eng.Click(ctx, "%200,200", Press{Mods: []Modifier{ModMeta}}, quick); err != nil || !slices.Equal(fb.mods, []Modifier{ModMeta}) || slices.Contains(fb.events, "ax_press") {
+	if _, err = eng.Click(ctx, "%200,200", Press{Mods: []Modifier{ModMeta}}); err != nil || !slices.Equal(fb.mods, []Modifier{ModMeta}) || slices.Contains(fb.events, "ax_press") {
 		t.Fatalf("cmd-click: mods=%v events=%v err=%v", fb.mods, fb.events, err)
 	}
-	if _, err = eng.Click(ctx, "%200,200", Press{Count: 2, Hold: time.Second}, quick); err == nil {
+	if _, err = eng.Click(ctx, "%200,200", Press{Count: 2, Hold: time.Second}); err == nil {
 		t.Fatal("double click with hold accepted")
 	}
 }
 
 func TestDragPassesEveryPoint(t *testing.T) {
 	eng, fb := gestureEngine(t, false)
-	res, err := eng.Drag(context.Background(), []string{"%100,100", "%500,100", "%500,800"}, Press{}, quick)
+	res, err := eng.Drag(context.Background(), []string{"%100,100", "%500,100", "%500,800"}, Press{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,26 +75,26 @@ func TestDragPassesEveryPoint(t *testing.T) {
 func TestDownMoveUpAndRelease(t *testing.T) {
 	eng, fb := gestureEngine(t, false)
 	ctx := context.Background()
-	if _, err := eng.Up(ctx, "", quick); err == nil {
+	if _, err := eng.Up(ctx, ""); err == nil {
 		t.Fatal("up with no button down")
 	}
-	if _, err := eng.Down(ctx, "%100,100", Press{Mods: []Modifier{ModAlt}}, quick); err != nil {
+	if _, err := eng.Down(ctx, "%100,100", Press{Mods: []Modifier{ModAlt}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Click(ctx, "%300,300", Press{}, quick); err == nil {
+	if _, err := eng.Click(ctx, "%300,300", Press{}); err == nil {
 		t.Fatal("click while a button is down")
 	}
-	if _, err := eng.Move(ctx, "%500,500", quick); err != nil {
+	if _, err := eng.Move(ctx, "%500,500", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Up(ctx, "", quick); err != nil || fb.events[len(fb.events)-1] != "left" || !near(fb.cursor, FloatPoint{X: 400, Y: 250}) {
+	if _, err := eng.Up(ctx, ""); err != nil || fb.events[len(fb.events)-1] != "left" || !near(fb.cursor, FloatPoint{X: 400, Y: 250}) {
 		t.Fatalf("up: cursor=%v events=%v err=%v", fb.cursor, fb.events, err)
 	}
-	if _, err := eng.Up(ctx, "", quick); err == nil {
+	if _, err := eng.Up(ctx, ""); err == nil {
 		t.Fatal("button still held after up")
 	}
 	// A script that ends with the button down lets it go.
-	if _, err := eng.Down(ctx, "%100,100", Press{}, quick); err != nil {
+	if _, err := eng.Down(ctx, "%100,100", Press{}); err != nil {
 		t.Fatal(err)
 	}
 	fb.events = nil
@@ -103,7 +102,7 @@ func TestDownMoveUpAndRelease(t *testing.T) {
 	if !slices.Equal(fb.events, []string{"left"}) {
 		t.Fatalf("release: events=%v", fb.events)
 	}
-	if _, err := eng.Up(ctx, "", quick); err == nil {
+	if _, err := eng.Up(ctx, ""); err == nil {
 		t.Fatal("button still held after release")
 	}
 }
@@ -160,22 +159,22 @@ func TestTransparentChannelRouting(t *testing.T) {
 	if _, err := eng.ShotWindow(ctx, "TestApp"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := eng.Click(ctx, "%500,500", Press{}, quick); err != nil || res.InputMethod != "uia_invoke" {
+	if res, err := eng.Click(ctx, "%500,500", Press{}); err != nil || res.InputMethod != "uia_invoke" {
 		t.Fatalf("left click routing: method=%q err=%v", res.InputMethod, err)
 	}
-	if res, err := eng.Click(ctx, "%500,500", Press{Button: ButtonRight}, quick); err != nil || res.InputMethod != "ax_menu" {
+	if res, err := eng.Click(ctx, "%500,500", Press{Button: ButtonRight}); err != nil || res.InputMethod != "ax_menu" {
 		t.Fatalf("right click routing: method=%q err=%v", res.InputMethod, err)
 	}
-	if res, err := eng.Type(ctx, "hello", false, quick); err != nil || res.InputMethod != "atspi_text" {
+	if res, err := eng.Type(ctx, "hello", false); err != nil || res.InputMethod != "atspi_text" {
 		t.Fatalf("type routing: method=%q err=%v", res.InputMethod, err)
 	}
-	if res, err := eng.Key(ctx, "cmd+v", quick); err != nil || res.InputMethod != "ax_value" {
+	if res, err := eng.Key(ctx, "cmd+v"); err != nil || res.InputMethod != "ax_value" {
 		t.Fatalf("key routing: method=%q err=%v", res.InputMethod, err)
 	}
-	if res, err := eng.Scroll(ctx, "%500,500", 0, -3, quick); err != nil || res.InputMethod != "uia_scroll" {
+	if res, err := eng.Scroll(ctx, "%500,500", 0, -3); err != nil || res.InputMethod != "uia_scroll" {
 		t.Fatalf("scroll routing: method=%q err=%v", res.InputMethod, err)
 	}
-	if res, err := eng.Hover(ctx, "%400,400", quick); err != nil || res.InputMethod != "mpx_xtest" {
+	if res, err := eng.Hover(ctx, "%400,400"); err != nil || res.InputMethod != "mpx_xtest" {
 		t.Fatalf("hover method report: method=%q err=%v", res.InputMethod, err)
 	}
 }
@@ -223,10 +222,10 @@ func TestUnreadSelectAllIsKept(t *testing.T) {
 		}
 	}
 	shot := func(e *Engine) (StepResult, error) { return e.ShotWindow(ctx, "TestApp") }
-	typed := func(e *Engine) (StepResult, error) { return e.Type(ctx, "x", false, quick) }
+	typed := func(e *Engine) (StepResult, error) { return e.Type(ctx, "x", false) }
 	step(shot)
 	b.unread = true
-	step(func(e *Engine) (StepResult, error) { return e.Key(ctx, "cmd+a", quick) })
+	step(func(e *Engine) (StepResult, error) { return e.Key(ctx, "cmd+a") })
 	b.unread = false
 	step(shot)
 	step(typed)

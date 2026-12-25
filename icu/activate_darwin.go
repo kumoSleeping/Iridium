@@ -4,6 +4,7 @@ package icu
 
 import (
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
@@ -101,4 +102,55 @@ func giveFront(pid int32) {
 	name := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), "AXFrontmost")
 	yes := objc.ID(objc.GetClass("NSNumber")).Send(objc.RegisterName("numberWithBool:"), true)
 	vapi.axSetAttr(app, uintptr(name), uintptr(yes))
+}
+
+// windowsAbove are the windows in front of the one, front first; none when it is not on the
+// screen.
+func (b *darwinBackend) windowsAbove(id uint32) []Window {
+	wins, err := b.Windows()
+	if err != nil {
+		return nil
+	}
+	i := slices.IndexFunc(wins, func(w Window) bool { return w.ID == id })
+	return wins[:max(i, 0)]
+}
+
+// KeepOrder puts back in front the windows its own did come before by itself. An app that
+// takes itself for active may bring its window forward (Zen, at Enter in the address bar):
+// WindowServer puts it right behind the front app's window, and before everything when the
+// front app has just closed its own (kumo's Mac, 2026-12-25). The front app is then still
+// another, so frontPID tells nothing. With the window's app in front, the person went there.
+func (b *darwinInput) KeepOrder() {
+	if len(b.above) == 0 || frontPID() == b.window.PID {
+		return
+	}
+	now, err := b.Windows()
+	if err != nil {
+		return
+	}
+	back := passed(b.above, now, b.window)
+	for _, w := range slices.Backward(back) {
+		b.raise(w)
+	}
+	if len(back) > 0 {
+		b.raises++
+		if b.raises >= 3 {
+			b.above = nil // it will not be held; no tug of war on the person's screen
+		}
+	}
+}
+
+// raise brings a window forward through accessibility, its app not activated: before all
+// when its app is in front or the front app shows no window, else behind the front one's.
+func (b *darwinInput) raise(w Window) {
+	in := *b
+	in.window = w
+	s := in.openAXSession()
+	if s == nil {
+		return
+	}
+	defer s.close()
+	if s.targetWin != 0 {
+		s.perform(s.targetWin, "AXRaise")
+	}
 }

@@ -44,17 +44,16 @@ Commands:
   shot [--display 0|--vdisplay|--window <id|app>]
                                           Capture screen, virtual display (macOS), or window & mark
   zoom <A..F|target> [--size 640]         1:1 hi-res crop of a zone (8% overlap) or target
-  click <target> [--right|--middle|--double] [--mods cmd+shift] [--hold <s>] [--until change|fixed] [--wait 0.5|2|5|10]
-  hover <target> [--until change|fixed] [--wait 0.5|2|5|10]
-  drag <from> [<via>...] <to> [--right|--middle] [--mods ..] [--hold <s>] [--until change|fixed] [--wait 0.5|2|5|10]
+  click <target> [--right|--middle|--double] [--mods cmd+shift] [--hold <s>]
+  hover <target>
+  drag <from> [<via>...] <to> [--right|--middle] [--mods ..] [--hold <s>]
   down <target> [--right|--middle] [--mods ..] [--hold <s>]   Press and keep the button down (script)
-  move <target>                           Drag the button that is down there (hover if none)
+  move <target> [--hold <s>]              Drag the button that is down there and stay (hover if none)
   up [target]                             Release it, at target when given
-  scroll [target] <dy> | [target] --dy <ticks> [--dx <ticks>] [--until change|fixed] [--wait 0.5|2|5|10]
-  pinch [target] --delta <steps> [--until change|fixed] [--wait 0.5|2|5|10]
-  type <text> [--paste] [--until change|fixed] [--wait 0.5|2|5|10]
-  key <combo> [--until change|fixed] [--wait 0.5|2|5|10]
-  wait [--until change|fixed] [--wait 0.5|2|5|10]
+  scroll [target] <dy> | [target] --dy <ticks> [--dx <ticks>]
+  pinch [target] --delta <steps>
+  type <text> [--paste]
+  key <combo>
   resolve <target>                        Show resolved coordinates without acting
   run <script.txt|-> [--stop-on-no-change] [--save-all]
                                           Execute a multi-step script in one session (stops on intercept/error)
@@ -81,13 +80,13 @@ Clicking, Scrolling & Input Guide:
       ir cu click E12:top-right           Click corner/edge anchor inside E12
       ir cu click E12+24,-6               Click pixel offset (dx,dy) from E12 center
   - Hover:
-      ir cu hover E12 --wait 0.5          Tooltip or hover menu without clicking; on macOS an app
+      ir cu hover E12                     Tooltip or hover menu without clicking; on macOS an app
                                           in the background mostly shows neither
   - Drags and multi-step gestures (one script runs in one go; a button still down at its end is released):
       ir cu drag E3 B7                    Press at E3, drag to B7, release
       ir cu drag A2 C4 F9 --hold 0.5      Press at A2, hold 0.5 s, pass C4, release at F9
       ir cu drag @200,300 @600,300 --mods alt
-      down E3 / move C4 / wait --wait 2 / move F9 / up      Step by step, as script lines
+      down E3 / move C4 --hold 2 / move F9 / up             Step by step, as script lines
   - Scrolling (negative = scroll down, positive = scroll up):
       ir cu scroll E -5                   Scroll down 5 ticks at center of zone E
       ir cu scroll E 8                    Scroll up 8 ticks at center of zone E
@@ -97,9 +96,9 @@ Clicking, Scrolling & Input Guide:
   - Typing & Shortcuts:
       ir cu click E5 && ir cu type "hello"  Focus field then type (--paste replaces the X11 clipboard)
       ir cu key mod+l / mod+a / enter / esc (mod = cmd on macOS, ctrl on Windows/Linux)
-  - Waiting (caps single-step wait at 10s):
-      --until change (default: returns early once UI updates & settles) | --until fixed (full sleep)
-      --wait 0.5 | 2 | 5 | 10             Allowed seconds (click/key default 2; hover/scroll/type default 0.5)
+  - No waiting: every action returns once the window has come to rest, a page once it is there.
+    settled: at rest. no_change: nothing answered. still_moving: something there never rests.
+    still_loading: the page is not there yet; shot goes on to it.
   - Auto-Safety & Drift Tracking:
       Clicks on marks track small visual shifts. Take a fresh screenshot after a window change.
       In a script a mark means the one in the picture last returned (or of a shot or zoom in the
@@ -296,17 +295,11 @@ func dispatchAction(ctx context.Context, eng *cu.Engine, cmd string, rest []stri
 		fs := newFS("click")
 		pf := pressFlags(fs)
 		double := fs.Bool("double", false, "double click")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 2, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, pressBools("double"))); err != nil {
 			return nil, usageError{err.Error()}
 		}
 		if fs.NArg() != 1 {
-			return nil, usageError{"usage: ir cu click <target> [--right|--middle|--double] [--mods cmd+shift] [--hold <s>] [--until change|fixed] [--wait 0.5|2|5|10]"}
-		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
+			return nil, usageError{"usage: ir cu click <target> [--right|--middle|--double] [--mods cmd+shift] [--hold <s>]"}
 		}
 		p, err := pf.press()
 		if err != nil {
@@ -315,80 +308,68 @@ func dispatchAction(ctx context.Context, eng *cu.Engine, cmd string, rest []stri
 		if *double {
 			p.Count = 2
 		}
-		return eng.Click(ctx, fs.Arg(0), p, spec)
+		return eng.Click(ctx, fs.Arg(0), p)
 
-	case "hover", "move":
+	case "hover":
 		fs := newFS(cmd)
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 0.5, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return nil, usageError{err.Error()}
 		}
 		if fs.NArg() != 1 {
-			return nil, usageError{"usage: ir cu " + cmd + " <target> [--until change|fixed] [--wait 0.5|2|5|10]"}
+			return nil, usageError{"usage: ir cu hover <target>"}
 		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
+		return eng.Hover(ctx, fs.Arg(0))
+
+	case "move":
+		fs := newFS(cmd)
+		hold := fs.Float64("hold", 0, "seconds the button stays at target")
+		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
+			return nil, usageError{err.Error()}
+		}
+		if fs.NArg() != 1 {
+			return nil, usageError{"usage: ir cu move <target> [--hold <s>]"}
+		}
+		stay, err := holdFor(*hold)
 		if err != nil {
 			return nil, usageError{"ir cu: " + err.Error()}
 		}
-		if cmd == "move" {
-			return eng.Move(ctx, fs.Arg(0), spec)
-		}
-		return eng.Hover(ctx, fs.Arg(0), spec)
+		return eng.Move(ctx, fs.Arg(0), stay)
 
 	case "drag", "down":
 		fs := newFS(cmd)
 		pf := pressFlags(fs)
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		def := 2.0
-		if cmd == "down" {
-			def = 0.5
-		}
-		waitSec := fs.Float64("wait", def, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, pressBools())); err != nil {
 			return nil, usageError{err.Error()}
 		}
 		if cmd == "drag" && fs.NArg() < 2 || cmd == "down" && fs.NArg() != 1 {
 			if cmd == "down" {
-				return nil, usageError{"usage: ir cu down <target> [--right|--middle] [--mods cmd+shift] [--hold <s>] [--until change|fixed] [--wait 0.5|2|5|10]"}
+				return nil, usageError{"usage: ir cu down <target> [--right|--middle] [--mods cmd+shift] [--hold <s>]"}
 			}
-			return nil, usageError{"usage: ir cu drag <from> [<via>...] <to> [--right|--middle] [--mods cmd+shift] [--hold <s>] [--until change|fixed] [--wait 0.5|2|5|10]"}
-		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
+			return nil, usageError{"usage: ir cu drag <from> [<via>...] <to> [--right|--middle] [--mods cmd+shift] [--hold <s>]"}
 		}
 		p, err := pf.press()
 		if err != nil {
 			return nil, usageError{"ir cu: " + err.Error()}
 		}
 		if cmd == "down" {
-			return eng.Down(ctx, fs.Arg(0), p, spec)
+			return eng.Down(ctx, fs.Arg(0), p)
 		}
-		return eng.Drag(ctx, fs.Args(), p, spec)
+		return eng.Drag(ctx, fs.Args(), p)
 
 	case "up":
 		fs := newFS("up")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 2, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return nil, usageError{err.Error()}
 		}
 		if fs.NArg() > 1 {
-			return nil, usageError{"usage: ir cu up [target] [--until change|fixed] [--wait 0.5|2|5|10]"}
+			return nil, usageError{"usage: ir cu up [target]"}
 		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
-		}
-		return eng.Up(ctx, fs.Arg(0), spec)
+		return eng.Up(ctx, fs.Arg(0))
 
 	case "scroll":
 		fs := newFS("scroll")
 		dx := fs.Int("dx", 0, "horizontal ticks")
 		dy := fs.Int("dy", 0, "vertical ticks (negative = down, positive = up)")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 0.5, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return nil, usageError{err.Error()}
 		}
@@ -415,19 +396,13 @@ func dispatchAction(ctx context.Context, eng *cu.Engine, cmd string, rest []stri
 				*dy = v
 			}
 		default:
-			return nil, usageError{"usage: ir cu scroll [target] <dy> | [target] --dy <ticks> [--dx <ticks>] [--until change|fixed] [--wait 0.5|2|5|10]"}
+			return nil, usageError{"usage: ir cu scroll [target] <dy> | [target] --dy <ticks> [--dx <ticks>]"}
 		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
-		}
-		return eng.Scroll(ctx, target, *dx, *dy, spec)
+		return eng.Scroll(ctx, target, *dx, *dy)
 
 	case "pinch":
 		fs := newFS("pinch")
 		delta := fs.Int("delta", 0, "zoom steps (positive = zoom in, negative = zoom out)")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 2, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return nil, usageError{err.Error()}
 		}
@@ -435,64 +410,42 @@ func dispatchAction(ctx context.Context, eng *cu.Engine, cmd string, rest []stri
 		if fs.NArg() == 1 {
 			target = fs.Arg(0)
 		} else if fs.NArg() > 1 {
-			return nil, usageError{"usage: ir cu pinch [target] --delta <steps> [--until change|fixed] [--wait 0.5|2|5|10]"}
+			return nil, usageError{"usage: ir cu pinch [target] --delta <steps>"}
 		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
-		}
-		return eng.Pinch(ctx, target, *delta, spec)
+		return eng.Pinch(ctx, target, *delta)
 
 	case "type":
 		fs := newFS("type")
 		paste := fs.Bool("paste", false, "force clipboard paste")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 0.5, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, map[string]bool{"paste": true})); err != nil {
 			return nil, usageError{err.Error()}
 		}
 		if fs.NArg() < 1 {
-			return nil, usageError{"usage: ir cu type <text> [--paste] [--until change|fixed] [--wait 0.5|2|5|10]"}
-		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
+			return nil, usageError{"usage: ir cu type <text> [--paste]"}
 		}
 		text := strings.Join(fs.Args(), " ")
-		return eng.Type(ctx, text, *paste, spec)
+		return eng.Type(ctx, text, *paste)
 
 	case "key":
 		fs := newFS("key")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 2, "wait seconds: 0.5, 2, 5, or 10")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return nil, usageError{err.Error()}
 		}
 		if fs.NArg() != 1 {
-			return nil, usageError{"usage: ir cu key <combo> [--until change|fixed] [--wait 0.5|2|5|10]"}
+			return nil, usageError{"usage: ir cu key <combo>"}
 		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
-		}
-		return eng.Key(ctx, fs.Arg(0), spec)
-
-	case "wait":
-		fs := newFS("wait")
-		until := fs.String("until", "change", "wait mode: change or fixed")
-		waitSec := fs.Float64("wait", 2, "wait seconds: 0.5, 2, 5, or 10")
-		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
-			return nil, usageError{err.Error()}
-		}
-		spec, err := cu.ValidateWait(*until, *waitSec)
-		if err != nil {
-			return nil, usageError{"ir cu: " + err.Error()}
-		}
-		return eng.Wait(ctx, spec)
+		return eng.Key(ctx, fs.Arg(0))
 
 	default:
 		return nil, usageError{fmt.Sprintf("ir cu: unknown command %q\n\n%s", cmd, usage)}
 	}
+}
+
+// scriptCommands are what a line of a script may begin with.
+var scriptCommands = map[string]bool{
+	"help": true, "-h": true, "--help": true, "version": true, "status": true, "windows": true, "display": true,
+	"shot": true, "zoom": true, "resolve": true, "click": true, "hover": true, "move": true, "drag": true,
+	"down": true, "up": true, "scroll": true, "pinch": true, "type": true, "key": true,
 }
 
 type pressOpts struct {
@@ -545,11 +498,15 @@ func (o pressOpts) press() (cu.Press, error) {
 		return p, err
 	}
 	p.Mods = mods
-	if !(*o.hold >= 0 && *o.hold <= cu.MaxHold.Seconds()) {
-		return p, fmt.Errorf("--hold must be 0..%g seconds", cu.MaxHold.Seconds())
+	p.Hold, err = holdFor(*o.hold)
+	return p, err
+}
+
+func holdFor(seconds float64) (time.Duration, error) {
+	if !(seconds >= 0 && seconds <= cu.MaxHold.Seconds()) {
+		return 0, fmt.Errorf("--hold must be 0..%g seconds", cu.MaxHold.Seconds())
 	}
-	p.Hold = time.Duration(*o.hold * float64(time.Second))
-	return p, nil
+	return time.Duration(seconds * float64(time.Second)), nil
 }
 
 func newFS(name string) *flag.FlagSet {
@@ -617,7 +574,7 @@ func parseGlobals(args []string) (globalOpts, string, []string, error) {
 }
 
 // reorderFlags moves flags appearing after positional args to the front so callers
-// can write either `ir cu click --wait 5 12` or `ir cu click 12 --wait 5`.
+// can write either `ir cu click --hold 1 12` or `ir cu click 12 --hold 1`.
 func reorderFlags(args []string, boolFlags map[string]bool) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {

@@ -18,7 +18,7 @@ func TestRunICUNativeScriptAndImage(t *testing.T) {
 		passthrough.Request{
 			Op:       passthrough.ToolICU,
 			Computer: "host@Alpha",
-			Script:   "shot --window Safari\nclick B2 --wait 0.5",
+			Script:   "shot --window Safari\nclick B2",
 			Session:  "web",
 			NoZones:  true,
 			Force:    true,
@@ -27,7 +27,7 @@ func TestRunICUNativeScriptAndImage(t *testing.T) {
 			got = in
 			return api.CUResult{
 				OK:           true,
-				Text:         "completed=2/2\n1. shot --window Safari marks=90\n2. click B2 --wait 0.5 changed=true(settled)",
+				Text:         "completed=2/2\n1. shot --window Safari marks=90\n2. click B2 changed=true(settled)",
 				MarkedBase64: webpB64,
 				MIME:         "image/webp",
 				OutW:         1600,

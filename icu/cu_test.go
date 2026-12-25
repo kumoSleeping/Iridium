@@ -112,25 +112,6 @@ func TestResolveTarget(t *testing.T) {
 	}
 }
 
-func TestValidateWait(t *testing.T) {
-	for _, s := range []float64{0.5, 2, 5, 10} {
-		if _, err := ValidateWait("change", s); err != nil {
-			t.Fatalf("expected %g to be valid: %v", s, err)
-		}
-		if _, err := ValidateWait("fixed", s); err != nil {
-			t.Fatalf("expected fixed %g to be valid: %v", s, err)
-		}
-	}
-	for _, bad := range []float64{0, 1, 3, 15, 60} {
-		if _, err := ValidateWait("change", bad); err == nil {
-			t.Fatalf("expected %g to be rejected", bad)
-		}
-	}
-	if _, err := ValidateWait("forever", 2); err == nil {
-		t.Fatal("expected invalid until mode to be rejected")
-	}
-}
-
 func TestParseKeyCombo(t *testing.T) {
 	mods, key, err := parseKeyComboForOS("mod+shift+p", "darwin")
 	if err != nil || key != "p" || len(mods) != 2 || mods[0] != ModMeta || mods[1] != ModShift {
@@ -346,7 +327,7 @@ func TestEngineShotClickZoomWait(t *testing.T) {
 	}
 
 	// Click midpoint between marks 1 and 2; screen changes from light to dark and settles quickly.
-	clickRes, err := eng.Click(ctx, "1-2", Press{}, WaitSpec{Until: WaitChange, Seconds: 10})
+	clickRes, err := eng.Click(ctx, "1-2", Press{})
 	if err != nil {
 		t.Fatalf("Click 1-2: %v", err)
 	}
@@ -395,7 +376,7 @@ func TestScreenTargetChangeAndSessionPointer(t *testing.T) {
 	if _, err := eng.Shot(ctx, 0); err != nil {
 		t.Fatalf("Shot: %v", err)
 	}
-	res, err := eng.Click(ctx, "1", Press{}, WaitSpec{Until: WaitChange, Seconds: 2})
+	res, err := eng.Click(ctx, "1", Press{})
 	if err != nil {
 		t.Fatalf("Click: %v", err)
 	}
@@ -422,7 +403,8 @@ func TestScreenTargetChangeAndSessionPointer(t *testing.T) {
 		t.Fatalf("Shot: %v", err)
 	}
 	// Same app still on top even though pixels changed wildly -> MUST allow in-app click.
-	resSame, err := engWin.Click(ctx, "1", Press{}, WaitSpec{Until: WaitFixed})
+	engWin.now = true
+	resSame, err := engWin.Click(ctx, "1", Press{})
 	if err != nil {
 		t.Fatalf("in-app click: %v", err)
 	}
@@ -435,7 +417,7 @@ func TestScreenTargetChangeAndSessionPointer(t *testing.T) {
 		{ID: 10, PID: 100, App: "Iridium", OriginX: 0, OriginY: 0, LogicalW: 400, LogicalH: 250},
 	}
 	evBefore := len(fbWin.events)
-	resCross, err := engWin.Click(ctx, "1", Press{}, WaitSpec{Until: WaitChange, Seconds: 2})
+	resCross, err := engWin.Click(ctx, "1", Press{})
 	if err != nil {
 		t.Fatalf("cross-app click: %v", err)
 	}
@@ -511,7 +493,8 @@ func TestVisualRetargetOnScrollDrift(t *testing.T) {
 	if err != nil || shot.MarksCount == 0 {
 		t.Fatalf("Shot failed: count=%d err=%v", shot.MarksCount, err)
 	}
-	res, err := eng.Click(ctx, "1", Press{}, WaitSpec{Until: WaitFixed})
+	eng.now = true
+	res, err := eng.Click(ctx, "1", Press{})
 	if err != nil {
 		t.Fatalf("Click: %v", err)
 	}
@@ -542,7 +525,7 @@ func TestVisualRetargetOnScrollDrift(t *testing.T) {
 	if _, err := engGone.Shot(ctx, 0); err != nil {
 		t.Fatalf("Shot: %v", err)
 	}
-	resGone, err := engGone.Click(ctx, "1", Press{}, WaitSpec{Until: WaitChange, Seconds: 2})
+	resGone, err := engGone.Click(ctx, "1", Press{})
 	if err != nil {
 		t.Fatalf("Click gone: %v", err)
 	}
@@ -624,7 +607,8 @@ func TestZonedMarkingZoomAndDirectWindowClick(t *testing.T) {
 	}
 
 	// Direct main-display click after ShotWindow must succeed without forcing a virtual display.
-	cres, err := eng.Click(ctx, "E1", Press{}, WaitSpec{Until: WaitFixed})
+	eng.now = true
+	cres, err := eng.Click(ctx, "E1", Press{})
 	if err != nil {
 		t.Fatalf("direct main-display window click should succeed: %v", err)
 	}
@@ -657,17 +641,12 @@ func TestFovealROIDetectsSmallLocalChange(t *testing.T) {
 	roiPt := Point{X: 600, Y: 400}
 	baseROI := ROIThumbnail(f1, &roiPt)
 
-	frames := []image.Image{f2, f2, f2, f2}
-	idx := 0
-	res, err := WaitForScreenROI(context.Background(), func(context.Context) (image.Image, error) {
-		img := frames[min(idx, len(frames)-1)]
-		idx++
-		return img, nil
-	}, baseThumb, baseROI, &roiPt, WaitSpec{Until: WaitChange, Seconds: 10})
+	res, err := watch(context.Background(), func(context.Context) (image.Image, error) { return f2, nil },
+		before{thumb: baseThumb, roi: baseROI, at: &roiPt}, actPace)
 	if err != nil {
-		t.Fatalf("WaitForScreenROI: %v", err)
+		t.Fatalf("watch: %v", err)
 	}
-	if !res.Changed || res.SettledReason != "settled" {
+	if !res.changed || res.reason != "settled" {
 		t.Fatalf("expected foveal ROI to catch small change and settle, got %+v", res)
 	}
 }
@@ -722,7 +701,8 @@ func TestDragPreservesWindowBinding(t *testing.T) {
 	if _, err := eng.ShotWindow(ctx, "Safari"); err != nil {
 		t.Fatalf("ShotWindow: %v", err)
 	}
-	res, err := eng.Drag(ctx, []string{"%150,240", "%550,240"}, Press{}, WaitSpec{Until: WaitFixed})
+	eng.now = true
+	res, err := eng.Drag(ctx, []string{"%150,240", "%550,240"}, Press{})
 	if err != nil {
 		t.Fatalf("Drag: %v", err)
 	}
@@ -754,14 +734,16 @@ func TestCoveredWindowReceivesOnlyItsOwnInput(t *testing.T) {
 	if _, err := eng.ShotWindow(ctx, "Zen"); err != nil {
 		t.Fatalf("ShotWindow: %v", err)
 	}
-	res, err := eng.Scroll(ctx, "E", 0, -10, WaitSpec{Until: WaitFixed})
+	eng.now = true
+	res, err := eng.Scroll(ctx, "E", 0, -10)
 	if err != nil || res.Interrupted || fb.target.ID != 200 || fb.target.PID != 20 || !slices.Contains(fb.events, "scroll") {
 		t.Fatalf("scroll to covered window: target=%+v events=%v err=%v", fb.target, fb.events, err)
 	}
 	// A new window from the same app must not inherit a bound gesture.
 	fb.wins[1].ID = 201
 	fb.events = nil
-	if _, err = eng.Click(ctx, "here", Press{}, WaitSpec{Until: WaitFixed}); err == nil || len(fb.events) != 0 {
+	eng.now = true
+	if _, err = eng.Click(ctx, "here", Press{}); err == nil || len(fb.events) != 0 {
 		t.Fatalf("input went to replacement window: events=%v err=%v", fb.events, err)
 	}
 }
@@ -859,35 +841,35 @@ func TestScriptMarksKeepTheirMeaning(t *testing.T) {
 		if len(at) != 3 {
 			t.Fatalf("marks %v", at)
 		}
+		eng.now = true
 		eng.BeginScript()
-		if _, err := eng.Click(ctx, at["box"], Press{}, WaitSpec{Until: WaitFixed}); err != nil {
+		if _, err := eng.Click(ctx, at["box"], Press{}); err != nil {
 			t.Fatal(err)
 		}
 		return eng, fb, at
 	}
-	quick := WaitSpec{Until: WaitFixed}
 
 	eng, fb, at := start(after)
 	if m, err := findMarkRef(eng.lastState, at["second"]); err == nil && absInt(m.Center.Y-360) <= 6 {
 		t.Fatal("the marks were not numbered anew: nothing is tested")
 	}
-	if res, err := eng.Click(ctx, at["second"], Press{}, quick); err != nil || res.Interrupted {
+	if res, err := eng.Click(ctx, at["second"], Press{}); err != nil || res.Interrupted {
 		t.Fatalf("%+v, %v", res, err)
 	}
 	if fb.cursor.X < 105 || fb.cursor.X > 135 || absInt(int(fb.cursor.Y)-180) > 7 {
 		t.Fatalf("clicked %v, want the second button at (120, 180)", fb.cursor)
 	}
 	// What the script clicked before is still there, and a pixel stays a pixel.
-	if res, err := eng.Click(ctx, at["box"], Press{}, quick); err != nil || res.Interrupted {
+	if res, err := eng.Click(ctx, at["box"], Press{}); err != nil || res.Interrupted {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	if _, err := eng.Click(ctx, "640,480", Press{}, quick); err != nil || absInt(int(fb.cursor.X)-320) > 1 || absInt(int(fb.cursor.Y)-240) > 1 {
+	if _, err := eng.Click(ctx, "640,480", Press{}); err != nil || absInt(int(fb.cursor.X)-320) > 1 || absInt(int(fb.cursor.Y)-240) > 1 {
 		t.Fatalf("640,480 clicked %v, %v", fb.cursor, err)
 	}
 
 	eng, fb, at = start(gone)
 	n := len(fb.events)
-	res, err := eng.Click(ctx, at["second"], Press{}, quick)
+	res, err := eng.Click(ctx, at["second"], Press{})
 	if err != nil || !res.Interrupted || res.InterruptReason != "target_scrolled_away" || len(fb.events) != n {
 		t.Fatalf("a button that is gone: %+v, %v, events %v", res, err, fb.events[n:])
 	}

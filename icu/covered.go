@@ -1,6 +1,9 @@
 package icu
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 type area struct{ x1, y1, x2, y2 float64 }
 
@@ -53,4 +56,24 @@ func covered(wins []Window, w Window, displays []Display) bool {
 		left = rest
 	}
 	return false
+}
+
+// passed are those of above, the windows once in front of w, that w has come before since
+// and covers in part, front first. now are the windows on the screen, front first.
+func passed(above, now []Window, w Window) []Window {
+	at := slices.IndexFunc(now, func(n Window) bool { return n.ID == w.ID })
+	if at < 0 {
+		return nil
+	}
+	var out []Window
+	for _, a := range above {
+		i := slices.IndexFunc(now, func(n Window) bool { return n.ID == a.ID && n.PID == a.PID })
+		if i < at || a.PID == w.PID {
+			continue // gone, or still in front, or the app's own business
+		}
+		if _, over := windowArea(now[i]).and(windowArea(now[at])); over {
+			out = append(out, now[i])
+		}
+	}
+	return out
 }

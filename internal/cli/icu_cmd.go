@@ -57,7 +57,7 @@ type icuCLIOpts struct {
 var cuCommands = map[string]bool{
 	"status": true, "windows": true, "shot": true, "zoom": true,
 	"click": true, "hover": true, "drag": true, "down": true, "move": true, "up": true, "scroll": true,
-	"type": true, "key": true, "wait": true, "sleep": true, "display": true,
+	"type": true, "key": true, "display": true,
 }
 
 func isICUTarget(arg string) bool {

@@ -360,7 +360,9 @@ type darwinInput struct {
 	primed     bool // the gesture's activation primer is out
 	keyed      bool // keyWithoutRaise made the window key; Done undoes it
 	dragging   bool
-	flutter    bool // see flutterApp
+	flutter    bool     // see flutterApp
+	raises     int      // how often KeepOrder had to
+	above      []Window // in front of the window as the action began, front first
 
 	allSelected  bool // the session's last action selected all, unread (SelectAllKeeper)
 	leftSelected bool // this one did
@@ -383,7 +385,7 @@ func (b *darwinBackend) Input(w Window, showCursor bool) (Input, error) {
 	for _, live := range wins {
 		if sameFrame(live, w) {
 			show := showCursor && !live.Offscreen && !b.isVirtualDisplayWindow(live)
-			return &darwinInput{darwinBackend: b, window: live, showCursor: show, group: time.Now().UnixNano(), origFront: frontPID(), flutter: flutterApp(live.PID)}, nil
+			return &darwinInput{darwinBackend: b, window: live, showCursor: show, group: time.Now().UnixNano(), origFront: frontPID(), flutter: flutterApp(live.PID), above: b.windowsAbove(live.ID)}, nil
 		}
 	}
 	return nil, fmt.Errorf("window %d moved or closed; take a fresh screenshot", w.ID)

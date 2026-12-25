@@ -24,18 +24,6 @@ const (
 	ButtonMiddle Button = "middle"
 )
 
-// WaitMode controls how an action waits before capturing the result frame.
-type WaitMode string
-
-const (
-	WaitChange WaitMode = "change" // Return early once the screen changes and settles.
-	WaitFixed  WaitMode = "fixed"  // Sleep the full requested duration before capturing.
-)
-
-// ValidWaitSeconds lists the only wait durations accepted from agents, keeping
-// actions responsive and capping single-step waits at 10s.
-var ValidWaitSeconds = []float64{0.5, 2, 5, 10}
-
 // Display describes one physical/logical screen.
 type Display struct {
 	Index    int     `json:"index"`
@@ -170,6 +158,8 @@ type FrameState struct {
 	CursorScr   *FloatPoint   `json:"virtual_cursor,omitempty"`
 	LastAction  *ActionRecord `json:"last_action,omitempty"`
 	AllSelected bool          `json:"all_selected,omitempty"` // ActionRecord.AllSelected, kept until the next input
+	Restless    Rect          `json:"restless,omitzero"`      // the part of the window that moves all the time
+	Loading     bool          `json:"loading,omitempty"`      // the picture is of a page still loading
 	PrevThumb   []byte        `json:"prev_thumb,omitempty"`
 	PrevThumbW  int           `json:"prev_thumb_w,omitempty"`
 	PrevThumbH  int           `json:"prev_thumb_h,omitempty"`
@@ -302,6 +292,11 @@ type DirectScroller interface {
 type InputMethodReporter interface {
 	LastInputMethod() string
 }
+
+// WindowOrder is optionally implemented by inputs to a window in the background whose app
+// may bring it in front by itself. KeepOrder puts the windows it covered back in front of
+// it; it is called after the action too, while its effect is watched.
+type WindowOrder interface{ KeepOrder() }
 
 // WindowBackend is optionally implemented by OS backends that can list and capture
 // individual windows without raising them.
