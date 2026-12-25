@@ -131,6 +131,12 @@ func Silent(nick, channel string, seq int64) string {
 	return prompts.Must("event-silent", map[string]any{"Nick": nick, "Channel": channel, "Seq": seq})
 }
 
+// Failed is the event told the agent that called (or started) another (nick): that one's turn
+// in channel (its name) for message seq ended with an error.
+func Failed(nick, channel string, seq int64, why string, spoke bool) string {
+	return prompts.Must("event-failed", map[string]any{"Nick": nick, "Channel": channel, "Seq": seq, "Why": why, "Spoke": spoke})
+}
+
 // PlainAt is the event told an agent whose reply in channel wrote names as plain @ text, which
 // calls no one.
 func PlainAt(channel string, names []string) string {

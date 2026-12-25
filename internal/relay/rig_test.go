@@ -272,6 +272,8 @@ type fakeHost struct {
 	agents map[string]bool
 	// goesOn: each session's channel its work goes on in past its turn (GoesOn).
 	goesOn     map[string]string
+	spawned    map[string]*api.Spawned
+	origins    map[string]gate.Identity
 	inputState func(session, input string) (string, error)
 	noted      map[string]gate.Identity
 }
@@ -350,7 +352,12 @@ func (h *fakeHost) Opener(id string) (gate.Identity, bool) {
 	return o, ok
 }
 func (h *fakeHost) SaidOrigin(string) (gate.Identity, bool) { return gate.Identity{}, false }
-func (h *fakeHost) OriginOfInput(string, string, string) (gate.Identity, bool) {
+func (h *fakeHost) OriginOfInput(_ string, input, _ string) (gate.Identity, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if o, ok := h.origins[input]; ok {
+		return o, true
+	}
 	return gate.Identity{}, false
 }
 func (h *fakeHost) JoinedOrigin(id string, o gate.Identity) gate.Identity {
@@ -366,7 +373,11 @@ func (h *fakeHost) Unnames(string, int64, []string)           {}
 func (h *fakeHost) NamesPerson(text string) bool {
 	return slices.ContainsFunc(h.people, func(n string) bool { return strings.Contains(text, "@"+n) })
 }
-func (h *fakeHost) Spawned(string) *api.Spawned { return nil }
+func (h *fakeHost) Spawned(id string) *api.Spawned {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.spawned[id]
+}
 func (h *fakeHost) TellIn(string, string) bool  { return true }
 func (h *fakeHost) ReadsChanged(string)         {}
 func (h *fakeHost) PlanStatus(ch, sess, _ string, st satori.TurnStatus) StatusPlan {

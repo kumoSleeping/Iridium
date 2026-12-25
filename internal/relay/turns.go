@@ -177,6 +177,7 @@ func (r *Relay) stretch(m channel.Message, turn string) channel.Message {
 // explicitly mark the channel status (need="" or need="...") is sent back once to mark it.
 func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 	done := map[string]bool{}
+	failedTold := map[string]bool{}
 	// The marks of the turn that took them (a call kept from before has none).
 	turn := ""
 	for _, c := range over {
@@ -192,6 +193,32 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 	if len(over) > 0 {
 		by, stopped = r.stoppedBy.LoadAndDelete(id)
 	}
+	// Resolve the turn's error once when needed (its agent told it, or its record has it).
+	whyChecked := false
+	whyCached := ""
+	turnWhy := func() string {
+		if stopped {
+			return ""
+		}
+		if !whyChecked {
+			whyChecked = true
+			whyCached = cmp.Or(errorWords(r.host.Mask(r.halts.why(id))), r.turnError(id))
+		}
+		return whyCached
+	}
+	failedCaller := func(c route.Call) string {
+		if c.Seq > 0 {
+			if m, ok := r.log.Get(c.Channel, c.Seq); ok {
+				if sess, ok := r.sessionOf(m.Author); ok && sess != id {
+					return sess
+				}
+			}
+		}
+		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel {
+			return sp.By
+		}
+		return ""
+	}
 	var nudge *route.Call
 	for i := range over {
 		c := over[i]
@@ -200,9 +227,25 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 		}
 		if c.Spoke {
 			_ = r.takeMarkAwaiting(id, c.Channel)
+			why := turnWhy()
+			if why != "" && !c.React {
+				nick := r.log.ShownIn(c.Channel, id)
+				if !done[c.Channel] {
+					done[c.Channel] = true
+					ev := channel.Event{Type: "silent", Member: ident.AgentOf(r.st.Node(), id), Nick: nick, Seq: c.Seq, Reason: why}
+					r.out.Happened(c.Channel, satori.User{}, fmt.Sprintf("@%s 出错：%s（#%d）", nick, why, c.Seq), "", &ev)
+				}
+				if caller := failedCaller(c); caller != "" {
+					key := c.Channel + "\x00" + caller
+					if !failedTold[key] {
+						failedTold[key] = true
+						r.tellFailed(caller, id, nick, c, why, true)
+					}
+				}
+				continue
+			}
 			if nudge == nil && !busyAfter && !stopped && r.RequireTurnMark && usedTool && !c.React && c.Seq > 0 && !marked[c.Channel] && !passed[c.Channel] {
 				if m, ok := r.log.Get(c.Channel, c.Seq); ok && m.Kind == channel.KindUser {
-					why := cmp.Or(errorWords(r.host.Mask(r.halts.why(id))), r.turnError(id))
 					if why == "" && !r.otherAgentWorking(c.Channel, id) {
 						cc := c
 						nudge = &cc
@@ -219,7 +262,7 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 		nick := r.log.ShownIn(c.Channel, id)
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
 		// (kumo, 2026-11-15: not a bare 无回复), as its agent told it, or its record has it.
-		why, words := cmp.Or(errorWords(r.host.Mask(r.halts.why(id))), r.turnError(id)), ""
+		why, words := turnWhy(), ""
 		// Asked for its status tag, or told a command ended, and answered with the tag alone.
 		if !stopped && why == "" && wasAwaiting && marked[c.Channel] {
 			continue
@@ -242,6 +285,18 @@ func (r *Relay) closeCalls(id string, over []route.Call, busyAfter bool) {
 			words = fmt.Sprintf("无回复（#%d）", c.Seq)
 		}
 		r.out.Happened(c.Channel, stopper, "@"+nick+" "+words, "", &ev)
+		if !stopped && why != "" {
+			if !c.React {
+				if caller := failedCaller(c); caller != "" {
+					key := c.Channel + "\x00" + caller
+					if !failedTold[key] {
+						failedTold[key] = true
+						r.tellFailed(caller, id, nick, c, why, false)
+					}
+				}
+			}
+			continue
+		}
 		// Started by another agent for this channel: that one is told too, unless it stopped it.
 		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && stopper.ID == ident.AgentOf(r.st.Node(), sp.By)) {
 			r.tellSilent(sp.By, id, nick, c)
@@ -274,6 +329,26 @@ func (r *Relay) tellSilent(by, id, nick string, c route.Call) {
 	}
 }
 
+// tellFailed tells caller (the agent that sent c.Seq, or that started session id for c's channel)
+// that id's turn ended with an error. When caller is in c.Channel, the wake is routed there with
+// React set so its follow-up posts in c.Channel without triggering recursive failure callbacks.
+func (r *Relay) tellFailed(caller, id, nick string, c route.Call, why string, spoke bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ev := assemble.Failed(nick, cmp.Or(r.host.ChannelName(c.Channel), c.Channel), c.Seq, why, spoke)
+	var call *route.Call
+	if r.log.In(c.Channel, caller) {
+		call = &route.Call{Channel: c.Channel, Seq: c.Seq, React: true}
+	}
+	var origin *gate.Identity
+	if orig, ok := r.host.OriginOfInput(id, c.Input, c.Turn); ok {
+		origin = &orig
+	}
+	if err := r.tellWithOrigin(ctx, caller, call, "", origin, ev); err != nil {
+		r.logf("relay: channel %s: telling %s that %s failed: %v", c.Channel, caller, id, err)
+	}
+}
+
 // Tell gives session to's agent Iridium's words with events evs (docs/inputs.md, timing 5): what
 // else its ledger says it lacks, then the events. A session another Iridium runs is given the
 // events alone; that one adds its own.
@@ -285,17 +360,25 @@ func (r *Relay) Tell(ctx context.Context, to string, evs ...string) error {
 // is given, under the same lock, so that the turn that takes it answers there, and sent as from
 // who sent input after, the one that call goes on after (callerOf).
 func (r *Relay) tell(ctx context.Context, to string, c *route.Call, after string, evs ...string) error {
+	return r.tellWithOrigin(ctx, to, c, after, nil, evs...)
+}
+
+func (r *Relay) tellWithOrigin(ctx context.Context, to string, c *route.Call, after string, origin *gate.Identity, evs ...string) error {
 	defer r.Chain.lock(to)()
 	turn := ""
-	if c != nil {
+	if c != nil && after != "" {
 		if prev, ok := r.st.InputCall(to, after); ok {
 			turn, after = prev.Turn, r.firstInput(prev)
 		}
 	}
-	return r.tellLocked(ctx, to, c, after, turn, true, evs...)
+	return r.tellLockedWithOrigin(ctx, to, c, after, turn, true, origin, evs...)
 }
 
 func (r *Relay) tellLocked(ctx context.Context, to string, c *route.Call, after, turn string, steer bool, evs ...string) error {
+	return r.tellLockedWithOrigin(ctx, to, c, after, turn, steer, nil, evs...)
+}
+
+func (r *Relay) tellLockedWithOrigin(ctx context.Context, to string, c *route.Call, after, turn string, steer bool, preset *gate.Identity, evs ...string) error {
 	// Going on with c: a turn of its channel; else the turn it is at, if any.
 	work := workAt{Channel: r.workNow(to)}
 	if c != nil {
@@ -326,10 +409,16 @@ func (r *Relay) tellLocked(ctx context.Context, to string, c *route.Call, after,
 		if createdCall {
 			undoCall = made
 		}
-		origin, hasOrigin := r.host.OriginOfInput(to, after, turn)
-		if !hasOrigin && c.Seq > 0 && after == "" && turn == "" {
-			if m, ok := r.log.Get(c.Channel, c.Seq); ok {
-				origin, hasOrigin = r.host.Person(m.Author)
+		var origin gate.Identity
+		var hasOrigin bool
+		if preset != nil {
+			origin, hasOrigin = *preset, true
+		} else {
+			origin, hasOrigin = r.host.OriginOfInput(to, after, turn)
+			if !hasOrigin && c.Seq > 0 && after == "" && turn == "" {
+				if m, ok := r.log.Get(c.Channel, c.Seq); ok {
+					origin, hasOrigin = r.host.Person(m.Author)
+				}
 			}
 		}
 		var origPtr *gate.Identity

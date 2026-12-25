@@ -207,6 +207,7 @@ type Driver struct {
 	tools   map[string]tool
 	text    strings.Builder // the message being written
 	thought strings.Builder // the thought being written
+	turnErr string          // fatal executor error emitted as assistant text in this turn (agy only)
 	reply   string
 	title   string
 	context int
@@ -1402,6 +1403,7 @@ func (d *Driver) response(f *frame, replay bool) {
 				d.sealLocked()
 				d.flushSubagentsLocked(!d.loading)
 				d.tellRunLocked(d.run, false)
+				d.turnErr = ""
 				d.EmitLocked(agent.TurnFailed{Why: f.Error.Message})
 				d.settled()
 			}
@@ -1466,6 +1468,10 @@ func (d *Driver) response(f *frame, replay bool) {
 	if s.StopReason == "cancelled" {
 		d.record(transcript.Entry{Kind: string(api.BlockKindSystem), Event: string(api.SystemEventInterrupted), Text: "Interrupted"})
 	}
+	if !replay && d.turnErr != "" && s.StopReason != "cancelled" {
+		d.EmitLocked(agent.TurnFailed{Why: d.turnErr})
+		d.turnErr = ""
+	}
 	if !replay {
 		d.echoes = nil // a turn fed again ends while one sent now runs: its echo is still to come
 	}
@@ -1487,6 +1493,7 @@ func (d *Driver) settled() {
 		d.flushJoinedLocked("")
 	}
 	d.starting = false
+	d.turnErr = ""
 	if d.state == agent.Idle {
 		return
 	}
@@ -1994,6 +2001,18 @@ func (d *Driver) withdrawFor(id string) {
 	}
 }
 
+// agyExecutorErrorPrefix starts fatal provider/retry-exhaustion errors that agy emits as plain
+// assistant text and closes with end_turn instead of a JSON-RPC error.
+const agyExecutorErrorPrefix = "⚠ agent executor error:"
+
+func agyExecutorError(text string) string {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, agyExecutorErrorPrefix) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(t, "⚠"))
+}
+
 // sealLocked: the thought or the message being written is whole: recorded, and a message told.
 func (d *Driver) sealLocked() {
 	if d.thought.Len() > 0 {
@@ -2006,6 +2025,13 @@ func (d *Driver) sealLocked() {
 		d.record(transcript.Entry{Kind: string(api.BlockKindAssistant), Text: text})
 		if !d.loading {
 			d.reply = text
+			if !d.openCode {
+				if msg := agyExecutorError(text); msg != "" {
+					d.turnErr = msg
+				} else if strings.TrimSpace(text) != "" {
+					d.turnErr = ""
+				}
+			}
 			d.EmitLocked(agent.MessageDone{Text: text})
 		}
 	}
@@ -2038,6 +2064,7 @@ func (d *Driver) move(s agent.State, input string) {
 	d.state = s
 	if was == agent.Idle {
 		d.starting = false
+		d.turnErr = ""
 		d.EmitLocked(agent.TurnStart{Input: input})
 	}
 	d.EmitLocked(agent.StateChange{State: s})

@@ -43,6 +43,9 @@ A person stored a credential: {{.Name}} ({{.Glimpse}}){{.Note}}. Write {{.Placeh
 {{define "event-silent" -}}
 {{.Nick}}, which you started, was called in channel {{.Channel}} for #{{.Seq}}; its turn ended and it said nothing there.
 {{- end}}
+{{define "event-failed" -}}
+{{body .Nick}}, which you called in channel {{body .Channel}} for #{{.Seq}}, ended its turn with an error{{if .Why}}: {{body .Why}}{{end}}{{if .Spoke}} (after posting earlier in this turn){{end}}.
+{{- end}}
 {{define "event-plain-at" -}}
 Your reply in channel {{.Channel}} wrote {{.Names}} with a plain @, which calls no one. To call them, write <at name="…"/>.
 {{- end}}
