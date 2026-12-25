@@ -19,23 +19,50 @@ func Detect(src image.Image, limit int) []image.Rectangle {
 	// partial cell is clipped when converting back to source coordinates.
 	step := sampleStep(b)
 	edges := gradient(src, step)
-	boxes := edges.frames()
-	boxes = append(boxes, compactRows(group(edges.components(), edges), edges)...)
+	inSrc := func(r image.Rectangle) image.Rectangle {
+		return image.Rectangle{Min: r.Min.Mul(step), Max: r.Max.Mul(step)}.Add(b.Min).Intersect(b)
+	}
+	framed := edges.frames()
+	// An outline as strong as its caption would join all within it into one.
+	parts := slices.DeleteFunc(edges.components(), func(p part) bool {
+		if slices.ContainsFunc(framed, func(f candidate) bool {
+			return p.Dx() > 40 && abs(p.Min.X-f.Min.X) <= 6 && abs(p.Max.X-f.Max.X) <= 6 && abs(p.Min.Y-f.Min.Y) <= 6 && abs(p.Max.Y-f.Max.Y) <= 6
+		}) {
+			return true
+		}
+		if p.Dx() <= 80 || p.Dy() < 24 || p.peaks > 5*(p.Dx()+p.Dy()) || !edges.flat(p.Inset(-2), 8) && !edges.flat(p.Inset(-5), 8) {
+			return false
+		}
+		framed = append(framed, candidate{p.Rectangle, 60})
+		return true
+	})
+	links := inline(parts, func(r image.Rectangle) bool { return tinted(src, inSrc(r)) })
+	texts := group(parts, edges)
+	in := innards{frames: rects(framed), texts: rects(texts), tinted: func(r image.Rectangle) bool { return tinted(src, inSrc(r)) }}
+	boxes := append(framed, compactRows(texts, in, edges)...)
 	slices.SortStableFunc(boxes, func(a, b candidate) int { return cmp.Compare(b.score, a.score) })
-	out := make([]image.Rectangle, 0, min(limit, len(boxes)))
+	marks := make([]image.Rectangle, 0, len(boxes))
 	for _, c := range boxes {
-		r := image.Rectangle{Min: c.Min.Mul(step), Max: c.Max.Mul(step)}.Add(b.Min).Intersect(b)
-		near := out
+		near := marks
 		if edges.checkbox(c.Rectangle) {
 			// One in a framed row is a target apart from the row.
-			near = slices.DeleteFunc(slices.Clone(out), func(o image.Rectangle) bool { return area(o) > 4*area(r) })
+			near = slices.DeleteFunc(slices.Clone(marks), func(o image.Rectangle) bool { return area(o) > 4*area(c.Rectangle) })
 		}
-		if !duplicate(near, r) {
-			out = append(out, r)
-			if len(out) == limit {
-				break
-			}
+		if !duplicate(near, c.Rectangle) {
+			marks = append(marks, c.Rectangle)
 		}
+	}
+	marks = in.open(marks, edges)
+	for _, l := range links {
+		// In a line of words, those of a link; one all link has its mark.
+		if in := slices.IndexFunc(marks, func(o image.Rectangle) bool { return l.In(o.Inset(-2)) }); in >= 0 && l.Dx()*4 < marks[in].Dx()*3 && marks[in].Dy() <= 34 &&
+			!slices.ContainsFunc(marks, func(o image.Rectangle) bool { return o != marks[in] && o.Overlaps(l) }) {
+			marks = append(marks, l)
+		}
+	}
+	out := make([]image.Rectangle, 0, min(limit, len(marks)))
+	for _, r := range marks[:min(limit, len(marks))] {
+		out = append(out, inSrc(r))
 	}
 	// Stable numbering by horizontal bands avoids jumping between columns
 	// for icons and text on the same baseline.
@@ -122,7 +149,7 @@ func gradient(src image.Image, step int) mask {
 			if dy >= 5 {
 				edge |= horizontal
 			}
-			if max(dx, dy) >= 40 {
+			if max(dx, dy) >= 24 {
 				edge |= strong
 			}
 			dst[x] = edge
@@ -249,7 +276,7 @@ type candidate struct {
 
 // Join close strokes on a common baseline. Only recent components
 // within the maximum horizontal gap can extend a group.
-const maxGap = 8
+const maxGap = 6
 
 func group(parts []part, m mask) []candidate {
 	slices.SortStableFunc(parts, func(a, b part) int { return cmp.Compare(a.Min.X, b.Min.X) })

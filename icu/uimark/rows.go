@@ -5,10 +5,9 @@ import (
 	"slices"
 )
 
-// A dense table can use up the entire budget on small numeric cells.
-// Treat repeated aligned text columns as one target per row. Framed controls
-// are handled separately.
-func compactRows(boxes []candidate, m mask) []candidate {
+// Of the rows of a table without frames, only the first cell has a mark, and what looks like
+// something to press (innards.cells): the numbers beside it would drown them.
+func compactRows(boxes []candidate, in innards, m mask) []candidate {
 	var cells []candidate
 	out := boxes[:0]
 	for _, b := range boxes {
@@ -43,16 +42,12 @@ func compactRows(boxes []candidate, m mask) []candidate {
 		}
 	}
 	for i, row := range rows {
-		// Dense paragraphs and terminal output are more useful by line.
 		span := row[len(row)-1].Max.X - row[0].Min.X
-		width, widestGap := 0, 0
-		for j, c := range row {
-			width += c.Dx()
-			if j > 0 {
-				widestGap = max(widestGap, c.Min.X-row[j-1].Max.X)
-			}
+		widestGap := 0
+		for j, c := range row[1:] {
+			widestGap = max(widestGap, c.Min.X-row[j].Max.X)
 		}
-		combine := len(row) >= 3 && span >= 128 && width*3 >= span*2 && widestGap < 32
+		combine := false
 		alignedRows := 0
 		for j := max(i-3, 0); j < min(i+4, len(rows)); j++ {
 			dy := mid(row[0]) - mid(rows[j][0])
@@ -84,19 +79,9 @@ func compactRows(boxes []candidate, m mask) []candidate {
 			out = append(out, row...)
 			continue
 		}
-		// A checkbox at the head of a row is a target apart from the row.
-		if c := row[0]; m.checkbox(c.Rectangle) {
-			out = append(out, c)
-			if row = row[1:]; len(row) == 1 {
-				out = append(out, row[0])
-				continue
-			}
+		for _, k := range in.cells(rects(row), nil, m) {
+			out = append(out, candidate{k, 54})
 		}
-		r := row[0].Rectangle
-		for _, c := range row[1:] {
-			r = r.Union(c.Rectangle)
-		}
-		out = append(out, candidate{r, 54})
 	}
 	return out
 }

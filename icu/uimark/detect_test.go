@@ -103,11 +103,66 @@ func TestTable(t *testing.T) {
 	}
 	marks := Detect(m, 120)
 	if len(marks) != 4 {
-		t.Fatalf("want four table rows, got %v", marks)
+		t.Fatalf("want the first cell of the four rows, got %v", marks)
 	}
 	for i, r := range marks {
-		if !image.Pt(202, 53+24*i).In(r) || r.Dx() < 350 {
-			t.Errorf("incomplete row %v", r)
+		if !image.Pt(46, 53+24*i).In(r) || r.Dx() > 40 {
+			t.Errorf("not the first cell %v", r)
+		}
+	}
+}
+
+// words draws letters of 5x9 from p on.
+func words(m *image.RGBA, p image.Point, letters int, c color.Color) image.Rectangle {
+	for i := range letters {
+		paint(m, image.Rect(p.X+i*8, p.Y, p.X+i*8+5, p.Y+9), c)
+	}
+	return image.Rect(p.X, p.Y, p.X+letters*8-3, p.Y+9)
+}
+
+// marked reports whether one of the marks clicks in r: its middle is there.
+func marked(marks []image.Rectangle, r image.Rectangle) bool {
+	return slices.ContainsFunc(marks, func(k image.Rectangle) bool { return k.Min.Add(k.Size().Div(2)).In(r) })
+}
+
+func TestWhatAFrameHolds(t *testing.T) {
+	grey, blue := color.RGBA{60, 60, 60, 255}, color.RGBA{30, 90, 220, 255}
+	for _, c := range []struct {
+		name string
+		draw func(m *image.RGBA) []image.Rectangle
+	}{
+		{"tabs in a bar", func(m *image.RGBA) (want []image.Rectangle) {
+			paint(m, image.Rect(20, 20, 580, 52), color.RGBA{225, 225, 230, 255})
+			for i := range 4 {
+				want = append(want, words(m, image.Pt(40+i*130, 32), 6, grey))
+			}
+			return
+		}},
+		{"the lines of a menu", func(m *image.RGBA) (want []image.Rectangle) {
+			paint(m, image.Rect(20, 20, 260, 190), color.RGBA{225, 225, 230, 255})
+			for i := range 5 {
+				want = append(want, words(m, image.Pt(40, 34+i*32), 9+i, grey))
+			}
+			return
+		}},
+		{"faint words", func(m *image.RGBA) []image.Rectangle {
+			return []image.Rectangle{words(m, image.Pt(40, 40), 8, color.RGBA{222, 222, 222, 255})}
+		}},
+		{"a link in a text", func(m *image.RGBA) []image.Rectangle {
+			words(m, image.Pt(40, 40), 12, grey)
+			words(m, image.Pt(210, 40), 14, grey)
+			words(m, image.Pt(322, 40), 6, grey)
+			return []image.Rectangle{words(m, image.Pt(138, 40), 8, blue)}
+		}},
+	} {
+		m := image.NewRGBA(image.Rect(0, 0, 600, 220))
+		paint(m, m.Bounds(), color.White)
+		want := c.draw(m)
+		marks := Detect(m, 120)
+		for _, r := range want {
+			if !marked(marks, r) {
+				t.Errorf("%s: nothing at %v in %v", c.name, r, marks)
+			}
 		}
 	}
 }
