@@ -5,6 +5,7 @@ package icu
 import (
 	"runtime"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
@@ -58,6 +59,34 @@ func frontPID() int32 {
 	ws := objc.ID(objc.GetClass("NSWorkspace")).Send(objc.RegisterName("sharedWorkspace"))
 	app := ws.Send(objc.RegisterName("frontmostApplication"))
 	return objc.Send[int32](app, objc.RegisterName("processIdentifier"))
+}
+
+// fronts is, for each app acted in now, the active one from before.
+var fronts struct {
+	sync.Mutex
+	of map[int32]int32
+}
+
+// frontBefore is the active application as an action in pid begins. One that only came to the
+// front by another session's action in it is not the person's.
+func frontBefore(pid int32) int32 {
+	front := frontPID()
+	fronts.Lock()
+	defer fronts.Unlock()
+	if f, ok := fronts.of[front]; ok {
+		front = f
+	}
+	if fronts.of == nil {
+		fronts.of = map[int32]int32{}
+	}
+	fronts.of[pid] = front
+	return front
+}
+
+func frontKept(pid int32) {
+	fronts.Lock()
+	defer fronts.Unlock()
+	delete(fronts.of, pid)
 }
 
 // restoreFrontIfStolen returns foreground status to origFront when a background

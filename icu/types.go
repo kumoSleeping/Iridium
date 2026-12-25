@@ -219,7 +219,14 @@ type Backend interface {
 	Permissions() Permissions
 	Displays() ([]Display, error)
 	Capture(ctx context.Context, display Display) (image.Image, error)
-	Input(window Window, showCursor bool) (Input, error)
+	Input(window Window, cursor *Cursor) (Input, error) // cursor: the pointer shown; nil: none
+}
+
+// Cursor is whose virtual pointer it is. Each has one of its own on the screen.
+type Cursor struct {
+	ID    string
+	Name  string // shown beside it; "": none
+	Color uint32 // 0xRRGGBB; 0: the pointer's own
 }
 
 // Input retains the destination window for the entire gesture. It never

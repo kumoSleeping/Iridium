@@ -5,11 +5,13 @@ package icu
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -191,10 +193,11 @@ func TestX11PopupOverlayAndIsolatedClick(t *testing.T) {
 		t.Fatalf("override-redirect popup pixel was not overlaid onto CaptureWindow: got %+v, want red", got)
 	}
 
-	in, err := xb.Input(winMeta, false)
+	in, err := xb.Input(winMeta, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer in.Done()
 	clickPt := FloatPoint{X: 190, Y: 195}
 	if err := in.MouseButton(clickPt, ButtonLeft, true, 1); err != nil {
 		t.Fatal(err)
@@ -307,7 +310,7 @@ func TestX11HoldPointerShowsItsWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := b.Input(meta, true)
+	in, err := b.Input(meta, &Cursor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,5 +352,97 @@ func TestX11HoldPointerShowsItsWindow(t *testing.T) {
 	until("screen as it was", func() bool { return pixel(400, 300) == red && pixel(550, 450) == red })
 	if under() == b.overlay.win {
 		t.Fatal("the pointer keeps the mouse away from it")
+	}
+}
+
+// Two scripts press in windows of their own at once, each with its own input devices and
+// pointer, and neither pointer is in a picture either takes.
+func TestX11TwoScriptsAtOnce(t *testing.T) {
+	c := startXvfb(t)
+	sc := x.Setup(c).DefaultScreen(c)
+	const presses = 15
+	type hand struct {
+		win x.Window
+		b   *xDesktop
+		at  FloatPoint
+	}
+	var hands [2]hand
+	for i := range hands {
+		id, _ := x.NewWindowId(c)
+		left := int16(50 + i*350)
+		if err := x.CreateWindowChecked(c, sc.RootDepth, id, sc.Root, left, 100, 300, 300, 0, x.WindowClassInputOutput, sc.RootVisual,
+			x.CwBackPixel|x.CwEventMask, []uint32{0x00ff00, x.EventMaskButtonPress}).Check(); err != nil {
+			t.Fatal(err)
+		}
+		x.MapWindow(c, id)
+		nb, err := NewNativeBackend()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer nb.(*xDesktop).Close()
+		hands[i] = hand{id, nb.(*xDesktop), FloatPoint{X: float64(left) + 100, Y: 200}}
+	}
+	if _, err := x.GetInputFocus(c).Reply(); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i, h := range hands {
+		wg.Go(func() {
+			who := &Cursor{ID: fmt.Sprint(i), Name: fmt.Sprint("agent ", i), Color: 0xff0000}
+			for range presses {
+				w, err := h.b.window(h.win)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				in, err := h.b.Input(w, who)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				for _, down := range []bool{true, false} {
+					if err := in.MouseButton(h.at, ButtonLeft, down, 1); err != nil {
+						t.Error(err)
+					}
+				}
+				if m := in.(*xInput).LastInputMethod(); m != "mpx_xtest" {
+					t.Errorf("pressed by %s", m)
+				}
+				in.Done()
+			}
+		})
+	}
+	wg.Wait()
+	got := map[x.Window]int{}
+	for deadline := time.Now().Add(10 * time.Second); got[hands[0].win]+got[hands[1].win] < 2*presses && time.Now().Before(deadline); {
+		ev, _ := c.PollForEvent()
+		e, ok := ev.(x.ButtonPressEvent)
+		if !ok {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		if e.EventX != 100 || e.EventY != 100 {
+			t.Errorf("pressed at (%d,%d) of its window, want (100,100)", e.EventX, e.EventY)
+		}
+		got[e.Event]++
+	}
+	if got[hands[0].win] != presses || got[hands[1].win] != presses {
+		t.Errorf("presses %v", got)
+	}
+	if n := len(xMarkers()); n != 2 {
+		t.Fatalf("%d pointers", n)
+	}
+	d, err := hands[0].b.Displays()
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := hands[0].b.Capture(t.Context(), d[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hands {
+		if r, g, _, _ := img.At(int(h.at.X)+4, int(h.at.Y)+8).RGBA(); r != 0 || g == 0 {
+			t.Errorf("a pointer is in the picture at %v", h.at)
+		}
 	}
 }

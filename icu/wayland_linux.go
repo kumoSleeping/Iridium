@@ -276,7 +276,9 @@ func grimCapture(ctx context.Context, geom string) (image.Image, error) {
 	return img, nil
 }
 
-func (b *waylandBackend) Input(w Window, _ bool) (Input, error) {
+func (b *waylandBackend) onePointer() {}
+
+func (b *waylandBackend) Input(w Window, _ *Cursor) (Input, error) {
 	b.mu.Lock()
 	addr := b.hyprAddrs[w.ID]
 	b.mu.Unlock()

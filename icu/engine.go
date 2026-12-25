@@ -36,6 +36,8 @@ type Options struct {
 	NoZones    bool // Disable 6-zone (A-F) color partitioning; use plain numeric marks 1..N.
 	NoOverlay  bool // Skip drawing cursor/last-action markers (uimark boxes still drawn).
 	Force      bool // Skip visual drift checks, never change the input destination.
+	Cursor     Cursor
+	Turns      *Turns // Set where scripts of other sessions run beside this one.
 }
 
 // MemorySession holds only the current full-resolution capture and the coordinates
@@ -118,6 +120,8 @@ type Engine struct {
 	restless      Rect        // what the window watched last never brought to rest
 	order         WindowOrder // puts back what the action under way moves in front
 	now           bool        // tests: a picture right after the action
+	free          func()      // gives up the turn the script has
+	turnOf        turnKey     // the app it is of
 
 	// While a script runs, a mark in it means the one in the picture its author
 	// saw: the last before the script, or of a shot or zoom in it. Later steps
@@ -661,11 +665,11 @@ func (e *Engine) openInput(st *FrameState, win *Window, point *FloatPoint) (Inpu
 		if cdpIn, ok := openCDPInput(context.Background(), *win, nil); ok {
 			return cdpIn, nil
 		}
-		return e.backend.Input(*win, !e.opts.NoOverlay)
+		return e.backend.Input(*win, e.cursor())
 	}
 	wb, ok := e.backend.(WindowBackend)
 	if !ok {
-		return e.backend.Input(Window{}, false)
+		return e.backend.Input(Window{}, nil)
 	}
 	if st == nil {
 		return nil, fmt.Errorf("take a screenshot before sending input")
@@ -685,7 +689,45 @@ func (e *Engine) openInput(st *FrameState, win *Window, point *FloatPoint) (Inpu
 	if old == nil || now == nil || !sameFrame(*old, *now) {
 		return nil, fmt.Errorf("no stable window at target; take a fresh shot --window ID")
 	}
-	return e.backend.Input(*now, !e.opts.NoOverlay)
+	return e.backend.Input(*now, e.cursor())
+}
+
+func (e *Engine) cursor() *Cursor {
+	if e.opts.NoOverlay {
+		return nil
+	}
+	return &e.opts.Cursor
+}
+
+// turnWait is how long an action waits for others' scripts in its app.
+const turnWait = 30 * time.Second
+
+// turn takes w's app for the script, till it acts in another or ends. waited: another script
+// had it meanwhile. With a button down the script keeps the app it is down in.
+func (e *Engine) turn(ctx context.Context, w Window) (waited bool, err error) {
+	k := keyOf(e.backend, w)
+	if e.opts.Turns == nil || e.held != nil || e.free != nil && e.turnOf == k {
+		return false, nil
+	}
+	e.endTurn()
+	ctx, cancel := context.WithTimeout(ctx, turnWait)
+	defer cancel()
+	free, waited, err := e.opts.Turns.Take(ctx, e.backend, w, e.opts.Cursor.Name)
+	if err != nil {
+		return waited, err
+	}
+	e.free, e.turnOf = free, k
+	if waited {
+		e.lastCaptureAt = time.Time{} // no picture from before counts as fresh
+	}
+	return waited, nil
+}
+
+func (e *Engine) endTurn() {
+	if e.free != nil {
+		e.free()
+		e.free = nil
+	}
 }
 
 func sameFrame(a, b Window) bool {
@@ -711,6 +753,10 @@ func (e *Engine) Type(ctx context.Context, text string, paste bool) (StepResult,
 				}
 				return method, nil
 			}
+		}
+		if paste {
+			pasting.Lock()
+			defer pasting.Unlock()
 		}
 		if err := in.TypeText(text, paste); err != nil {
 			return "", err
@@ -814,7 +860,7 @@ func (e *Engine) prepareTargetAction(ctx context.Context, target string, checkGu
 	if err != nil {
 		return nil, ResolvedTarget{}, Display{}, nil, nil, nil, nil, nil, err
 	}
-	disp, win, err := e.resolveContextSpace(st)
+	disp, win, err := e.resolveContextSpace(ctx, st)
 	if err != nil {
 		return nil, ResolvedTarget{}, Display{}, nil, nil, nil, nil, nil, err
 	}
@@ -883,7 +929,7 @@ func (e *Engine) prepareScreenAction(ctx context.Context, checkGuard bool) (*Fra
 	if err != nil {
 		return nil, Display{}, nil, nil, nil, nil, err
 	}
-	disp, win, err := e.resolveContextSpace(st)
+	disp, win, err := e.resolveContextSpace(ctx, st)
 	if err != nil {
 		return nil, Display{}, nil, nil, nil, nil, err
 	}
@@ -897,6 +943,24 @@ func (e *Engine) prepareScreenAction(ctx context.Context, checkGuard bool) (*Fra
 // An unbound display capture can change owners before a click.
 func (e *Engine) runPreActionGuard(ctx context.Context, disp Display, win *Window, st *FrameState, targetScreen *FloatPoint, checkGuard bool) (image.Image, []byte, *StepResult, error) {
 	bg := st != nil && st.Background && win != nil
+
+	if win == nil {
+		to := targetScreen
+		if to == nil {
+			to = e.pointer(st)
+		}
+		var at Window
+		if wb, ok := e.backend.(WindowBackend); ok && to != nil {
+			if live, err := wb.Windows(); err == nil {
+				if top := topWindowAt(live, *to); top != nil {
+					at = *top
+				}
+			}
+		}
+		if _, err := e.turn(ctx, at); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 
 	hasWindowGuard := bg
 	if !bg && checkGuard && !e.opts.Force && targetScreen != nil && st != nil && len(st.WindowsSnap) > 0 {
@@ -963,7 +1027,8 @@ func topWindowAt(wins []Window, pt FloatPoint) *Window {
 	return nil
 }
 
-func (e *Engine) resolveContextSpace(st *FrameState) (Display, *Window, error) {
+// resolveContextSpace is the bound window as it is now, its app's turn taken, or the display.
+func (e *Engine) resolveContextSpace(ctx context.Context, st *FrameState) (Display, *Window, error) {
 	if st != nil && st.Background && st.Window != nil {
 		wins, err := e.AllWindows()
 		if err != nil {
@@ -975,6 +1040,11 @@ func (e *Engine) resolveContextSpace(st *FrameState) (Display, *Window, error) {
 			}
 			if w.LogicalW != st.Window.LogicalW || w.LogicalH != st.Window.LogicalH {
 				return Display{}, nil, fmt.Errorf("window %d resized; take a fresh shot --window %d", w.ID, w.ID)
+			}
+			if waited, err := e.turn(ctx, w); err != nil {
+				return Display{}, nil, err
+			} else if waited {
+				return e.resolveContextSpace(ctx, st) // the app may have changed under the others
 			}
 			w.PixelW, w.PixelH, w.Scale = st.Window.PixelW, st.Window.PixelH, st.Window.Scale
 			return e.displayForWindow(w), &w, nil

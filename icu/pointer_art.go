@@ -11,9 +11,9 @@ import (
 const (
 	// pointerSizePt is the logical display size of the virtual pointer in points.
 	pointerSizePt = 32.0
-	// pointerArtPx is the backing pixel size: 4x, crisp on Retina.
-	pointerArtPx = 128
-	// pointerHotX and pointerHotY locate the gem's tip inside the logical 32x32 canvas.
+	// pointerArtScale is the pixels to a point of the art as a file: crisp on Retina.
+	pointerArtScale = 4
+	// pointerHotX and pointerHotY locate the gem's tip inside the art, from its top left.
 	pointerHotX = 4.0
 	pointerHotY = 2.0
 
@@ -101,19 +101,50 @@ func gemAt(x, y float64) (hex uint32, ok bool) {
 	return hex, ok
 }
 
-// renderPointerImage draws the pointer, in straight color, each pixel the mean
-// of what lies under it.
-func renderPointerImage(pxSize int) *image.RGBA {
+// tinted is a color of the gem in c: its shades run from dark through c to white as the gem's
+// own do.
+func tinted(hex, c uint32) uint32 {
+	light := func(v uint32) float64 {
+		return (0.3*float64(v>>16&0xff) + 0.59*float64(v>>8&0xff) + 0.11*float64(v&0xff)) / 255
+	}
+	const middle = 0.42
+	l := light(hex)
+	shade := func(v uint32) uint32 {
+		x := float64(v & 0xff)
+		if l < middle {
+			x *= 0.3 + 0.7*l/middle
+		} else {
+			x += (255 - x) * (l - middle) / (1 - middle)
+		}
+		return uint32(math.Round(x))
+	}
+	return shade(c>>16)<<16 | shade(c>>8)<<8 | shade(c)
+}
+
+// pointerArt draws c's pointer, in straight color, px pixels to a point: the gem at k of its
+// size, its tip kept in place, and the name below it. The picture's size does not depend on k.
+func pointerArt(c Cursor, px, k float64) *image.RGBA {
+	side := int(math.Round(pointerSizePt * px))
+	label := pointerLabel(c, px)
+	at := image.Pt(int(math.Round(labelX*px)), int(math.Round(labelY*px)))
+	all := image.Rect(0, 0, side, side)
+	if label != nil {
+		all = all.Union(label.Rect.Add(at))
+	}
+	img := image.NewRGBA(all)
 	const ss = 8
-	img := image.NewRGBA(image.Rect(0, 0, pxSize, pxSize))
-	step := pointerSizePt / float64(pxSize) / ss
-	for y := range pxSize {
-		for x := range pxSize {
+	step := 1 / px / ss
+	for y := range side {
+		for x := range side {
 			var r, g, b, n uint32
 			for i := range ss * ss {
-				hex, ok := gemAt((float64(x*ss+i%ss)+0.5)*step, (float64(y*ss+i/ss)+0.5)*step)
+				cx, cy := (float64(x*ss+i%ss)+0.5)*step, (float64(y*ss+i/ss)+0.5)*step
+				hex, ok := gemAt(pointerHotX+(cx-pointerHotX)/k, pointerHotY+(cy-pointerHotY)/k)
 				if !ok {
 					continue
+				}
+				if c.Color != 0 {
+					hex = tinted(hex, c.Color)
 				}
 				r += hex >> 16 & 0xff
 				g += hex >> 8 & 0xff
@@ -125,14 +156,29 @@ func renderPointerImage(pxSize int) *image.RGBA {
 			}
 		}
 	}
+	if label != nil {
+		for y := range label.Rect.Dy() {
+			copy(img.Pix[img.PixOffset(at.X, at.Y+y):], label.Pix[y*label.Stride:(y+1)*label.Stride])
+		}
+	}
 	return img
 }
 
-// renderPointerPNG encodes the virtual pointer artwork as a 4x PNG.
-func renderPointerPNG() ([]byte, error) {
+// pointerPNG is pointerArt as a file, crisp on Retina.
+func pointerPNG(c Cursor, k float64) []byte {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, renderPointerImage(pointerArtPx)); err != nil {
-		return nil, err
+	if png.Encode(&buf, pointerArt(c, pointerArtScale, k)) != nil {
+		return nil
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes()
+}
+
+// pointerBGRA is art, which keeps straight color, premultiplied as window systems want it.
+func pointerBGRA(art *image.RGBA, alpha float64) []byte {
+	out := make([]byte, len(art.Pix))
+	for i := 0; i < len(out); i += 4 {
+		a := float64(art.Pix[i+3]) * artClamp(alpha, 0, 1)
+		out[i], out[i+1], out[i+2], out[i+3] = byte(float64(art.Pix[i+2])*a/255), byte(float64(art.Pix[i+1])*a/255), byte(float64(art.Pix[i])*a/255), byte(a)
+	}
+	return out
 }

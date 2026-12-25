@@ -24,7 +24,7 @@ func (f fakeBackend) Displays() ([]icu.Display, error) {
 }
 
 func (f fakeBackend) Capture(context.Context, icu.Display) (image.Image, error) { return f.img, nil }
-func (f fakeBackend) Input(icu.Window, bool) (icu.Input, error)                 { return nil, nil }
+func (f fakeBackend) Input(icu.Window, *icu.Cursor) (icu.Input, error)          { return nil, nil }
 
 func TestMCPServeInitListAndShot(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 120, 80))

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,8 +37,9 @@ const (
 	idleBackoffTicks   = 4
 )
 
-// ErrBusy reports that another cu script is currently controlling this host.
-var ErrBusy = fault.New(fault.CUBusy, "another cu script is controlling this host")
+// ErrBusy reports that a cu script is at work where another action is wanted: in the same app,
+// or for the same session.
+var ErrBusy = fault.New(fault.CUBusy, "another cu script is at work there")
 
 // ErrDisabled reports that Computer Use is turned off on this host.
 var ErrDisabled = fault.New(fault.CUDenied, "computer use is turned off on this host")
@@ -83,8 +86,9 @@ func Tier(raw string) TierSpec {
 }
 
 type sessionEntry struct {
-	key [sha256.Size]byte
-	mem cu.MemorySession
+	key   [sha256.Size]byte
+	mem   cu.MemorySession
+	bytes uint64 // counted in Host.activeBytes
 }
 
 type streamKey struct {
@@ -167,17 +171,16 @@ type Host struct {
 	Ask     func(by *api.CUBy, rights []macright.Key) bool
 	asked   asked
 
-	enabled  atomic.Bool
-	inputMu  sync.Mutex // people's live actions, one at a time (Input)
-	scriptMu sync.Mutex // serializes concurrent CU scripts (distinct from preview frame captures)
-	runMu    sync.Mutex // serializes backend script and direct input operations (preview producers capture concurrently with their own backend)
+	enabled atomic.Bool
+	inputMu sync.Mutex // people's live actions, one at a time (Input); direct and lastDirect
+	turns   cu.Turns   // scripts and people's actions, one at a time in each app; previews need none
 
 	stateMu     sync.Mutex
 	recent      []sessionEntry
 	activeBytes uint64
 	producers   map[streamKey]*streamProducer
 	winPixels   map[uint32]cu.Size
-	running     bool
+	running     map[[sha256.Size]byte]bool // the sessions with a script at work
 	lastTarget  string
 	idleTimer   *time.Timer
 
@@ -232,9 +235,9 @@ func (h *Host) Sleep() {
 	if h == nil {
 		return
 	}
-	if h.runMu.TryLock() {
+	if h.inputMu.TryLock() {
 		h.releaseDirectLocked()
-		h.runMu.Unlock()
+		h.inputMu.Unlock()
 	}
 	h.stateMu.Lock()
 	if h.idleTimer != nil {
@@ -243,7 +246,7 @@ func (h *Host) Sleep() {
 	}
 	h.recent = nil
 	h.winPixels = nil
-	if !h.running {
+	if len(h.running) == 0 {
 		h.lastTarget = ""
 	}
 	if !h.enabled.Load() {
@@ -267,7 +270,7 @@ func (h *Host) State() (string, string) {
 	}
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
-	if h.running || len(h.producers) > 0 {
+	if len(h.running) > 0 || len(h.producers) > 0 {
 		return "running", h.lastTarget
 	}
 	return "sleeping", ""
@@ -313,7 +316,7 @@ func (h *Host) armIdleLocked() {
 		h.idleTimer.Stop()
 		h.idleTimer = nil
 	}
-	if h.running || len(h.producers) > 0 || len(h.recent) == 0 {
+	if len(h.running) > 0 || len(h.producers) > 0 || len(h.recent) == 0 {
 		return
 	}
 	dur := h.IdleTimeout
@@ -322,7 +325,7 @@ func (h *Host) armIdleLocked() {
 	}
 	h.idleTimer = time.AfterFunc(dur, func() {
 		h.stateMu.Lock()
-		if !h.running && len(h.producers) == 0 {
+		if len(h.running) == 0 && len(h.producers) == 0 {
 			h.recent = nil
 			h.lastTarget = ""
 		}
@@ -338,7 +341,6 @@ func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
 		h.idleTimer.Stop()
 		h.idleTimer = nil
 	}
-	h.running = true
 	s := sessionEntry{key: key}
 	for i, prev := range h.recent {
 		if prev.key == key {
@@ -347,9 +349,8 @@ func (h *Host) takeSession(key [sha256.Size]byte) sessionEntry {
 			break
 		}
 	}
-	if b := s.mem.ImageBytes(); b > 0 {
-		h.activeBytes = uint64(b)
-	}
+	s.bytes = uint64(max(s.mem.ImageBytes(), 0))
+	h.activeBytes += s.bytes
 	return s
 }
 
@@ -358,8 +359,7 @@ func (h *Host) finishSession(session sessionEntry, target string) {
 	const maxSessions = 8
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
-	h.running = false
-	h.activeBytes = 0
+	h.activeBytes -= session.bytes
 	if target != "" {
 		h.lastTarget = target
 	}
@@ -395,37 +395,54 @@ func (h *Host) NotifyProducers() {
 	}
 }
 
-// tryLockScript acquires scriptMu, polling briefly so trailing cleanup of an immediately
-// preceding call never spuriously fails back-to-back steps, while still returning false
-// when another script is genuinely occupying this host.
-func (h *Host) tryLockScript(ctx context.Context, grace time.Duration) bool {
-	if h.scriptMu.TryLock() {
-		return true
-	}
-	if grace <= 0 {
-		return false
-	}
-	deadline := time.Now().Add(grace)
-	t := time.NewTimer(20 * time.Millisecond)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-t.C:
-			if h.scriptMu.TryLock() {
-				return true
+// begin marks the session as having a script at work, one at a time. It waits out briefly the
+// end of the one before, whose caller may have gone already; false: it is still at work.
+func (h *Host) begin(ctx context.Context, key [sha256.Size]byte, grace time.Duration) bool {
+	for deadline := time.Now().Add(grace); ; {
+		h.stateMu.Lock()
+		if !h.running[key] {
+			if h.running == nil {
+				h.running = map[[sha256.Size]byte]bool{}
 			}
-			rem := time.Until(deadline)
-			if rem <= 0 {
-				return false
-			}
-			t.Reset(min(25*time.Millisecond, rem))
+			h.running[key] = true
+			h.stateMu.Unlock()
+			return true
 		}
+		h.stateMu.Unlock()
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// Run executes one CU script serialized against other scripts and live-stream frames.
+func (h *Host) end(key [sha256.Size]byte) {
+	h.stateMu.Lock()
+	defer h.stateMu.Unlock()
+	delete(h.running, key)
+	h.armIdleLocked()
+}
+
+// cursor is how the session's pointer looks: its caller's name and color.
+func cursor(key [sha256.Size]byte, by *api.CUBy) cu.Cursor {
+	c := cu.Cursor{ID: hex.EncodeToString(key[:8])}
+	if by == nil {
+		return c
+	}
+	c.Name = by.Name
+	// The page's --tag-* by day (web/src/styles.css).
+	c.Color = map[api.Color]uint32{
+		api.ColorRed: 0xE94646, api.ColorOrange: 0xEC7C0E, api.ColorYellow: 0xE3B831,
+		api.ColorGreen: 0x33AC5A, api.ColorBlue: 0x2389E2, api.ColorPurple: 0x9860D0,
+	}[by.Color]
+	if v, err := strconv.ParseUint(strings.TrimPrefix(string(by.Color), "#"), 16, 24); err == nil && len(by.Color) == 7 {
+		c.Color = uint32(v)
+	}
+	return c
+}
+
+// Run executes one CU script. Those of different sessions run side by side, an app taking one
+// of them at a time (cu.Turns).
 func (h *Host) Run(ctx context.Context, key [sha256.Size]byte, dir string, req api.CURun) (api.CUResult, error) {
 	if !h.Enabled() {
 		return api.CUResult{}, ErrDisabled
@@ -433,14 +450,10 @@ func (h *Host) Run(ctx context.Context, key [sha256.Size]byte, dir string, req a
 	if h.open == nil {
 		return api.CUResult{Error: "native cu unavailable on " + runtime.GOOS}, nil
 	}
-	if !h.tryLockScript(ctx, 350*time.Millisecond) {
+	if !h.begin(ctx, key, 350*time.Millisecond) {
 		return api.CUResult{}, ErrBusy
 	}
-	defer h.scriptMu.Unlock()
-
-	h.runMu.Lock()
-	defer h.runMu.Unlock()
-	h.releaseDirectLocked()
+	defer h.end(key)
 
 	backend, err := h.open()
 	if err != nil {
@@ -457,6 +470,7 @@ func (h *Host) Run(ctx context.Context, key [sha256.Size]byte, dir string, req a
 		Memory: &session.mem, SessionDir: dir, Format: req.Format,
 		MaxWidth: req.MaxWidth, Quality: req.Quality, KeepRaw: req.Raw,
 		NoZones: req.NoZones, NoOverlay: req.NoOverlay, Force: req.Force,
+		Cursor: cursor(key, req.By), Turns: &h.turns,
 	})
 	if err != nil {
 		return api.CUResult{}, err

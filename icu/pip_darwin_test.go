@@ -8,7 +8,6 @@ import (
 	"os"
 	"runtime"
 	"testing"
-	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
 )
@@ -140,24 +139,15 @@ func TestBuildPointerPanelsOffscreen(t *testing.T) {
 		}
 		before := frontPID()
 		sel := objc.RegisterName
-		class := func(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
-
-		raw, err := renderPointerPNG()
-		if err != nil || len(raw) == 0 {
-			failMsg = "renderPointerPNG failed"
-			return
-		}
-		data := class("NSData").Send(sel("dataWithBytes:length:"), unsafe.Pointer(&raw[0]), uint64(len(raw)))
-		runtime.KeepAlive(raw)
-		arrow := class("NSImage").Send(sel("alloc")).Send(sel("initWithData:"), data)
+		arrow := newNSImage(pointerPNG(Cursor{Name: "Hideki"}, 1))
 		if arrow == 0 {
-			failMsg = "NSImage initWithData failed"
+			failMsg = "no image of the pointer"
 			return
 		}
-		defer arrow.Send(sel("release"))
-		arrow.Send(sel("setSize:"), cgSize{W: pointerSizePt, H: pointerSizePt})
+		arrow.Send(sel("release"))
 
-		panel, arrowView := buildPointerPanel(arrow)
+		size := cgSize{W: 90, H: 46}
+		panel, arrowView := buildPointerPanel(size)
 		if panel == 0 || arrowView == 0 {
 			failMsg = "buildPointerPanel failed"
 			return
@@ -200,8 +190,8 @@ func TestBuildPointerPanelsOffscreen(t *testing.T) {
 			return
 		}
 		afr := objc.Send[cgRect](arrowView, sel("frame"))
-		tipX, tipY := afr.X+pointerHotX, afr.Y+(pointerSizePt-pointerHotY)
-		if math.Abs(tipX-pointerPadPt-pointerHotX) > 0.05 || math.Abs(tipY-pointerPadPt-pointerSizePt+pointerHotY) > 0.05 {
+		tipX, tipY := afr.X+pointerHotX, afr.Y+afr.H-pointerHotY
+		if math.Abs(tipX-pointerPadPt-pointerHotX) > 0.05 || math.Abs(tipY-pointerPadPt-size.H+pointerHotY) > 0.05 {
 			failMsg = fmt.Sprintf("pointer tip at (%.2f, %.2f) of its panel", tipX, tipY)
 			return
 		}

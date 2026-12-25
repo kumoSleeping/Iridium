@@ -43,7 +43,7 @@ func (m *mockBackend) Capture(context.Context, cu.Display) (image.Image, error) 
 	return img, nil
 }
 
-func (m *mockBackend) Input(_ cu.Window, _ bool) (cu.Input, error) {
+func (m *mockBackend) Input(_ cu.Window, _ *cu.Cursor) (cu.Input, error) {
 	return &mockInput{b: m}, nil
 }
 
@@ -156,17 +156,132 @@ func TestScriptRunsWhileStreamCaptures(t *testing.T) {
 	}
 }
 
-func TestConcurrentScriptsStillReturnErrBusy(t *testing.T) {
+// A session has one script at a time, another session's runs beside it.
+func TestOneScriptPerSession(t *testing.T) {
 	b := newHeldBackend(t)
 	h := NewWith(func() (cu.Backend, error) { return b, nil }, func() bool { return true })
 	first := runScript(t, h, "a", "shot")
 	within(t, "the first script's picture", b.taking)
-	if got := within(t, "the second script", runScript(t, h, "b", "status")); !errors.Is(got.err, ErrBusy) {
-		t.Fatalf("expected ErrBusy for concurrent script, got %v", got.err)
+	if got := within(t, "its second script", runScript(t, h, "a", "status")); !errors.Is(got.err, ErrBusy) {
+		t.Fatalf("expected ErrBusy for the same session, got %v", got.err)
+	}
+	if got := within(t, "another's script", runScript(t, h, "b", "status")); got.err != nil || !got.res.OK {
+		t.Fatalf("another session's script: %+v %v", got.res, got.err)
 	}
 	b.release()
 	if got := within(t, "the first script", first); got.err != nil || !got.res.OK {
 		t.Fatalf("first script failed: %+v %v", got.res, got.err)
+	}
+	if state, _ := h.State(); state != "sleeping" {
+		t.Errorf("after the scripts: %s", state)
+	}
+}
+
+// appsBackend has an app of two windows (1, 2) and one of a window (3). Presses in window 1 last
+// until let go of.
+type appsBackend struct {
+	mockBackend
+	pressing, letGo chan struct{}
+	cursors         []cu.Cursor
+}
+
+func (b *appsBackend) Windows() ([]cu.Window, error) {
+	win := func(id uint32, pid int32, app string, x float64) cu.Window {
+		return cu.Window{ID: id, PID: pid, App: app, OriginX: x, LogicalW: 200, LogicalH: 120, Scale: 1}
+	}
+	return []cu.Window{win(1, 10, "Notes", 0), win(2, 10, "Notes", 300), win(3, 20, "Maps", 600)}, nil
+}
+
+func (b *appsBackend) CaptureWindow(ctx context.Context, _ cu.Window) (image.Image, error) {
+	return b.Capture(ctx, cu.Display{})
+}
+
+func (b *appsBackend) Input(w cu.Window, c *cu.Cursor) (cu.Input, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c != nil {
+		b.cursors = append(b.cursors, *c)
+	}
+	return &appInput{mockInput{&b.mockBackend}, b, w.ID}, nil
+}
+
+type appInput struct {
+	mockInput
+	apps *appsBackend
+	win  uint32
+}
+
+func (i *appInput) MouseButton(pt cu.FloatPoint, btn cu.Button, down bool, n int) error {
+	if i.win == 1 && down {
+		i.apps.pressing <- struct{}{}
+		<-i.apps.letGo
+	}
+	return i.mockInput.MouseButton(pt, btn, down, n)
+}
+
+// Scripts act in different apps at once; in one app they, and people, take turns.
+func TestAppsTakeTurns(t *testing.T) {
+	b := &appsBackend{pressing: make(chan struct{}, 9), letGo: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(b.letGo) })
+	defer release()
+	h := NewWith(func() (cu.Backend, error) { return b, nil }, func() bool { return true })
+	run := func(as string, color api.Color, script string) <-chan ran {
+		done := make(chan ran, 1)
+		dir := t.TempDir()
+		go func() {
+			res, err := h.Run(t.Context(), sha256.Sum256([]byte(as)), dir, api.CURun{Script: script, By: &api.CUBy{Name: as, Color: color}})
+			done <- ran{res, err}
+		}()
+		return done
+	}
+	notes := run("Hideki", api.ColorOrange, "shot --window 1\nclick @50,50")
+	within(t, "a press in Notes", b.pressing)
+
+	if got := within(t, "a script in Maps", run("Eito", "#102030", "shot --window 3\nclick @50,50")); got.err != nil || !got.res.OK {
+		t.Fatalf("beside one in another app: %+v %v", got.res, got.err)
+	}
+	if r, err := h.Input(t.Context(), api.CUInput{Kind: "click", WindowID: 3, X: 0.5, Y: 0.5}); err != nil || !r.OK {
+		t.Errorf("a person's click in Maps: %+v %v", r, err)
+	}
+	if _, err := h.Input(t.Context(), api.CUInput{Kind: "click", WindowID: 2, X: 0.5, Y: 0.5}); !errors.Is(err, ErrBusy) {
+		t.Errorf("a person's click in Notes: %v, want ErrBusy", err)
+	}
+	other := run("Keiji", "", "shot --window 2\nclick @50,50")
+	select {
+	case got := <-other:
+		t.Fatalf("acted in Notes while another did: %+v %v", got.res, got.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	for what, c := range map[string]<-chan ran{"the first in Notes": notes, "the next in Notes": other} {
+		if got := within(t, what, c); got.err != nil || !got.res.OK {
+			t.Errorf("%s: %+v %v", what, got.res, got.err)
+		}
+	}
+	ids := map[string]bool{}
+	names := map[string]uint32{}
+	for _, c := range b.cursors {
+		ids[c.ID], names[c.Name] = true, c.Color
+	}
+	if len(ids) != 3 || names["Hideki"] != 0xEC7C0E || names["Eito"] != 0x102030 || names["Keiji"] != 0 {
+		t.Errorf("cursors %v", b.cursors)
+	}
+
+	// A person's press held down keeps the app till it is let go of.
+	if r, err := h.Input(t.Context(), api.CUInput{Kind: "down", WindowID: 3, X: 0.5, Y: 0.5}); err != nil || !r.OK {
+		t.Fatalf("down: %+v %v", r, err)
+	}
+	dragged := run("Eito", "", "shot --window 3\nclick @50,50")
+	select {
+	case got := <-dragged:
+		t.Fatalf("acted in Maps while a person dragged there: %+v %v", got.res, got.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if r, err := h.Input(t.Context(), api.CUInput{Kind: "up", WindowID: 3, X: 0.6, Y: 0.5}); err != nil || !r.OK {
+		t.Fatalf("up: %+v %v", r, err)
+	}
+	if got := within(t, "the script in Maps", dragged); got.err != nil || !got.res.OK {
+		t.Errorf("after the drag: %+v %v", got.res, got.err)
 	}
 }
 

@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/composite"
@@ -38,7 +37,6 @@ type xDesktop struct {
 	marker                     x.Window
 	overlay                    *xPointer
 	overlayTried               bool
-	acting                     atomic.Int32 // inputs under way
 	mpx                        *xMPX
 	mpxTried                   bool
 }
@@ -108,10 +106,7 @@ func (b *xDesktop) ensureMPX() *xMPX {
 }
 
 func (b *xDesktop) Close() error {
-	if b.overlay != nil {
-		b.overlay.Close()
-		b.overlay = nil
-	}
+	b.closePointer()
 	if b.mpx != nil {
 		b.mpx.Close()
 		b.mpx = nil
@@ -258,7 +253,7 @@ func (b *xDesktop) list(all bool) ([]Window, error) {
 	slices.Reverse(ids)
 	var out []Window
 	for _, id := range ids {
-		if b.ownWindow(id) {
+		if ownPointer(id) {
 			continue
 		}
 		w, err := b.window(id)
@@ -299,7 +294,7 @@ func (b *xDesktop) clientPopups(w Window) []xPopup {
 	}
 	reqs := make([]attrReq, 0, len(tree.Children))
 	for _, cid := range tree.Children {
-		if cid == 0 || b.ownWindow(cid) || uint32(cid) == w.ID {
+		if cid == 0 || ownPointer(cid) || uint32(cid) == w.ID {
 			continue
 		}
 		reqs = append(reqs, attrReq{id: cid, cookie: x.GetWindowAttributes(b.c, cid)})
@@ -431,12 +426,7 @@ func (b *xDesktop) captureRegion(ctx context.Context, src x.Drawable, ox, oy int
 	}
 	restore := func() {}
 	if src == x.Drawable(b.root) {
-		if b.marker != 0 {
-			x.UnmapWindow(b.c, b.marker)
-		}
-		if b.overlay != nil {
-			restore = b.overlay.hideForCapture()
-		}
+		restore = b.hidePointers()
 	}
 	defer restore()
 	reply, err := x.GetImage(b.c, x.ImageFormatZPixmap, src, ox, oy, uint16(width), uint16(height), ^uint32(0)).Reply()

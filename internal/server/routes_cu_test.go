@@ -367,7 +367,7 @@ type inputTestScreen struct {
 	lastPt cu.FloatPoint
 }
 
-func (b *inputTestScreen) Input(cu.Window, bool) (cu.Input, error) {
+func (b *inputTestScreen) Input(cu.Window, *cu.Cursor) (cu.Input, error) {
 	return inputTestInput{clicks: &b.clicks, lastPt: &b.lastPt, mu: &b.mu}, nil
 }
 
@@ -646,7 +646,7 @@ func (m *multiDisplayScreen) Capture(_ context.Context, d cu.Display) (image.Ima
 	draw.Draw(img, img.Bounds(), &image.Uniform{C: m.colors[d.ID]}, image.Point{}, draw.Src)
 	return img, nil
 }
-func (m *multiDisplayScreen) Input(cu.Window, bool) (cu.Input, error) {
+func (m *multiDisplayScreen) Input(cu.Window, *cu.Cursor) (cu.Input, error) {
 	return nil, errors.New("unsupported")
 }
 

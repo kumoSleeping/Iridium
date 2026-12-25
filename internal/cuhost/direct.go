@@ -27,6 +27,7 @@ type directHeld struct {
 	ox, oy    float64
 	lw, lh    float64
 	timer     *time.Timer
+	free      func() // gives up the app's turn
 }
 
 type directFocus struct {
@@ -57,7 +58,7 @@ func (h *Host) lookupWinPixels(winID uint32) cu.Size {
 	return h.winPixels[winID]
 }
 
-// releaseDirectLocked releases any held interactive mouse drag. Caller must hold h.runMu.
+// releaseDirectLocked releases any held interactive mouse drag. Caller must hold h.inputMu.
 func (h *Host) releaseDirectLocked() {
 	d := h.direct
 	if d == nil {
@@ -72,6 +73,7 @@ func (h *Host) releaseDirectLocked() {
 		_ = d.in.MouseButton(d.at, d.btn, false, 1)
 		d.in.Done()
 	}
+	d.free()
 	if closer, ok := d.backend.(io.Closer); ok {
 		_ = closer.Close()
 	}
@@ -145,16 +147,9 @@ func (h *Host) input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 		return api.CUInputResult{OK: true, Text: txt}, nil
 	}
 
-	// People's actions wait for each other, in turn: only an agent's running script refuses one.
+	// People's actions wait for each other, in turn: only an agent's script in the same app refuses one.
 	h.inputMu.Lock()
 	defer h.inputMu.Unlock()
-	if !h.scriptMu.TryLock() {
-		return api.CUInputResult{}, ErrBusy
-	}
-	defer h.scriptMu.Unlock()
-
-	h.runMu.Lock()
-	defer h.runMu.Unlock()
 
 	// Fast path for continuing or finishing an active drag on the retained Input handle.
 	if h.direct != nil && (kind == "move" || kind == "up") {
@@ -185,6 +180,7 @@ func (h *Host) input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 		d.in.Hold(nil)
 		err := d.in.MouseButton(pt, d.btn, false, 1)
 		d.in.Done()
+		d.free()
 		if closer, ok := d.backend.(io.Closer); ok {
 			_ = closer.Close()
 		}
@@ -240,19 +236,32 @@ func (h *Host) input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 	}
 	pt := cu.FloatPoint{X: ox + nx*lw, Y: oy + ny*lh}
 
-	openTargetInput := func() (cu.Input, error) {
-		if hasBound {
-			return backend.Input(boundWin, false)
-		}
+	target := boundWin
+	if !hasBound {
 		if wb, ok := backend.(cu.WindowBackend); ok {
 			if wins, werr := wb.Windows(); werr == nil {
 				if top := cu.TopWindowAt(wins, pt); top != nil {
-					return backend.Input(*top, false)
+					target = *top
 				}
 			}
 		}
-		return backend.Input(cu.Window{}, false)
 	}
+	turnCtx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+	who := ""
+	if req.By != nil {
+		who = req.By.Name
+	}
+	free, _, err := h.turns.Take(turnCtx, backend, target, who)
+	if err != nil {
+		return api.CUInputResult{}, ErrBusy
+	}
+	defer func() {
+		if !keepBackend {
+			free()
+		}
+	}()
+	openTargetInput := func() (cu.Input, error) { return backend.Input(target, nil) }
 
 	switch kind {
 	case "click":
@@ -306,14 +315,14 @@ func (h *Host) input(ctx context.Context, req api.CUInput) (api.CUInputResult, e
 		h.lastDirect = directFocus{hasPt: true, x: nx, y: ny, windowID: winID, displayID: dispID}
 		dh := &directHeld{
 			backend: backend, in: in, btn: btn, at: pt,
-			windowID: winID, displayID: dispID, ox: ox, oy: oy, lw: lw, lh: lh,
+			windowID: winID, displayID: dispID, ox: ox, oy: oy, lw: lw, lh: lh, free: free,
 		}
 		dh.timer = time.AfterFunc(directHoldMax, func() {
-			h.runMu.Lock()
+			h.inputMu.Lock()
 			if h.direct == dh {
 				h.releaseDirectLocked()
 			}
-			h.runMu.Unlock()
+			h.inputMu.Unlock()
 		})
 		h.direct = dh
 		h.NotifyProducers()

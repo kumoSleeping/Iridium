@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,22 +28,72 @@ const (
 // X11 runs its overlay inside the backend process; no separate AppKit-style helper is required.
 func RunPointer() {}
 
-// ownWindow reports whether id is one of the pointer's own windows.
-func (b *xDesktop) ownWindow(id x.Window) bool {
-	return id == b.marker || b.overlay != nil && (b.overlay.own(id))
+// xPointers are the pointers' windows of the scripts running in this process, each script with
+// its own backend: none is an app's window to another either.
+var xPointers struct {
+	sync.Mutex
+	overlays []*xPointer
+	markers  []x.Window
 }
 
-// act keeps the pointer's window out of the mouse's way until the returned
+func xOverlays() []*xPointer {
+	xPointers.Lock()
+	defer xPointers.Unlock()
+	return slices.Clone(xPointers.overlays)
+}
+
+func xMarkers() []x.Window {
+	xPointers.Lock()
+	defer xPointers.Unlock()
+	return slices.Clone(xPointers.markers)
+}
+
+// ownPointer reports whether id is one of the pointers' windows.
+func ownPointer(id x.Window) bool {
+	return slices.Contains(xMarkers(), id) || slices.ContainsFunc(xOverlays(), func(p *xPointer) bool { return p.own(id) })
+}
+
+// xActing are the actions under way.
+var xActing atomic.Int32
+
+// act keeps the pointers' windows out of the mouse's way until the returned
 // func is called: MPX input goes to whatever is on screen at the point.
 func (b *xDesktop) act() (done func()) {
-	b.acting.Add(1)
-	if b.overlay != nil {
-		b.overlay.letThrough()
+	xActing.Add(1)
+	for _, p := range xOverlays() {
+		p.letThrough()
 	}
-	return sync.OnceFunc(func() { b.acting.Add(-1) })
+	return sync.OnceFunc(func() { xActing.Add(-1) })
 }
 
-func (b *xDesktop) showPointer(rx, ry int16, pressed bool, target x.Window) {
+func (b *xDesktop) closePointer() {
+	xPointers.Lock()
+	xPointers.overlays = slices.DeleteFunc(xPointers.overlays, func(p *xPointer) bool { return p == b.overlay })
+	xPointers.markers = slices.DeleteFunc(xPointers.markers, func(w x.Window) bool { return w == b.marker })
+	xPointers.Unlock()
+	if b.overlay != nil {
+		b.overlay.Close()
+		b.overlay = nil
+	}
+}
+
+// hidePointers keeps the pointers out of a picture of the screen until restore is called.
+func (b *xDesktop) hidePointers() (restore func()) {
+	for _, m := range xMarkers() {
+		x.UnmapWindow(b.c, m)
+	}
+	var back []func()
+	for _, p := range xOverlays() {
+		back = append(back, p.hideForCapture())
+	}
+	return func() {
+		for _, f := range back {
+			f()
+		}
+	}
+}
+
+func (b *xDesktop) showPointer(who Cursor, rx, ry int16, pressed bool, target x.Window) {
 	if !b.overlayTried {
 		b.overlayTried = true
 		if b.composite && b.shape && b.setup.ImageByteOrder == x.ImageOrderLSBFirst {
@@ -53,7 +104,11 @@ func (b *xDesktop) showPointer(rx, ry int16, pressed bool, target x.Window) {
 					at := image.Pt(int(d.OriginX), int(d.OriginY))
 					screens = append(screens, image.Rectangle{Min: at, Max: at.Add(image.Pt(d.PixelW, d.PixelH))})
 				}
-				b.overlay = openXPointer(b.env, vis, screens, &b.acting)
+				if b.overlay = openXPointer(b.env, vis, screens, who); b.overlay != nil {
+					xPointers.Lock()
+					xPointers.overlays = append(xPointers.overlays, b.overlay)
+					xPointers.Unlock()
+				}
 			}
 		}
 	}
@@ -64,11 +119,14 @@ func (b *xDesktop) showPointer(rx, ry int16, pressed bool, target x.Window) {
 
 	// Uncomposited X11 fallback (e.g. Xvfb / Xtigervnc): 24-bit shaped cursor marker.
 	if b.marker == 0 {
-		b.marker = b.createMarker()
+		b.marker = b.createMarker(who)
 		if b.marker == 0 {
 			b.shape = false
 			return
 		}
+		xPointers.Lock()
+		xPointers.markers = append(xPointers.markers, b.marker)
+		xPointers.Unlock()
 	}
 	values := []uint32{uint32(int32(rx) - int32(pointerHotX)), uint32(int32(ry) - int32(math.Round(pointerHotY))), x.StackModeAbove}
 	x.ConfigureWindow(b.c, b.marker, x.ConfigWindowX|x.ConfigWindowY|x.ConfigWindowStackMode, values)
@@ -141,9 +199,10 @@ type xPointer struct {
 	gc      x.Gcontext
 	cmap    x.Colormap
 	mapped  bool
-	capHide bool
+	capHide int  // pictures of the screen being taken
 	takes   bool // win takes the mouse
-	acting  *atomic.Int32
+	normal  *image.RGBA
+	pressed *image.RGBA
 	moves   chan xPointerMove
 	stop    chan struct{}
 	done    chan struct{}
@@ -178,9 +237,7 @@ func (p *xPointer) own(id x.Window) bool {
 	return id == p.win || id != 0 && (id == p.peek.win || id == p.patch.win)
 }
 
-const xPointerPx = int(pointerSizePt)
-
-func openXPointer(env map[string]string, vis x.VisualInfo, screens []image.Rectangle, acting *atomic.Int32) *xPointer {
+func openXPointer(env map[string]string, vis x.VisualInfo, screens []image.Rectangle, who Cursor) *xPointer {
 	c, err := dialX(env)
 	if err != nil {
 		return nil
@@ -188,7 +245,8 @@ func openXPointer(env map[string]string, vis x.VisualInfo, screens []image.Recta
 	p := &xPointer{
 		c:       c,
 		screen:  x.Setup(c).DefaultScreen(c),
-		acting:  acting,
+		normal:  pointerArt(who, 1, 1),
+		pressed: pointerArt(who, 1, pointerPressed),
 		screens: screens,
 		moves:   make(chan xPointerMove, 64),
 		stop:    make(chan struct{}),
@@ -206,7 +264,7 @@ func openXPointer(env map[string]string, vis x.VisualInfo, screens []image.Recta
 
 // open makes the pointer's window, which starts out letting the mouse through.
 func (p *xPointer) open(vis x.VisualInfo) bool {
-	const n = uint16(xPointerPx)
+	w, h := uint16(p.normal.Rect.Dx()), uint16(p.normal.Rect.Dy())
 	var err error
 	if p.cmap, err = x.NewColormapId(p.c); err != nil || x.CreateColormapChecked(p.c, x.ColormapAllocNone, p.cmap, p.root, vis.VisualId).Check() != nil {
 		return false
@@ -217,13 +275,13 @@ func (p *xPointer) open(vis x.VisualInfo) bool {
 	// Depth-32 child of a depth-24 root requires BackPixel, BorderPixel, OverrideRedirect, and Colormap in ascending bit order.
 	mask := uint32(x.CwBackPixel | x.CwBorderPixel | x.CwOverrideRedirect | x.CwEventMask | x.CwColormap)
 	vals := []uint32{0, 0, 1, x.EventMaskButtonPress | x.EventMaskButtonRelease, uint32(p.cmap)}
-	if x.CreateWindowChecked(p.c, 32, p.win, p.root, 0, 0, n, n, 0, x.WindowClassInputOutput, vis.VisualId, mask, vals).Check() != nil {
+	if x.CreateWindowChecked(p.c, 32, p.win, p.root, 0, 0, w, h, 0, x.WindowClassInputOutput, vis.VisualId, mask, vals).Check() != nil {
 		return false
 	}
 	if shape.RectanglesChecked(p.c, shape.SoSet, shape.SkInput, x.ClipOrderingUnsorted, p.win, 0, 0, nil).Check() != nil {
 		return false
 	}
-	if p.pix, err = x.NewPixmapId(p.c); err != nil || x.CreatePixmapChecked(p.c, 32, p.pix, x.Drawable(p.win), n, n).Check() != nil {
+	if p.pix, err = x.NewPixmapId(p.c); err != nil || x.CreatePixmapChecked(p.c, 32, p.pix, x.Drawable(p.win), w, h).Check() != nil {
 		return false
 	}
 	if p.gc, err = x.NewGcontextId(p.c); err != nil || x.CreateGCChecked(p.c, p.gc, x.Drawable(p.pix), 0, nil).Check() != nil {
@@ -342,14 +400,14 @@ func (p *xPointer) letThrough() {
 
 // takeMouse is called with mu held.
 func (p *xPointer) takeMouse(take bool) {
-	take = take && p.acting.Load() == 0
+	take = take && xActing.Load() == 0
 	if take == p.takes {
 		return
 	}
 	p.takes = take
 	var at []x.Rectangle
 	if take {
-		at = []x.Rectangle{{Width: uint16(xPointerPx), Height: uint16(xPointerPx)}}
+		at = []x.Rectangle{{Width: uint16(pointerSizePt), Height: uint16(pointerSizePt)}}
 	}
 	shape.Rectangles(p.c, shape.SoSet, shape.SkInput, x.ClipOrderingUnsorted, p.win, 0, 0, at)
 	p.sync()
@@ -358,8 +416,8 @@ func (p *xPointer) takeMouse(take bool) {
 func (p *xPointer) hideForCapture() (restore func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.capHide = true
-	if p.mapped {
+	p.capHide++
+	if p.mapped && p.capHide == 1 {
 		x.UnmapWindow(p.c, p.win)
 		for _, k := range []xPeek{p.patch, p.peek} {
 			if k.on {
@@ -371,8 +429,8 @@ func (p *xPointer) hideForCapture() (restore func()) {
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		p.capHide = false
-		if p.mapped {
+		p.capHide--
+		if p.mapped && p.capHide == 0 {
 			for _, k := range []xPeek{p.patch, p.peek} {
 				if k.on {
 					x.MapWindow(p.c, k.win)
@@ -417,7 +475,7 @@ func (p *xPointer) layers(target x.Window) (out []xLayer, at int) {
 		top = t.Parent
 	}
 	for _, w := range tree.Children {
-		if p.own(w) {
+		if ownPointer(w) {
 			continue
 		}
 		a, ae := x.GetWindowAttributes(p.c, w).Reply()
@@ -523,7 +581,7 @@ func (p *xPointer) raise(k *xPeek) {
 	for _, w := range []x.Window{k.win, p.win} {
 		x.ConfigureWindow(p.c, w, x.ConfigWindowStackMode, []uint32{x.StackModeAbove})
 	}
-	if !p.capHide {
+	if p.capHide == 0 {
 		x.MapWindow(p.c, k.win)
 	}
 }
@@ -602,8 +660,6 @@ func (p *xPointer) hidePeek(k *xPeek) {
 
 func (p *xPointer) loop() {
 	defer close(p.done)
-	normal := renderPointerImage(xPointerPx)
-	pressed := renderPointerImage(int(math.Round(pointerSizePt * pointerPressed)))
 	var (
 		at           image.Point
 		target       x.Window
@@ -615,12 +671,11 @@ func (p *xPointer) loop() {
 		held         bool
 	)
 	paint := func(alpha float64) {
-		art, k := normal, 1.0
+		art := p.normal
 		if down || time.Since(downAt) < pointerPressMin {
-			art, k = pressed, pointerPressed
+			art = p.pressed
 		}
-		px := pointerBGRA(xPointerPx, art, int(math.Round(pointerHotX*(1-k))), int(math.Round(pointerHotY*(1-k))), alpha)
-		x.PutImage(p.c, x.ImageFormatZPixmap, x.Drawable(p.pix), p.gc, uint16(xPointerPx), uint16(xPointerPx), 0, 0, 0, 32, px)
+		x.PutImage(p.c, x.ImageFormatZPixmap, x.Drawable(p.pix), p.gc, uint16(art.Rect.Dx()), uint16(art.Rect.Dy()), 0, 0, 0, 32, pointerBGRA(art, alpha))
 		x.ClearArea(p.c, false, p.win, 0, 0, 0, 0)
 	}
 	step := func(now time.Time) {
@@ -708,7 +763,7 @@ func (p *xPointer) loop() {
 			paint(1)
 			if !p.mapped {
 				p.mapped = true
-				if !p.capHide {
+				if p.capHide == 0 {
 					x.MapWindow(p.c, p.win)
 				}
 			}
@@ -721,29 +776,9 @@ func (p *xPointer) loop() {
 	}
 }
 
-// pointerBGRA is the pointer's art, which keeps straight color, at (ox, oy) of
-// an n x n premultiplied BGRA picture.
-func pointerBGRA(n int, art *image.RGBA, ox, oy int, alpha float64) []byte {
-	out := make([]byte, n*n*4)
-	b := art.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for px := b.Min.X; px < b.Max.X; px++ {
-			dx, dy := px+ox, y+oy
-			if dx < 0 || dy < 0 || dx >= n || dy >= n {
-				continue
-			}
-			c := art.RGBAAt(px, y)
-			a := float64(c.A) * artClamp(alpha, 0, 1)
-			i := (dy*n + dx) * 4
-			out[i], out[i+1], out[i+2], out[i+3] = byte(float64(c.B)*a/255), byte(float64(c.G)*a/255), byte(float64(c.R)*a/255), byte(a)
-		}
-	}
-	return out
-}
-
 // Use an empty input shape so the marker cannot receive mouse events or
 // change the target of a click. Leave other pixel formats unmodified.
-func (b *xDesktop) createMarker() x.Window {
+func (b *xDesktop) createMarker(who Cursor) x.Window {
 	if !b.shape || b.screen.RootDepth != 24 || b.setup.ImageByteOrder != x.ImageOrderLSBFirst {
 		return 0
 	}
@@ -756,16 +791,15 @@ func (b *xDesktop) createMarker() x.Window {
 	if !ok {
 		return 0
 	}
-	const n = 32
-	img := renderPointerImage(n)
-	pixels := make([]byte, n*n*4)
+	img := pointerArt(who, 1, 1)
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	pixels := make([]byte, w*h*4)
 	var spans []x.Rectangle
-	for row := 0; row < n; row++ {
+	for row := 0; row < h; row++ {
 		start := -1
-		for col := 0; col <= n; col++ {
-			c := img.RGBAAt(col, row)
-			if c.A >= 128 {
-				i := (row*n + col) * 4
+		for col := 0; col <= w; col++ {
+			if c := img.RGBAAt(col, row); col < w && c.A >= 128 {
+				i := (row*w + col) * 4
 				pixels[i], pixels[i+1], pixels[i+2] = c.B, c.G, c.R
 				if start < 0 {
 					start = col
@@ -777,7 +811,7 @@ func (b *xDesktop) createMarker() x.Window {
 		}
 	}
 	pic, err := x.NewPixmapId(b.c)
-	if err != nil || x.CreatePixmapChecked(b.c, 24, pic, x.Drawable(b.root), n, n).Check() != nil {
+	if err != nil || x.CreatePixmapChecked(b.c, 24, pic, x.Drawable(b.root), uint16(w), uint16(h)).Check() != nil {
 		return 0
 	}
 	defer x.FreePixmap(b.c, pic)
@@ -786,14 +820,14 @@ func (b *xDesktop) createMarker() x.Window {
 		return 0
 	}
 	defer x.FreeGC(b.c, gc)
-	if x.PutImageChecked(b.c, x.ImageFormatZPixmap, x.Drawable(pic), gc, n, n, 0, 0, 0, 24, pixels).Check() != nil {
+	if x.PutImageChecked(b.c, x.ImageFormatZPixmap, x.Drawable(pic), gc, uint16(w), uint16(h), 0, 0, 0, 24, pixels).Check() != nil {
 		return 0
 	}
 	id, err := x.NewWindowId(b.c)
 	if err != nil {
 		return 0
 	}
-	if err = x.CreateWindowChecked(b.c, 24, id, b.root, 0, 0, n, n, 0, x.WindowClassInputOutput, b.screen.RootVisual, x.CwBackPixmap|x.CwOverrideRedirect, []uint32{uint32(pic), 1}).Check(); err != nil {
+	if err = x.CreateWindowChecked(b.c, 24, id, b.root, 0, 0, uint16(w), uint16(h), 0, x.WindowClassInputOutput, b.screen.RootVisual, x.CwBackPixmap|x.CwOverrideRedirect, []uint32{uint32(pic), 1}).Check(); err != nil {
 		return 0
 	}
 	if shape.RectanglesChecked(b.c, shape.SoSet, shape.SkInput, x.ClipOrderingUnsorted, id, 0, 0, nil).Check() != nil ||

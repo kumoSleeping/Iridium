@@ -65,16 +65,16 @@ const (
 // Posted messages move nothing on screen and activate nothing; the person's
 // mouse and keyboard stay theirs.
 type winInput struct {
-	window     Window
-	hwnd       windows.HWND
-	showCursor bool
-	mods       []Modifier
-	buttons    uintptr      // MK_*BUTTON held by this gesture
-	captured   windows.HWND // the child that took the press, as a mouse capture would
-	done       func()       // pointerActing's
+	window   Window
+	hwnd     windows.HWND
+	cursor   *Cursor
+	mods     []Modifier
+	buttons  uintptr      // MK_*BUTTON held by this gesture
+	captured windows.HWND // the child that took the press, as a mouse capture would
+	done     func()       // pointerActing's
 }
 
-func (b *winBackend) Input(w Window, showCursor bool) (Input, error) {
+func (b *winBackend) Input(w Window, cursor *Cursor) (Input, error) {
 	var live Window
 	var ok bool
 	physical(func() {
@@ -86,12 +86,15 @@ func (b *winBackend) Input(w Window, showCursor bool) (Input, error) {
 	if !ok || !sameFrame(live, w) {
 		return nil, fmt.Errorf("window %d moved or closed; take a fresh screenshot", w.ID)
 	}
-	return &winInput{window: live, hwnd: windows.HWND(uintptr(w.ID)), showCursor: showCursor && !live.Offscreen, done: pointerActing()}, nil
+	if live.Offscreen {
+		cursor = nil
+	}
+	return &winInput{window: live, hwnd: windows.HWND(uintptr(w.ID)), cursor: cursor, done: pointerActing()}, nil
 }
 
 func (in *winInput) Point(pt FloatPoint, pressed bool) {
-	if in.showCursor {
-		showPointer(pt, pressed, uintptr(in.hwnd))
+	if in.cursor != nil {
+		showPointer(*in.cursor, pt, pressed, uintptr(in.hwnd))
 	}
 }
 
@@ -306,7 +309,9 @@ func (in *winInput) TypeText(text string, paste bool) error {
 		if err := setClipboard(text); err != nil {
 			return err
 		}
-		return post(h, wmPaste, 0, 0)
+		err := post(h, wmPaste, 0, 0)
+		keysTaken(h) // the clipboard may then hold another text
+		return err
 	}
 	for _, u := range utf16.Encode([]rune(text)) {
 		if u == '\n' {

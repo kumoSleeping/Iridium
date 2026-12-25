@@ -138,7 +138,7 @@ func (r routedInput) LastInputMethod() string { return "mpx_xtest" }
 
 type routedBackend struct{ *fakeWindowBackend }
 
-func (rb routedBackend) Input(Window, bool) (Input, error) {
+func (rb routedBackend) Input(Window, *Cursor) (Input, error) {
 	return routedInput{rb.fakeWindowBackend}, nil
 }
 
@@ -193,7 +193,7 @@ type keptBackend struct {
 	unread bool   // what the next one leaves
 }
 
-func (b *keptBackend) Input(Window, bool) (Input, error) {
+func (b *keptBackend) Input(Window, *Cursor) (Input, error) {
 	return keptInput{b.fakeWindowBackend, b}, nil
 }
 

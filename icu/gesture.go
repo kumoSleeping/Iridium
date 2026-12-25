@@ -452,8 +452,9 @@ func cmpTarget(target string) string {
 	return target
 }
 
-// Release lets go of a button still down when a script ends.
+// Release lets go, when a script ends, of a button still down and of the app it acted in.
 func (e *Engine) Release() {
+	defer e.endTurn()
 	if h := e.held; h != nil {
 		e.held = nil
 		h.in.Hold(nil)

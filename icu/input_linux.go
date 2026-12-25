@@ -15,7 +15,7 @@ type xInput struct {
 	*xDesktop
 	window     x.Window
 	meta       Window
-	feedback   bool
+	cursor     *Cursor
 	held       uint16
 	mods       uint16
 	pressed    x.Window
@@ -24,13 +24,16 @@ type xInput struct {
 	done       func() // act's
 }
 
-func (b *xDesktop) Input(w Window, feedback bool) (Input, error) {
+func (b *xDesktop) Input(w Window, cursor *Cursor) (Input, error) {
 	live, err := b.window(x.Window(w.ID))
 	if err != nil || live.Offscreen || !sameFrame(live, w) {
 		return nil, fmt.Errorf("X11 window %d changed or is unmapped; refresh the screenshot", w.ID)
 	}
 	live.App, live.Title = w.App, w.Title
-	return &xInput{xDesktop: b, window: x.Window(w.ID), meta: live, feedback: feedback && b.shape, done: b.act()}, nil
+	if !b.shape {
+		cursor = nil
+	}
+	return &xInput{xDesktop: b, window: x.Window(w.ID), meta: live, cursor: cursor, done: b.act()}, nil
 }
 
 func (in *xInput) LastInputMethod() string { return in.lastMethod }
@@ -114,8 +117,8 @@ func (in *xInput) TypeAt(pt FloatPoint, text string, paste bool) (string, bool, 
 }
 
 func (in *xInput) Point(pt FloatPoint, pressed bool) {
-	if in.feedback {
-		in.showPointer(int16(math.Floor(pt.X)), int16(math.Floor(pt.Y)), pressed, in.window)
+	if in.cursor != nil {
+		in.showPointer(*in.cursor, int16(math.Floor(pt.X)), int16(math.Floor(pt.Y)), pressed, in.window)
 	}
 }
 
@@ -204,8 +207,8 @@ func (in *xInput) pointer(pt FloatPoint, kind, button byte) error {
 					in.held = 0
 					in.pressedMPX = false
 				}
-				if in.feedback && (kind == x.MotionNotify || button <= 3) {
-					in.showPointer(rx, ry, in.held != 0, in.window)
+				if in.cursor != nil && (kind == x.MotionNotify || button <= 3) {
+					in.showPointer(*in.cursor, rx, ry, in.held != 0, in.window)
 				}
 				in.lastMethod = "mpx_xtest"
 				return nil
@@ -241,8 +244,8 @@ func (in *xInput) pointer(pt FloatPoint, kind, button byte) error {
 		in.held = 0
 		in.pressed = 0
 	}
-	if in.feedback && (kind == x.MotionNotify || button <= 3) {
-		in.showPointer(rx, ry, in.held != 0, in.window)
+	if in.cursor != nil && (kind == x.MotionNotify || button <= 3) {
+		in.showPointer(*in.cursor, rx, ry, in.held != 0, in.window)
 	}
 	in.lastMethod = "x11_sendevent"
 	return nil

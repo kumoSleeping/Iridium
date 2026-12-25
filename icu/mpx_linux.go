@@ -4,7 +4,10 @@ package icu
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jezek/xgb"
 	x "github.com/jezek/xgb/xproto"
@@ -41,6 +44,31 @@ const (
 	mpxMasterName = "ir-cu"
 )
 
+// mpxTaken are the pairs in use by scripts running in this process, by number.
+var mpxTaken struct {
+	sync.Mutex
+	n []int
+}
+
+func takeMPX() (n int, name string) {
+	mpxTaken.Lock()
+	defer mpxTaken.Unlock()
+	for slices.Contains(mpxTaken.n, n) {
+		n++
+	}
+	mpxTaken.n = append(mpxTaken.n, n)
+	if n == 0 {
+		return n, mpxMasterName
+	}
+	return n, fmt.Sprintf("%s-%d", mpxMasterName, n+1)
+}
+
+func freeMPX(n int) {
+	mpxTaken.Lock()
+	defer mpxTaken.Unlock()
+	mpxTaken.n = slices.DeleteFunc(mpxTaken.n, func(o int) bool { return o == n })
+}
+
 // xMPX drives a dedicated XInput2 master pointer/keyboard pair through its
 // auto-created XTEST slave devices, delivering real non-send_event input
 // without /dev/uinput or root and without moving the user's primary cursor.
@@ -53,6 +81,8 @@ type xMPX struct {
 	xtestPtr      byte
 	xtestKbd      byte
 	createdMaster bool
+	slot          int // of mpxTaken
+	name          string
 }
 
 type xiDeviceInfo struct {
@@ -81,17 +111,22 @@ func openXMPX(c *xgb.Conn, root x.Window) (*xMPX, error) {
 	if err := m.queryVersion(); err != nil {
 		return nil, err
 	}
+	m.slot, m.name = takeMPX()
 	if err := m.ensureMaster(); err != nil {
+		freeMPX(m.slot)
 		return nil, err
 	}
 	return m, nil
 }
 
 func (m *xMPX) Close() {
-	if m == nil || !m.createdMaster || m.masterPtr == 0 {
+	if m == nil || m.masterPtr == 0 {
 		return
 	}
-	_ = m.removeMaster(m.masterPtr)
+	if m.createdMaster {
+		_ = m.removeMaster(m.masterPtr)
+	}
+	freeMPX(m.slot)
 	m.masterPtr = 0
 	m.createdMaster = false
 }
@@ -169,7 +204,7 @@ func (m *xMPX) addMaster(name string) error {
 	xgb.Put16(buf[8:], xiAddMaster)
 	xgb.Put16(buf[10:], uint16(changeBytes/4))
 	xgb.Put16(buf[12:], uint16(len(nameBytes)))
-	buf[14] = 0 // send_core = false (do not interfere with core pointer)
+	buf[14] = 1 // send_core: apps that know no XInput2 (Tk, Java) take their presses as core events
 	buf[15] = 1 // enable = true
 	copy(buf[16:], nameBytes)
 
@@ -201,10 +236,10 @@ func (m *xMPX) ensureMaster() error {
 		}
 		var mptr, mkbd uint16
 		for _, d := range devs {
-			if d.use == xiUseMasterPointer && d.name == mpxMasterName+" pointer" {
+			if d.use == xiUseMasterPointer && d.name == m.name+" pointer" {
 				mptr = d.id
 			}
-			if d.use == xiUseMasterKeyboard && d.name == mpxMasterName+" keyboard" {
+			if d.use == xiUseMasterKeyboard && d.name == m.name+" keyboard" {
 				mkbd = d.id
 			}
 		}
@@ -220,7 +255,7 @@ func (m *xMPX) ensureMaster() error {
 			if d.use == xiUseSlavePointer && d.attachment == mptr && strings.Contains(d.name, "XTEST") {
 				xptr = byte(d.id)
 			}
-			if d.use == xiUseSlaveKeyboard && (d.attachment == mkbd || mkbd == 0) && strings.Contains(d.name, "XTEST") && strings.HasPrefix(d.name, mpxMasterName) {
+			if d.use == xiUseSlaveKeyboard && (d.attachment == mkbd || mkbd == 0) && strings.Contains(d.name, "XTEST") && strings.HasPrefix(d.name, m.name+" ") {
 				xkbd = byte(d.id)
 			}
 		}
@@ -231,7 +266,7 @@ func (m *xMPX) ensureMaster() error {
 		m.masterPtr, m.xtestPtr, m.xtestKbd = mptr, xptr, xkbd
 		return nil
 	}
-	if err := m.addMaster(mpxMasterName); err != nil {
+	if err := m.addMaster(m.name); err != nil {
 		return err
 	}
 	mptr, xptr, xkbd, ok := find()

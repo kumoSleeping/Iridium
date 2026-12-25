@@ -160,7 +160,7 @@ func (f *fakeBackend) Capture(_ context.Context, _ Display) (image.Image, error)
 	return img, nil
 }
 
-func (f *fakeBackend) Input(w Window, _ bool) (Input, error) {
+func (f *fakeBackend) Input(w Window, _ *Cursor) (Input, error) {
 	f.target = w
 	if f.pressed {
 		return fakePresser{f}, nil
@@ -833,7 +833,7 @@ func TestScriptMarksKeepTheirMeaning(t *testing.T) {
 		at := map[string]string{}
 		for _, m := range eng.lastState.Marks {
 			for name, y := range map[string]int{"box": 75, "first": 200, "second": 300} {
-				if absInt(m.Center.Y-y) <= 6 && m.Center.X < 300 {
+				if at[name] == "" && absInt(m.Center.Y-y) <= 6 && m.Center.X < 300 { // the button's, not its bar's
 					at[name] = m.Label
 				}
 			}

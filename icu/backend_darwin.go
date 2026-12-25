@@ -352,7 +352,7 @@ type darwinInput struct {
 	*darwinBackend
 	window     Window
 	group      int64
-	showCursor bool
+	cursor     *Cursor
 	flags      uint64
 	last       FloatPoint
 	origFront  int32
@@ -368,7 +368,7 @@ type darwinInput struct {
 	leftSelected bool // this one did
 }
 
-func (b *darwinBackend) Input(w Window, showCursor bool) (Input, error) {
+func (b *darwinBackend) Input(w Window, cursor *Cursor) (Input, error) {
 	if err := b.requireAccessibility(); err != nil {
 		return nil, err
 	}
@@ -384,16 +384,18 @@ func (b *darwinBackend) Input(w Window, showCursor bool) (Input, error) {
 	}
 	for _, live := range wins {
 		if sameFrame(live, w) {
-			show := showCursor && !live.Offscreen && !b.isVirtualDisplayWindow(live)
-			return &darwinInput{darwinBackend: b, window: live, showCursor: show, group: time.Now().UnixNano(), origFront: frontPID(), flutter: flutterApp(live.PID), above: b.windowsAbove(live.ID)}, nil
+			if live.Offscreen || b.isVirtualDisplayWindow(live) {
+				cursor = nil
+			}
+			return &darwinInput{darwinBackend: b, window: live, cursor: cursor, group: time.Now().UnixNano(), origFront: frontBefore(live.PID), flutter: flutterApp(live.PID), above: b.windowsAbove(live.ID)}, nil
 		}
 	}
 	return nil, fmt.Errorf("window %d moved or closed; take a fresh screenshot", w.ID)
 }
 
 func (b *darwinInput) Point(pt FloatPoint, pressed bool) {
-	if b.showCursor {
-		showPointer(pt, pressed, b.window.ID)
+	if b.cursor != nil {
+		showPointer(*b.cursor, pt, pressed, b.window.ID)
 	}
 }
 
@@ -440,6 +442,7 @@ func (b *darwinInput) Done() {
 		b.postActivation(false)
 	}
 	restoreFrontIfStolen(b.origFront, b.window.PID)
+	frontKept(b.window.PID)
 }
 
 // prime readies a background window for its first press: it becomes key

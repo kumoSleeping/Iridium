@@ -18,6 +18,7 @@ import (
 var (
 	procRegisterClassExW           = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW            = user32.NewProc("CreateWindowExW")
+	procDestroyWindow              = user32.NewProc("DestroyWindow")
 	procDefWindowProcW             = user32.NewProc("DefWindowProcW")
 	procUpdateLayeredWindow        = user32.NewProc("UpdateLayeredWindow")
 	procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes")
@@ -61,49 +62,49 @@ const (
 )
 
 type pointerMove struct {
+	who     Cursor
 	p       FloatPoint
 	pressed bool
 	target  uintptr
 }
 
-// pointerWin is the pointer's window, shared by the actions that move it and
-// the thread that owns it.
-var pointerWin struct {
+// pointerWins are the pointers' windows, one for each session's cursor, shared by the actions
+// that move them and the thread that owns them.
+var pointerWins struct {
 	once  sync.Once
 	moves chan pointerMove
 
 	mu     sync.Mutex
-	hwnd   uintptr
-	acting int  // actions under way
-	takes  bool // the window takes the mouse
+	acting int              // actions under way
+	takes  map[uintptr]bool // the windows that take the mouse
 }
 
-// showPointer moves the virtual pointer, which works in window target. It
+// showPointer moves the session's virtual pointer, which works in window target. It
 // never blocks an action.
-func showPointer(p FloatPoint, pressed bool, target uintptr) {
-	w := &pointerWin
+func showPointer(who Cursor, p FloatPoint, pressed bool, target uintptr) {
+	w := &pointerWins
 	w.once.Do(func() {
 		w.moves = make(chan pointerMove, 64)
-		go runPointerWindow(w.moves)
+		go runPointerWindows(w.moves)
 	})
 	select {
-	case w.moves <- pointerMove{p, pressed, target}:
+	case w.moves <- pointerMove{who, p, pressed, target}:
 	default:
 	}
 }
 
-// pointerActing keeps the pointer's window out of the mouse's way until the
+// pointerActing keeps the pointers' windows out of the mouse's way until the
 // returned func is called: UI Automation finds controls by what is on screen.
 func pointerActing() (done func()) {
-	w := &pointerWin
+	w := &pointerWins
 	w.mu.Lock()
 	w.acting++
 	took := w.takes
-	w.takes = false
+	w.takes = nil
 	w.mu.Unlock()
-	if took {
+	for hwnd := range took {
 		// Not under mu: this waits for the window's thread, which may want it.
-		procSetWindowLongPtrW.Call(w.hwnd, gwlExStyle, overlayExStyle)
+		procSetWindowLongPtrW.Call(hwnd, gwlExStyle, overlayExStyle)
 	}
 	return sync.OnceFunc(func() {
 		w.mu.Lock()
@@ -112,21 +113,26 @@ func pointerActing() (done func()) {
 	})
 }
 
-// pointerTakesMouse is for the window's own thread.
-func pointerTakesMouse(take bool) {
-	w := &pointerWin
+// pointerTakesMouse is for the windows' own thread.
+func pointerTakesMouse(hwnd uintptr, take bool) {
+	w := &pointerWins
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	take = take && w.acting == 0
-	if w.hwnd == 0 || take == w.takes {
+	if take == w.takes[hwnd] {
 		return
 	}
-	w.takes = take
 	ex := uintptr(overlayExStyle)
 	if take {
+		if w.takes == nil {
+			w.takes = map[uintptr]bool{}
+		}
+		w.takes[hwnd] = true
 		ex &^= wsExTransparent
+	} else {
+		delete(w.takes, hwnd)
 	}
-	procSetWindowLongPtrW.Call(w.hwnd, gwlExStyle, ex)
+	procSetWindowLongPtrW.Call(hwnd, gwlExStyle, ex)
 }
 
 func newOverlayWindow(class *uint16, w, h int) uintptr {
@@ -310,25 +316,26 @@ type winShot struct {
 func newWinPatch(class *uint16, scale float64) *winPatch {
 	n := int(math.Round(2 * patchRadiusPt * scale))
 	p := &winPatch{n: int32(n), mask: patchMask(n), shoot: make(chan uintptr, 1), shots: make(chan winShot, 1)}
-	if p.bmp, p.bits = newDIB(n); p.bmp == 0 {
+	if p.bmp, p.bits = newDIB(n, n); p.bmp == 0 {
 		return nil
 	}
 	if p.hwnd = newOverlayWindow(class, n, n); p.hwnd == 0 {
 		return nil
 	}
+	shoot, shots := p.shoot, p.shots
 	go func() {
 		runtime.LockOSThread()
 		if procSetThreadDpiAwarenessContext.Find() == nil {
 			procSetThreadDpiAwarenessContext.Call(dpiPerMonitorAware)
 		}
-		for h := range p.shoot {
+		for h := range shoot {
 			s := winShot{target: h}
 			if _, ok := onScreen(h); ok {
 				if img, at, err := captureHWNDPrintWindow(windows.HWND(h)); err == nil {
 					s.img, s.at = img, at
 				}
 			}
-			p.shots <- s
+			shots <- s
 		}
 	}()
 	return p
@@ -363,7 +370,7 @@ func (p *winPatch) step(on bool, target uintptr, tip [2]int32, now time.Time, sc
 	if !fresh && p.opacity.v == was {
 		return false
 	}
-	paintLayered(p.hwnd, screen, mem, p.bmp, p.at, p.n, byte(255*p.opacity.v))
+	paintLayered(p.hwnd, screen, mem, p.bmp, p.at, [2]int32{p.n, p.n}, byte(255*p.opacity.v))
 	if up = !p.shown; up {
 		raiseOverlay(p.hwnd)
 		p.shown = true
@@ -388,6 +395,12 @@ func (p *winPatch) draw(s winShot) {
 	}
 }
 
+func (p *winPatch) close() {
+	close(p.shoot) // the thread ends after the shot it may be at: shots has room for it
+	procDestroyWindow.Call(p.hwnd)
+	procDeleteObject.Call(p.bmp)
+}
+
 func (p *winPatch) hide() {
 	if p.shown {
 		procShowWindow.Call(p.hwnd, 0)
@@ -395,25 +408,24 @@ func (p *winPatch) hide() {
 	p.shown, p.opacity.v = false, 0
 }
 
-// paintLayered puts an n x n premultiplied bitmap at at on the screen.
-func paintLayered(hwnd, screen, mem, bmp uintptr, at [2]int32, n int32, alpha byte) {
+// paintLayered puts a premultiplied bitmap at at on the screen.
+func paintLayered(hwnd, screen, mem, bmp uintptr, at, size [2]int32, alpha byte) {
 	old, _, _ := procSelectObject.Call(mem, bmp)
-	size := [2]int32{n, n}
 	src := [2]int32{}
 	blend := uint32(0) | uint32(alpha)<<16 | 1<<24 // AC_SRC_OVER, alpha, AC_SRC_ALPHA
 	procUpdateLayeredWindow.Call(hwnd, screen, uintptr(unsafe.Pointer(&at)), uintptr(unsafe.Pointer(&size)), mem, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), 2)
 	procSelectObject.Call(mem, old)
 }
 
-// newDIB is an n x n 32-bit top-down bitmap and its pixels.
-func newDIB(n int) (uintptr, []byte) {
-	bmi := bitmapInfo{Size: 40, Width: int32(n), Height: -int32(n), Planes: 1, BitCount: 32}
+// newDIB is a w x h 32-bit top-down bitmap and its pixels.
+func newDIB(w, h int) (uintptr, []byte) {
+	bmi := bitmapInfo{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	var bits unsafe.Pointer
 	bmp, _, _ := procCreateDIBSection.Call(0, uintptr(unsafe.Pointer(&bmi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bmp == 0 || bits == nil {
 		return 0, nil
 	}
-	return bmp, unsafe.Slice((*byte)(bits), n*n*4)
+	return bmp, unsafe.Slice((*byte)(bits), w*h*4)
 }
 
 // thumbnailProps is a DWM_THUMBNAIL_PROPERTIES, a packed struct, placing an
@@ -428,10 +440,166 @@ func thumbnailProps(dst winRect) (b [45]byte) {
 	return b
 }
 
-// runPointerWindow owns one layered window above every other window: it takes
+// winPointer is one session's cursor: a layered window above every other window. It takes
 // no focus, no taskbar button, stays out of screenshots, and lets the mouse
 // through except where the person points at it (pointer_peek.go).
-func runPointerWindow(moves <-chan pointerMove) {
+type winPointer struct {
+	who           Cursor
+	scale         float64
+	screen, mem   uintptr
+	hwnd          uintptr
+	size          [2]int32
+	normal, press uintptr // the art
+	peek          winPeek
+	patch         *winPatch
+
+	target        uintptr
+	at, tip       [2]int32
+	alpha         byte
+	visible, down bool
+	held          bool
+	downAt, last  time.Time
+	covered       bool // the pointed-at pointer's window is, as of checked
+	checked       time.Time
+}
+
+func newWinPointer(class *uint16, who Cursor, scale float64, screen, mem uintptr) *winPointer {
+	p := &winPointer{who: who, scale: scale, screen: screen, mem: mem, alpha: 255}
+	p.normal, p.size = pointerBitmap(who, scale, 1)
+	p.press, _ = pointerBitmap(who, scale, pointerPressed)
+	p.peek.hwnd = newOverlayWindow(class, 64, 64)
+	p.patch = newWinPatch(class, scale)
+	p.hwnd = newOverlayWindow(class, int(p.size[0]), int(p.size[1]))
+	if p.normal == 0 || p.press == 0 || p.peek.hwnd == 0 || p.patch == nil || p.hwnd == 0 {
+		p.close()
+		return nil
+	}
+	procSetLayeredWindowAttributes.Call(p.peek.hwnd, 0, 255, 2) // LWA_ALPHA
+	return p
+}
+
+func (p *winPointer) close() {
+	p.release()
+	if p.hwnd != 0 {
+		pointerTakesMouse(p.hwnd, false)
+		procDestroyWindow.Call(p.hwnd)
+	}
+	if p.peek.hwnd != 0 {
+		procDestroyWindow.Call(p.peek.hwnd)
+	}
+	if p.patch != nil {
+		p.patch.close()
+	}
+	for _, b := range []uintptr{p.normal, p.press} {
+		if b != 0 {
+			procDeleteObject.Call(b)
+		}
+	}
+}
+
+func (p *winPointer) release() {
+	if p.held {
+		p.held = false
+		p.peek.hide()
+	}
+}
+
+func (p *winPointer) paint() {
+	bmp := p.normal
+	if p.down || time.Since(p.downAt) < pointerPressMin {
+		bmp = p.press
+	}
+	paintLayered(p.hwnd, p.screen, p.mem, bmp, p.at, p.size, p.alpha)
+}
+
+func (p *winPointer) move(m pointerMove) {
+	p.tip = [2]int32{int32(math.Round(m.p.X)), int32(math.Round(m.p.Y))}
+	p.at = [2]int32{p.tip[0] - int32(math.Round(pointerHotX*p.scale)), p.tip[1] - int32(math.Round(pointerHotY*p.scale))}
+	if m.target != p.target {
+		p.covered, p.checked = false, time.Time{}
+	}
+	p.target = m.target
+	if m.pressed && !p.down {
+		p.downAt = time.Now()
+	}
+	p.down, p.alpha, p.last = m.pressed, 255, time.Now()
+	p.paint()
+	if !p.visible {
+		raiseOverlay(p.hwnd)
+		p.visible = true
+	}
+}
+
+// message is what the window answers itself.
+func (p *winPointer) message(msg uintptr) (answer uintptr, ok bool) {
+	switch msg {
+	case wmMouseActivate:
+		return 3, true // MA_NOACTIVATE
+	case wmLButtonDown:
+		if !p.held && p.peek.show(p.target) {
+			p.held = true
+			procSetCapture.Call(p.hwnd)
+			raiseOverlay(p.hwnd)
+		}
+	case wmLButtonUp:
+		p.release()
+		procReleaseCapture.Call()
+	case wmCaptureChanged:
+		p.release()
+	default:
+		return 0, false
+	}
+	return 0, true
+}
+
+// step is each frame's; gone: it has faded out.
+func (p *winPointer) step() (gone bool) {
+	keyDown := func(vk uintptr) bool {
+		s, _, _ := procGetAsyncKeyState.Call(vk)
+		return s&0x8000 != 0
+	}
+	if p.held {
+		p.last = time.Now()
+		// The press can end without a message to this window (a secure desktop).
+		if !keyDown(1) && !keyDown(2) {
+			procReleaseCapture.Call()
+			p.release()
+		} else {
+			p.peek.show(p.target)
+		}
+	}
+	if !p.held {
+		var c [2]int32
+		ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&c)))
+		over := ok != 0 && p.target != 0 && onPointer(float64(c[0]-p.tip[0])/p.scale, float64(c[1]-p.tip[1])/p.scale)
+		if !over {
+			p.covered, p.checked = false, time.Time{}
+		} else if time.Since(p.checked) >= peekRecheck {
+			p.covered, p.checked = winCovered(p.target), time.Now()
+		}
+		pointerTakesMouse(p.hwnd, over && p.covered)
+		if over && p.covered {
+			p.last = time.Now()
+		}
+		if p.patch.step(over && p.covered, p.target, p.tip, time.Now(), p.screen, p.mem) {
+			raiseOverlay(p.hwnd)
+		}
+	}
+	age := time.Since(p.last)
+	switch {
+	case age >= pointerStay+pointerFade:
+		return true
+	case age > pointerStay:
+		p.alpha = byte(255 * (1 - float64(age-pointerStay)/float64(pointerFade)))
+		p.paint()
+	case !p.down && time.Since(p.downAt) < pointerPressMin+20*time.Millisecond:
+		p.paint()
+	}
+	return false
+}
+
+// runPointerWindows owns the pointers' windows.
+func runPointerWindows(moves <-chan pointerMove) {
 	runtime.LockOSThread()
 	if procSetThreadDpiAwarenessContext.Find() == nil {
 		procSetThreadDpiAwarenessContext.Call(dpiPerMonitorAware)
@@ -442,24 +610,7 @@ func runPointerWindow(moves <-chan pointerMove) {
 			scale = float64(d) / 96
 		}
 	}
-	n := int(math.Round(pointerSizePt * scale))
-	normal, pressed := pointerBitmap(n, 1), pointerBitmap(n, pointerPressed)
-	if normal == 0 || pressed == 0 {
-		return
-	}
-
-	var (
-		hwnd   uintptr
-		target uintptr
-		held   bool
-		peek   winPeek
-	)
-	release := func() {
-		if held {
-			held = false
-			peek.hide()
-		}
-	}
+	pointers := map[string]*winPointer{} // by Cursor.ID
 	class, _ := windows.UTF16PtrFromString(winPointerClsName)
 	wc := struct {
 		Size, Style                uint32
@@ -469,24 +620,11 @@ func runPointerWindow(moves <-chan pointerMove) {
 		MenuName, ClassName        *uint16
 		IconSm                     uintptr
 	}{WndProc: windows.NewCallback(func(h, msg, w, l uintptr) uintptr {
-		if h == hwnd {
-			switch msg {
-			case wmMouseActivate:
-				return 3 // MA_NOACTIVATE
-			case wmLButtonDown:
-				if !held && peek.show(target) {
-					held = true
-					procSetCapture.Call(h)
-					raiseOverlay(h)
+		for _, p := range pointers {
+			if p.hwnd == h {
+				if r, ok := p.message(msg); ok {
+					return r
 				}
-				return 0
-			case wmLButtonUp:
-				release()
-				procReleaseCapture.Call()
-				return 0
-			case wmCaptureChanged:
-				release()
-				return 0
 			}
 		}
 		r, _, _ := procDefWindowProcW.Call(h, msg, w, l)
@@ -494,37 +632,11 @@ func runPointerWindow(moves <-chan pointerMove) {
 	}), ClassName: class}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	peek.hwnd = newOverlayWindow(class, 64, 64)
-	patch := newWinPatch(class, scale)
-	hwnd = newOverlayWindow(class, n, n)
-	if hwnd == 0 || peek.hwnd == 0 || patch == nil {
-		return
-	}
-	procSetLayeredWindowAttributes.Call(peek.hwnd, 0, 255, 2) // LWA_ALPHA
-	pointerWin.mu.Lock()
-	pointerWin.hwnd = hwnd
-	pointerWin.mu.Unlock()
 	screen, _, _ := procGetDC.Call(0)
 	mem, _, _ := procCreateCompatibleDC.Call(screen)
-	hotX, hotY := int32(math.Round(pointerHotX*scale)), int32(math.Round(pointerHotY*scale))
-	var (
-		at, tip       [2]int32
-		visible, down bool
-		downAt, last  time.Time
-		covered       bool // the pointed-at pointer's window is, as of checked
-		checked       time.Time
-	)
-	alpha := byte(255)
-	paint := func() {
-		bmp := normal
-		if down || time.Since(downAt) < pointerPressMin {
-			bmp = pressed
-		}
-		paintLayered(hwnd, screen, mem, bmp, at, int32(n), alpha)
-	}
-	keyDown := func(vk uintptr) bool {
-		s, _, _ := procGetAsyncKeyState.Call(vk)
-		return s&0x8000 != 0
+	drop := func(p *winPointer) {
+		delete(pointers, p.who.ID)
+		p.close()
 	}
 	var msg [48]byte
 	tick := time.NewTicker(16 * time.Millisecond)
@@ -532,21 +644,18 @@ func runPointerWindow(moves <-chan pointerMove) {
 	for {
 		select {
 		case m := <-moves:
-			tip = [2]int32{int32(math.Round(m.p.X)), int32(math.Round(m.p.Y))}
-			at = [2]int32{tip[0] - hotX, tip[1] - hotY}
-			if m.target != target {
-				covered, checked = false, time.Time{}
+			p := pointers[m.who.ID]
+			if p != nil && p.who != m.who { // renamed, or of another color
+				drop(p)
+				p = nil
 			}
-			target = m.target
-			if m.pressed && !down {
-				downAt = time.Now()
+			if p == nil {
+				if p = newWinPointer(class, m.who, scale, screen, mem); p == nil {
+					continue
+				}
+				pointers[m.who.ID] = p
 			}
-			down, alpha, last = m.pressed, 255, time.Now()
-			paint()
-			if !visible {
-				raiseOverlay(hwnd)
-				visible = true
-			}
+			p.move(m)
 		case <-tick.C:
 			for {
 				if r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&msg[0])), 0, 0, 0, 1); r == 0 {
@@ -555,76 +664,23 @@ func runPointerWindow(moves <-chan pointerMove) {
 				procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg[0])))
 				procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg[0])))
 			}
-			if !visible {
-				continue
-			}
-			if held {
-				last = time.Now()
-				// The press can end without a message to this window (a secure desktop).
-				if !keyDown(1) && !keyDown(2) {
-					procReleaseCapture.Call()
-					release()
-				} else {
-					peek.show(target)
+			for _, p := range pointers {
+				if p.step() {
+					drop(p)
 				}
-			}
-			if !held {
-				var c [2]int32
-				ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&c)))
-				over := ok != 0 && target != 0 && onPointer(float64(c[0]-tip[0])/scale, float64(c[1]-tip[1])/scale)
-				if !over {
-					covered, checked = false, time.Time{}
-				} else if time.Since(checked) >= peekRecheck {
-					covered, checked = winCovered(target), time.Now()
-				}
-				pointerTakesMouse(over && covered)
-				if over && covered {
-					last = time.Now()
-				}
-				if patch.step(over && covered, target, tip, time.Now(), screen, mem) {
-					raiseOverlay(hwnd)
-				}
-			}
-			age := time.Since(last)
-			switch {
-			case age >= pointerStay+pointerFade:
-				pointerTakesMouse(false)
-				patch.hide()
-				procShowWindow.Call(hwnd, 0)
-				visible = false
-			case age > pointerStay:
-				alpha = byte(255 * (1 - float64(age-pointerStay)/float64(pointerFade)))
-				paint()
-			case !down && time.Since(downAt) < pointerPressMin+20*time.Millisecond:
-				paint()
 			}
 		}
 	}
 }
 
-// pointerBitmap is the pointer art at k of n x n pixels, its tip kept in
-// place, as a premultiplied 32-bit DIB for UpdateLayeredWindow.
-func pointerBitmap(n int, k float64) uintptr {
-	art := renderPointerImage(int(math.Round(float64(n) * k)))
-	ox := int(math.Round(pointerHotX * float64(n) / pointerSizePt * (1 - k)))
-	oy := int(math.Round(pointerHotY * float64(n) / pointerSizePt * (1 - k)))
-	bmp, dst := newDIB(n)
+// pointerBitmap is the cursor's art at k, as a premultiplied 32-bit DIB for UpdateLayeredWindow.
+func pointerBitmap(who Cursor, scale, k float64) (bmp uintptr, size [2]int32) {
+	art := pointerArt(who, scale, k)
+	w, h := art.Rect.Dx(), art.Rect.Dy()
+	bmp, dst := newDIB(w, h)
 	if bmp == 0 {
-		return 0
+		return 0, size
 	}
-	b := art.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			dx, dy := x+ox, y+oy
-			if dx < 0 || dy < 0 || dx >= n || dy >= n {
-				continue
-			}
-			// The art keeps straight color; the window wants it premultiplied.
-			c := art.RGBAAt(x, y)
-			i := (dy*n + dx) * 4
-			a := uint32(c.A)
-			dst[i], dst[i+1], dst[i+2], dst[i+3] = byte(uint32(c.B)*a/255), byte(uint32(c.G)*a/255), byte(uint32(c.R)*a/255), c.A
-		}
-	}
-	return bmp
+	copy(dst, pointerBGRA(art, 1))
+	return bmp, [2]int32{int32(w), int32(h)}
 }
