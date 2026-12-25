@@ -103,7 +103,7 @@ export const FAULTS = {
   computer_taken: { told: false },
   /** it was changed otherwise meanwhile */
   conflict: { told: false },
-  /** another script controls that computer */
+  /** another script is at work in that app, or for that session */
   cu_busy: { told: false },
   /** computer use is off there */
   cu_denied: { told: false },

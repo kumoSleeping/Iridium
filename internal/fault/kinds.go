@@ -42,7 +42,7 @@ var (
 	PSUnsupported          = register(Kind{Code: "ps_unsupported", Status: http.StatusUnprocessableEntity, Means: "the Iridium there is from before ir ps", Told: true})
 	ComputerOwner          = register(Kind{Code: "computer_owner", Status: http.StatusConflict, Means: "a computer is shared by its owner", Told: true})
 	ScopedFilesUnsupported = register(Kind{Code: "scoped_files_unsupported", Status: http.StatusBadRequest, Means: "the Iridium at that computer is too old to serve only some folders"})
-	CUBusy                 = register(Kind{Code: "cu_busy", Status: http.StatusConflict, Means: "another script controls that computer"})
+	CUBusy                 = register(Kind{Code: "cu_busy", Status: http.StatusConflict, Means: "another script is at work in that app, or for that session"})
 	CUDenied               = register(Kind{Code: "cu_denied", Status: http.StatusForbidden, Means: "computer use is off there"})
 	CUNotSupported         = register(Kind{Code: "cu_not_supported", Status: http.StatusNotImplemented, Means: "no computer use on that computer", Told: true})
 	NotJoined              = register(Kind{Code: "not_joined", Status: http.StatusUnprocessableEntity, Means: "this computer is not joined to it", Told: true})
