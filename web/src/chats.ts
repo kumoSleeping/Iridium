@@ -1,7 +1,7 @@
 // The conversations the page holds (docs/api.md "消息页", Rhodium architecture §7.7): each session's
 // blocks as fetched, paged back as you scroll up, the drafts after them. Those seen lately stay in memory, up to KEPT_BLOCKS blocks in all, so
-// going back to one draws it at once and fetches only what came since. Also what is fetched ahead
-// (plan "弱网"): a row the mouse rests on, a session whose turn ends off screen, and those the page
+// going back to one draws it at once and fetches only what came since. Also what is fetched ahead:
+// a row the mouse rests on, a session whose turn ends off screen, and those the page
 // warms of its own (src/warm.ts picks them): each one's newest page, held apart till it is visited.
 import { api, queryClient, type First } from "./api/client";
 import type { AgentQuota, Block, Quota, DraftEvent, MessagePage, NewMember, Session, SessionState } from "./api/types.gen";
@@ -564,7 +564,7 @@ const nodeAgentsAhead = (members: { member: string; node?: string }[]) =>
     }),
   ).then(() => {});
 
-/** Fetches session id's newest page ahead of its visit, as the mouse rests on its row (plan "弱网"),
+/** Fetches session id's newest page ahead of its visit, as the mouse rests on its row,
  *  unless kept already or coming. One at a time: the one before, still coming, stops. pressed: the
  *  row is pressed, or the turn ended; it is not stopped till it came. background: keep low fetch
  *  priority and prefetch gating even when press is true (e.g. turnEnded). */
@@ -602,8 +602,8 @@ export function behind(): void {
   early = undefined;
 }
 
-/** A turn ended (running to idle or waiting) for a session whose chat is not open (plan "弱网":
- *  "回合结束就把它的对话取好"): its blocks since are fetched now; one not kept as ahead brings it. */
+/** A turn ended (running to idle or waiting) for a session whose chat is not open:
+ *  its blocks since are fetched now; one not kept as ahead brings it. */
 export function turnEnded(id: string, open: string | null): void {
   if (id === open || !mayWarm()) return;
   const it = peekChat(id);

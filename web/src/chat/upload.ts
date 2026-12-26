@@ -1,4 +1,4 @@
-// Uploads (plan "文件传输", docs/api.md "文件和上传"): create the task, PUT chunks at their offsets,
+// Uploads (docs/api.md "文件和上传"): create the task, PUT chunks at their offsets,
 // ask what came to go on after a break, and complete with the whole file's sha256. Chunks start at
 // 8MB and are sized from the speed seen to take some 15 s each, between 8MB and 50MB, less only on
 // a link too slow for 8MB in a minute. The task is kept by file in localStorage, so the same file

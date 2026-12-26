@@ -1,5 +1,5 @@
-// Two readings of what a chat shows, pure for tests: who a message of the user's is from (plan
-// "消息来源"), and the files a reply names (plan "网页": `![](路径)`, `[名](路径)` and absolute paths
+// Two readings of what a chat shows, pure for tests: who a message of the user's is from,
+// and the files a reply names (`![](路径)`, `[名](路径)` and absolute paths
 // in inline code).
 import { codeFences, codeParts } from "./codeparts";
 import { type Agent, type Device, type Session, SourceIridium, TypeBot } from "../api/types.gen";
@@ -123,7 +123,7 @@ const SESSION_URL = new RegExp(String.raw`^ir:session\/(${LINK_SID})$`);
 const PROC_URL = /^ir:proc\/([0-9A-Za-z_.:-]{1,128})$/;
 const SID_ONLY = new RegExp(`^${LINK_SID}$`);
 
-/** A session, a place, or a managed process named in words (docs/plan.md "@", 2026-11-12): a link
+/** A session, a place, or a managed process named in words (docs/channels.md "元素", 2026-11-12): a link
  *  of Iridium's in the words where it was put, the same written by you and by an agent. */
 export type Mention =
   | { kind: "session"; title: string; id: string; agent?: string; text: string }
@@ -374,7 +374,7 @@ export function sessionOf<S extends { id: string }>(id: string, list: readonly S
 
 const NAME_LINE = /^[ \t]*\[标题\].*(?:\n|$)/gm;
 
-/** A reply without its title lines (plan "会话标题"): a line [标题] text the agent ends a reply
+/** A reply without its title lines: a line [标题] text the agent ends a reply
  *  with names the session, it is not said. Fenced code stays as it is. */
 export function withoutNameLines(text: string): string {
   if (!text.includes("[标题]")) return text;

@@ -1,5 +1,5 @@
 // The one secret on screen: a new panel's invite link or a Bot's TOKEN, shown once to the panel
-// that made or allowed it (plan "ir": the token never reaches an agent). Kept in memory only, till
+// that made or allowed it (the token never reaches an agent). Kept in memory only, till
 // its card closes or its page is left; an invite drawn by src/secret.tsx where it was allowed (at:
 // the session whose card allowed it), a TOKEN by the Bot's page (manage.tsx BotJoin).
 import { useSyncExternalStore } from "react";

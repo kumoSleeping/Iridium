@@ -1,5 +1,5 @@
 // Package public is `ir public`: put Iridium on the internet through a Cloudflare Tunnel of its
-// own (plan "Cloudflare 一键上公网"), and `ir public off` to take it down again.
+// own, and `ir public off` to take it down again.
 //
 // Everything of Iridium's lives in its state directory (Dir): the login (cert.pem, under
 // Dir/.cloudflared, since cloudflared writes it to $HOME/.cloudflared), the tunnel's credentials,

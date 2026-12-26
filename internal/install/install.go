@@ -1,5 +1,5 @@
 // Package install is `iridium install`: the user systemd unit iridium.service that runs the daemon
-// (plan "测试部署"), its config file and its state directory. It never starts the service: that
+// its config file and its state directory. It never starts the service: that
 // is yours to do.
 package install
 

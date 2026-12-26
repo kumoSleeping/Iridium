@@ -1,4 +1,4 @@
-// The blocks of a chat by source (plan "消息来源", web/sample), QQ-like: each of the user's side with
+// The blocks of a chat by source (web/sample), QQ-like: each of the user's side with
 // its sender's face, name and badge. Your words (from any of your panels or terminals) a bubble on
 // the right, the terminal's avatar and its device; a letter on the right too (the user, 2026-11-06),
 // for what another session's ir (its agent's logo, a bot badge, a key to go there), a plugin or a
@@ -270,7 +270,7 @@ function Face({ who, size }: { who: You | From; size: number }) {
 /** card: what its face opens, pressed (a person's card in a channel, chat/channel/person.tsx). */
 /** time: when it was said, after the name on the line the name already has. menu: what the
  *  face's right button (a finger held down) opens, at that point. bare: under the head of the one before it
- *  from the same sender (docs/next/ui.md §1.5): no face nor name, their room kept. */
+ *  from the same sender (docs/前端设计规范.md "对话里谁在哪"): no face nor name, their room kept. */
 type FaceMenu = (at: { x: number; y: number } | null, close: () => void) => ReactNode;
 const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: number; jump?: () => void; left?: boolean; card?: ReactNode; menu?: FaceMenu; under?: ReactNode; bare?: boolean; wide?: boolean; children: ReactNode }>(function Sender({ who, time, n, jump, left, card, menu, under, bare, wide, children }, ref) {
   // The face's card, pressed, and its menu, one open at a time (facepop.ts).
@@ -1217,7 +1217,7 @@ function StepCall({ s, session, cwd, bare }: { s: Step; session: string; cwd: st
 }
 
 /** The sessions ir new steps opened (newOfCall: none before one is done), a card each under the
- *  step's line, as a step's pictures are (plan "在哪干活", 2026-11-10). */
+ *  step's line, as a step's pictures are (2026-11-10). */
 function Opened({ opened }: { opened: { id: string; agent: string }[] }) {
   const list = useList();
   return (

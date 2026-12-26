@@ -1,4 +1,4 @@
-// Package node puts another Iridium instance in place (plan "别的机器"): iridium push sends this binary
+// Package node puts another Iridium instance in place: iridium push sends this binary
 // to an account over ssh and installs it there or restarts it; iridium node new makes a new
 // account on this machine into an instance of its own (sudo once), then pushes to it. Both are this
 // one binary: nothing is downloaded and no source is needed.

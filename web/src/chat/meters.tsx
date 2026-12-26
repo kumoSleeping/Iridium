@@ -1,4 +1,4 @@
-// The composer's meters (plan "网页"), in a row under it: the approval-mode key, the model key, the
+// The composer's meters, in a row under it: the approval-mode key, the model key, the
 // quota bars after them, a bar and its percent per window, amber nearly full, red full, faded when
 // last read long ago or no process runs, each window in a popover; at the right the context ring,
 // its breakdown in a popover. On a phone no percents in the row, and the bars stacked in one place,
@@ -772,7 +772,7 @@ export const money = (currency: string, n: number) => {
 const MODES: Partial<Record<Agent, string[]>> = { claude: ["manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"], codex: ["untrusted", "on-request", "granular", "auto"], pi: ["auto", "ask"] };
 type Mode = { id: string };
 
-/** Modes that ask nobody about anything: not offered to a guest (docs/api.md "身份"); one an agent
+/** Modes that ask nobody about anything: not offered to a guest (docs/access.md "成员"); one an agent
  *  is in already stays shown. */
 export const BYPASS_MODES = ["bypassPermissions", "dontAsk", "danger-full-access"];
 
@@ -900,7 +900,7 @@ export function modelView(s: ModelOf, want?: string | null) {
 }
 
 /** A button attached at the effort track (Claude's UltraCode, a plugin's: what the session's
- *  `attached` says, docs/next/plugin.md): pressed as "att:<session>:<from>:<id>"; its mark a data:
+ *  `attached` says, docs/exec.md "挂元素"): pressed as "att:<session>:<from>:<id>"; its mark a data:
  *  image in it (<img>). */
 export type AttachedKey = { press: string; label: string; pressed: boolean; disabled: boolean; title?: string; icon?: string };
 

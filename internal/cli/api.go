@@ -23,7 +23,7 @@ import (
 )
 
 // ir api [METHOD] <path> [k=v | k:=json | k@=file | k==query]... [@file|@-] [--pick a,b.c] [--grep word]...
-// [--all] [--clip N] [--json] [--wait]: a request to the daemon as it is given (plan "ir"). A path
+// [--all] [--clip N] [--json] [--wait]: a request to the daemon as it is given. A path
 // with a slash is /v1/<path> (GET without a body, else POST, unless METHOD says); without one it
 // is a Satori method, POST /v1/<method> as the login ir acts for (POST /v1/meta names it). ir adds
 // only the headers (its session, the login) and changes nothing else: a session's id's start and

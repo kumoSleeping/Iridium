@@ -1,4 +1,4 @@
-// The voice this page is in (plan "语音"), at the sidebar's foot beside me (on a phone, in the
+// The voice this page is in, at the sidebar's foot beside me (on a phone, in the
 // chat's bar): the microphone's key, and a key to a popover of who is there, the way out, this
 // member's own settings and what is measured of the link. Nothing while in no room: a room is
 // joined from its folder group's "+" (dock.tsx). Loaded as a room is first joined.

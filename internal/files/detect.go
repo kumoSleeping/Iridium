@@ -32,7 +32,7 @@ var (
 	filePath = regexp.MustCompile(`"file_path"\s*:\s*("(?:[^"\\]|\\.)*")`)
 )
 
-// FileLines is the paths text gives as files, in order, each once (plan "回复里交文件"): the lines
+// FileLines is the paths text gives as files, in order, each once: the lines
 // [文件] `path` outside fenced code, which the agent writes to hand you a file; in what you sent
 // (user), also [附件] `path`, which Iridium writes for an attachment (attach.go). Anything else
 // that looks like a path, a link or a picture is only words.

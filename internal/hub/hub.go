@@ -1,4 +1,4 @@
-// Package hub carries small states to the pages' event streams (plan "实时数据（携带）"). A page
+// Package hub carries small states to the pages' event streams. A page
 // opens one stream and names the states it wants; it gets each whole at once, then whole again
 // whenever it changes, at most once per Coalesce per state; the session list, which a stream may
 // ask for by its rows (Sub.Rows), whole once and then only the rows that changed. A slow reader

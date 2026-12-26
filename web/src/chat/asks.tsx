@@ -1,4 +1,4 @@
-// The confirmation panel (plan "确认面板"): one card per open ask, above the composer, and the
+// The confirmation panel: one card per open ask, above the composer, and the
 // confirmations agents' ir asked a panel for from this session (invites, tokens). A title, one line
 // of summary, a main and a second key; the details open under it. An approval: the tool and its
 // arguments (commands in monospace), allow / deny / always allow this session. A plan: its
@@ -78,7 +78,7 @@ function useAnswer(session: string, toasts = true) {
   return { busy, leaving, answer };
 }
 
-/** What an open ask shows, for a guest, in place of its keys (docs/api.md "身份"):
+/** What an open ask shows, for a guest, in place of its keys (docs/access.md "成员"):
  *  undefined, its keys; "", none and no words (its needs not come yet: not taken for another's);
  *  else what it waits on. A guest answers the questions of turns it began alone, which are
  *  exactly its needs (the stream's "needs", as GET needs); a plan or a tool approval is a

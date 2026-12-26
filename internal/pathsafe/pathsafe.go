@@ -1,4 +1,4 @@
-// Package pathsafe says whether a path may be read or written for someone (plan "文件传输"):
+// Package pathsafe says whether a path may be read or written for someone:
 // symlinks are resolved before the path is compared with the allowed roots, and the directories
 // that hold secrets are denied whatever the roots say: Iridium's own state and config, ~/.ssh,
 // and the agents' homes (agents.Homes, including OpenCode data, config and state). File references, uploads, ir cp and

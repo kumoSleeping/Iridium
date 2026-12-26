@@ -1,4 +1,4 @@
-// What a file shows as when pressed (plan "网页", 2026-11-12), pure for tests: its kind of preview by
+// What a file shows as when pressed (2026-11-12), pure for tests: its kind of preview by
 // its name, else its type; its first bytes as text (UTF-8, UTF-16 BOM, GB18030 fallback), if they
 // are; a table's rows.
 

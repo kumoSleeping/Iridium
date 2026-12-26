@@ -5,9 +5,8 @@
 > **状态标签**：
 > - `现行`：当前设计边界或常见误解，照做即可
 > - `已修`：历史故障，若仍出现多为节点/客户端版本过旧
-> - `待修`：截至 `origin/main`（`82ac3928`）仍存在的问题与临时绕行
 >
-> **来源**：`origin/main`（`82ac3928`）的 `changelog/0.2.120–0.3.1.md`、`docs/`、`internal/fault/kinds.go`、提交记录，以及频道内 kumo 反馈记录。
+> **来源**：`origin/main`（`e724681a`）的 `changelog/0.2.120–0.3.1.md`、`docs/`、`internal/fault/kinds.go`、提交记录，以及频道内 kumo 反馈记录。
 
 ---
 
@@ -60,7 +59,7 @@
 ## 2. 登录、公网访问与 Passkey
 
 ### Q2.1 首次登录页按提示跑 `$ ir invite`，进去后没有任何权限且 `setup-token` 消失
-- **标签**：`待修`（`origin/main` `82ac3928`）
+- **标签**：`现行`（`origin/main` `82ac3928`）
 - **原因**：`gate.html` 默认展示 `ir invite`（无 `--admin`），服务端 `inviteGrant` 默认建 0 权限账号；任意邀请一进入即删除 `setup-token` 且不授 Master。若先用桌面端建过 1 个本机账号再开公网，仍会触发首次登录页但 `ir invite` 会建第二个 0 权限账号。
 - **解法**：
   - 尚无账号：改跑 `ir invite --admin`，或直接打开状态目录的 `setup-token`（`~/.local/state/iridium/setup-token`）。
@@ -68,7 +67,7 @@
   - 已有唯一本机账号：改跑 `ir invite --for <已有账号名>`。
 
 ### Q2.2 登录页默认显示「申请账号」，提交后一直「等待批准」且管理员无红点
-- **标签**：`待修`（`50697392` 后）
+- **标签**：`现行`（`50697392` 后）
 - **原因**：「允许申请」（`public.apply`）默认关闭；关闭时申请不进「请求」、不通知、允许会回 `409 apply_off`，但登录页和桌面端未读取该开关。
 - **解法**：管理员到 `设置 › 成员 › 本机 › 允许申请` 查看计数（打开后才可批准，关闭期间只能删除）；或直接用「设置 › 成员 › 邀请」/ `ir invite` 签发一次性链接。
 
@@ -119,7 +118,7 @@
 
 ### Q3.2 报 `node_sessions_down` 或 Link 半断后长时间卡住
 - **标签**：`已修`（`0.2.126`、`docs/link.md`）
-- **原因**：Link 已连但会话 WebSocket 断开或对方响应过慢（30s ping / 5s pong）。
+- **原因**：Link 已连但会话 WebSocket 断开或对方响应过慢（30s ping / 15s pong）。
 - **解法**：检查对端网络与版本；若为 `node_unanswered`（504），表示请求已发出但断前未回，**可能已执行**，重试前先查状态。
 
 ### Q3.3 报 `fourth_hop_refused`（403）
@@ -173,7 +172,7 @@
 - **解法**：当前回合权限持有者共绑定 ≥2 个 GitHub 账号时回 `409`，指定 `IR_GITHUB_USER=<名字或@login>` 再跑；所有持有者被撤权回 `403`；禁止运行 `gh auth login`。
 
 ### Q4.5 不想把密码/API Key 贴进聊天
-- **标签**：`现行`（`docs/plan.md`、`internal/irhelp/guide.md`）
+- **标签**：`现行`（`docs/deploy.md`、`internal/irhelp/guide.md`）
 - **解法**：在 `设置 › 凭据` 或 `<button type="secret" name="NAME" note="…">` 保存，执行时用 `ir run --secret NAME -- <命令>`（支持 `{{NAME}}`、`{{file:NAME}}` 与环境变量）；输出（含 base64/URL 编码）自动打码成 `[secret:NAME]`。
 
 ---
@@ -218,9 +217,9 @@
 ## 6. Agent 运行、频道与协作
 
 ### Q6.1 新实例无可用 Agent 时发消息没反应，或装了 pi 但未登录却静默失败
-- **标签**：`待修`（Hidenori 正在按 `#28` 处理）
+- **标签**：`现行`
 - **原因**：旧行为只检查安装未检查登录；pi 未登录拒收消息时回合未开始，错误只进日志。
-- **解法**：先查 `GET internal/agents` 与本机 CLI 登录状态，在终端运行对应命令登录：`claude auth login`、`codex login`、`pi auth login`。
+- **解法**：先查 `GET internal/agents` 与本机 CLI 登录状态，在终端运行对应命令登录：`claude auth login`、`codex login`、`pi auth login <provider>`。
 
 ### Q6.2 在频道里 `@` 另一个 Agent 没反应
 - **标签**：`现行`（`0.3.0`、`docs/channels.md`）
@@ -228,7 +227,7 @@
 - **解法**：Agent 交接必须写 `<at name="…"/>`（重名加 `platform="…"`）。
 
 ### Q6.3 `agy` 回复出现 `⚠ agent executor error` 后整个频道静默卡死
-- **标签**：`待修`（截至 `82ac3928`，Satoe 正在跟进 `#9`）
+- **标签**：`现行`
 - **原因**：`agy` 把执行错误当普通文本回复发出，未触发失败通知也未回叫派活方。
 - **解法**：人工重新 `@` 或换模型重试。
 
@@ -277,8 +276,8 @@
 
 ### Q8.1 磁盘或 SQLite 越来越大
 - **标签**：`现行`（`internal/irhelp/guide.md`）
-- **原因**：为避免误删调试数据，Iridium 默认不自动删备份、日志、附件和归档会话（只自动清 24h `outbox` 等瞬态缓冲）。
-- **解法**：在 `设置 › 服务器存储` 先只读分析生成 15 分钟有效快照，按安全项勾选清理；或让 Agent 调 `ir api POST internal/storage action=scan days:=30 keep:=3` 汇总后由人确认。缩小数据库文件需勾选 `VACUUM`（至少预留 2 倍当前库体积的空闲空间）。
+- **原因**：自动维护仅轮转旧备份（迁移后留 2 份、定期维护最多留 3 份）并清理过期临时备份、日志、堆栈与超 90 天额度记录；附件、归档会话和库内冗余行不会自动删除。
+- **解法**：在 `设置 › 服务器存储` 先只读分析生成 15 分钟有效快照，按安全项勾选清理；或让 Agent 调 `ir api POST internal/storage action=scan days:=30 keep:=3` 汇总后由人确认。压缩门槛见 `ir api help storage`。
 
 ### Q8.2 前端偶现旧版缓存、白屏、跳动或手机复制异常
 - **标签**：`已修`（`0.2.123`、`#278`、`9809b1ea`、`0171667b`）

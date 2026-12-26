@@ -1,4 +1,4 @@
-// Package secrets is what the daemon and ir share of the credentials (plan "凭据"): their names,
+// Package secrets is what the daemon and ir share of the credentials: their names,
 // the forms a value may take in output (as is, base64, URL encoded), and the masks that put
 // [secret:NAME] in their place, on whole buffers and on streams (where a value may be split
 // across writes).

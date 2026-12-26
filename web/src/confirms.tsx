@@ -2,7 +2,7 @@
 // must not reach the agent. Its card sits above the asking session's
 // composer and on the settings' 终端 page, and the sidebar lists it under 需要你. Allowed, the
 // secret goes to this panel alone, in a card where this one was (secret.tsx); the agent only learns how it went.
-// A credential's (plan "凭据"): secret-set has a password box, whose value goes to the daemon and
+// A credential's: secret-set has a password box, whose value goes to the daemon and
 // nowhere else; secret-use is allow, this session, or deny.
 import { Laptop, Link2, LockKeyhole, ShieldQuestion, Smartphone } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";
@@ -383,7 +383,7 @@ function BindNeedCard({ c }: { c: Need }) {
   );
 }
 
-/** An agent's ir invite (docs/api.md "身份"): the one allowing it says what the login it makes gets,
+/** An agent's ir invite (docs/access.md "成员"): the one allowing it says what the login it makes gets,
  *  as New invite does, with the channel the agent was called in (Need.channels). The link goes to
  *  this page alone, where it was allowed. */
 function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
@@ -964,7 +964,7 @@ function PairCard({ c }: { c: Need }) {
   );
 }
 
-/** A session's ask in the needs list (k_glossary "需要"): one choice answers it here, through its
+/** A session's ask in the needs list (docs/api.md "需要"): one choice answers it here, through its
  *  card as the session's own panel does, when its keys fit a row (two, short); one of more choices
  *  (several questions, many or long options) opens the session. */
 function AskNeedCard({ c }: { c: Need }) {

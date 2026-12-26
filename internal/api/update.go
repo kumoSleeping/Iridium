@@ -1,7 +1,7 @@
 package api
 
-// UpdateState is the carried state "update" and GET /v1/internal/update: whether a newer Iridium is out
-// (plan "更新"). The page puts a dot on the settings gear while Available.
+// UpdateState is the carried state "update" and GET /v1/internal/update: whether a newer Iridium is out.
+// The page puts a dot on the settings gear while Available.
 type UpdateState struct {
 	Current   string `json:"current"`
 	Latest    string `json:"latest,omitempty"`

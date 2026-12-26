@@ -1,4 +1,4 @@
-// Package access is what the interactive terminals may do (plan "交互终端"): everything, every
+// Package access is what the interactive terminals may do: everything, every
 // terminal alike (the user, 2026-11-08), Claude as any other agent; what an app or login may use
 // is its Perms (agents and folders, internal/server/perms.go).
 package access

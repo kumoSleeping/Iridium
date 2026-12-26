@@ -16,7 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
-// Folders and files as a caller writes them (plan "ir"): ir api passes them on as given, the
+// Folders and files as a caller writes them: ir api passes them on as given, the
 // server makes them whole. A place is <computer>@<node>:<path>, host@<node>:<path> a node's host
 // (placeRef; kumo #4457, #4483). There, ~ and ~/x are the home; ".", "" and a relative path go
 // from the caller's session's folder when it runs at that computer, else from the home. No

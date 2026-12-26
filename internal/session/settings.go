@@ -478,7 +478,7 @@ func marksNeedOnly(a api.Ask, in func(channel string) bool) bool {
 }
 
 // renamesOnly: a shell call that only names a channel it is a member of (in: ir api
-// channel.update channel_id=<id> data.name=…, plan "会话标题"; the older ir rename), which the
+// channel.update channel_id=<id> data.name=…; the older ir rename), which the
 // system prompt has every agent run: never asked about. Whatever chains, pipes, substitutes or
 // redirects is asked about as any command is, and so is one that sets anything else.
 func renamesOnly(a api.Ask, in func(string) bool) bool {
@@ -516,7 +516,7 @@ func renamesOnly(a api.Ask, in func(string) bool) bool {
 }
 
 // looksUpOnly: a shell call that only reads Iridium's records of the agent itself
-// (docs/channels.md "ir 工具"): ir api [GET] internal/self,
+// (docs/inputs.md "三种话"): ir api [GET] internal/self,
 // internal/roles, internal/members/<who>, and internal/recall q=…; or what was said in the channels
 // (ir read, ir find); never asked about. One simple command, its words as speaksOnly's.
 func looksUpOnly(a api.Ask) bool {

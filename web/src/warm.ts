@@ -1,4 +1,4 @@
-// Chats warmed ahead (plan "弱网", the user, 2026-11-06): once the page is idle, the newest page of
+// Chats warmed ahead (the user, 2026-11-06): once the page is idle, the newest page of
 // the chats you are likely to open next. Each workspace warms visible sessions by their latest
 // activity, those next to the open one in the sidebar first. Apart from those,
 // a session an agent made (a subagent, a workflow's agent, one started by another session) is

@@ -1,7 +1,6 @@
 package api
 
-// Settings is GET /v1/internal/settings: the config file's fields the settings page edits (plan "运行",
-// "网页"). PUT /v1/internal/settings takes a SettingsPatch and answers the whole again.
+// Settings is GET /v1/internal/settings: the config file's fields the settings page edits. PUT /v1/internal/settings takes a SettingsPatch and answers the whole again.
 type Settings struct {
 	// IdleReap: a hosted agent idle this long is stopped (its session stays), as "1h"; "0" never.
 	IdleReap string `json:"idleReap"`

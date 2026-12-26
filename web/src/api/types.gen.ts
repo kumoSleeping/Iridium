@@ -87,7 +87,7 @@ export const ColorGreen: PresetColor = "green";
 export const ColorBlue: PresetColor = "blue";
 export const ColorPurple: PresetColor = "purple";
 /**
- * Status is a session's lamp (plan "风格"). idle shows none.
+ * Status is a session's lamp. idle shows none.
  */
 export const StatusIdle = "idle";
 export const StatusStarting = "starting";
@@ -160,7 +160,7 @@ export interface Session {
    */
   opener?: string;
   /**
-   * Own: a person opened it (docs/exec.md "远端工作区"): with a Launcher, it was taken out from
+   * Own: a person opened it (docs/api.md "文件夹组和目录"): with a Launcher, it was taken out from
    * under it (its placement is by hand, SessionPatch.Detach); without, Iridium opened it through
    * a create (the page's "+", ir new in a shell, a Bot's, /clear). Never a subagent. A session
    * with a Launcher and not Own hangs under it on the page; a group at another machine is listed
@@ -1066,11 +1066,11 @@ export interface App {
   usedToday: number /* int64 */; // tokens of the turns it started today
   /**
    * Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
-   * (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
+   * (Login.Device). Not another app's: a computer or a Bot has no device (docs/node.md "四样东西").
    */
   device?: Device;
   /**
-   * Computer: a computer (docs/next/k_glossary.md "电脑"): the host's own, or what an app that
+   * Computer: a computer (docs/node.md "四样东西"): the host's own, or what an app that
    * runs agents or command lines (an executor: Lite Bash, a dsh plugin) last said in its hello;
    * nil for any other app.
    */
@@ -1464,7 +1464,7 @@ export interface PendingInvite {
 }
 /**
  * Apps is GET /v1/internal/apps (ir apps): the host first, this node's app (with a public origin),
- * the apps; the logins of this node; the invites not taken. Public (draft 二「消息」): any caller gets
+ * the apps; the logins of this node; the invites not taken. Public: any caller gets
  * the apps (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
  * usage, the logins waiting and the invites only one that manages (Full).
  */
@@ -1652,7 +1652,7 @@ export const NeedComputerNode: NeedKind = "computer_node";
  */
 export const NeedConnect: NeedKind = "connect";
 /**
- * Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
+ * Need is what waits for a person (docs/api.md "需要"): an app's or a login's request,
  * or what an agent's ir asked for that only a person may give. It waits in the carried state
  * "needs" till the host or a login of this node not a guest answers it. No secrets.
  */
@@ -2913,7 +2913,7 @@ export interface KindUse {
   used: number /* int64 */;
 }
 /**
- * Attached is a piece of a session's page that something attached (docs/next/plugin.md): Satori
+ * Attached is a piece of a session's page that something attached (docs/exec.md "挂元素"): Satori
  * elements at Place ("effort": at the effort track's right, its first button the key, the rest
  * its options while it is pressed), by From ("ir": Iridium's own, Claude's UltraCode; "m:<machine>":
  * an executor's plugin; "a:<app>": an app), Content by language ("" for any). A button in it is
@@ -4822,8 +4822,7 @@ export interface SecretValues {
 // source: settings.go
 
 /**
- * Settings is GET /v1/internal/settings: the config file's fields the settings page edits (plan "运行",
- * "网页"). PUT /v1/internal/settings takes a SettingsPatch and answers the whole again.
+ * Settings is GET /v1/internal/settings: the config file's fields the settings page edits. PUT /v1/internal/settings takes a SettingsPatch and answers the whole again.
  */
 export interface Settings {
   /**
@@ -4982,7 +4981,7 @@ export interface ShellOutput {
 
 /**
  * Side is the carried state "side" and GET /v1/internal/side: the caller's 收件箱 and 收藏 as rows
- * (docs/workspaces.md "底部"), worked out here so that the desktop app shows another Iridium's
+ * (docs/app.md "应用页面"), worked out here so that the desktop app shows another Iridium's
  * beside this one's without that Iridium's page (docs/app.md "跨服"). The page draws this
  * Iridium's own from it too: one way of telling them.
  */
@@ -5213,8 +5212,8 @@ export interface TermScreen {
 // source: update.go
 
 /**
- * UpdateState is the carried state "update" and GET /v1/internal/update: whether a newer Iridium is out
- * (plan "更新"). The page puts a dot on the settings gear while Available.
+ * UpdateState is the carried state "update" and GET /v1/internal/update: whether a newer Iridium is out.
+ * The page puts a dot on the settings gear while Available.
  */
 export interface UpdateState {
   current: string;
@@ -5311,7 +5310,7 @@ export interface UsageRow {
   costUsd?: number /* float64 */;
   /**
    * CLI: a CLI agent run in a web terminal, counted from its transcript to whoever gave it its
-   * prompt (CLI 补发统计, docs/terminal-design.md 六); false, turns through Iridium.
+   * prompt (CLI 补发统计, docs/term.md "底下"); false, turns through Iridium.
    */
   cli?: boolean;
 }

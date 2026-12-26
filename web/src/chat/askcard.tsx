@@ -1,4 +1,4 @@
-// A session's ask as its card draws it (plan "确认面板"): an approval or a plan (Decide), a
+// A session's ask as its card draws it: an approval or a plan (Decide), a
 // question (Question).
 import { Menu } from "@base-ui/react/menu";
 import { ArrowUp, Check, ChevronDown, ClipboardList, CodeXml, Monitor, FilePen, Globe, LoaderCircle, MessageCircleQuestionMark, PenLine, ShieldQuestion } from "lucide-react";

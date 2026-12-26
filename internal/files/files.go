@@ -1,4 +1,4 @@
-// Package files is Iridium's file transfer (plan "文件传输"): the files a session's transcript
+// Package files is Iridium's file transfer: the files a session's transcript
 // names, each given a reference good only for that session; serving them with Range, ETag and
 // sha256, and thumbnails; resumable uploads into the session's working directory; attachments for
 // messages; and, for the local ir, copying and listing by path. Every path goes through a
