@@ -104,7 +104,7 @@ func restoreSelf(f *os.File, dst string) error {
 		err = cerr
 	}
 	if err == nil {
-		err = install.Swap(tmpName, dst)
+		err = retryInUse(func() error { return install.Swap(tmpName, dst) })
 	}
 	if err != nil {
 		_ = os.Remove(tmpName)
