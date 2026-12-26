@@ -4,7 +4,7 @@
 
 ## 建立
 
-- 单向配对协议（`v: 2`）、三方向授权与初始成员名单以 `docs/access.md`“单向 Link”为准；本节仅记录底层传输连接与配对交互要点。
+- 单向配对协议（`v: 2`）见 `docs/access.md`“单向 Link”，三个方向的授权见本文“方向与 Member”，初始成员名单见 `ir api help serverlink` 的 `users`；本节仅记录底层传输连接与配对交互要点。
 - 不抄 TOKEN：向对端 `POST /v1/internal/pair` 申请并展示配对码，轮询状态存状态目录 `links.json`（`0600`，TOKEN 不从接口给出，日志打码为 `[secret:LINK_<ID>]`）。对端已有同名时回 409 `name_taken`，可在详情修改“在对方的名字”后重试（`POST …/{id}/pair {as}`）。带 `token` 时由桌面应用直接交付。
 - 路由：`GET`、`POST /v1/internal/serverlinks`，`POST /v1/internal/serverlinks/{id}/pair`，`DELETE /v1/internal/serverlinks/{id}`（五个 Link 路由见 `ir api help serverlink`；共享组拒收与节点头像见 `ir api help shared`）。删除一条会断开连接、忘掉 TOKEN 并移除没有其他连接共用的对端应用。
 
