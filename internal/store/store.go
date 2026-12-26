@@ -1,5 +1,5 @@
 // Package store is Iridium's database: SQLite through a pure-Go driver, WAL, writes in BEGIN
-// IMMEDIATE transactions. It holds only what lies over the sessions found on disk (plan "数据"):
+// IMMEDIATE transactions. It holds only what lies over the sessions found on disk:
 // workspaces and who belongs where, pins, colour tags, which sessions are shown, names, the queue
 // of messages to send, apps, their logins and their permissions, usage, the event outbox, and the
 // credentials, sealed (secrets.go). Never the conversations themselves, nor asks.
@@ -71,7 +71,7 @@ var schema = []string{
 		sent_at INTEGER
 	);
 	CREATE INDEX inputs_session ON inputs(session, created_at);
-	-- Interactive terminals (plan "交互终端"): panels, plugins, peers, the local ir. Placeholders.
+	-- Interactive terminals: panels, plugins, peers, the local ir. Placeholders.
 	CREATE TABLE terminals (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL,

@@ -2,7 +2,7 @@
 // must not reach the agent. Its card sits above the asking session's
 // composer and on the settings' 终端 page, and the sidebar lists it under 需要你. Allowed, the
 // secret goes to this panel alone, in a card where this one was (secret.tsx); the agent only learns how it went.
-// A credential's (plan "凭据"): secret-set has a password box, whose value goes to the daemon and
+// A credential's: secret-set has a password box, whose value goes to the daemon and
 // nowhere else; secret-use is allow, this session, or deny.
 import { Laptop, Link2, LockKeyhole, ShieldQuestion, Smartphone } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";

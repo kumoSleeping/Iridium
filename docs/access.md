@@ -8,7 +8,7 @@
 |---|---|---|
 | 管理成员 | `admin` | 改别人的卡。自带本机/Link 的 `bash`，不锁死全部群组（群组仍可单独挑） |
 | ShareLink | `share_link` | 后端保留字段；网页成员卡已将转授能力并入管理员（只本机的人有） |
-| Harness | `harness` | 能新建、叫起的种类，JSON 数组，`["*"]` 为全部（含以后的）。本机行只要有任一 Harness（或管理成员），就自动获得终端、文件、凭据与 agent 免审批（`bash=1`，仅在自己的群组范围内可见）；`[]` 为纯聊天访客（`bash=0`）。Link 行借用本机 Harness 只跑会话，只有管理成员才带 `bash=1` |
+| Harness | `harness` | 能新建、叫起的种类，JSON 数组，`["*"]` 为全部（含以后的）。群组只控制频道可见范围，不隔离本机目录；本机行只要有管理成员或任一 Harness，就能使用本机终端和文件（`bash=1`，凭据另按各自名单授权，agent 免审批）；`[]` 为纯聊天访客（`bash=0`）。Link 行借用本机 Harness 只跑会话，只有管理成员才带 `bash=1` |
 | 群组 | `all_groups`、`guilds` | 看得到哪些群组 |
 
 - 组在某人自己的电脑上时，这个人不是管理成员也能给它改名、换颜色、换头像、删除（`ownsGuild`）；换目录、排序、放进别的组仍归管理成员。没有“全部群组”的人自己建的组，加进这一行的 `guilds`。
@@ -113,7 +113,7 @@ Link 的 `on` 关闭时保留记录，停止提供全部能力；不再保存 Li
 - `GET /v1/internal/machines/{m}/access` 读取名单。Master 和 `admin` 可读全部，其他成员只读自己的一行。
 - `PUT /v1/internal/machines/{m}/access/{who} {admin?, bash?, all?, harness?, shareLink?, icu?, guilds?}` 修改权限（参数详单见 `ir api help access`），`DELETE …/{who}` 撤权。
 - `PUT /v1/internal/machines/{m}/master {who}` 指定 `host` 的 Master，或由 Computer、凭据的 Master 本人转让给本机另一个登录，名单清空（对 `link:*` 返回 400）。Computer 沿用原主人身份，原 `PUT internal/apps/{id}/users` 的共享操作改走机器名单。
-- 邀请和成员是同一行权限（`admin`、`all`、`guilds`、`harness`）：`POST internal/invites` 指定，没写的不给；接受前用 `PATCH internal/invites/{id}` 修改，接受时原样写入 `host` 名单，之后用 `PUT …/access/{who}` 修改。网页都用 `Rights` 组件，新邀请默认不设管理员、不选群组，Harness 为这台设备上次邀请所选。移除 `PUT …/logins/{login}/guest`。`GET internal/me` 的 `guest` 换成 `admin`、`bash`。
+- 邀请和成员是同一行权限（`admin`、`all`、`guilds`、`harness`）：`POST internal/invites` 指定（只传 `admin` 会给全部 Harness 和全部群组，传非空 `guilds` 则只给所选组，显式传 `harness:[]` 不再推断全部，单传 `bash` 给全部 Harness 且不自动给群组，其余没写的不给）；接受前用 `PATCH internal/invites/{id}` 修改，接受时原样写入 `host` 名单，之后用 `PUT …/access/{who}` 修改。网页都用 `Rights` 组件，新邀请默认不设管理员、不选群组，Harness 为这台设备上次邀请所选。移除 `PUT …/logins/{login}/guest`。`GET internal/me` 的 `guest` 换成 `admin`、`bash`。
 - `GET /v1/internal/actors[?node=<节点>]` 严格只读列出已批准的 Bot、频道脚本和定时唤醒（不含令牌与脚本源码）；支持跨节点查看，不提供跨节点写操作。
 - `DELETE /v1/internal/sessions/{id}/turn/permission` 由本人（含已绑定登录；Agent 与 Bot 返回 403）从当前运行回合撤销**自己的**权限，不停止回合；仅剩 0 个持有方时标记 `turnRevoked=true`，后续 `ir` 机器调用立即 403。
 
@@ -124,20 +124,15 @@ Link 的 `on` 关闭时保留记录，停止提供全部能力；不再保存 Li
 - 给的一方 A 的本机机主或 `admin` 直接负责创建、删除、开关 Link，以及维护 `link:<ID>` 成员名单。
 - 收的一方 B 仅读取推送过来的只读授权摘要。B 的本机 `admin` 可查看摘要、管理同步更新或断开连接。
 
-### 新配对
+### 新配对与双向连接
 
-1. A 的管理成员（`admin`）填 B 的地址发起创建（`name`、`as` 均可选，默认使用双方节点名），向 B 发 `POST internal/pair`，带 `v: 2` 和发起人的 `by`（`<A>/<登录>` 和名字），不再在配对时挑选给出的 Agent 或群组。发起方可在请求中附带可选初始名单 `users`（仅由发起方指定，不含确认方挑选）；配对完成后写入 A 侧 `link:<ID>` 名单，若确认登录未在 `users` 中，自动获管理成员权限（`admin=1, bash=1, all=1, harness=["*"]`），其余登录无行即无权限。
+配对方向、默认权限与谁获得管理权限以 `docs/link.md`“方向与 Member”为准（两边默认均为 0 权限，各自卡片打开“给予管理权限”开关才授管理权限且不带群组和 Harness）。
+
+1. A 的管理成员（`admin`）填 B 的地址发起创建（`name`、`as` 均可选，默认使用双方节点名），向 B 发 `POST internal/pair`（`v: 2`，带发起人 `by`）；可选 `back` 字段见 `docs/link.md`“方向与 Member”。
 2. B 返回配对码和确认地址 `<B>/_ir/link?code=…`（`confirm`），打开后跳转至 B 的 Iridium 确认弹窗。A 仅向发起账号展示确认链接；同时 B 管理员的「设置 › 请求」也会显示一条不含配对码的待批条目。
 3. 发起人在 B 登录确认连接。B 用 A 的节点 ID 建立应用（已有的沿用），并回传本节点名与确认登录。
-4. A 轮询 `GET internal/pair/{request}`，拿到 TOKEN、B 的节点 ID、B 的节点名和确认登录信息后直接开通，并立即将该确认登录写入 A 侧 `link:<ID>` 名单（管理成员）。
+4. A 轮询 `GET internal/pair/{request}`，拿到 TOKEN、B 的节点 ID、B 的节点名和确认登录信息后开通；两条方向共用连接，开关和名单各自独立。
 5. 桌面应用同时持有两边登录时自动完成第 3 步。CLI 打印确认地址。
-
-### 一次建两条
-
-- 第 1 步可带 `back {}` 申请双向连接，请求 B 也给 A。
-- 在 B 确认的登录有本机 `admin` 时，可在同一页勾选双向共享并确认。B 创建给 A 的 Link，并将发起人 `by` 写入该回程 Link 的名单（管理成员）。
-- 确认者没有本机 `admin` 时，先开通 A 给 B 的 Link。回程进入 B 的“请求”，待 B 的 `admin` 批准后开通并将 `by` 写入名单（管理成员）。
-- 两条记录共用连接，开关和名单各自独立。
 
 ### 使用权限
 
@@ -203,4 +198,3 @@ B 转来 C 的人要用 A 上的个人电脑时，由电脑主人决定是否认
 4. 凭据（迁移 98、`0.3.0-secret-access`）：`secrets` 加 `master` 列。已有凭据的 `by` 是本机的登录时，它就是 Master；`by` 不是本机的登录（终端、Bot 等）时，Master 取本机 Master，本机没有 Master 则空；本机 Master 和本机有 `bash` 的登录逐个写进每个凭据的名单（使用），照旧可用。
 5. Bot（kumo，2026-12-20）：没有自己的 `host` 权限行，权限跟着创建者（`info.Owner`）：它叫起的 agent 回合就是创建者的，机器、凭据同创建者本人叫起时一样，跨 Link 时在对端按 `_data.for` 的创建者算。程序拿 TOKEN 直接调接口，仍只能在所在频道读写，并能读频道里 agent 的完整记录（创建者能读时，`docs/satori.md`“Bot 读工具记录”）；回答审批、请求仍要人本人。只在频道 `people` 显式列出它（`<节点>/bot:<ID>`，`*` 不匹配）且创建者看得到的频道里读写、收事件。创建者被降权、撤组或删除后立即跟着变；没有创建者的 Bot 进不了频道，谁给它生成 TOKEN 或接入程序，创建者就是谁。`bot-work` 照旧。
 6. 权限合并与自动化名单（迁移 104、`0.3.0-actor-access`）：迁移 104 为 `workspaces` 新增 `master_only` 列（迁移 105 去掉，kumo 2026-12-18：没有仅 Master 可见的群组），并将 `host` 与 `link:*` 上所有非通配行（`who NOT LIKE '%/*'`）的 `admin=1` 或 `bash=1` 统一升为 `admin=1, bash=1, all_groups=1`（通配行保持非 `Admin`）。`0.3.0-actor-access` 在升级时为已有频道脚本和定时唤醒写入 `host` 名单种子行，保证升级后照常运行；新增脚本/定时唤醒自动建行，改名/删除同步更新，触发唤醒 Agent 时携带其自身 `actorIdentity`（删除名单行即彻底撤权，不再回退到创建者）。
-

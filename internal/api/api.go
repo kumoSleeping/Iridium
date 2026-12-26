@@ -81,7 +81,7 @@ const (
 // Colors lists the presets in menu order.
 var Colors = []Color{ColorRed, ColorOrange, ColorYellow, ColorGreen, ColorBlue, ColorPurple}
 
-// Status is a session's lamp (plan "风格"). idle shows none.
+// Status is a session's lamp. idle shows none.
 type Status string
 
 const (

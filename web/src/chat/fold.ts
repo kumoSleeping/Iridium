@@ -293,7 +293,7 @@ export function argOf(t: { name?: string; input?: string }, cwd?: string): { arg
   }
   if (file) return { arg: rel(file, cwd), code: true };
   const cmd = str("command", "cmd");
-  // ir cp: from where to where (plan "在哪干活", 2026-11-10).
+  // ir cp: from where to where (2026-11-10).
   const cp = cpOfCall(t);
   if (cp) return { arg: `${sideText(cp.from)} → ${sideText(cp.to)}`, code: true };
   if (cmd) return { arg: cmd.replace(/\s+/g, " ").trim(), code: true };

@@ -28,8 +28,9 @@ var commands = map[string]string{
       ir link ask <节点>
   与另一台 Iridium 建立 Link。默认使用对方；--share 共享本机；--both 双向。
   发出申请后显示确认地址和码，等待对方接受、拒绝或过期（10 分钟）。
-  两边默认都是 0 权限。--member：给予对面的账号本机管理权限（文件、终端、成员），
-  不含群组和 Harness；发起时须配合 --share 或 --both（不能用于默认“使用对方”），ir link accept 可单独加 --member。
+  两边默认都是 0 权限。在新建或确认卡上打开“给予管理权限”（发起方给确认账号，确认方给发起账号），
+  或命令行加 --member：给予对方本机管理权限（文件、终端、成员），不含群组和 Harness；
+  发起时 --member 须配合 --share 或 --both（不能用于默认“使用对方”）；ir link accept 仅限请求要使用本机且当前能授权时加 --member。
   以本机 Master 的账号操作；本机没有账号时只能用 --share。
   ls        待接受的申请和已有的 Link
   accept    接受申请，码由发起方提供，ID 见 ls
@@ -58,7 +59,7 @@ examples:
   ir public url https://ir.example.com         自己的地址（反向代理、Tailscale Funnel 等）
   ir public listen all                         监听 0.0.0.0（局域网或公网 IP 直连）
   ir public listen local                       仅监听 127.0.0.1
-  ir public off                                关闭公网地址与受管隧道（不改 listen；开过直连须再跑 ir public listen local）
+  ir public off                                关闭公网地址与受管隧道（清地址和切监听须从本机执行；不改 listen，开过直连须再跑 ir public listen local）
 `,
 	"run": `用法：ir run [--secret 名,…] -- 命令 参数…
   带凭据跑一条命令：参数里的 {{名}} 换成值，{{file:名}} 换成存着值的临时文件（命令结束就删）；

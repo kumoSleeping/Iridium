@@ -1,4 +1,4 @@
-// Light toasts (plan "风格": frosted, popping in), one manager for the page: an action's receipt or
+// Light toasts (frosted, popping in), one manager for the page: an action's receipt or
 // error, a turn done elsewhere with a key to open it.
 import { Toast } from "@base-ui/react/toast";
 import { CircleAlert, Download, X } from "lucide-react";

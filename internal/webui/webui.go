@@ -1,5 +1,5 @@
 // Package webui serves the web app web/ builds into dist (npm run build), embedded into the
-// binary (plan "弱网"): the hashed files under /assets/ kept by browsers for good, everything else
+// binary: the hashed files under /assets/ kept by browsers for good, everything else
 // asked afresh (no-cache, with an ETag per encoding, so asking is cheap), each script, style and
 // WebAssembly module embedded once as its brotli (x.br) and transcoded on demand for plain-HTTP
 // clients that only take gzip or identity. Wrap puts it in front of the API, whose JSON it gzips.

@@ -19,7 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// The credentials (plan "凭据", docs/api.md "凭据"): stored from a panel, a person's ir, a channel
+// The credentials (docs/api.md "凭据"): stored from a panel, a person's ir, a channel
 // that may, or an agent's ir through a panel's confirmation that types the value; used by ir run
 // alone, whose values never go back out but to it; masked in what the API gives of transcripts.
 

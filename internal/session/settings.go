@@ -478,7 +478,7 @@ func marksNeedOnly(a api.Ask, in func(channel string) bool) bool {
 }
 
 // renamesOnly: a shell call that only names a channel it is a member of (in: ir api
-// channel.update channel_id=<id> data.name=…, plan "会话标题"; the older ir rename), which the
+// channel.update channel_id=<id> data.name=…; the older ir rename), which the
 // system prompt has every agent run: never asked about. Whatever chains, pipes, substitutes or
 // redirects is asked about as any command is, and so is one that sets anything else.
 func renamesOnly(a api.Ask, in func(string) bool) bool {

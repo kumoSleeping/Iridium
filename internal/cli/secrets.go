@@ -18,7 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/secrets"
 )
 
-// The credentials (plan "凭据"): ir secret ls | set <名> [--note 说明] | rm <名>, and ir run, which
+// The credentials: ir secret ls | set <名> [--note 说明] | rm <名>, and ir run, which
 // puts them into a command and masks them in its output.
 
 // runCmd: ir run [--secret 名,…] -- 命令 …. {{名}} in the arguments is the value, {{file:名}} the

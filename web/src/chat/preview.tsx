@@ -1,4 +1,4 @@
-// A file's preview, inside the overlay files.tsx opens (plan "网页", 2026-11-12): its first MB
+// A file's preview, inside the overlay files.tsx opens (2026-11-12): its first MB
 // fetched by a Range, as Markdown drawn, a table, code in its language's colours, plain text,
 // sandboxed SVG image/source toggle, embedded PDF viewer, or compressed video/audio playback.
 // An Office file is read by the server. HTML runs in a sandboxed frame. Text previews fetch their first bytes separately.

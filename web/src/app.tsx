@@ -1,4 +1,4 @@
-// The layout (plan "网页"): one main pane, the chat, on a computer and on a phone alike (the user,
+// The layout: one main pane, the chat, on a computer and on a phone alike (the user,
 // 2026-11-06). On a computer the sidebar always stands beside it, as wide as it is dragged; a window
 // too narrow for both is a phone's, its sidebar a sheet from the foot in the composer's place
 // (sheet.tsx), brought from the chat's ⋯ menu or by a swipe up. The settings are one window over the

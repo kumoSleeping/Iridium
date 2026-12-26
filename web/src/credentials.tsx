@@ -1,4 +1,4 @@
-// 管理's 凭据 (plan "凭据", docs/api.md "凭据"): every credential by name — its Master's face, its
+// 管理's 凭据 (docs/api.md "凭据"): every credential by name — its Master's face, its
 // note, when it was last used — never its value; pressed, its page, its roster (secret:<NAME>).
 // 新建 stores a new one; a row's menu (a right click or a long press) deletes it. What agents' ir
 // asked for of credentials waits on top.

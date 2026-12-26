@@ -1,4 +1,4 @@
-// The files a message gives (plan "网页": [文件] `path` lines, attachments): a picture as a thumbnail (about 1024px) that opens the
+// The files a message gives ([文件] `path` lines, attachments): a picture as a thumbnail (about 1024px) that opens the
 // original, a video or a sound to play in place, anything else a card to download. A text file
 // (Markdown, a table, code, plain text) pressed shows over the page, its download key beside; a PDF
 // opens in a tab of its own (2026-11-12, preview.tsx). Only paths the server says the conversation

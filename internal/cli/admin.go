@@ -37,7 +37,7 @@ const (
 )
 
 // adminEnv is where ir runs: its daemon, and whether an agent runs it (then nothing secret is
-// printed: plan "ir", "agent 调这些命令时 TOKEN 不进对话").
+// printed: tokens never enter an agent's conversation).
 type adminEnv struct {
 	cfg     config.Config
 	cfgPath string

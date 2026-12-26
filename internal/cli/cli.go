@@ -1,5 +1,5 @@
 // Package cli is `ir`, the command line agents and you use to reach the local daemon over its
-// unix socket (plan "ir"), with the same API as the web page. The commands that manage
+// unix socket, with the same API as the web page. The commands that manage
 // interactive terminals, ir public and ir update are in admin.go.
 package cli
 

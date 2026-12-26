@@ -19,7 +19,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
-// What the carried states hold beyond the session's own fields (plan "实时数据（携带）"): the
+// What the carried states hold beyond the session's own fields: the
 // newest blocks while they are small, the context's size, and the quota windows per agent and
 // account, kept with their age when no process of theirs runs.
 

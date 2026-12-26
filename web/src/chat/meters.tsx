@@ -1,4 +1,4 @@
-// The composer's meters (plan "网页"), in a row under it: the approval-mode key, the model key, the
+// The composer's meters, in a row under it: the approval-mode key, the model key, the
 // quota bars after them, a bar and its percent per window, amber nearly full, red full, faded when
 // last read long ago or no process runs, each window in a popover; at the right the context ring,
 // its breakdown in a popover. On a phone no percents in the row, and the bars stacked in one place,

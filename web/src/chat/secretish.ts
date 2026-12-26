@@ -1,4 +1,4 @@
-// What in a draft looks like a key or a password (plan "凭据": 输入框发出前看着像密钥时提示“存成凭据？”):
+// What in a draft looks like a key or a password (prompt to save as a credential before sending):
 // the known prefixes (sk-…, ghp_…, AKIA…, a PEM private key), else a long run of high entropy that
 // mixes capitals, small letters and digits (not a hash, a UUID, a path or a link). With the name it
 // would go by.

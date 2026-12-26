@@ -1,4 +1,4 @@
-// The usage (plan "用量"): the tokens the turns used and what they cost, by day, login, agent and
+// The usage: the tokens the turns used and what they cost, by day, login, agent and
 // model (GET /v1/internal/usage). One page (#/settings/usage, from the settings), one chart for
 // everyone (the user, 2026-11-08); asked for at a session at another computer, that computer's
 // sessions only, its name by the title (the user, 2026-11-12). Its measure (the user, 2026-11-10)

@@ -87,7 +87,7 @@ export const ColorGreen: PresetColor = "green";
 export const ColorBlue: PresetColor = "blue";
 export const ColorPurple: PresetColor = "purple";
 /**
- * Status is a session's lamp (plan "风格"). idle shows none.
+ * Status is a session's lamp. idle shows none.
  */
 export const StatusIdle = "idle";
 export const StatusStarting = "starting";
@@ -4822,8 +4822,7 @@ export interface SecretValues {
 // source: settings.go
 
 /**
- * Settings is GET /v1/internal/settings: the config file's fields the settings page edits (plan "运行",
- * "网页"). PUT /v1/internal/settings takes a SettingsPatch and answers the whole again.
+ * Settings is GET /v1/internal/settings: the config file's fields the settings page edits. PUT /v1/internal/settings takes a SettingsPatch and answers the whole again.
  */
 export interface Settings {
   /**
@@ -5213,8 +5212,8 @@ export interface TermScreen {
 // source: update.go
 
 /**
- * UpdateState is the carried state "update" and GET /v1/internal/update: whether a newer Iridium is out
- * (plan "更新"). The page puts a dot on the settings gear while Available.
+ * UpdateState is the carried state "update" and GET /v1/internal/update: whether a newer Iridium is out.
+ * The page puts a dot on the settings gear while Available.
  */
 export interface UpdateState {
   current: string;

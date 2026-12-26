@@ -30,7 +30,7 @@ func restoreAskShadow(a api.Ask) api.Ask {
 	return a
 }
 
-// Cards: an ask as the web's confirmation panel and plugins show it (plan "确认面板", "插件"). One
+// Cards: an ask as the web's confirmation panel and plugins show it. One
 // model for both: a title, a few lines of summary, options with ids.
 
 // Option ids of an ask's card.

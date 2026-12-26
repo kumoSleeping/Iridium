@@ -120,7 +120,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 群组可手动创建、可不绑定文件夹、允许同目录多组，支持一层子群组（`Workspace.parent`，见 `docs/前端设计规范.md`）以及获准使用的共享节点目录。
 
-- **自动归组（`GroupFor`）**：新会话或频道归入包含其目录的**最深**的组（`len(w.Path) > depth`）；本机若无匹配组则按该目录新建组，接入电脑上的目录不自动建组（须手建）；标为已移除组的目录留在未分组。
+- **自动归组（`GroupFor`）**：新会话或频道归入包含其目录的**最深**的组（`len(w.Path) > depth`）；本机若无匹配组则按该目录新建组，接入电脑上的目录不自动建组（须手建）；标为已移除组的目录留在未分组。家目录、`/` 与盘符根绑定的组只收正好位于该层的会话与频道，不会吞并子目录项目。
 - **子代理**：`subagent: true`，`parent` 为父会话；只读，发消息回 409。
 - **显示与归档（`shown`）**：会话带显示标记时在主列表显示，否则为归档（`Session.archived: true`）；归档会移除标记、记录长度并停止托管 agent，恢复时重新设标记；归档后的托管会话在 agent 开始回合或收到消息时会自动设回显示标记回到主列表。
 - **会话环境变量识别顺序**（`internal/agents/agents.go` `SessionVars`）：`IRIDIUM_SESSION`、`CLAUDE_CODE_SESSION_ID`、`CODEX_THREAD_ID`、`CODEX_SESSION_ID`、`DSH_IRIDIUM_SESSION`、`DSH_SESSION_ID`、`PI_SESSION_ID`、`ANTIGRAVITY_CONVERSATION_ID`、`OPENCODE_IRIDIUM_SESSION`。
@@ -160,7 +160,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `POST /v1/internal/sessions/{id}/attach` | `{path}` → `FileRef` | 把本机文件当这个会话的附件（给它一个文件链接，64MB 以内复制），`ref` 是链接 id、`path` 是原路径 |
-| `POST /v1/internal/links` | `{path}` → `FileLink` | 给文件一个文件链接，见“文件链接”；`path` 是地点（`/@ir/<电脑>@<节点>/<路径>`）；HTTP 上只给别的电脑上 agent 的 `ir`（会话 TOKEN）和别的 Iridium 转来的 agent（`{ref}`，`docs/link.md`“文件链接”） |
+| `POST /v1/internal/links` | `{path}` → `FileLink` | 给文件一个文件链接，见“文件链接”；`path` 是地点（`/@ir/<电脑>@<节点>/<路径>`）；HTTP 上只给别的电脑上 agent 的 `ir`（会话 TOKEN）和别的 Iridium 转来的 agent（普通本地调用给 `ref` 返回 400，须传 `path`；`{ref}` 仅用于对端运行该会话并通过 Link 转回的已有文件链接，`docs/link.md`“文件链接”） |
 | `GET /v1/internal/files?path=<位置>` | → `DirListing` | 列一层；`path` 是地点 `/@ir/<电脑>@<节点>/<路径>`（电脑上的路径是它自己的写法，空是家目录） |
 | `GET /v1/internal/files/stat`、`files/read`、`PUT files/write`、`PUT files/commit`、`POST files/mkdir`（`?path=/@ir/<电脑>@<节点>/<路径>`） | | 文件夹的读写（`folderWire`），HTTP 上只给经 app 来的 agent 的 `ir`（`callerFiles`）以及连着的节点以 `linkLogin` 转来的文件请求（`nodeFiles`），由本机 `placeFolder` 和 `watchdog`（`checkMachine`）实时判权（仅 `Admin` 可访问整机，无 `files only`）。HTTP 上的 `links`、`files/tool`、`files/copy` 只给经 app 来的 agent 的 `ir` |
 | `POST /v1/internal/files/copy` | `{from 或 sources, to}` → NDJSON | 拷文件或文件夹（`ir cp`），两边都是地点（`/@ir/<电脑>@<节点>/<路径>`）。文件夹在那边一层层列出、这边逐个建目录写文件，链接不拷，目标已有东西 409，不覆盖；`sources` 是几个，一起放进 `to` 这个文件夹（没有就建），重名 409；最后一行带 `files`（几个文件）、`skipped`（略过的链接等）（kumo，2026-12-07）。单个文件：每 250ms 一行 `CopyProgress`，最后一行带 `path`、`sha256` 或 `error`。不论两边在哪（本机、电脑），都是同一个拷贝任务（`folder.Copies`）：由 Iridium 拷，`ir` 断了也接着拷；同样的请求还在拷时再来就接上。写到本机：先写目标旁的 `.<名字>.<key>.part`，拷断了（重启）再来从分片末尾接着拷；写到电脑：分块写进那边目标旁的分片，完了核对 sha256 再放到目标（不覆盖），断了分片删掉，不接续（执行端 `fs.write.part`）；没有这个能力的旧执行端仍限 4MB（413，开拷前就回）；目标已有文件 409。文件夹里的文件也逐个走这个任务，`ir` 断了，正在拷的那个拷完，后面的不拷 |
@@ -315,7 +315,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET /v1/internal/channels/{id}/profile`、`PATCH /v1/internal/channels/{id}` | 频道的资料卡。改工作目录可传 `cwd`，或用 `channel.update` 的 `_data.cwd`。本频道新建且仍沿用原目录的本机 Agent 随之切换。单独改会话目录用 `PATCH /v1/internal/sessions/{id}`。运行中的进程下一轮收到新目录提示，下次启动时切换进程目录。 |
 | `POST /v1/internal/recall` | 跨频道搜消息 |
 | `GET /v1/internal/storage` | 本机存储快照、清理任务和 `locations`。后者含生效的 `scratch`、`cache`，默认的 `defaultScratch`、`defaultCache`，以及 `goCache`（空串沿用环境）。限具备本机 Bash 权限的管理员。 |
-| `POST /v1/internal/storage` | 完整参数与动作见 `ir api help storage`。`locations` 免扫描计划，其余清理/修复/压缩动作需 15 分钟内由本人生成的扫描 `plan`；维护期间返回 409；`vacuum` 要求至少 `2×库大小 + 64 MiB` 空闲空间。 |
+| `POST /v1/internal/storage` | 完整参数与动作见 `ir api help storage`。`action=locations scratch=… cache=… goCache=…`（三项字符串须同时提交）免扫描计划，其余清理/修复/压缩动作需 15 分钟内由本人生成的扫描 `plan`；维护期间返回 409；`vacuum` 要求至少 `2×库大小 + 64 MiB` 空闲空间。 |
 | `GET /v1/internal/harness` | 本机 CLI 的安装来源、版本、可用操作、运行数、任务阶段和错误。pi 和 dsh 的 `addons` 列出额度插件，`installed` 表示已登记，`version` 为读到的实际版本，`newer` 为查到的 npm 更新版本（无更新、未查、未装或 `other` 非空时省略），`other` 为另行管理的来源。限 Member 或代其执行的 Agent。 |
 | `POST /v1/internal/harness` | 同上权限。管理 CLI 传 `{agent, action, stopIdle?}`，操作为 `check/install/upgrade/reinstall/uninstall`，`check` 同时查 CLI 与从 npm 安装的额度插件。操作程序时不可有回合或审批，停空闲进程须明确 `stopIdle:true`。额度插件操作传 `{"agent":"pi","action":"...","addon":"usage"}`（`agent` 也可为 `dsh`）：`addon-check` 只查插件（返回 200 与该行，不占任务位；任务运行中回 409 `busy`），`addon-install` 安装，`addon-upgrade` 由服务端重查 npm 最新版并升级，`addon-remove` 移除。pi 管理用户级 `pi-usage-for-iridium`，`dsh` 管理 `sdk` 配置下的 `dsh-usage-for-iridium`。插件变更在新会话生效，已有会话继续运行。`other` 非空时在原安装位置管理。除 `addon-check` 外所有操作返回 202 后轮询 GET，同一 Agent 同时只能执行一项。 |
 | `GET /v1/internal/agents/managed` | 管理员列出本节点的全部 Agent，其他登录只列自己开启的。每行的 `in` 只含可见频道。 |
@@ -380,13 +380,13 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `DELETE /v1/internal/apps/{id}` | → `{ok}` | 删 Bot、应用（连同 TOKEN、连接）或网页的登录、未用的邀请。只有人（主机、网页登录），agent 不行 |
 | `DELETE /v1/internal/apps/{id}/logins/{login}` | → `{ok}` | 删一个登录 |
 | `GET /v1/internal/apps/{id}/logins/{login}/avatar` | 图片 | 另一个 Iridium 的登录的头像，`Login.avatar` 指向它 |
-| `GET /v1/internal/apps/{app}/logins/{login}/passkeys` | → `Passkeys` | 列出该登录的通行密钥（按设备）与待用加设备链接；本人或管理员可读 |
+| `GET /v1/internal/apps/{app}/logins/{login}/passkeys` | → `Passkeys` | 列出该登录的通行密钥（按设备）；本人或管理员可读（待用加设备链接在同一登录的 `GET …/devices` 返回的 `links` 字段中，不在本接口返回） |
 | `POST /v1/internal/apps/{app}/logins/{login}/passkeys/link` | → `{url}` | 生成在公网地址打开的一次性浏览器绑定通行密钥链接；仅限本人 |
 | `POST /v1/internal/apps/{app}/logins/{login}/passkeys/options` | → `PasskeyCeremony` | 开始在本设备绑定通行密钥；仅限本人 |
 | `POST /v1/internal/apps/{app}/logins/{login}/passkeys` | `BindPasskey` → `{ok}` | 完成本设备通行密钥绑定；仅限本人 |
 | `PUT /v1/internal/apps/{app}/logins/{login}/passkeys/{passkey}/device` | `PasskeyDevice` → `{ok}` | 设置通行密钥所属设备（`""` 为自动）；本人或管理员 |
 | `DELETE /v1/internal/apps/{app}/logins/{login}/passkeys/{passkey}` | → `{ok}` | 删除一把通行密钥并结束用其签发的设备会话；本人或管理员 |
-| `POST /v1/internal/invites` | `{name?, admin?, bash?, all?, guilds?, harness?, login?}` → `Invite` | 一次性邀请有效期 10 分钟。没写的权限不给（只写 `admin` 或 `bash` 时 Harness 为全部）。只能授予自己已有的权限。传 `login` 为已有登录签发设备链接，只有 Master 能给别人签发。 |
+| `POST /v1/internal/invites` | `{name?, admin?, bash?, all?, guilds?, harness?, login?}` → `Invite` | 一次性邀请有效期 10 分钟。只传 `admin` 会给全部 Harness 和全部群组，传非空 `guilds` 则只给所选组，显式传 `harness:[]` 不再推断全部，单传 `bash` 给全部 Harness 且不自动给群组，其余没写的不给。只能授予自己已有的权限。传 `login` 为已有登录签发设备链接，只有 Master 能给别人签发。 |
 | `PATCH /v1/internal/invites/{id}` | `MachineGrant {admin?, all?, guilds?, harness?}` → `MachineGrant` | 整行替换未接受邀请的权限（`GET apps` 的 `invites[].grant`），接受时原样写成成员的一行；邀请指定的频道保留。已接受、撤销或过期 404 `no_such_invite`。 |
 | `GET /v1/internal/usage?days=N&app=<ID、名字或 me>` | → `Usage` | 按日期、应用或登录、agent、模型合计的用量（`by=hour`、`by=weekhour` 同前）；`node=<名字或 ID>` 只算在那里的会话（页面从别的电脑上的会话打开用量时用）。`offset=<东偏秒数>`（-50400 到 50400，别的回 400）：按这个时钟分日、分小时，页面带它自己的（otae #1260：服务器和浏览器不在一个时区，小时键差了几小时）；不带按服务器的；问别的 Iridium 的（`session=`、`scope=used`）同样带过去。`scope=used`：这台自己的人用的，在哪跑都算（见 `link.md`“用量”），不带 `node`、`channel`、`app`，带了回 400。子代理花的算进开它的回合和会话（会话的 `tokens` 同样），记在主线程的模型下（Claude 按 `modelUsage` 分模型）；回合进行中就记，不等结束（kumo，2026-12-23）：Codex、pi、dsh、Antigravity 每次回答后记，Claude 由 `get_usage` 读累计值，在跑的会话至少每 5 分钟读一次，停止进程前再读一次；同一回合、同一小时、同一模型、同一人的合成一行（`open`），回合结束才算一个回合（`turns`）。回合结束后才花的另记一笔（Codex：子代理回合结束时；dsh：子代理结束或下个回合开始时；Claude：下次读到时）。上下文只算主线程（kumo，2026-12-03）。行带 `via`：经哪个应用来的（kumo，2026-12-03）——电脑用自己的 TOKEN 代主人说话时是那台电脑，记在主人的登录上；Bot 说的是它自己（`<本机>/bot:<ID>`），`terminals` 里有它的名字；网页登录和主机自己的为空。按应用查（`app=`）也包括经它来的。看别人的要管理权。一轮算给谁：每一轮记给起它的人（kumo，2026-12-06：每行都要有来源，“来源不明”只说明有 bug）：输入起的是发这条输入的人（Bot 记 `<本机>/bot:<ID>`，别处的人 `<那边>/<登录>`；Iridium 自己的转达、提示算给这一轮为之而起的人，`Owner`）；一轮里单独跑的消息从那里起算给它的人；agent 自己起的一轮：后台任务结束起的算给开这个任务的那一轮的人，别的算给最后一条输入的人。重启不丢：最后一条输入从库里读回（`inputs`），进行中的那一轮记在 `turnsource:<会话>`，从开始到结束；服务端还没起来时结束的一轮等它起来再记（`session.Options.Wired`）。这样仍会“来源不明”的只有从没收到过任何输入、也没有记下谁开的会话 |
 | `GET /v1/internal/usage?channel=<ID>`、`?by=channel` | → `Usage` | 回合记下了在哪里跑的（`rows.machine`，空是本节点）和替哪个频道干的（2026-12-04 起）。`channel=`：只算替这个频道干的回合，别的 Iridium 的 agent 替它跑的也算（问各个 Link，行的 `machine` 是那台；没答的、太老不会按频道答的在 `missing`，见 `link.md`“用量”）。`by=channel`：每行的 `day` 是频道 ID（空是之前没记的），名字在 `channels`；范围由 `scope` 定，和按日期的合计相等：默认只算在这台跑的，`scope=used` 算这台自己的人用的、在哪跑都算；`days=1` 是最近 24 小时，同 `by=hour` |
@@ -410,7 +410,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 ### Link 共享的文件夹组
 
-见 `docs/link.md`“共享（文件夹组）”，路由参数见 `ir api help links`。单向 Link 配对、范围、权限名单与身份边界统一以 `docs/access.md` 为准。
+见 `docs/link.md`“共享（文件夹组）”，五个 Link 路由见 `ir api help serverlink`，共享组拒收与节点头像见 `ir api help shared`。单向 Link 配对、范围、权限名单与身份边界统一以 `docs/access.md` 为准。
 
 ## 需要（`Need`）
 
@@ -425,7 +425,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `GET /v1/internal/needs` | → `Needs` | 按调用方过滤（见上）；agent 的 `ir` 403。hub 键 `needs` 每条流也按它的调用方过滤 |
-| `POST /v1/internal/needs/{id}` | `NeedAnswer` → `NeedReply` | 允许或拒绝。只有能批的：主机上的人，或带管理权限（`admin`）的本机登录本人；agent 的 `ir` 一律 403。`name`：配对时改名；程序来接 Bot 时：`bot` 接到哪个（它的 ID；都没给或没有 422 `no_such_app`，已有程序连过 409 `bot_connected`），或 `make` 新建的名字，`channels` 加入的频道；`value`、`forSession`：凭据用；`guilds`、`member`、`githubNode` 及旧配对 `back`（详单见 `ir api help needs`） |
+| `POST /v1/internal/needs/{id}` | `NeedAnswer` → `NeedReply` | 允许或拒绝。按请求种类决定谁能批（主机上的人或带管理权限的本机登录本人；电脑配对和绑定等另有指定本人，见 `internal/server/needs_more.go:135–164`；agent 的 `ir` 一律 403）。程序来接 Bot 时：`bot` 接到哪个（它的 ID；都没给或没有 422 `no_such_app`，已有程序连过 409 `bot_connected`），或 `make` 新建的名字，`channels` 加入的频道；`value`、`forSession`：凭据用；`guilds`、`member`、`githubNode` 及旧配对 `back`（详单见 `ir api help needs/{id}`） |
 | `GET /v1/internal/needs/{id}?wait=<秒>` | → `NeedState` | 结果，从不带秘密 |
 
 agent 调 `ir invite` 或发起凭据请求时秘密不进它的对话：变成一条需要，允许后链接只给点允许的那一处，agent 只拿到结果。
@@ -445,6 +445,7 @@ agent 调 `ir invite` 或发起凭据请求时秘密不进它的对话：变成�
 - 需要里的 `secret_set`（`Need.note`、`replace`；允许时 `NeedAnswer.value` 带值，服务端存好，谁存的记点“存”的面板；已有的只有能管它的人能答，新的由答的人成为 Master；回答和 `ConfirmState` 不带值）、`secret_use`（`Need.secrets`、`command`、`origin`（回合代表的登录）；允许 / 本会话一直允许（`NeedAnswer.forSession`）/ 拒绝，记在内存里，会话的进程停了就忘；有 `always` 的凭据不给“本会话一直允许”）。
 - 名单：`ir run` 查完范围，再看回合代表的登录在不在名单上。不在的发 `secret_use`（`always`），只有能管它的人能批；在的照下一条。`app_make`、`app_token` 的凭据名已有、批准的人管不了时回 409 `name_taken`。
 - 要不要确认：同时核对凭据范围、调用方名单使用权、`always` 每次确认标记与当前会话进程内许可（详见 `docs/access.md` 与 `internal/server/routes_secrets.go`）；范围不对直接 403。
+- 输入框发送前检出疑似密钥时提示存为凭据，确认后将正文中的明文替换为 `{{名}}` 再发出；带会话保存后仅向频道内 agent 提示一次，不给出值。
 - 对话记录出接口前（会话列表、会话状态、消息页、整段原文、携带状态、Satori 的消息和事件；`ir api message.list`），已知的值（原样、URL 编码、base64）换成 `[secret:名]`；短于 6 个字符的不换（误伤太多）。
 - `ir run` 自己起子进程（同目录、同环境，加上凭据），stdout/stderr 照转，按最长值的长度留尾巴再打码；退出码照子进程。
 
@@ -530,4 +531,3 @@ Beta 版（`b.1a2b3c4`，CI 从 main 构建的 GitHub 预发布；kumo，2026-12
 增量（kumo，2026-12-11；`internal/update/patch.go`，补丁怎么出见 `docs/deploy.md`“增量”）：GitHub 的 release 每版每个平台有一个 `iridium-<系统>-<arch>.patch`，是从上一版（说明里的 `from`）的程序到这一版的 zstd 补丁。查更新时（Beta 的列表、正式版的列表、同步更新按标签取的那一版），顺着 `from` 从要装的那版往回找到本机这一版，找不到的按标签再查一次；最多 5 步，补丁加起来不超过那版压缩包的 60%，每一步都有补丁和程序的 sha256（说明里的 `bin`），才走补丁（`Manifest.Patches`、`Base`），查的过程出什么错都只是不走补丁，不报错。下载时（`stage`，装、预先下载、自动安装都是它）先看本机程序的 sha256 是不是本机那版说明里的（自己编的、Mac 上签过名的应用、被改过的都不是），再一个个下补丁、按 GitHub 的 digest 校验，在内存里拿上一个程序当字典解出下一个（解码窗口至多 128 MB，单线程省内存），每解出一个对一次 `bin`；最后写到程序旁边，照常试运行再替换。任何一步不对（包括本机程序对不上），记一行日志，改下完整压缩包，进度换成压缩包的大小从 0 算起。补丁名字里带点，旧版不当它是哪个平台的下载，照旧下压缩包。
 
 设置里（有面板权的才有）：“检查更新”一个键，按下即 `POST /v1/internal/update/check`，只查；查到新版弹出一个确认框（浮在设置上，不占列表的地方）：“更新到 vX”、当前版本、大小、这一版的说明，“取消”或“更新并重启”，按了才 `POST /v1/internal/update`（下载、替换、重启；otae，2026-11-22，原先查到就直接更新）。有新版时那一行是“● 版本 vX ›”，没有自己的更新键，点这一行弹同一个框；侧栏设置键旁的“更新”也弹这个框（只留一个“更新”，otae）。旁边写状态（检查中、下载中 37%、重启中、已是最新 · 时间、更新失败）。打开设置时上次查过超过一小时就查一次（只查）。下载中那一行写进度。在这个页面上按了更新，新版一上线页面就刷新（有没发出的内容除外）；否则连接状态那里换成“↻ 刷新”，点了刷新。
-

@@ -472,7 +472,7 @@ const zh: GuideContent = {
             },
             {
               title: "管理成员 / Harness / 群组",
-              detail: "成员卡按三项独立配置：勾选管理成员（admin）可管理他人并自带本机/Link 终端与文件权限（群组仍可单独挑）；本机勾选任一 Harness 自动带终端、文件与凭据权限（仅限所选群组），不选 Harness 为纯聊天成员；Link 借用对端 Harness 只跑会话，只有管理成员带对端终端与文件。",
+              detail: "群组控制频道可见范围，不隔离本机目录。成员卡按三项独立配置：勾选管理成员（admin）可管理他人并自带本机/Link 终端与文件权限（群组仍可单独挑）；本机管理员或选了任一 Harness 的成员可以使用本机终端和文件（凭据另按各自名单授权），不选 Harness 为纯聊天成员；Link 借用对端 Harness 只跑会话，只有管理成员带对端终端与文件。",
             },
             {
               title: "群组可见范围",
@@ -1063,9 +1063,9 @@ const en: GuideContent = {
     {
       id: "access",
       title: "Members & access",
-      tag: "3-tier model & rosters",
-      summary: "Host and Link permissions use three tiers; groups control visibility only. Lite Bash and Credentials distinguish Use from Manage.",
-      highlights: ["Master / Member / Restricted", "Unified roster"],
+      tag: "Member card axes & rosters",
+      summary: "Host and Link member cards configure Admin, Harness, and Groups separately; groups control visibility only. Lite Bash and Credentials distinguish Use from Manage.",
+      highlights: ["Separate card axes", "Unified roster"],
       lead: "Host, outgoing Links, Lite Bash and Credentials share one roster design so you can invite teammates or share machines with clear boundaries.",
       actions: [{ target: "members", label: "Open Settings › Members" }],
       sections: [
@@ -1078,7 +1078,7 @@ const en: GuideContent = {
             },
             {
               title: "Admin / Harness / Groups",
-              detail: "Configured independently: admin manages others and carries host/Link shell and file rights (groups remain selectable). On Host, granting any Harness automatically includes shell, files, and credentials within selected groups; no Harness means chat-only. On Links, borrowing Harness runs sessions without host shell/files unless admin is enabled.",
+              detail: "Groups control channel visibility, not local directories. Configured independently: admin manages others and carries host/Link shell and file rights (groups remain selectable). On Host, an admin or a member granted any Harness can use the host terminal and files (credentials use their own rosters); no Harness means chat-only. On Links, borrowing Harness runs sessions without host shell/files unless admin is enabled.",
             },
             {
               title: "Group visibility",

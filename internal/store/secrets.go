@@ -15,7 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
-// secretsSchema is migration 10: the credentials (plan "凭据"). value: the value sealed with
+// secretsSchema is migration 10: the credentials. value: the value sealed with
 // AES-256-GCM under the key file by the database (secrets.key, 0600), the nonce first, the name as
 // additional data (a value moved to another row does not open). scope: all | workspaces | owner;
 // workspaces: a JSON list of workspace ids for scope workspaces. always: every use is confirmed.

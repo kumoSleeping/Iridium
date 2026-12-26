@@ -1,4 +1,4 @@
-// The sidebar's shape (plan "会话", "网页"): workspace → folder → channel. Only a channel is a row
+// The sidebar's shape: workspace → folder → channel. Only a channel is a row
 // of a group (kumo, 2026-12-06: a session is no channel): a session in a channel is no row, its
 // lamp that channel's; one in none (found in a terminal, taken out of every channel) is no row at
 // all (kumo, 2026-12-06): found by the jump box, its record opened by 上下文, continued in a new

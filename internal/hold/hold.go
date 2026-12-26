@@ -1,6 +1,6 @@
 // Package hold is the holder: one small process per agent process, started away from the daemon
 // (systemd-run --user on Linux, a supervisor of its own on macOS) so that restarting Iridium never cuts a turn short. It uses files
-// only (plan "运行"): a named pipe it reads lines from and writes to the agent's stdin, and the
+// only: a named pipe it reads lines from and writes to the agent's stdin, and the
 // files below in the hold directory. It never parses the agent's protocol.
 //
 // The holder's half is Run and StopPost; the daemon's half (Prepare, Input, Tail, ReadExit) is in

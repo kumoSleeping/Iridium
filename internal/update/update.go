@@ -1,4 +1,4 @@
-// Package update looks for a newer Iridium and installs it (plan "更新"), only when asked (kumo,
+// Package update looks for a newer Iridium and installs it, only when asked (kumo,
 // 2026-11-26: nothing on a timer, nothing downloaded ahead; betas with Beta 更新 on excepted, kumo
 // 2026-12-09, beta.go): Check reads the latest release from
 // the configured source (the settings page asks as it opens); Apply downloads the new binary,

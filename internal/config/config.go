@@ -1,4 +1,4 @@
-// Package config is Iridium's one config file, JSON, which the settings page edits (plan "数据").
+// Package config is Iridium's one config file, JSON, which the settings page edits.
 // A missing file, or a field left out, means the default.
 package config
 

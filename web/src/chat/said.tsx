@@ -1,4 +1,4 @@
-// The blocks of a chat by source (plan "消息来源", web/sample), QQ-like: each of the user's side with
+// The blocks of a chat by source (web/sample), QQ-like: each of the user's side with
 // its sender's face, name and badge. Your words (from any of your panels or terminals) a bubble on
 // the right, the terminal's avatar and its device; a letter on the right too (the user, 2026-11-06),
 // for what another session's ir (its agent's logo, a bot badge, a key to go there), a plugin or a
@@ -1217,7 +1217,7 @@ function StepCall({ s, session, cwd, bare }: { s: Step; session: string; cwd: st
 }
 
 /** The sessions ir new steps opened (newOfCall: none before one is done), a card each under the
- *  step's line, as a step's pictures are (plan "在哪干活", 2026-11-10). */
+ *  step's line, as a step's pictures are (2026-11-10). */
 function Opened({ opened }: { opened: { id: string; agent: string }[] }) {
   const list = useList();
   return (

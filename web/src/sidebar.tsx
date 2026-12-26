@@ -1,8 +1,8 @@
-// The one list (plan "网页", "风格"; web/sample's design): group → folder → session, a group the
+// The one list (web/sample's design): group → folder → session, a group the
 // folder its sessions are in (no workspaces to make or delete: the user, 2026-11-08). No panel, no
 // cards, no headings; groups split by space, chevrons in their own column, colour only in logos and
 // lamps, the selected row only bolder. A session's row is one line (the user, 2026-11-08): its name
-// (the title its agent gave it, plan "会话标题") and, where the tree does not say it, its folder; out
+// (the title its agent gave it) and, where the tree does not say it, its folder; out
 // of a turn, it ends with how long ago it was. 归档 folded at the bottom, its bin where a group's
 // folder is. A group's row: its name a size up, a faint "+" at its end for a new session there. A
 // row's menu (right click, long-press): pin, rename, stop, archive, and at its foot the colour tags

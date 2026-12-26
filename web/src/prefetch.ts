@@ -1,4 +1,4 @@
-// Fetching ahead (plan "弱网"): once the page is idle, the files of the later parts (the chat, the
+// Fetching ahead: once the page is idle, the files of the later parts (the chat, the
 // settings, the jump box…) the first screen did not load, one at a time at low priority, as the HTML's
 // <meta name="later"> lists them (vite.config.ts); then their code runs from the cache (app.tsx). Nothing while the browser saves data.
 import type { QueryClient } from "@tanstack/react-query";

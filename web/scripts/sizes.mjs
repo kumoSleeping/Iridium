@@ -1,4 +1,4 @@
-// The build's sizes (plan "弱网"), said after `npm run build` from what it wrote: the first screen's, the chat's
+// The build's sizes, said after `npm run build` from what it wrote: the first screen's, the chat's
 // (loaded only when opened, its libraries apart from the first screen's) and the math renderer's (loaded only for
 // math), as text, with no mark to be past (kumo, 2026-11-23). It fails only when a part loaded later is in the
 // first screen after all, or is missing from the list fetched ahead once idle.

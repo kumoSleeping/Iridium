@@ -1,4 +1,4 @@
-// This page's identity at the sidebar's bottom-left (plan "网页"): the one signed in, its avatar and
+// This page's identity at the sidebar's bottom-left: the one signed in, its avatar and
 // name, a key to the small panel (settings.tsx), and at its right end a key to the settings window
 // (manage.tsx; kumo, 2026-12-07). Also the bits the panel and the window share: the theme, the
 // language, the segmented control, Iridium's own mark.
@@ -110,8 +110,8 @@ export function LangSwitch({ lang }: { lang: Lang }) {
   );
 }
 
-/** Tells the daemon the user's language, which hosted agents are told from their next start
- *  (plan "会话标题"): the settings' 语言, once chosen; a page that finds none told yet tells its own. */
+/** Tells the daemon the user's language, which hosted agents are told from their next start:
+ *  the settings' 语言, once chosen; a page that finds none told yet tells its own. */
 function tellLang(lang: Lang) {
   void api.putSettings({ lang }).then(
     (s) => queryClient.setQueryData(["settings"], s),
