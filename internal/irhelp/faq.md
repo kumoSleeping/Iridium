@@ -219,7 +219,7 @@
 ### Q6.1 新实例无可用 Agent 时发消息没反应，或装了 pi 但未登录却静默失败
 - **标签**：`现行`
 - **原因**：旧行为只检查安装未检查登录；pi 未登录拒收消息时回合未开始，错误只进日志。
-- **解法**：先查 `GET internal/agents` 与本机 CLI 登录状态，在终端运行对应命令登录：`claude auth login`、`codex login`、`pi auth login`。
+- **解法**：先查 `GET internal/agents` 与本机 CLI 登录状态，在终端运行对应命令登录：`claude auth login`、`codex login`、`pi auth login <provider>`。
 
 ### Q6.2 在频道里 `@` 另一个 Agent 没反应
 - **标签**：`现行`（`0.3.0`、`docs/channels.md`）
