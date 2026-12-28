@@ -4,11 +4,11 @@
 # Automatically stops any running legacy `iridium computer` processes/services first.
 #
 # Usage:
-#   curl -fsSL '<origin>/connect.sh' | sh -s -- '<origin>' '<code>' [--no-service] [--no-shell] [--name '<name>']
+#   curl -fsSL '<origin>/connect.sh' | sh -s -- '<origin>' '<code>' [--service] [--no-shell] [--name '<name>']
 set -eu
 
 default_origin='{{ORIGIN}}'
-service=1
+service=0
 shell_on=1
 name=""
 origin=""
@@ -38,7 +38,7 @@ done
 origin=$(printf '%s' "$origin" | sed 's:/*$::')
 
 if [ -z "$origin" ] || [ -z "$code" ]; then
-	echo "用法: curl -fsSL '${default_origin}/connect.sh' | sh -s -- '<地址>' '<接入码>' [--no-service] [--no-shell] [--name '<名称>']" >&2
+	echo "用法: curl -fsSL '${default_origin}/connect.sh' | sh -s -- '<地址>' '<接入码>' [--service] [--no-shell] [--name '<名称>']" >&2
 	exit 2
 fi
 
@@ -123,7 +123,7 @@ esac
 
 if [ "$service" -eq 0 ]; then
 	echo "轻量 Bash 连接已配对。正在前台运行，按 Ctrl+C 停止。"
-	exec "$py" "$agent" run "$cfg"
+	exec "$py" "$agent" run "$cfg" --foreground
 fi
 
 case "$(uname -s)" in
@@ -139,7 +139,7 @@ After=network-online.target
 
 [Service]
 ExecStart=${py} ${agent} run ${cfg}
-Restart=always
+Restart=on-failure
 RestartSec=3
 
 [Install]
@@ -170,13 +170,14 @@ Darwin)
     <string>${cfg}</string>
   </array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardOutPath</key><string>${state_dir}/${key}.log</string>
   <key>StandardErrorPath</key><string>${state_dir}/${key}.log</string>
 </dict>
 </plist>
 EOF
 	launchctl unload "$plist" >/dev/null 2>&1 || true
+	launchctl enable "gui/$(id -u)/$label" >/dev/null 2>&1 || true
 	launchctl load -w "$plist"
 	echo "已通过 launchd 启动并保持后台连接 (${label})。"
 	exit 0

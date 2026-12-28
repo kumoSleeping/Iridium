@@ -102,6 +102,8 @@ type Hello struct {
 	// HTTPS with the session's own TOKEN (hold.start's env IRIDIUM_TOKEN; docs/exec.md "远端的
 	// ir"): IRIDIUM_URL is set there to the address it connected to, unless the env has one.
 	IRClient bool `json:"irClient,omitempty"`
+	// NoService: a foreground Lite Bash connector verified it has no login service.
+	NoService bool `json:"noService,omitempty"`
 	// Caps: the optional parts of the protocol it speaks (CapRun…); none from an older one.
 	Caps []string `json:"caps,omitempty"`
 	// Headless: a windowless local host started as an offline fallback (yields when the real
@@ -126,8 +128,10 @@ const (
 	CapGrant  = "grant"
 	// CapGrantOnly: grant takes Only (GrantParams): its folders set whole, narrower too.
 	CapGrantOnly = "grant.only"
-	CapPersonas  = "agent.personas"
-	CapPersona   = "session.persona"
+	// CapUnregister removes just the calling Iridium's Lite Bash login service.
+	CapUnregister = "service.unregister"
+	CapPersonas   = "agent.personas"
+	CapPersona    = "session.persona"
 	// CapTerm: terminals (docs/term.md): term.open, term.in, term.resize, term.close, term.list,
 	// term.attach and the events term.out, term.exit. Without it a command line runs by run.
 	CapTerm = "term"

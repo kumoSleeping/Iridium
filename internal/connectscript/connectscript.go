@@ -63,5 +63,12 @@ func Render(name, origin string) ([]byte, error) {
 		return nil, err
 	}
 	clean := strings.NewReplacer("'", "", "\n", "", "\r", "").Replace(strings.TrimRight(origin, "/"))
-	return []byte(strings.ReplaceAll(string(b), "{{ORIGIN}}", clean)), nil
+	content := strings.ReplaceAll(string(b), "{{ORIGIN}}", clean)
+	switch name {
+	case "agent.py":
+		content = strings.Replace(content, "# {{UNREGISTER}}", unregisterPython, 1)
+	case "connect.ps1":
+		content = strings.Replace(content, "{{UNREGISTER}}", strings.ReplaceAll(unregisterWindows, `"`, `""`), 1)
+	}
+	return []byte(content), nil
 }

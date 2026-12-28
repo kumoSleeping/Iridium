@@ -1987,6 +1987,8 @@ export const en: Dict = {
   "code.name_taken": "Name taken",
   "code.no_such_agent": "No such agent",
   "code.no_such_app": "No such app",
+  "code.unregister_failed": "Startup removal was not confirmed. The connection was kept. Check the service and retry.",
+  "code.unregister_unsupported": "This connection cannot remove its startup service. Update the Lite Bash script on the computer and retry.",
   "code.no_such_computer": "No such computer",
   "code.no_such_phone": "No such phone",
   "code.phone_taken": "That phone is already added on that computer",

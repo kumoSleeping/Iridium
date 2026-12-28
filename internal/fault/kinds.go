@@ -27,6 +27,8 @@ var (
 	Bound            = register(Kind{Code: "bound", Status: http.StatusConflict, Means: "the login is bound already"})
 
 	// Computers and terminals.
+	UnregisterFailed       = register(Kind{Code: "unregister_failed", Status: http.StatusConflict, Means: "the computer did not confirm removal of its Lite Bash login service"})
+	UnregisterUnsupported  = register(Kind{Code: "unregister_unsupported", Status: http.StatusConflict, Means: "that connector cannot unregister its Lite Bash service"})
 	Offline                = register(Kind{Code: "offline", Status: http.StatusConflict, Means: "a computer is not connected", Broad: true})
 	NoSuchComputer         = register(Kind{Code: "no_such_computer", Status: http.StatusUnprocessableEntity, Means: "no computer of that name"})
 	NoSuchPhone            = register(Kind{Code: "no_such_phone", Status: http.StatusNotFound, Means: "no such phone"})

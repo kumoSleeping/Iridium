@@ -48,6 +48,10 @@ func (m *Machine) Run(ctx context.Context, shell, line, cwd string, env []string
 	if err != nil {
 		return nil, err
 	}
+	return m.runOn(ctx, c, shell, line, cwd, env)
+}
+
+func (m *Machine) runOn(ctx context.Context, c *wire.Conn, shell, line, cwd string, env []string) (*Run, error) {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	r := &Run{id: "run-" + hex.EncodeToString(b), m: m, c: c, kick: make(chan struct{}, 1), ended: make(chan struct{})}

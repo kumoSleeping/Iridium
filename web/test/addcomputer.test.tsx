@@ -62,8 +62,8 @@ describe("AddComputer", () => {
       nameInput!.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect([...el.querySelectorAll("pre")].map((p) => p.textContent)).toEqual([
-      connectLine("unix", at, "ABCD-1234", { service: false, shell: false, name: "Studio" }),
-      connectLine("win", at, "ABCD-1234", { service: false, shell: false, name: "Studio" }),
+      connectLine("unix", at, "ABCD-1234", { service: true, shell: false, name: "Studio" }),
+      connectLine("win", at, "ABCD-1234", { service: true, shell: false, name: "Studio" }),
     ]);
   });
 });

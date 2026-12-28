@@ -438,9 +438,11 @@ class PtyTerm:
             return st
 
 
+# {{UNREGISTER}}
 class Agent:
-    def __init__(self, cfg_path, cfg):
+    def __init__(self, cfg_path, cfg, foreground=False):
         self.cfg_path = cfg_path
+        self.no_service = foreground and unregister_service(cfg_path, check_only=True)
         self.cfg = cfg
         self.home = os.path.expanduser("~")
         self.shell_on = bool(cfg.get("shell", True))
@@ -927,6 +929,10 @@ class Agent:
             return self.handle_term_list()
         if method == "term.attach":
             return self.handle_term_attach(params)
+        if method == "service.unregister":
+            with self.lock:
+                unregister_service(self.cfg_path)
+            return {"unregistered": True}
         if method == "grant":
             return self.handle_grant(params)
         raise WireError("unsupported", f"unsupported method: {method}")
@@ -944,6 +950,7 @@ class Agent:
                 "params": {
                     "protocol": 1,
                     "program": "ir-script 1",
+                    "noService": self.no_service,
                     "os": norm_os(),
                     "arch": norm_arch(),
                     "home": self.home,
@@ -954,7 +961,7 @@ class Agent:
                     "holds": [],
                     "shell": self.shell_on,
                     "roots": self.roots,
-                    "caps": ["run", "term", "grant", "grant.only", "fs.write.part", "fs.write.scope"],
+                    "caps": ["service.unregister", "run", "term", "grant", "grant.only", "fs.write.part", "fs.write.scope"],
                 },
             })
             # Wait for hello reply and then serve incoming RPC frames.
@@ -1090,7 +1097,7 @@ def main():
         cfg_path = sys.argv[2]
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = json.load(f)
-        raise SystemExit(Agent(cfg_path, cfg).run_forever())
+        raise SystemExit(Agent(cfg_path, cfg, "--foreground" in sys.argv[3:]).run_forever())
     raise SystemExit(f"unknown command: {cmd}")
 
 
