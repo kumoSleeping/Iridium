@@ -45,6 +45,24 @@ type codexResult struct {
 	IsError bool            `json:"isError"`
 }
 
+// An MCP result is an object. Image generation puts the base64 picture in
+// the same field; keep only its header unless reading the picture itself.
+type codexItemResult struct {
+	mcp   *codexResult
+	image string
+	keep  bool
+}
+
+func (r *codexItemResult) UnmarshalJSON(b []byte) error {
+	if b[0] != '"' {
+		return json.Unmarshal(b, &r.mcp)
+	}
+	if r.keep {
+		return json.Unmarshal(b, &r.image)
+	}
+	return (*head)(&r.image).UnmarshalJSON(b)
+}
+
 type codexItem struct {
 	Type     string          `json:"type"`
 	ID       string          `json:"id"`
@@ -63,14 +81,16 @@ type codexItem struct {
 	Server    string          `json:"server"`
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments"`
-	Result    *codexResult    `json:"result"`
+	Result    codexItemResult `json:"result"`
 	Error     json.RawMessage `json:"error"`
 	// ImageView
 	Path string `json:"path"`
 	// Extension
-	Kind    string `json:"kind"`
-	Query   string `json:"query"`
-	Results []struct {
+	SavedPath string          `json:"savedPath"`
+	Failure   json.RawMessage `json:"failure"`
+	Kind      string          `json:"kind"`
+	Query     string          `json:"query"`
+	Results   []struct {
 		Title string `json:"title"`
 		URL   string `json:"url"`
 	} `json:"results"`
@@ -135,6 +155,7 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		return nil
 	}
 	var it codexItem
+	it.Result.keep = max < 0
 	if json.Unmarshal(l.Payload.Item, &it) != nil {
 		return nil
 	}
@@ -207,10 +228,11 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		}
 		out, isErr := "", false
 		var images []api.Image
-		if result := it.Result.wrapped(max < 0); result != nil {
-			out, isErr, images = result.text, result.failed || it.Result.IsError, result.images
-		} else if it.Result != nil {
-			out, isErr, images = joined(it.Result.Content), it.Result.IsError, pictures(it.Result.Content, max < 0)
+		mcp := it.Result.mcp
+		if result := mcp.wrapped(max < 0); result != nil {
+			out, isErr, images = result.text, result.failed || mcp.IsError, result.images
+		} else if mcp != nil {
+			out, isErr, images = joined(mcp.Content), mcp.IsError, pictures(mcp.Content, max < 0)
 		}
 		if out == "" && len(it.Error) > 0 && string(it.Error) != "null" {
 			out = string(it.Error)
@@ -226,15 +248,29 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		path := codexImagePath(it.Path)
 		call("view_image", map[string]any{"path": path}, "", false, api.Image{Mime: mime.TypeByExtension(strings.ToLower(filepath.Ext(path))), Later: true})
 	case "Extension":
-		// Its web search; other kinds (clock.sleep...) are not the conversation.
-		if it.Kind != "web.search" {
-			break
+		switch it.Kind {
+		case "web.search":
+			var found []string
+			for _, r := range it.Results {
+				found = append(found, strings.TrimSpace(r.Title+" "+r.URL))
+			}
+			call("web_search", map[string]any{"query": it.Query}, strings.Join(found, "\n"), failed)
+		case "image_gen.generation":
+			var images []api.Image
+			if data := it.Result.image; data != "" && !failed {
+				var img api.Image
+				sized(&img, data)
+				if max < 0 {
+					img.Data = data
+				}
+				images = append(images, img)
+			}
+			var failure string
+			if failed && len(it.Failure) > 0 && json.Unmarshal(it.Failure, &failure) != nil {
+				failure = string(it.Failure)
+			}
+			call("image_gen", map[string]any{"path": it.SavedPath}, failure, failed, images...)
 		}
-		var found []string
-		for _, r := range it.Results {
-			found = append(found, strings.TrimSpace(r.Title+" "+r.URL))
-		}
-		call("web_search", map[string]any{"query": it.Query}, strings.Join(found, "\n"), false)
 	case "SubAgentActivity":
 		// A subagent it started is its spawn_agent; their later back and forth is no call.
 		if it.Kind == "started" {

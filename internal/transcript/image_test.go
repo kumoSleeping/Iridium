@@ -187,6 +187,43 @@ func codexRollout(t *testing.T, ls ...map[string]any) (*File, []api.Block) {
 	return f, views
 }
 
+// A generation and the script output that repeats it are one step. The result
+// itself holds the picture, even when the saved file is no longer available.
+func TestCodexImageGeneration(t *testing.T) {
+	pic := pngOf(t, 7, 5, color.White)
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	lines{
+		cxCall("c1"),
+		cxEvent(map[string]any{"type": "item_completed", "item": map[string]any{
+			"type": "Extension", "kind": "image_gen.generation", "id": "g1", "status": "completed",
+			"savedPath": "/gone/draft.png", "result": base64.StdEncoding.EncodeToString(pic),
+		}}),
+		cxOut(t, "c1", pic),
+		cxEvent(map[string]any{"type": "item_completed", "item": map[string]any{
+			"type": "Extension", "kind": "image_gen.generation", "id": "g2", "status": "failed",
+			"failure": "generation failed", "result": nil,
+		}}),
+	}.write(t, path, false)
+	f := OpenAs(path, Codex, nil)
+	page, err := f.After(0)
+	if err != nil || kindsOf(page.Blocks) != "tool tool" {
+		t.Fatalf("generations: %s, %v", kindsOf(page.Blocks), err)
+	}
+	done, failed := page.Blocks[0], page.Blocks[1]
+	if done.Name != "image_gen" || done.Result == nil || done.Result.Error || len(done.Result.Images) != 1 {
+		t.Fatalf("generation: %+v", done)
+	}
+	if img := done.Result.Images[0]; img.Mime != "image/png" || img.W != 7 || img.H != 5 || img.Data != "" {
+		t.Errorf("preview: %+v", img)
+	}
+	if _, data, err := f.Image(done.Result.At, 0); err != nil || !bytes.Equal(data, pic) {
+		t.Errorf("generated picture: %d bytes, %v", len(data), err)
+	}
+	if failed.Name != "image_gen" || failed.Result == nil || !failed.Result.Error || failed.Result.Text != "generation failed" || len(failed.Result.Images) != 0 {
+		t.Errorf("failed generation: %+v", failed)
+	}
+}
+
 // Codex records a large MCP result as one text block containing the shortened
 // JSON. The script's output has the pictures it actually showed, in its own order.
 func TestCodexMCPImages(t *testing.T) {
