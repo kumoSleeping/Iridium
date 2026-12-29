@@ -178,11 +178,11 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 **轻量 Bash 连接（Lite Bash）**
 
-- 在「设置 › 轻量 Bash 连接」点「添加轻量 Bash 连接」，选择是否开启命令行、注册后台服务，按需填写名称。
+- 在「设置 › 轻量 Bash 连接」点「添加轻量 Bash 连接」。默认在前台运行，关闭终端即断开。需要登录时自动启动，再勾选「注册为后台服务」。
 - 复制对应系统的命令到目标机运行。macOS 和 Linux 需安装 Python 3，Windows 用 PowerShell。命令内含一次性接入码，绑定当前账号，10 分钟内有效。遇到 `bad_code` 请重新获取。
 - 用 `ir sh <电脑>@<节点> -- <命令>` 运行命令，Windows 也用它，另有 `ir ps`、`ir cmd`。文件路径写作 `/@ir/<电脑>@<节点>/<路径>`。屏幕控制需用本机或 Link。
 - Windows 接入时另从 `<地址>/install/iridium-bash-windows-<架构>.exe.gz` 下载 `ir sh` 用的 bash（约 2 MB），放到 `%LOCALAPPDATA%\iridium-connect\ir-bash.exe`。下载不到照样接入，只是没有 `ir sh`。更新它：重新接入。
-- 在连接详情调整文件夹与命令行权限，或删除连接。
+- 在连接详情调整文件夹与命令行权限。要移除电脑，保持电脑在线，点「删除连接」。等电脑确认已取消自启动后再关闭终端或重新配对。已确认没有自启动项的临时连接也可离线删除。
 - 用 `ir computer join` 接入的机器，可在本机「设置 › Iridium › 当前主机」查看连接，或用 `ir computer ls` 列出、`ir computer leave <地址>` 断开。
 - agent 来办：X 上的 agent `POST /v1/internal/joined {address}` 得到 202 和一条请求（`computer_join`），X 上非访客的人允许后，X 向 Y 发配对请求，Y 上出带配对码的卡，Y 的人核对后允许，电脑归允许的人；状态和配对码在 `GET /v1/internal/joined`。移除同理（`computer_leave`）。agent 拿不到接入码，也跑不了那一行。
 

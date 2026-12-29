@@ -1988,6 +1988,8 @@ export const zh = {
   "code.name_taken": "名字已被占用",
   "code.no_such_agent": "没有这个 agent",
   "code.no_such_app": "没有这个应用",
+  "code.unregister_failed": "电脑未确认取消自启动，连接已保留。请检查后台服务后重试",
+  "code.unregister_unsupported": "当前连接不支持自动注销，连接已保留。请更新电脑上的轻量 Bash 脚本后重试",
   "code.no_such_computer": "没有这台电脑",
   "code.no_such_phone": "没有这台手机",
   "code.phone_taken": "这台手机已在这台电脑上添加",

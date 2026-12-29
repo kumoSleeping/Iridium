@@ -619,6 +619,13 @@ func (s *Server) pairAllowed(nd api.Need, pairer string) (paired, error) {
 	if err == nil {
 		err = s.pairLogins(info.ID, nd)
 	}
+	// A script can register its login task before the first hello arrives.
+	if err == nil && typ == api.TypeComputer && strings.HasPrefix(nd.Pair.Program, "ir-script ") {
+		snapshot, _ := json.Marshal(keptComputer{Computer: api.Computer{Program: nd.Pair.Program, OS: nd.Pair.OS, Arch: nd.Pair.Arch}})
+		if err = s.st.SetMachine(info.ID, snapshot); err != nil {
+			return paired{}, errors.Join(err, s.gate().Revoke(info.ID))
+		}
+	}
 	if err != nil {
 		return paired{}, err
 	}

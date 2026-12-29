@@ -121,7 +121,7 @@ func (s *Server) machineSeen(id string) {
 		hi, ok = mc.Hello()
 	}
 	if ok && hi != nil {
-		m := keptComputer{Computer: api.Computer{OS: hi.OS, Arch: hi.Arch, Program: hi.Program, Home: hi.Home, Sep: hi.Sep, Agents: []api.ExecAgent{}, Shell: hi.ShellOn(), CU: slices.Contains(hi.Caps, wire.CapCU), Roots: hi.Roots, Grant: slices.Contains(hi.Caps, wire.CapGrant)}, MachineID: hi.MachineID}
+		m := keptComputer{Computer: api.Computer{OS: hi.OS, Arch: hi.Arch, Program: hi.Program, Home: hi.Home, Sep: hi.Sep, Agents: []api.ExecAgent{}, Shell: hi.ShellOn(), CU: slices.Contains(hi.Caps, wire.CapCU), Roots: hi.Roots, Grant: slices.Contains(hi.Caps, wire.CapGrant)}, MachineID: hi.MachineID, NoService: hi.NoService}
 		if b, err := json.Marshal(m); err == nil {
 			if err := s.st.SetMachine(id, b); err != nil {
 				s.logf("server: keeping machine %s: %v", id, err)
@@ -179,6 +179,7 @@ func (s *Server) nodesAtComputers(apps []gate.EndpointInfo) map[string]string {
 // ownership.
 type keptComputer struct {
 	api.Computer
+	NoService bool   `json:"noService,omitempty"`
 	MachineID string `json:"machineId,omitempty"`
 }
 

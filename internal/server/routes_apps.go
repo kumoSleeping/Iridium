@@ -686,7 +686,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 		s.keepsLogin(w, app)
 		return
 	}
-	s.gateDone(w, r, s.removeRef(callerOf(r), ref))
+	s.gateDone(w, r, s.removeRef(r.Context(), callerOf(r), ref))
 }
 
 // Managing an existing login can also give its holder's rights to another
@@ -705,7 +705,7 @@ func (s *Server) managesLogin(c caller, login string) bool {
 
 // removeRef removes the app or login of this node ref (gate.Find's), or else the pending invite
 // ref. The last login of this node with a passkey stays (webapp.ErrLastPasskey).
-func (s *Server) removeRef(c caller, ref string) error {
+func (s *Server) removeRef(ctx context.Context, c caller, ref string) error {
 	if gate.IsHostRef(ref) {
 		return gate.ErrLocal
 	}
@@ -721,6 +721,11 @@ func (s *Server) removeRef(c caller, ref string) error {
 			return access.ErrManage
 		}
 		if err := s.web().MayRemove(info.ID); err != nil {
+			return err
+		}
+	}
+	if s.isComputer(info) {
+		if err := s.unregisterComputer(ctx, c, info.ID); err != nil {
 			return err
 		}
 	}
@@ -748,7 +753,7 @@ func (s *Server) removeRef(c caller, ref string) error {
 func (s *Server) removeLogin(w http.ResponseWriter, r *http.Request) {
 	app, login := r.PathValue("id"), r.PathValue("login")
 	if app == s.self {
-		s.gateDone(w, r, s.removeRef(callerOf(r), s.personID(login)))
+		s.gateDone(w, r, s.removeRef(r.Context(), callerOf(r), s.personID(login)))
 		return
 	}
 	s.keepsLogin(w, app)

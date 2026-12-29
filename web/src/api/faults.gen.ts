@@ -393,6 +393,10 @@ export const FAULTS = {
   unavailable: { told: false },
   /** a device bound to no key cannot be renewed */
   unbound_device: { told: false },
+  /** the computer did not confirm removal of its Lite Bash login service */
+  unregister_failed: { told: false },
+  /** that connector cannot unregister its Lite Bash service */
+  unregister_unsupported: { told: false },
   /** the agent cannot do it */
   unsupported: { told: false },
   /** a body of a type not taken */

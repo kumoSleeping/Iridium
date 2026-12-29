@@ -125,13 +125,13 @@ export function connectLine(
   os: JoinOS,
   at: string,
   code: string,
-  opts: boolean | ConnectOptions = true,
+  opts: boolean | ConnectOptions = false,
 ): string {
   const o: ConnectOptions = typeof opts === "boolean" ? { service: opts } : opts;
   const base = at.replace(/\/+$/, "");
   const url = os === "win" ? `${base}/connect.ps1` : `${base}/connect.sh`;
   const extras: string[] = [];
-  if (o.service === false) extras.push("--no-service");
+  extras.push(o.service ? "--service" : "--no-service");
   if (o.shell === false) extras.push("--no-shell");
   const name = o.name?.trim();
   if (name) extras.push("--name", word(os, name));
@@ -151,7 +151,7 @@ export const joinCodeAhead = (qc: QueryClient) => void qc.prefetchQuery(joinCode
  *  macOS/Linux and Windows rendered on pure paper on one page. */
 export function AddComputer({ onBack }: { onBack?: () => void }) {
   const qc = useQueryClient();
-  const [service, setService] = useState(true);
+  const [service, setService] = useState(false);
   const [shell, setShell] = useState(true);
   const [name, setName] = useState("");
   const at = location.origin;

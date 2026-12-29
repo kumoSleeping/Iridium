@@ -13,15 +13,15 @@ describe("installLine", () => {
 
 describe("connectLine", () => {
   it("serves native /connect.sh on Unix and /connect.ps1 on Windows", () => {
-    expect(connectLine("unix", at, "ABCD-1234")).toBe(`curl -fsSL ${at}/connect.sh | sh -s -- ${at} ABCD-1234`);
-    expect(connectLine("win", at, "ABCD-1234")).toBe(`powershell -c "& ([scriptblock]::Create((irm ${at}/connect.ps1))) ${at} ABCD-1234"`);
-    expect(connectLine("unix", at, "ABCD-1234", false)).toBe(`curl -fsSL ${at}/connect.sh | sh -s -- ${at} ABCD-1234 --no-service`);
-    expect(connectLine("win", at, "ABCD-1234", false)).toBe(`powershell -c "& ([scriptblock]::Create((irm ${at}/connect.ps1))) ${at} ABCD-1234 --no-service"`);
+    expect(connectLine("unix", at, "ABCD-1234")).toBe(`curl -fsSL ${at}/connect.sh | sh -s -- ${at} ABCD-1234 --no-service`);
+    expect(connectLine("win", at, "ABCD-1234")).toBe(`powershell -c "& ([scriptblock]::Create((irm ${at}/connect.ps1))) ${at} ABCD-1234 --no-service"`);
+    expect(connectLine("unix", at, "ABCD-1234", true)).toBe(`curl -fsSL ${at}/connect.sh | sh -s -- ${at} ABCD-1234 --service`);
+    expect(connectLine("win", at, "ABCD-1234", true)).toBe(`powershell -c "& ([scriptblock]::Create((irm ${at}/connect.ps1))) ${at} ABCD-1234 --service"`);
     expect(connectLine("unix", at, "ABCD-1234", { service: false, shell: false, name: "MyBox" })).toBe(
       `curl -fsSL ${at}/connect.sh | sh -s -- ${at} ABCD-1234 --no-service --no-shell --name MyBox`,
     );
     expect(connectLine("win", at, "ABCD-1234", { service: true, shell: false, name: "MyBox" })).toBe(
-      `powershell -c "& ([scriptblock]::Create((irm ${at}/connect.ps1))) ${at} ABCD-1234 --no-shell --name MyBox"`,
+      `powershell -c "& ([scriptblock]::Create((irm ${at}/connect.ps1))) ${at} ABCD-1234 --service --no-shell --name MyBox"`,
     );
   });
 });

@@ -4,13 +4,14 @@
 # ASCII only (irm and PowerShell 5.1 may read scripts using any system code page).
 #
 # Usage:
-#   powershell -c "& ([scriptblock]::Create((irm '<origin>/connect.ps1'))) '<origin>' '<code>' [--no-service] [--no-shell] [--name '<name>']"
+#   powershell -c "& ([scriptblock]::Create((irm '<origin>/connect.ps1'))) '<origin>' '<code>' [--service] [--no-shell] [--name '<name>']"
+[CmdletBinding(PositionalBinding=$false)]
 param(
-  [string]$Origin = '{{ORIGIN}}',
-  [string]$Code = '',
+  [Parameter(Position=0)][string]$Origin = '{{ORIGIN}}',
+  [Parameter(Position=1)][string]$Code = '',
   [string]$Mode = 'install',
   [string]$ConfigPath = '',
-  [switch]$NoService,
+  [switch]$NoService = $true,
   [switch]$NoShell,
   [string]$Name = '',
   [Parameter(ValueFromRemainingArguments = $true)]
@@ -23,23 +24,13 @@ try {
 } catch {}
 
 if ($Mode -ne 'run') {
-  $flagTokens = @()
-  if ($Mode -and $Mode -ne 'install') {
-    $flagTokens += $Mode
-    $Mode = 'install'
-    if ($ConfigPath) {
-      $flagTokens += $ConfigPath
-      $ConfigPath = ''
-    }
-  }
-  if ($ExtraArgs) { $flagTokens += $ExtraArgs }
-  for ($fi = 0; $fi -lt $flagTokens.Count; $fi++) {
-    $tok = $flagTokens[$fi]
+  for ($fi = 0; $fi -lt $ExtraArgs.Count; $fi++) {
+    $tok = $ExtraArgs[$fi]
     if ($tok -eq '--no-service' -or $tok -eq '--foreground' -or $tok -eq '-NoService') { $NoService = $true }
     elseif ($tok -eq '--service') { $NoService = $false }
     elseif ($tok -eq '--no-shell' -or $tok -eq '-NoShell') { $NoShell = $true }
     elseif ($tok -eq '--shell') { $NoShell = $false }
-    elseif ($tok -eq '--name' -and ($fi + 1) -lt $flagTokens.Count) { $fi++; $Name = $flagTokens[$fi] }
+    elseif ($tok -eq '--name' -and ($fi + 1) -lt $ExtraArgs.Count) { $fi++; $Name = $ExtraArgs[$fi] }
     elseif ($tok -like '--name=*') { $Name = $tok.Substring(7) }
   }
 }
@@ -533,6 +524,7 @@ public sealed class IrConnectAgent {
     }
 
     readonly string _cfgPath;
+    readonly bool _noService;
     readonly string _url;
     readonly string _token;
     readonly string _name;
@@ -553,7 +545,8 @@ public sealed class IrConnectAgent {
     readonly Dictionary<string, string> _parts = new Dictionary<string, string>(StringComparer.Ordinal);
     readonly object[] _commitLocks;
 
-    IrConnectAgent(string cfgPath, Dictionary<string, object> cfg) {
+    IrConnectAgent(string cfgPath, Dictionary<string, object> cfg, bool noService) {
+        _noService = noService;
         _cfgPath = cfgPath;
         _url = GetStr(cfg, "url").TrimEnd('/');
         _token = GetStr(cfg, "token");
@@ -567,11 +560,11 @@ public sealed class IrConnectAgent {
         for (int i = 0; i < 64; i++) _commitLocks[i] = new object();
     }
 
-    public static void RunLoop(string cfgPath) {
+    public static void RunLoop(string cfgPath, bool noService) {
         string raw = File.ReadAllText(cfgPath, Encoding.UTF8);
         var cfg = IrJson.Parse(raw) as Dictionary<string, object>;
         if (cfg == null) throw new InvalidOperationException("invalid config json");
-        var agent = new IrConnectAgent(cfgPath, cfg);
+        var agent = new IrConnectAgent(cfgPath, cfg, noService);
         agent.Loop();
     }
 
@@ -861,6 +854,7 @@ public sealed class IrConnectAgent {
                 var helloParams = new Dictionary<string, object>(StringComparer.Ordinal);
                 helloParams["protocol"] = 1;
                 helloParams["program"] = "ir-script 1";
+                helloParams["noService"] = _noService;
                 helloParams["os"] = "windows";
                 helloParams["arch"] = BuildArch();
                 helloParams["home"] = _home;
@@ -872,7 +866,7 @@ public sealed class IrConnectAgent {
                 helloParams["shell"] = shellVal;
                 helloParams["roots"] = rootsCopy;
                 var caps = new List<object> {
-                    "run", "run.ps", "term", "grant", "grant.only", "fs.write.part", "fs.write.scope"
+                    "service.unregister", "run", "run.ps", "term", "grant", "grant.only", "fs.write.part", "fs.write.scope"
                 };
                 if (File.Exists(_bash)) caps.Add("run.sh");
                 helloParams["caps"] = caps;
@@ -1020,6 +1014,8 @@ public sealed class IrConnectAgent {
                 return HandleTermList();
             case "term.attach":
                 return HandleTermAttach(p);
+            case "service.unregister":
+                return UnregisterService();
             case "grant":
                 return HandleGrant(p);
             default:
@@ -1606,6 +1602,30 @@ public sealed class IrConnectAgent {
         return new Dictionary<string, object>(StringComparer.Ordinal);
     }
 
+    // Only this connector's own logon task. No caller-supplied arguments.
+    object UnregisterService() {
+        string key = Path.GetFileNameWithoutExtension(_cfgPath);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{12}$"))
+            throw new WireEx("failed", "invalid Lite Bash registration");
+        string line = "$key = '" + key + "'\n" + @"{{UNREGISTER}}";
+        var psi = new ProcessStartInfo {
+            FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            Arguments = "-NoLogo -NoProfile -NonInteractive -Command " + BuildPowerShellCommand(line),
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        using (var proc = Process.Start(psi)) {
+            var output = proc.StandardOutput.ReadToEndAsync();
+            var errors = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(10000)) {
+                proc.Kill();
+                throw new WireEx("failed", "task scheduler timed out");
+            }
+            if (proc.ExitCode != 0 || output.Result.Trim() != "unregistered" || errors.Result.Length != 0)
+                throw new WireEx("failed", "could not remove logon task");
+        }
+        return new Dictionary<string, object> { { "unregistered", true } };
+    }
+
     object HandleGrant(Dictionary<string, object> p) {
         bool shellVal;
         List<string> rootsCopy;
@@ -1646,11 +1666,11 @@ public sealed class IrConnectAgent {
 }
 '@
 
-function Invoke-AgentLoop([string]$CfgFile) {
+function Invoke-AgentLoop([string]$CfgFile, [bool]$Temporary = $false) {
   if (-not ('IrConnectAgent' -as [type])) {
     Add-Type -TypeDefinition $AgentSource -Language CSharp -ErrorAction Stop | Out-Null
   }
-  [IrConnectAgent]::RunLoop($CfgFile)
+  [IrConnectAgent]::RunLoop($CfgFile, $Temporary)
 }
 
 if ($Mode -eq 'run') {
@@ -1660,7 +1680,7 @@ if ($Mode -eq 'run') {
 
 $Origin = $Origin.TrimEnd('/')
 if (-not $Origin -or -not $Code) {
-  Write-Error "Usage: powershell -c `"& ([scriptblock]::Create((irm '$Origin/connect.ps1'))) '<origin>' '<code>' [--no-service]`""
+  Write-Error "Usage: powershell -c `"& ([scriptblock]::Create((irm '$Origin/connect.ps1'))) '<origin>' '<code>' [--service]`""
   exit 2
 }
 
@@ -1716,7 +1736,12 @@ $cfgJson = @{ url = $Origin; token = $token; name = $chosen; shell = $shellEnabl
 
 if ($NoService) {
   Write-Host "Lite Bash paired as $chosen. Running in the foreground. Press Ctrl+C to stop."
-  Invoke-AgentLoop $cfgFile
+  $temporary = $false
+  try {
+    $tasks = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop
+    $temporary = !($tasks | Where-Object { $_.TaskName -eq "IridiumConnect-$key" })
+  } catch {}
+  Invoke-AgentLoop $cfgFile $temporary
   exit 0
 }
 
