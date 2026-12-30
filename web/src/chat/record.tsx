@@ -169,7 +169,7 @@ export function RecordBody({ id, r, asGiven, plain, left, top, bottom, onJump }:
         ))}
         {log.loaded && busy && (
           <Row>
-            <Activity calls={toolDrafts} running={running} thought={log.thought} cwd={cwd} quiet={s.status !== "waiting" && !textDrafts.some((d) => !d.whole)} grew={grew} under />
+            <Activity calls={toolDrafts} running={running} retry={s.retry} thought={log.thought} cwd={cwd} quiet={s.status !== "waiting" && !textDrafts.some((d) => !d.whole)} grew={grew} under />
           </Row>
         )}
         {s.status === "error" && s.error && <Row><Crash error={s.error} /></Row>}

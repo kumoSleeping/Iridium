@@ -214,6 +214,7 @@ type Hosted struct {
 	thinkN     int
 	thinking   bool
 	thinkAt    int64
+	retry      string        // model request retry cause, never a terminal error
 	toolDraft  string        // the tool call draft draftN is being written as, if one is
 	toolName   string        // its tool's name
 	ready      chan struct{} // closed once the process said its use so far (attached)
@@ -978,6 +979,7 @@ func (h *Hosted) ended(e *hold.Exit, boot bool) {
 	}
 	h.mu.Lock()
 	h.exit, h.stopFile = e, stopFile
+	h.retry = ""
 	// Ended with its executor (an update's restart there) while told idle, and given nothing
 	// since: nothing was cut, no crash; the next message starts it again.
 	idleEnd := e != nil && e.From == "holder" && h.idleSaid && h.idleAt.After(h.givenAt)
@@ -1289,6 +1291,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 		}
 	}
 	switch e := e.(type) {
+	case agent.Retry:
+		h.retry = e.Code
 	case agent.ThinkingDelta:
 		begun := !h.thinking
 		if begun {
@@ -2039,6 +2043,7 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 		t := h.tokens
 		s.Tokens = &t
 	}
+	s.Retry = h.retry
 	s.ModelWait = h.modelWait
 	s.Pick, s.EffortNow, s.Next, s.Preset = h.meta.Model, h.effortNow, h.next, h.preset
 	if len(h.models) > 0 {

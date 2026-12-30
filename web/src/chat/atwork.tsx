@@ -3,7 +3,7 @@
 import type { Draft as Drafted, Thought } from "../chats";
 import { cn } from "../ui";
 import type { Tool } from "./fold";
-import { ToolDraft, Waiting } from "./live";
+import { Retrying, ToolDraft, Waiting } from "./live";
 import { Running } from "./said";
 import { Elapsed, Thinking, thoughtLine } from "./work";
 
@@ -12,14 +12,14 @@ import { Elapsed, Thinking, thoughtLine } from "./work";
  *  work line says it (work.tsx Thinking), else the dots once it has gone quiet; one line high,
  *  even empty, while the turn lasts. */
 /** under: in a turn's frame of its own, under the face and name (the turn's first). */
-export function Activity({ calls, running, thought, cwd, quiet, grew, under }: { calls: Drafted[]; running: Tool[]; thought?: Thought | null; cwd: string; quiet: boolean; grew: string; under?: boolean }) {
+export function Activity({ calls, running, retry, thought, cwd, quiet, grew, under }: { calls: Drafted[]; running: Tool[]; retry?: string; thought?: Thought | null; cwd: string; quiet: boolean; grew: string; under?: boolean }) {
   const writing = calls.at(-1);
   const run = running.at(-1);
   return (
     <div className={cn("flex h-7 min-w-0 items-center pointer-coarse:h-9", under ? "-mt-1" : "-mt-3 pl-9.5 phone:pl-4")}>
       {/* One box for a call, written then running, under its id: it fades in once, not again
           as the call written begins to run. */}
-      {writing?.tool ? (
+      {retry ? <Retrying code={retry} /> : writing?.tool ? (
         <div key={writing.tool.id} className="g-fade flex min-w-0 flex-1 items-center gap-2">
           <div className="min-w-0 flex-1">
             <ToolDraft name={writing.tool.name} input={writing.text} whole={writing.whole} plain />

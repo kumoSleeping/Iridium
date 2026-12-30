@@ -180,17 +180,18 @@ type Driver struct {
 	mode     string
 	models   []modelInfo // model/list's, once asked
 	state    agent.State
+	retry    string // current retry cause, scoped to the main turn
 	turn     string // the running turn's id
 	starting bool   // a turn/start went out while idle; its turn has not started yet
 	// startedBy: a turn's id, from turn/start's answer, to the input that began it.
-	startedBy map[string]string
-	prompted  chan struct{} // closed once the last turn/start was answered
-	tools     map[string]tool
-	asks      []pendingAsk
+	startedBy  map[string]string
+	prompted   chan struct{} // closed once the last turn/start was answered
+	tools      map[string]tool
+	asks       []pendingAsk
 	reply      struct{ final, last string }
-	run        agent.Tokens              // the turn's tokens not told yet
-	runByModel map[string]agent.Tokens   // per-model breakdown (main thread vs subagent models)
-	usage      *tokenUsage               // the thread's last thread/tokenUsage/updated
+	run        agent.Tokens            // the turn's tokens not told yet
+	runByModel map[string]agent.Tokens // per-model breakdown (main thread vs subagent models)
+	usage      *tokenUsage             // the thread's last thread/tokenUsage/updated
 	limits     map[string]map[string]any
 	subagents  map[string]api.Task // at work, by thread id
 	// subs: the threads of this conversation's subagents (theirs too), each true while it works.
@@ -518,7 +519,7 @@ func (d *Driver) resetLocked() {
 	d.probe = false
 	d.thread, d.model, d.effort, d.version = "", "", "", ""
 	d.models, d.usage, d.asks = nil, nil, nil
-	d.turn, d.starting = "", false
+	d.turn, d.starting, d.retry = "", false, ""
 	d.reply.final, d.reply.last = "", ""
 	d.run = agent.Tokens{}
 	d.runByModel = nil
@@ -1169,6 +1170,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		return d.asked(&m, replay)
 	}
 	var p struct {
+		TurnID     string          `json:"turnId"`
 		ThreadID   *string         `json:"threadId"`
 		Thread     json.RawMessage `json:"thread"`
 		Turn       json.RawMessage `json:"turn"`
@@ -1177,6 +1179,10 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		TokenUsage *tokenUsage     `json:"tokenUsage"`
 		RequestID  json.RawMessage `json:"requestId"`
 		RateLimits map[string]any  `json:"rateLimits"`
+		WillRetry  bool            `json:"willRetry"`
+		Error      struct {
+			Info any `json:"codexErrorInfo"`
+		} `json:"error"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
 	if m.Method == "thread/started" && len(p.Thread) > 0 {
@@ -1203,7 +1209,17 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		d.subThread(*p.ThreadID, m.Method, p.Item, p.Turn, p.TokenUsage)
 		return nil
 	}
+	sameTurn := d.turn != "" && p.TurnID == d.turn
 	switch m.Method {
+	case "error":
+		// A retry is live progress. turn/completed owns terminal failures.
+		if sameTurn {
+			if p.WillRetry && p.Error.Info == "serverOverloaded" {
+				d.setRetry(fault.ModelOverloaded.Code)
+			} else {
+				d.setRetry("")
+			}
+		}
 	case "turn/started":
 		var t struct {
 			ID string `json:"id"`
@@ -1213,6 +1229,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		if t.ID == "" || d.turn == t.ID {
 			return nil
 		}
+		d.setRetry("")
 		d.turn = t.ID
 		d.compactedTurn = false
 		if d.compact && d.compactTurn == "" {
@@ -1224,6 +1241,10 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 	case "item/started":
 		var it item
 		_ = json.Unmarshal(p.Item, &it)
+		// Incoming messages and background events do not mean the model is responding.
+		if sameTurn && it.Type != "userMessage" && it.Type != "subAgentActivity" {
+			d.setRetry("")
+		}
 		switch it.Type {
 		case "userMessage":
 			// Your message joins the conversation under the id it was sent with.
@@ -1276,9 +1297,15 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 			}
 		}
 	case "item/agentMessage/delta":
+		if sameTurn && p.Delta != "" {
+			d.setRetry("")
+		}
 		d.EmitLocked(agent.TextDelta{Text: p.Delta})
 	case "item/reasoning/summaryTextDelta":
 		if p.Delta != "" {
+			if sameTurn {
+				d.setRetry("")
+			}
 			d.EmitLocked(agent.ThinkingDelta{Text: p.Delta})
 		}
 	case "item/reasoning/summaryPartAdded":
@@ -1327,6 +1354,13 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		d.Note(m.Method)
 	}
 	return nil
+}
+
+func (d *Driver) setRetry(code string) {
+	if d.retry != code {
+		d.retry = code
+		d.EmitLocked(agent.Retry{Code: code})
+	}
 }
 
 func rawID(r json.RawMessage) string {
@@ -1672,6 +1706,7 @@ func (d *Driver) completed(raw json.RawMessage) {
 	if u, ok := d.takeTurnUsageLocked(); ok {
 		d.EmitLocked(u)
 	}
+	d.setRetry("")
 	d.turn, d.starting, d.compactedTurn = "", false, false
 	if compact {
 		d.endCompactLocked()

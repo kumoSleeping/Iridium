@@ -298,6 +298,7 @@ export interface SessionState extends Session {
   tasks: Task[];
   waits?: Wait[];
   model?: string;
+  retry?: string; // Registered cause while the agent retries its model request.
   modelWait?: string; // Pick takes effect after "turn_end" or while "restarting".
   mode?: string; // the approval (permission) mode
   /**

@@ -2,7 +2,7 @@
 // An agent is 回复中 while its turn runs, 后台 once its turn is over and tasks of its still run
 // (Claude's background subagents and commands, Codex's subagents, dsh's jobs), else idle. A task
 // just ended stays a moment, marked done, then goes.
-import type { Session, Task, Wait } from "../../api/types.gen";
+import type { Session, SessionState, Task, Wait } from "../../api/types.gen";
 import type { Msg } from "./lib";
 import { subagentsIn } from "../../store";
 import { recordID } from "../../who";
@@ -139,10 +139,11 @@ const sameWork = (a: Msg, b: Msg) =>
 /** What an agent's turn is at now, for its row (kumo + Neon, 2026-11-26, in place of 回复中):
  *  waiting on an answer, compacting, a call going on (its tool's name), thinking before its first,
  *  writing its words; else just running. m: the message it writes (writingOf). */
-export type Stage = { kind: "need" | "compact" | "think" | "write" | "run" } | { kind: "tool"; tool: string };
-export function stageOf(status: string | undefined, m?: Pick<Msg, "work" | "writing">): Stage {
-  if (status === "waiting") return { kind: "need" };
-  if (status === "compacting") return { kind: "compact" };
+export type Stage = { kind: "need" | "compact" | "think" | "write" | "run" } | { kind: "tool"; tool: string } | { kind: "retry"; code: string };
+export function stageOf(st: Pick<SessionState, "status" | "retry"> | undefined, m?: Pick<Msg, "work" | "writing">): Stage {
+  if (st?.status === "waiting") return { kind: "need" };
+  if (st?.retry) return { kind: "retry", code: st.retry };
+  if (st?.status === "compacting") return { kind: "compact" };
   const w = m?.work;
   if (w?.running) return w.steps && w.tool ? { kind: "tool", tool: w.tool } : w.steps ? { kind: "run" } : { kind: "think" };
   if (m?.writing) return { kind: "write" };

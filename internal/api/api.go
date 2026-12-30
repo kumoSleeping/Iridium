@@ -289,6 +289,7 @@ type SessionState struct {
 	Tasks     []Task `json:"tasks"`
 	Waits     []Wait `json:"waits,omitempty"`
 	Model     string `json:"model,omitempty"`
+	Retry     string `json:"retry,omitempty"`     // Registered cause while the agent retries its model request.
 	ModelWait string `json:"modelWait,omitempty"` // Pick takes effect after "turn_end" or while "restarting".
 	Mode      string `json:"mode,omitempty"`      // the approval (permission) mode
 	// End: how far the transcript has been read; GET messages?after=<your end> for new blocks.

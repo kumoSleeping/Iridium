@@ -28,7 +28,7 @@ import type { Did, Work } from "./channel/lib";
 import { rememberedWorkRows, rememberWorkRows } from "./channel/rowheights";
 import { cmdOfCall, isShell, type Cmd } from "./cmd";
 import { bgLaunch, diffSum, foldLine, hasScript, isImageRead, kindOf, runCmds, toolLabel, type Step } from "./fold";
-import { StopKey } from "./live";
+import { Retrying, StopKey } from "./live";
 import { Pictures, PictureToggle } from "./pictures";
 import { DiffStat, KindIcon, lasted, overIt, overRow, ROW, STEP_POP, STEP_POP_MAX, StepCard, StepLine, ThinkingLine, tok, took, tookOf, type Over } from "./said";
 export { overRow, STEP_POP, type Over };
@@ -189,10 +189,12 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   const from = work ? work.from : span?.from;
   const to = work ? work.to : span?.to;
   const running = !!work?.running;
+  const retryCode = useCarriedPick<SessionState, string | undefined>(running ? `session:${session}` : null, (s) => s?.retry);
+  const retrying = retryCode && <Retrying code={retryCode} />;
   const steps = work?.steps ?? 0;
   // It thinks now: since when. Before its first step the line says so; after it, its thinking key
   // (otae-c, 2026-12-07: what it is at between its steps, the line kept as it was).
-  const thinking = running ? (work?.thinking ?? 0) : 0;
+  const thinking = running && !retrying ? (work?.thinking ?? 0) : 0;
   const thinksOn = !!thinking && steps > 0;
   // Reading a record requires host access. Channel members can still stop a turn.
   // Nothing to open till it has done a step: before that it only says it is being reached (kumo, 2026-11-24).
@@ -292,7 +294,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   const bgShells = useMemo(() => (all ?? []).filter((s) => s.kind === "tool" && bgLaunch(s) === "shell").length, [all]);
   // One step done: the step itself on the line, pressed its card; nothing to fold (kumo, 2026-11-25).
   // Running too: its first step is taken for its only one till a second comes, then its sorts' icons (kumo, 2026-11-25).
-  const one = !thinksOn && !pending && all?.length === 1 && (!work || steps <= 1) ? all[0] : undefined;
+  const one = !retrying && !thinksOn && !pending && all?.length === 1 && (!work || steps <= 1) ? all[0] : undefined;
   const oneWithImages = opens && one && hasScript(one.name) && one.result?.images?.length ? one : undefined;
   const [previewAt, setPreviewAt] = useState<string | null>(null);
   // A press anywhere outside the open card puts it away; when that press lands on the button that
@@ -390,10 +392,10 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   const compacted = useMemo(() => (recorded ?? []).filter((b) => b.kind === "system" && b.event === "compact"), [recorded]);
   const parts = did && !work ? didParts(did) : [];
   if (work?.steps && (!rec || (unread && !runs.length))) {
-    return <ChannelSteps channel={channel} n={n} work={work} away={away} retry={rec && !refused ? () => retry((x) => x + 1) : undefined} refused={refused}
+    return <ChannelSteps channel={channel} n={n} work={work} away={away} retrying={retrying} retry={rec && !refused ? () => retry((x) => x + 1) : undefined} refused={refused}
       stopKey={may && can.stop && running && <StopKey session={session} esc={esc} stop={stop} />} />;
   }
-  if (!rec || (unread && !running && !blocks?.length)) return <Told away={away} updating={updating} work={work} parts={parts} did={!!did} writing={writing} reached={reached} stopKey={may && can.stop && <StopKey session={session} esc={esc} stop={stop} />} />;
+  if (!rec || (unread && !running && !blocks?.length)) return <Told away={away} retrying={retrying} updating={updating} work={work} parts={parts} did={!!did} writing={writing} reached={reached} stopKey={may && can.stop && <StopKey session={session} esc={esc} stop={stop} />} />;
   // An older message's span read and nothing in it: no line; if remembered non-empty while still
   // loading, hold its single header row so late span hydration does not shift rows below it.
   if ((!work || (whole && !running)) && !parts.length && !runs.length && !compacted.length) {
@@ -442,12 +444,12 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
           type="button"
           disabled={!opens}
           {...(one ? stepKey(one) : { "aria-expanded": opens ? open : undefined, onClick: () => toggle() })}
-          className={cn("flex h-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none", !runs.length || one ? "flex-1" : "shrink-0", opens && "cursor-pointer hover:text-ink-2 focus-visible:text-ink-2", (open && !only) || (one && card?.open && card.step.at === one.at) ? "text-ink-2" : undefined)}
+          className={cn("flex h-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none", !runs.length || one || retrying ? "flex-1" : "shrink-0", opens && "cursor-pointer hover:text-ink-2 focus-visible:text-ink-2", (open && !only) || (one && card?.open && card.step.at === one.at) ? "text-ink-2" : undefined)}
         >
           {opens && !one && <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />}
           {away && <Where place={away} short />}
           {one && <StepLine s={one} cwd={cwd} />}
-          {work ? (
+          {retrying || (work ? (
             running ? (
               <>
                 {/* No lamp of its own (its face has one): before its first step a plug being
@@ -489,13 +491,13 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
                 ))}
               </span>
             )
-          )}
+          ))}
         </button>
         {compacted.length > 0 && <Compact done={compacted} />}
         {compacting && <Compact since={since || undefined} />}
         {/* What was done, by its sorts, as before (kumo, 2026-11-24): each pressed opens its own
             steps alone. */}
-        {!one && runs.length > 0 && all && (
+        {!retrying && !one && runs.length > 0 && all && (
           <span className="g-fade flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">
             {keys.map((r) => {
               const groups = r.name ? runCmds(all, r.name) : [{ cmd: undefined, image: undefined, n: r.n, failed: false }];
@@ -559,7 +561,7 @@ function inView(el: HTMLElement | null): boolean {
 
 /** Channel messages announce tool names even when the session record is private.
  *  Older peers only announce the latest name. Keep its actual step number. */
-function ChannelSteps({ channel, n, work, away, retry, refused, stopKey }: { channel: string; n: number; work: Work; away?: AwayPlace; retry?: () => void; refused?: boolean; stopKey: ReactNode }) {
+function ChannelSteps({ channel, n, work, away, retrying, retry, refused, stopKey }: { channel: string; n: number; work: Work; away?: AwayPlace; retrying: ReactNode; retry?: () => void; refused?: boolean; stopKey: ReactNode }) {
   const open = useOpen(channel, n);
   const names = !open ? [] : (work.tools ? work.tools.split(" ").slice(-work.steps) : work.tool ? [work.tool] : []).filter((name) => kindOf(name) !== "code");
   const thinking = work.running && work.thinking;
@@ -570,12 +572,12 @@ function ChannelSteps({ channel, n, work, away, retry, refused, stopKey }: { cha
           <ChevronRight size={13} aria-hidden className={cn("shrink-0 text-ink-4", open && "rotate-90")} />
           {away && <Where place={away} short />}
           <span className="shrink-0 tabular-nums">{t("work.steps", { n: work.steps })}</span>
-          {thinking ? <Thinking since={thinking} /> : work.tool && kindOf(work.tool) !== "code" && (
+          {retrying || (thinking ? <Thinking since={thinking} /> : work.tool && kindOf(work.tool) !== "code" && (
             <>
               <KindIcon kind={kindOf(work.tool)} shell={isShell(work.tool)} />
               <span className="truncate text-ink-2">{toolLabel(work.tool)}</span>
             </>
-          )}
+          ))}
           {work.running && !!work.at && <Elapsed since={work.at} />}
           {!!work.agents && <span className="shrink-0">{t("work.agents", { n: work.agents })}</span>}
           {!work.running && !!work.ms && <span className="ml-auto shrink-0 tabular-nums">{tookWords(work.ms)}</span>}
@@ -616,7 +618,7 @@ function ReachLabel({ updating, reached }: { updating?: boolean; reached: boolea
 }
 
 /** A legacy activity summary, or a channel message before its first tool call. */
-function Told({ away, updating, work: given, parts, did, writing, reached, stopKey }: { away?: AwayPlace; updating?: boolean; work?: Work; parts: string[]; did: boolean; writing?: boolean; reached: boolean; stopKey: ReactNode }) {
+function Told({ away, retrying, updating, work: given, parts, did, writing, reached, stopKey }: { away?: AwayPlace; retrying: ReactNode; updating?: boolean; work?: Work; parts: string[]; did: boolean; writing?: boolean; reached: boolean; stopKey: ReactNode }) {
   if (!given && did) {
     if (!parts.length) return null;
     return (
@@ -636,14 +638,14 @@ function Told({ away, updating, work: given, parts, did, writing, reached, stopK
   return (
     <div ref={drawn} data-copy className="flex h-(--body-line) min-w-0 items-center gap-1.5 text-sm text-ink-3 select-none">
       {away && <Where place={away} short />}
-      {work.running && (work.thinking ? (
+      {retrying || (work.running && (work.thinking ? (
         <>
           <Thinking since={work.thinking} thought={work.thought} />
           <Elapsed since={work.thinking} />
         </>
       ) : (
         <ReachLabel updating={updating} reached={reached} />
-      ))}
+      )))}
       {stopKey}
     </div>
   );

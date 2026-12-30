@@ -5,6 +5,7 @@
 import { LoaderCircle, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { faultText } from "../faults";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { cn, IconKey } from "../ui";
@@ -14,6 +15,12 @@ import { Sent } from "./dispatched";
 import { argOf, kindOf, kindOfCall, toolLabel } from "./fold";
 import { partialInput, tail } from "./partial";
 import { KindIcon } from "./said";
+
+export const retryWord = (code: string) => [faultText(code), t("work.retrying")].filter(Boolean).join(" · ");
+
+export function Retrying({ code }: { code: string }) {
+  return <span role="status" className="g-fade min-w-0 truncate text-sm text-ink-2">{retryWord(code)}</span>;
+}
 
 /** A tool call being written: its icon and name at once, a light sweeping across them, then what
  *  it is about typed out as it comes (no caret: the user, 2026-11-06); written whole, it waits for its block. */

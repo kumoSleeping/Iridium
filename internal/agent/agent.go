@@ -228,6 +228,8 @@ type (
 	// limit), Why its words; told before its TurnEnd. Claude's is in its record (api_error).
 	TurnFailed  struct{ Why string }
 	StateChange struct{ State State }
+	// Retry: the model request is being retried for this registered cause, or has resumed (empty).
+	Retry struct{ Code string }
 	// TextDelta is text the agent is writing; MessageDone seals the draft with the whole message.
 	TextDelta   struct{ Text string }
 	MessageDone struct{ Text string }
@@ -327,6 +329,7 @@ func (TurnStart) event()      {}
 func (TurnEnd) event()        {}
 func (TurnFailed) event()     {}
 func (StateChange) event()    {}
+func (Retry) event()          {}
 func (TextDelta) event()      {}
 func (ThinkingDelta) event()  {}
 func (MessageDone) event()    {}

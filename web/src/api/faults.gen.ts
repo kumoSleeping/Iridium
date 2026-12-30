@@ -169,6 +169,8 @@ export const FAULTS = {
   method: { told: true },
   /** as method, of a profile's route */
   method_not_allowed: { told: true },
+  /** the selected model is at capacity */
+  model_overloaded: { told: false },
   /** several GitHub accounts fit */
   multiple_github: { told: true },
   /** the name is taken */

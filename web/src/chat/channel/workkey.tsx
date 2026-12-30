@@ -27,7 +27,7 @@ import { working } from "../../tree";
 import { errText, toast } from "../../toast";
 import { useAhead } from "../../prefetch";
 import { Avatar, cn, Lamp, MenuPortal, PHONE, TerminalIcon, Tip, useMedia } from "../../ui";
-import { stopTurn } from "../live";
+import { retryWord, stopTurn } from "../live";
 import { recordAhead, showRecord } from "../recordopen";
 import { subName } from "../subwork";
 import { MemberFace } from "./face";
@@ -187,14 +187,15 @@ export function useChannelWork(id: string, members: ChannelMembers | undefined, 
   const primary = l && ws[0];
   const primaryRec = primary ? recordOf(primary.a) : "";
   const primaryMsg = primary && l ? writingOf(l.msgs, primaryRec) : undefined;
+  const primaryState = primary && l ? l.stateAt(primaryRec) : undefined;
   const primaryStage = primary && l
     ? primary.phase === "reply"
-      ? stageWord(stageOf(l.stateAt(primaryRec)?.status, primaryMsg))
+      ? stageWord(stageOf(primaryState, primaryMsg))
       : t("bar.back", { n: primary.running })
     : "";
   const primaryStatus: Status = primary && l
     ? primary.phase === "reply"
-      ? ((l.stateAt(primaryRec)?.status as Status) ?? (primary.a.status as Status))
+      ? ((primaryState?.status as Status) ?? (primary.a.status as Status))
       : "running"
     : "running";
   const primarySteps = primary && primary.phase === "reply" ? (primaryMsg?.work?.steps || 0) : 0;
@@ -281,7 +282,7 @@ export function WorkGroups({ work }: { work: ChannelWorkView }) {
             now={work.now}
             since={work.since(w)}
             may={l.may}
-            stage={stageOf(st?.status, m)}
+            stage={stageOf(st, m)}
             me={work.me}
             binds={work.binds}
             {...(st?.turnHolders ? { holders: st.turnHolders } : {})}
@@ -373,7 +374,7 @@ const kindIcon = { agent: Bot, shell: TerminalIcon, task: ListChecks } as const;
 const kindWord = { agent: "bar.agent", shell: "bar.shell", task: "bar.task" } as const;
 
 /** A stage's words: the tool's own name while a call goes on. */
-const stageWord = (st: Stage) => (st.kind === "tool" ? st.tool : t(`bar.${st.kind}`));
+const stageWord = (st: Stage) => (st.kind === "tool" ? st.tool : st.kind === "retry" ? retryWord(st.code) : t(`bar.${st.kind}`));
 
 function TurnHolderChip({
   holder,

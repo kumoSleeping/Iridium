@@ -566,7 +566,7 @@ func (s *Server) guestView(c caller, st *api.SessionState) *api.SessionState {
 		Session: api.Session{ID: st.ID, Agent: st.Agent, Name: st.Name, Status: st.Status, CompactingSince: st.CompactingSince,
 			Hosted: st.Hosted, Live: st.Live, Archived: st.Archived, Node: st.Node, UpdatedAt: st.UpdatedAt},
 		Asks: []api.Ask{}, Tasks: []api.Task{}, Queue: []api.Queued{},
-		Model: st.Model, Mode: st.Mode, Proc: st.Proc, Pick: st.Pick, Effort: st.Effort, EffortNow: st.EffortNow,
+		Model: st.Model, Mode: st.Mode, Proc: st.Proc, Retry: st.Retry, Pick: st.Pick, Effort: st.Effort, EffortNow: st.EffortNow,
 		Models: st.Models, Efforts: st.Efforts, Preset: st.Preset, Ultracode: st.Ultracode, AgentName: st.AgentName,
 		TurnHolders: slices.Clone(st.TurnHolders), TurnRevoked: st.TurnRevoked,
 	}

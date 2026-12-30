@@ -82,6 +82,7 @@ var (
 	PackTaken       = register(Kind{Code: "pack_taken", Status: http.StatusConflict, Means: "the pack is another member's"})
 	NoSuchWebpage   = register(Kind{Code: "no_such_webpage", Status: http.StatusNotFound, Means: "no such web page"})
 	OwnPort         = register(Kind{Code: "own_port", Status: http.StatusForbidden, Means: "a web page cannot show this Iridium itself", Told: true})
+	ModelOverloaded = register(Kind{Code: "model_overloaded", Status: http.StatusServiceUnavailable, Means: "the selected model is at capacity"})
 	NotLive         = register(Kind{Code: "not_live", Status: http.StatusConflict, Means: "the session's agent is not running", Broad: true})
 	Elsewhere       = register(Kind{Code: "elsewhere", Status: http.StatusConflict, Means: "the session runs in another program"})
 	OtherComputer   = register(Kind{Code: "other_computer", Status: http.StatusConflict, Means: "the session ran at another computer, where agents run no more"})
