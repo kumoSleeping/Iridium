@@ -15,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/fault"
 	"github.com/kumoSleeping/iridium/internal/ident"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
 // A channel's first screen in one answer (GET /v1/internal/sessions/{id}/first): its state,
@@ -427,7 +428,7 @@ func briefSpan(blocks []api.Block, block string, from *int64, to int64, steps in
 				}
 			case api.BlockKindTool:
 				p := parentAt(b.At)
-				if p != lastParent {
+				if b.Name != transcript.ScriptImages && p != lastParent {
 					if to == 0 && steps > 0 && calls >= steps {
 						return picked
 					}
@@ -592,7 +593,7 @@ func firstWorks(self string, ask func(method, path string, body any) (json.RawMe
 						}
 						if w.to == 0 {
 							for _, b := range page.Blocks {
-								if b.Kind == api.BlockKindTool && line(b.At) >= *w.from {
+								if b.Kind == api.BlockKindTool && b.Name != transcript.ScriptImages && line(b.At) >= *w.from {
 									if p := parentAt(b.At); p != lastParent {
 										calls++
 										lastParent = p

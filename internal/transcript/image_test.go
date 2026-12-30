@@ -244,13 +244,20 @@ func TestCodexMCPImages(t *testing.T) {
 	want := []struct {
 		pic     []byte
 		caption string
+		script  bool
 	}{
-		{large, ""}, {a, ""}, {small, ""}, {a, ""}, {b, ""}, {a, "shown"}, {nil, "omitted"}, {a, ""}, {a, ""}, {b, ""},
+		{large, "", false}, {a, "", false}, {small, "", false}, {a, "", false}, {b, "", false},
+		{a, "shown", false}, {nil, "omitted", false}, {b, "", true}, // the script showed b instead
+		{a, "", false}, {b, "", true}, // the other picture in the broken wrapper's output
+		{a, "", false}, {b, "", false},
 	}
 	if err != nil || len(page.Blocks) != len(want) {
 		t.Fatalf("MCP reads: %d blocks, %v", len(page.Blocks), err)
 	}
 	for i, w := range want {
+		if (page.Blocks[i].Name == ScriptImages) != w.script {
+			t.Fatalf("wrong picture source at %d: %s", i, page.Blocks[i].Name)
+		}
 		r := page.Blocks[i].Result
 		if r == nil || r.Text != w.caption || r.Length != 0 {
 			t.Fatalf("read %d: unexpected result text", i+1)
@@ -268,6 +275,57 @@ func TestCodexMCPImages(t *testing.T) {
 		if img, data, err := f.Image(r.At, 0); err != nil || img.Mime != "image/png" || !bytes.Equal(data, w.pic) {
 			t.Errorf("read %d: %d bytes, %v", i+1, len(data), err)
 		}
+	}
+}
+
+// An exec can return pictures from a remote command or memory without an
+// ImageView. The page can start at the output, after all the calls it used.
+func TestCodexScriptPictures(t *testing.T) {
+	a, b := pngOf(t, 8, 2, color.Black), pngOf(t, 9, 4, color.White)
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	run := cxEvent(map[string]any{"type": "item_completed", "item": map[string]any{"type": "CommandExecution", "id": "cmd", "command": []string{"ir sh mac"}}})
+	lines{cxCall("remote"), run, cxOut(t, "remote", a, b), cxCall("background"),
+		cxSaid("background", "Script running with cell ID 42\n"), cxWait("resume", "42"), cxView("upload.png")}.write(t, path, false)
+	f := OpenAs(path, Codex, nil)
+	f.SetUploadSum(func(path string, _ int64) string {
+		if path == "/w/upload.png" {
+			return fmt.Sprintf("%x", sha256.Sum256(a))
+		}
+		return ""
+	})
+	p, err := f.Latest()
+	if err != nil || len(p.Blocks) != 3 || p.Blocks[0].Name != "exec_command" || p.Blocks[1].Name != ScriptImages || p.Blocks[2].Name != "view_image" {
+		t.Fatalf("unexpected steps: %v, %v", p.Blocks, err)
+	}
+	check := func(r *api.Result, want ...[]byte) {
+		t.Helper()
+		if r == nil || len(r.Images) != len(want) {
+			t.Fatalf("wrong pictures: %+v", r)
+		}
+		for i, pic := range want {
+			cfg, _ := png.DecodeConfig(bytes.NewReader(pic))
+			if m := r.Images[i]; m.W != cfg.Width || m.H != cfg.Height || m.Data != "" {
+				t.Fatalf("preview %d: %+v", i, m)
+			}
+			if _, got, err := f.Image(r.At, i); err != nil || !bytes.Equal(got, pic) {
+				t.Fatalf("picture %d: %d bytes, %v", i, len(got), err)
+			}
+		}
+		if _, _, err := f.Image(r.At, len(want)); !errors.Is(err, ErrNoImage) {
+			t.Fatalf("unexpected extra picture: %v", err)
+		}
+	}
+	check(p.Blocks[1].Result, a, b)
+	out := cxOut(t, "resume", b, a, b)
+	out["payload"].(map[string]any)["type"] = "function_call_output"
+	lines{out}.write(t, path, true)
+	tail, err := f.After(p.End)
+	if err != nil || len(tail.Blocks) != 1 || tail.Blocks[0].Name != ScriptImages {
+		t.Fatalf("mixed output: %+v, %v", tail.Blocks, err)
+	}
+	check(tail.Blocks[0].Result, b, b)
+	if _, got, err := f.Image(p.Blocks[2].Result.At, 0); err != nil || !bytes.Equal(got, a) {
+		t.Fatalf("original view: %d bytes, %v", len(got), err)
 	}
 }
 
@@ -369,11 +427,12 @@ func TestCodexViewsOfUploads(t *testing.T) {
 	}
 	lines{cxOut(t, "c1", b, a)}.write(t, f.Path(), true)
 	p, err := f.Latest()
-	if err != nil || len(p.Blocks) != 3 {
+	// Only the earlier script in the fixture has pictures of its own.
+	if err != nil || len(p.Blocks) != 4 || p.Blocks[0].Name != ScriptImages {
 		t.Fatalf("views: %d, %v", len(p.Blocks), err)
 	}
 	for i, want := range [][]byte{a, b, nil} {
-		r := p.Blocks[i].Result
+		r := p.Blocks[i+1].Result
 		_, data, err := f.Image(r.At, 0)
 		if want == nil {
 			if len(r.Images) != 0 || !errors.Is(err, ErrNoImage) {
@@ -441,11 +500,12 @@ func TestCodexViewsLocalPositionalFallback(t *testing.T) {
 	})
 	lines{cxOut(t, "c1", b, a, c)}.write(t, f.Path(), true)
 	p, err := f.Latest()
-	if err != nil || len(p.Blocks) != 3 {
+	// Only the earlier script in the fixture has pictures of its own.
+	if err != nil || len(p.Blocks) != 4 || p.Blocks[0].Name != ScriptImages {
 		t.Fatalf("mixed views: %d, %v", len(p.Blocks), err)
 	}
 	for i, want := range [][]byte{a, b, c} {
-		r := p.Blocks[i].Result
+		r := p.Blocks[i+1].Result
 		if _, data, err := f.Image(r.At, 0); err != nil || !bytes.Equal(data, want) {
 			t.Fatalf("mixed view %d: %d bytes, %v", i, len(data), err)
 		}
@@ -525,7 +585,7 @@ func TestCodexStepAsCodexWrites(t *testing.T) {
 		`{"timestamp":"t","type":"response_item","payload":{"type":"function_call_output","call_id":"w1","output":"Script completed\nOutput:\n"}}`:                                                                                             {kind: codexOutput, call: "w1"},
 		`{"timestamp":"t","type":"response_item","payload":{"type":"function_call","name":"wait","arguments":"{\"cell_id\":\"13\",\"yield_time_ms\":1000}","call_id":"w2"}}`:                                                                   {kind: codexCall, call: "w2", cell: "13"},
 		`{"timestamp":"t","type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"…"}}`:                                                                                                                         {},
-		`{"timestamp":"t","type":"response_item","payload":{"type":"function_call","name":"view_image","arguments":"{\"path\":\"/work/a.png\"}","call_id":"v1"}}`:                                                                               {kind: codexCall, call: "v1", view: true, path: "/work/a.png"},
+		`{"timestamp":"t","type":"response_item","payload":{"type":"function_call","name":"view_image","arguments":"{\"path\":\"/work/a.png\"}","call_id":"v1"}}`:                                                                              {kind: codexCall, call: "v1", view: true, path: "/work/a.png"},
 		`{"timestamp":"t","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageView","id":"exec-1","path":"/a.png"}}}`:                                                                                                   {kind: codexView, call: "exec-1", path: "/a.png"},
 		`{"timestamp":"t","type":"event_msg","payload":{"type":"task_complete","turn_id":"x"}}`:                                                                                                                                                {kind: codexEnd},
 	} {

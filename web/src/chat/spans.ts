@@ -4,7 +4,7 @@
 // never pulls UI or Markdown into its chunk.
 import { api } from "../api/client";
 import type { Block } from "../api/types.gen";
-import { diffOf, folded, inputOf, kindOf, type Step } from "./fold";
+import { diffOf, folded, inputOf, kindOf, SCRIPT_IMAGES, type Step } from "./fold";
 
 const lineOf = (b: { at: string }) => parseInt(b.at);
 
@@ -400,9 +400,10 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
   return any;
 }
 
-/** The calls of a span read so far, in order; running: its last calls may still be. */
+/** Only live calls advance the agent's step count. A script's pictures
+ *  belong to its output, including when several results are shown together. */
 export function stepsOf(blocks: Block[], running: boolean): Step[] {
-  return folded(blocks, running).flatMap((b) => (b.kind === "fold" ? b.steps.filter((s) => s.kind === "tool") : b.kind === "running" ? [b.tool as Step] : []));
+  return folded(blocks, running).flatMap((b) => (b.kind === "fold" ? b.steps.filter((s) => s.kind === "tool" && s.name !== SCRIPT_IMAGES) : b.kind === "running" ? [b.tool as Step] : []));
 }
 
 /** The parent block position of a step ("10.0" for both "10.0" and expanded "10.0.2"). */
@@ -421,7 +422,7 @@ export function allStepsOf(blocks: Block[], running: boolean, limit?: number): S
   let prevParent = "";
   const out: Step[] = [];
   for (const s of all) {
-    if (s.kind === "tool") {
+    if (s.kind === "tool" && s.name !== SCRIPT_IMAGES) {
       const p = parentAt(s.at);
       if (p !== prevParent) {
         if (++calls > limit) break;

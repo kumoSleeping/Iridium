@@ -69,7 +69,10 @@ const STARTS = new Set(["agent", "task", "workflow", "spawn_agent"]);
 
 export type Kind = "code" | "computer" | "read" | "image" | "search" | "web" | "edit" | "command" | "agent" | "todo" | "ask" | "mcp" | "other" | "thinking";
 
+export const SCRIPT_IMAGES = "script_images";
+
 const NAMES: Record<string, Kind> = {
+  [SCRIPT_IMAGES]: "image",
   read: "read",
   notebookread: "read",
   read_document: "read",
@@ -121,6 +124,7 @@ export function toolLabel(name = ""): string {
   const key = name.toLowerCase();
   const kind = kindOf(name);
   if (key === "ipo" || key === "mcp__ir__ipo" || key === "mcp_ir_ipo") return "ipo";
+  if (key === SCRIPT_IMAGES) return t("msg.scriptImages");
   if (kind === "computer") return "icu";
   if (kind === "code") return "";
   if (key === "see" || key === "mcp__ir__see" || key === "mcp_ir_see") return "see";
@@ -328,6 +332,26 @@ export function foldLine(steps: Step[]): Run[] {
     }
   }
   return runs;
+}
+
+/** A script output can contain several pictures alongside ordinary image reads.
+ *  Give those pictures one key, keeping the original steps for the expanded list. */
+export function foldSummary(all: Step[]) {
+  if (!all.some((s) => s.name === SCRIPT_IMAGES)) return { steps: all, runs: foldLine(all), pictures: [] };
+  const pictures: Step[] = [];
+  let count = 0;
+  const steps: Step[] = [];
+  for (const s of all) {
+    if (s.kind === "tool" && s.result?.images?.length) {
+      pictures.push(s);
+      count += s.result.images.length;
+      if (!s.result.error && isImageRead(s)) continue;
+    }
+    steps.push(s);
+  }
+  const runs = foldLine(steps);
+  if (count) runs.push({ name: SCRIPT_IMAGES, n: count, failed: 0 });
+  return { steps, runs, pictures };
 }
 
 /** The sorts of shell command the calls by this name in a fold run, each once with how many, in the

@@ -428,6 +428,7 @@ export const en: Dict = {
   "msg.openImage": "Open original",
   "msg.prevImage": "Previous",
   "msg.nextImage": "Next",
+  "msg.scriptImages": "Script images",
   "msg.showPictures": "Show pictures",
   "msg.hidePictures": "Hide pictures",
   "msg.unsent": "Not sent to the model",

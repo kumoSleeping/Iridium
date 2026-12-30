@@ -269,6 +269,28 @@ test("a clipped result and a cached record share positions only within their own
   expect(west.result?.text).toBe("another node");
 });
 
+test("one gallery counts script pictures and direct reads without using up live command slots", () => {
+  knowMe({ id: "home/a", app: "home", login: "a" });
+  const session = "script-pictures";
+  const image = { mime: "image/jpeg", w: 320, h: 240 };
+  seedSpans([{ session, from: 10, brief: true, blocks: [
+    { at: "10.0", kind: "tool", name: "exec_command", input: '{"command":"ir sh mac"}', result: { at: "10.1", text: "" } },
+    { at: "11.0", kind: "tool", name: "script_images", result: { at: "11.1", text: "", images: [image, image] } },
+    { at: "12.0", kind: "tool", name: "exec_command", input: '{"command":"ir sh mac"}', result: { at: "12.1", text: "" } },
+    { at: "13.0", kind: "tool", name: "view_image", input: '{"path":"/tmp/shot.jpg"}', result: { at: "13.1", text: "", images: [image] } },
+  ] }]);
+  const host = draw(<WorkLine channel={session} n={1} session={session} work={{ steps: 3, running: true, from: 10 }} may />);
+  expect(host.textContent).toContain("×2");
+  expect(host.querySelector("img")).toBeNull();
+  const key = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("msg.showPictures")} (3)"]`)!;
+  act(() => key.click());
+  const addresses = [...host.querySelectorAll("img")].map((el) => {
+    const q = new URL(el.src).searchParams;
+    return [q.get("at"), q.get("n")];
+  });
+  expect(addresses).toEqual([["11.1", "0"], ["11.1", "1"], ["13.1", "0"]]);
+});
+
 test("a lone image read opens its card directly while multiple text reads open a filtered list", () => {
   knowMe({ id: "home/a", app: "home", login: "a" });
   const session = "img-filter";

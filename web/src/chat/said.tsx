@@ -40,7 +40,7 @@ import { openSettings } from "../route";
 import { Files, isLink, Picture, previews, SentFile, shownAs } from "./files";
 import { Pictures, PictureToggle } from "./pictures";
 import { cmdOfCall, cpOfCall, isShell, newOfCall, remotePreview, type Cmd, type CpSide } from "./cmd";
-import { argOf, bgLaunch, diffSum, foldLine, foldSaid, foldSpan, hasScript, inputOf, kindOf, kindOfCall, runCmds, sideText, toolLabel, unifiedDiff, type Diff, type Kind, type Shown, type Step, type Tool } from "./fold";
+import { argOf, bgLaunch, diffSum, foldSummary, foldSaid, foldSpan, hasScript, inputOf, SCRIPT_IMAGES, kindOf, kindOfCall, runCmds, sideText, toolLabel, unifiedDiff, type Diff, type Kind, type Shown, type Step, type Tool } from "./fold";
 import { Code } from "./hl";
 import { Markdown, Streamed } from "./markdown";
 import { chatLogoSize, useChatFace, usePx } from "./size";
@@ -1029,7 +1029,7 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
   const [sel, setSel] = useState<{ at: string; rect: DOMRect; over?: Over; open: boolean } | null>(null);
   const wasSelAt = useRef<string | null>(null);
 
-  const runs = useMemo(() => foldLine(steps), [steps]);
+  const { steps: grouped, runs } = useMemo(() => foldSummary(steps), [steps]);
   const diff = useMemo(() => diffSum(runs), [runs]);
   const span = useMemo(() => foldSpan(steps), [steps]);
 
@@ -1062,7 +1062,7 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
         <span className="min-w-0 truncate">
           {runs.map((r, i) => (
             <span key={i} className={cn(i > 0 && "ml-3")}>
-              {(r.name ? runCmds(steps, r.name) : [{ cmd: undefined, image: undefined, n: 1, failed: false }]).map((g, j, gs) => (
+              {(r.name && r.name !== SCRIPT_IMAGES ? runCmds(grouped, r.name) : [{ cmd: undefined, image: undefined, n: 1, failed: false }]).map((g, j, gs) => (
                 <span key={j} className={cn("inline-block", j < gs.length - 1 ? "mr-1.5" : !isShell(r.name) && "mr-2")}>
                   <KindIcon kind={r.name ? (g.image ? "image" : kindOf(r.name)) : "thinking"} cmd={g.cmd} shell={isShell(r.name)} failed={g.failed} className="inline-block align-[-2.5px]" />
                   {(gs.length > 1 || isShell(r.name)) && g.n > 1 && <span className={cn("text-xs tabular-nums", g.failed && "text-err")}>×{g.n}</span>}
@@ -1072,7 +1072,7 @@ function StepsFold({ steps, session, cwd }: { steps: Step[]; session: string; cw
                   room after the last for a name, only the gap between runs. The failed calls an
                   icon of their own, red, with how many (the user, 2026-11-13). */}
               {!isShell(r.name) && <span className="text-ink-2">{toolLabel(r.name) || t("msg.thinking")}</span>}
-              {!isShell(r.name) && r.n > 1 && runCmds(steps, r.name).length < 2 && <span className="tabular-nums"> ×{r.n}</span>}
+              {!isShell(r.name) && r.n > 1 && runCmds(grouped, r.name).length < 2 && <span className="tabular-nums"> ×{r.n}</span>}
             </span>
           ))}
         </span>

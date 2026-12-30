@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,6 +100,7 @@ type File struct {
 	named string
 	// views: Codex's views, paired with their pictures (codexViews).
 	views     *codexViews
+	outputs   map[int64]int64 // candidate Codex picture outputs: line offset to timestamp
 	uploadSum func(path string, at int64) string
 }
 
@@ -163,7 +165,7 @@ func (f *File) refresh() error {
 	}
 	if ino != f.ino || st.Size() < end {
 		f.ino, f.size, f.lines, f.title, f.named, f.turn, end = ino, 0, nil, "", "", 0, 0
-		f.views = nil
+		f.views, f.outputs = nil, nil
 		if f.zst != nil {
 			f.zst = &frames{}
 		}
@@ -212,6 +214,12 @@ func (f *File) refresh() error {
 			}
 		}
 		if blocks := f.format(off, line, Clip, nil); len(blocks) > 0 {
+			if blocks[0].Name == ScriptImages && strings.HasPrefix(blocks[0].ID, "script-images-") {
+				if f.outputs == nil {
+					f.outputs = make(map[int64]int64)
+				}
+				f.outputs[off] = blocks[0].Time
+			}
 			for _, b := range blocks {
 				if b.Kind == api.BlockKindAssistant {
 					if t := NameLine(b.Text); t != "" {
@@ -307,6 +315,14 @@ func (f *File) read(lines []entry) []api.Block {
 	}
 	defer done()
 	for _, e := range lines {
+		if t, ok := f.outputs[e.off]; ok {
+			// After matching, pages need only cached metadata, even for
+			// outputs containing many megabytes of pictures.
+			if s, err := f.codexWhere(r.file, e); err == nil && len(s.extra) > 0 {
+				out = append(out, scriptBlocks(e.off, t, slices.Clone(s.extra))...)
+			}
+			continue
+		}
 		buf, err := r.line(e)
 		if err != nil {
 			continue
@@ -410,16 +426,30 @@ func (f *File) whole(at string) ([]api.Block, int, entry, error) {
 	}
 	e := f.lines[k]
 	r, done, err := f.openLines()
-	f.mu.Unlock()
 	if err != nil {
+		f.mu.Unlock()
 		return nil, 0, entry{}, err
 	}
 	defer done()
-	buf, err := r.line(e)
-	if err != nil {
-		return nil, 0, entry{}, err
+	var blocks []api.Block
+	if t, ok := f.outputs[e.off]; ok {
+		s, err := f.codexWhere(r.file, e)
+		f.mu.Unlock()
+		if err != nil || len(s.extra) == 0 {
+			return nil, 0, entry{}, ErrNoBlock
+		}
+		blocks, err = s.fullScriptBlocks(r.file, t)
+		if err != nil {
+			return nil, 0, entry{}, err
+		}
+	} else {
+		f.mu.Unlock()
+		buf, err := r.line(e)
+		if err != nil {
+			return nil, 0, entry{}, err
+		}
+		blocks = f.format(e.off, buf, -1, f.sources)
 	}
-	blocks := f.format(e.off, buf, -1, f.sources)
 	if idx < 0 || idx >= len(blocks) {
 		return nil, 0, entry{}, ErrNoBlock
 	}

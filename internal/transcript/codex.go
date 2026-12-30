@@ -29,6 +29,18 @@ import (
 // response_item also carries Iridium updates and the pictures shown by scripts.
 var Codex Format = codexBlocks
 
+// ScriptImages groups pictures that a Codex script returned without a separate
+// tool result. It is not an additional call in the live agent's step count.
+const ScriptImages = "script_images"
+
+func scriptBlocks(off, t int64, images []api.Image) []api.Block {
+	id := fmt.Sprintf("script-images-%d", off)
+	return []api.Block{
+		{At: fmt.Sprintf("%d.0", off), Time: t, Kind: api.BlockKindTool, ID: id, Name: ScriptImages, Input: "{}"},
+		{At: fmt.Sprintf("%d.1", off), Time: t, Kind: api.BlockKindResult, ID: id, Images: images},
+	}
+}
+
 type codexLine struct {
 	Timestamp string `json:"timestamp"`
 	Type      string `json:"type"`
@@ -103,6 +115,11 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		blocks = append(blocks, b)
 	}
 	if l.Type == "response_item" {
+		// Index candidate outputs without copying their (potentially huge) pixels.
+		// Only the file reader can tell which pictures already belong to a tool.
+		if (l.Payload.Type == "custom_tool_call_output" || l.Payload.Type == "function_call_output") && bytes.Contains(raw, []byte(`"input_image"`)) {
+			return scriptBlocks(off, t, nil)
+		}
 		if l.Payload.Type == "message" && l.Payload.Role == "developer" {
 			var parts []struct {
 				Type string `json:"type"`
@@ -205,21 +222,15 @@ func codexBlocks(off int64, raw []byte, max int, sources Sources) []api.Block {
 		if len(it.Arguments) > 0 && string(it.Arguments) != "null" {
 			args = it.Arguments
 		}
-		out, isErr := "", false
-		var images []api.Image
-		if result := it.Result.wrapped(max < 0); result != nil {
-			out, isErr, images = result.text, result.failed || it.Result.IsError, result.images
-		} else if it.Result != nil {
-			out, isErr, images = joined(it.Result.Content), it.Result.IsError, pictures(it.Result.Content, max < 0)
-		}
-		if out == "" && len(it.Error) > 0 && string(it.Error) != "null" {
-			out = string(it.Error)
+		result := it.Result.read(max < 0)
+		if result.text == "" && len(it.Error) > 0 && string(it.Error) != "null" {
+			result.text = string(it.Error)
 		}
 		name := "mcp__" + it.Server + "__" + it.Tool
 		if n, ok := passthrough.ServerTool(it.Server, it.Tool); ok {
 			name = n
 		}
-		call(name, args, out, failed || isErr, images...)
+		call(name, args, result.text, failed || result.failed, result.images...)
 	case "ImageView":
 		// The picture is not on this line: the output of the script that viewed it has it
 		// (codexViews). Its type by its name, till it is read.
@@ -253,6 +264,18 @@ type codexWrapped struct {
 	failed bool
 	images []api.Image
 	prefix string
+}
+
+// Both the MCP step and the script output matcher must see the same pictures.
+func (r *codexResult) read(keep bool) *codexWrapped {
+	if r == nil {
+		return &codexWrapped{}
+	}
+	if result := r.wrapped(keep); result != nil {
+		result.failed = result.failed || r.IsError
+		return result
+	}
+	return &codexWrapped{text: joined(r.Content), failed: r.IsError, images: pictures(r.Content, keep)}
 }
 
 func (r *codexResult) wrapped(keep bool) *codexWrapped {
@@ -420,7 +443,7 @@ func codexImagePath(path string) string {
 // wait taking up a yielded script.
 type codexViews struct {
 	end       int64
-	open      map[string]string      // calls without their output: the cell each waits for ("" none)
+	open      map[string]codexOpen
 	running   map[string][]codexRead // running cells, including those with no views yet
 	last      string
 	pending   []codexRead
@@ -432,8 +455,14 @@ type codexViews struct {
 	lost bool
 }
 
+type codexOpen struct {
+	cell   string // the cell a wait resumes
+	script bool   // exec or wait
+}
+
 type codexRead struct {
-	prefix string // surviving base64 of a shortened MCP picture
+	inline []string // checksums of pictures already present on a complete MCP result
+	prefix string   // surviving base64 of a shortened MCP picture
 	off    int64
 	verify bool
 	path   string
@@ -443,21 +472,24 @@ type codexRead struct {
 // A script's output line, shared by its views until first read. Then each
 // matching view keeps just its picture's index and metadata, never its bytes.
 type codexShot struct {
-	at    int64
-	n     int
-	views []codexRead
-	index int
-	info  api.Image
+	pending bool // its output has not been matched yet
+	at      int64
+	n       int
+	views   []codexRead
+	index   int
+	info    api.Image
+	extra   []api.Image // script output previews, in display order
+	indices []int       // their original positions on the output line
 }
 
 // read reads the rollout on from c.end to size.
-func (c *codexViews) read(r io.ReaderAt, size int64) error {
+func (c *codexViews) read(r io.ReaderAt, size int64, outputs map[int64]int64) error {
 	if c.end >= size {
 		return nil
 	}
 	if c.shots == nil {
 		c.shots = map[int64]codexShot{}
-		c.open = map[string]string{}
+		c.open = map[string]codexOpen{}
 		c.running = map[string][]codexRead{}
 		c.viewCalls = map[string]string{}
 		c.byCall = map[string][]codexRead{}
@@ -469,23 +501,24 @@ func (c *codexViews) read(r io.ReaderAt, size int64) error {
 		if err != nil {
 			return err
 		}
-		// A shortened MCP result plus its event envelope can exceed headLine.
+		// Complete and shortened MCP pictures can both exceed headLine.
 		prefix := head[:min(len(head), 1024)]
 		if n > len(head) && bytes.Contains(prefix, []byte(`"type":"item_completed"`)) &&
-			bytes.Contains(prefix, []byte(`"type":"McpToolCall"`)) && bytes.Contains(head, []byte(`{\"content\":[`)) {
+			bytes.Contains(prefix, []byte(`"McpToolCall"`)) {
 			head = make([]byte, n)
 			if _, err := r.ReadAt(head, c.end); err != nil {
 				return err
 			}
 		}
-		c.step(codexStep(head, len(head) == n), c.end, n)
+		_, pictures := outputs[c.end]
+		c.step(codexStep(head, len(head) == n), c.end, n, pictures)
 		c.end += int64(n) + 1
 	}
 	return nil
 }
 
 // step takes in line l, at (n bytes long).
-func (c *codexViews) step(l codexStepLine, at int64, n int) {
+func (c *codexViews) step(l codexStepLine, at int64, n int, pictures bool) {
 	switch l.kind {
 	case codexLost:
 		for cell := range c.running {
@@ -502,15 +535,25 @@ func (c *codexViews) step(l codexStepLine, at int64, n int) {
 		c.pending, c.last, c.lost = nil, "", false
 	case codexCall:
 		c.pending = nil // another call began before the output
-		c.open[l.call], c.last = l.cell, l.call
+		c.open[l.call], c.last = codexOpen{cell: l.cell, script: l.exec || l.cell != ""}, l.call
 		if l.view {
 			c.viewCalls[l.call] = l.path
 		}
 	case codexView:
 		v := codexRead{off: at, path: l.path, time: l.time, prefix: l.prefix}
+		if l.inline != nil {
+			for _, img := range l.inline.images {
+				if sum := imageSum(img); sum != "" {
+					v.inline = append(v.inline, sum)
+				}
+			}
+			if len(v.inline) == 0 {
+				return
+			}
+		}
 		if callID := c.matchViewCall(l); callID != "" {
 			if out, ok := c.outByCall[callID]; ok {
-				out.views = []codexRead{v}
+				out.views, out.pending = []codexRead{v}, true
 				c.shots[at] = out
 				delete(c.outByCall, callID)
 				delete(c.viewCalls, callID)
@@ -526,44 +569,50 @@ func (c *codexViews) step(l codexStepLine, at int64, n int) {
 			}
 			return
 		}
-		waits, open := c.open[c.last]
+		call, open := c.open[c.last]
 		if c.lost || !open || len(c.open) != 1 {
 			c.pending, c.last = nil, ""
 			return
 		}
 		// With another cell running, only a checksum or MCP prefix
 		// can identify this view in the foreground call's output.
-		_, running := c.running[waits]
-		alone := waits == "" && len(c.running) == 0 || running && len(c.running) == 1
+		_, running := c.running[call.cell]
+		alone := call.cell == "" && len(c.running) == 0 || running && len(c.running) == 1
 		v.verify = !alone
 		c.pending = append(c.pending, v)
 	case codexOutput:
-		if views := c.byCall[l.call]; len(views) > 0 {
-			for _, v := range views {
-				c.shots[v.off] = codexShot{at: at, n: n, views: views}
-			}
+		views := c.byCall[l.call]
+		if len(views) > 0 {
 			delete(c.byCall, l.call)
 			delete(c.viewCalls, l.call)
 		} else if _, isView := c.viewCalls[l.call]; isView {
 			c.outByCall[l.call] = codexShot{at: at, n: n}
 		}
-		waits := c.open[l.call]
+		call := c.open[l.call]
 		delete(c.open, l.call)
-		var views []codexRead
 		if l.call == c.last {
-			views, c.pending = c.pending, nil
+			views, c.pending = append(views, c.pending...), nil
 		}
-		if l.yielded != "" {
+		if call.cell != "" {
+			views = append(c.running[call.cell], views...)
+			delete(c.running, call.cell)
+		}
+		if l.yielded != "" && !pictures {
 			// A script can yield again before showing any of its pictures.
-			c.running[l.yielded] = append(c.running[l.yielded], views...)
+			c.running[l.yielded] = views
 			return
 		}
-		if waits != "" {
-			views = append(c.running[waits], views...)
-			delete(c.running, waits)
+		if l.yielded != "" {
+			c.running[l.yielded] = nil
+		}
+		s := codexShot{at: at, n: n, views: views, pending: true}
+		if call.script && pictures {
+			c.shots[at] = s
 		}
 		for _, v := range views {
-			c.shots[v.off] = codexShot{at: at, n: n, views: views}
+			if len(v.inline) == 0 {
+				c.shots[v.off] = s
+			}
 		}
 	}
 }
@@ -595,17 +644,19 @@ func (c *codexViews) matchViewCall(l codexStepLine) string {
 	return ""
 }
 
-// codexWhere locates the picture shown for a view. f.mu is held.
+// codexWhere locates a view's picture or the unclaimed images in a
+// script output. Each output is matched only once, whichever page opens first.
+// f.mu is held.
 func (f *File) codexWhere(r io.ReaderAt, e entry) (codexShot, error) {
 	if f.views == nil {
 		f.views = &codexViews{}
 	}
 	c := f.views
-	if err := c.read(r, f.size); err != nil {
+	if err := c.read(r, f.size, f.outputs); err != nil {
 		return codexShot{}, err
 	}
 	s, ok := c.shots[e.off]
-	if ok && len(s.views) > 0 {
+	if ok && s.pending {
 		if err := c.match(r, s, f.uploadSum); err != nil {
 			return codexShot{}, err
 		}
@@ -628,18 +679,33 @@ func (f *File) codexWhere(r io.ReaderAt, e entry) (codexShot, error) {
 	return codexShot{}, ErrNoImage
 }
 
+func imageSum(img api.Image) string {
+	h := sha256.New()
+	if _, err := io.Copy(h, base64.NewDecoder(base64.StdEncoding, strings.NewReader(img.Data))); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // Match uploads by SHA-256 and shortened MCP pictures by their surviving
 // base64. Only ordinary unverified views can fall back to positional order.
 func (c *codexViews) match(r io.ReaderAt, s codexShot, uploadSum func(string, int64) string) error {
 	ambiguousCell := slices.ContainsFunc(s.views, func(v codexRead) bool { return v.verify })
 	bySum := make(map[string][]int64)
+	inline := make(map[string]int)
 	var prefixes, leftViews []codexRead
 	for _, v := range s.views {
+		if len(v.inline) > 0 {
+			for _, sum := range v.inline {
+				inline[sum]++
+			}
+			continue
+		}
 		if v.prefix != "" {
 			prefixes = append(prefixes, v)
 			continue
 		}
-		if uploadSum != nil && (len(s.views) > 1 || ambiguousCell) {
+		if uploadSum != nil {
 			if sum := uploadSum(v.path, v.time); sum != "" {
 				bySum[sum] = append(bySum[sum], v.off)
 				continue
@@ -647,14 +713,10 @@ func (c *codexViews) match(r io.ReaderAt, s codexShot, uploadSum func(string, in
 		}
 		leftViews = append(leftViews, v)
 	}
-	var images []api.Image
-	keep := len(bySum) > 0 || len(prefixes) > 0
-	if !ambiguousCell || keep {
-		var err error
-		images, err = s.pictures(r, keep)
-		if err != nil {
-			return err
-		}
+	keep := len(bySum) > 0 || len(prefixes) > 0 || len(inline) > 0
+	images, err := s.pictures(r, keep)
+	if err != nil {
+		return err
 	}
 	for _, v := range s.views {
 		delete(c.shots, v.off)
@@ -665,14 +727,15 @@ func (c *codexViews) match(r io.ReaderAt, s codexShot, uploadSum func(string, in
 		img := images[i]
 		c.shots[off] = codexShot{at: s.at, n: s.n, index: i, info: api.Image{Mime: img.Mime, W: img.W, H: img.H, Later: true}}
 	}
-	if len(bySum) > 0 {
+	if len(bySum) > 0 || len(inline) > 0 {
 		for i, img := range images {
-			h := sha256.New()
-			if _, err := io.Copy(h, base64.NewDecoder(base64.StdEncoding, strings.NewReader(img.Data))); err != nil {
-				continue
-			}
-			for _, off := range bySum[hex.EncodeToString(h.Sum(nil))] {
-				bind(off, i)
+			sum := imageSum(img)
+			if inline[sum] > 0 {
+				inline[sum]--
+				matched[i] = true
+			} else if offsets := bySum[sum]; len(offsets) > 0 {
+				bind(offsets[0], i)
+				bySum[sum] = offsets[1:]
 			}
 		}
 	}
@@ -704,7 +767,35 @@ func (c *codexViews) match(r io.ReaderAt, s codexShot, uploadSum func(string, in
 			}
 		}
 	}
+	if _, script := c.shots[s.at]; script {
+		// Do not retain the pixels. A later image request maps the compact
+		// preview number back to its original index in this output.
+		out := codexShot{at: s.at, n: s.n}
+		for i, img := range images {
+			if !matched[i] {
+				img.Data = ""
+				out.extra = append(out.extra, img)
+				out.indices = append(out.indices, i)
+			}
+		}
+		c.shots[s.at] = out
+	}
 	return nil
+}
+
+// Read the same output positions the page lists, with their original pixels.
+func (s codexShot) fullScriptBlocks(r io.ReaderAt, t int64) ([]api.Block, error) {
+	images, err := s.pictures(r, true)
+	if err != nil {
+		return nil, err
+	}
+	for i, index := range s.indices {
+		if index >= len(images) {
+			return nil, ErrNoImage
+		}
+		images[i] = images[index]
+	}
+	return scriptBlocks(s.at, t, images[:len(s.indices)]), nil
 }
 
 func (s codexShot) pictures(r io.ReaderAt, keep bool) ([]api.Image, error) {
@@ -728,8 +819,10 @@ const (
 // codexStepLine is a rollout line as codexViews reads it.
 type codexStepLine struct {
 	kind   int
-	call   string // a call's, output's, or ImageView's id
-	view   bool   // codexCall for direct view_image tool
+	call   string        // a call's, output's, or ImageView's id
+	view   bool          // codexCall for direct view_image tool
+	exec   bool          // a script call
+	inline *codexWrapped // a complete MCP result
 	prefix string
 	// cell: the script cell a wait call takes up; yielded: the cell an output says goes on.
 	cell, yielded string
@@ -778,8 +871,12 @@ func codexStep(line []byte, whole bool) codexStepLine {
 	p := l.Payload
 	switch {
 	case l.Type == "event_msg" && p.Type == "item_completed" && p.Item.Type == "McpToolCall":
-		if result := p.Item.Result.wrapped(false); result != nil && result.prefix != "" {
+		result := p.Item.Result.read(true)
+		if result.prefix != "" {
 			return codexStepLine{kind: codexView, call: p.Item.ID, prefix: result.prefix}
+		}
+		if len(result.images) > 0 {
+			return codexStepLine{kind: codexView, call: p.Item.ID, inline: result}
 		}
 	case l.Type == "event_msg" && p.Type == "item_completed" && p.Item.Type == "ImageView":
 		return codexStepLine{kind: codexView, call: p.Item.ID, path: codexImagePath(p.Item.Path), time: codexTime(l.Timestamp)}
@@ -788,6 +885,8 @@ func codexStep(line []byte, whole bool) codexStepLine {
 	case l.Type == "response_item" && (p.Type == "custom_tool_call" || p.Type == "function_call"):
 		c := codexStepLine{kind: codexCall, call: p.CallID}
 		switch p.Name {
+		case "exec":
+			c.exec = true
 		case "wait":
 			var a struct {
 				Cell json.RawMessage `json:"cell_id"`
@@ -834,7 +933,9 @@ func codexHead(head []byte, m [][]byte) codexStepLine {
 	if kind == "custom_tool_call" || kind == "function_call" {
 		c := codexStepLine{kind: codexCall, call: string(id[1])}
 		prefix := head[:min(len(head), 1024)]
-		if bytes.Contains(prefix, []byte(`"name":"wait"`)) {
+		if bytes.Contains(prefix, []byte(`"name":"exec"`)) {
+			c.exec = true
+		} else if bytes.Contains(prefix, []byte(`"name":"wait"`)) {
 			if a := waitCell.FindSubmatch(head); a != nil {
 				c.cell = string(a[1])
 			}

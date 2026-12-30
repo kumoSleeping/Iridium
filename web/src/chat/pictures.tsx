@@ -42,30 +42,34 @@ function shownURL(session: string, at: string, n: number, p: Picture, tile: bool
   return api.imageURL(session, at, n, p.w && p.h && box ? sideFor(p.w, p.h, box.w, box.h, !tile) : undefined);
 }
 
+/** A fold can span several results. Keep each picture's own result address
+ *  and index for previews and downloads, independently of its gallery number. */
+export function PictureGrid({ session, steps }: { session: string; steps: Step[] }) {
+  const images = steps.flatMap((s) => s.result?.images?.map((p, n) => ({ s, p, n })) ?? []);
+  const shots = images.map(({ s, p, n }, i) => {
+    const at = s.result!.at;
+    const full = api.imageURL(session, at, n);
+    const name = (images.length > 1 ? `${i + 1}-` : "") + pictureName(s, p.mime, n);
+    return { full, under: shownURL(session, at, n, p, true), name, w: p.w, h: p.h };
+  });
+  return (
+    <Gallery shots={() => shots}>
+      <div className="mt-1 mb-1.5 ml-1.75 min-w-0 pl-3 shadow-[inset_1px_0_0_var(--edge)]">
+        <div className={cn("grid w-full min-w-0 gap-2.5", images.length > 1 ? "max-w-150 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]" : "max-w-130 grid-cols-1")}>
+          {shots.map(({ full, under, name }, n) => (
+            <One key={full} url={under} full={full} p={images[n]!.p} name={name} tile={images.length > 1 ? n + 1 : 0} />
+          ))}
+        </div>
+      </div>
+    </Gallery>
+  );
+}
+
 /** The pictures of step s's result. */
 export function Pictures({ session, s }: { session: string; s: Step }) {
   const r = s.result!;
   const images = r.images ?? [];
-  if (hasScript(s.name) || (kindOf(s.name) === "image" && images.length > 1)) {
-    // Keep the output order. This gallery belongs to one call, not to
-    // the surrounding conversation's message attachments.
-    const shots = images.map((p, n) => {
-      const full = api.imageURL(session, r.at, n);
-      const name = (images.length > 1 ? `${n + 1}-` : "") + pictureName(s, p.mime, n);
-      return { full, under: shownURL(session, r.at, n, p, true), name, w: p.w, h: p.h };
-    });
-    return (
-      <Gallery shots={() => shots}>
-        <div className="mt-1 mb-1.5 ml-1.75 min-w-0 pl-3 shadow-[inset_1px_0_0_var(--edge)]">
-          <div className={cn("grid w-full min-w-0 gap-2.5", images.length > 1 ? "max-w-150 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]" : "max-w-130 grid-cols-1")}>
-            {shots.map(({ full, under, name }, n) => (
-              <One key={full} url={under} full={full} p={images[n]!} name={name} tile={images.length > 1 ? n + 1 : 0} />
-            ))}
-          </div>
-        </div>
-      </Gallery>
-    );
-  }
+  if (hasScript(s.name) || (kindOf(s.name) === "image" && images.length > 1)) return <PictureGrid session={session} steps={[s]} />;
   return (
     <div className="mt-0.5 mb-1.5 ml-1.75 flex min-w-0 flex-col items-start gap-2 pl-3 shadow-[inset_1px_0_0_var(--edge)]">
       {images.map((p, n) => (

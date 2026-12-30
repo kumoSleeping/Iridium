@@ -27,9 +27,9 @@ import type { AwayPlace } from "./awayof";
 import type { Did, Work } from "./channel/lib";
 import { rememberedWorkRows, rememberWorkRows } from "./channel/rowheights";
 import { cmdOfCall, isShell, type Cmd } from "./cmd";
-import { bgLaunch, diffSum, foldLine, hasScript, isImageRead, kindOf, runCmds, toolLabel, type Step } from "./fold";
+import { bgLaunch, diffSum, foldSummary, SCRIPT_IMAGES, hasScript, isImageRead, kindOf, runCmds, toolLabel, type Step } from "./fold";
 import { StopKey } from "./live";
-import { Pictures, PictureToggle } from "./pictures";
+import { PictureGrid, Pictures, PictureToggle } from "./pictures";
 import { DiffStat, KindIcon, lasted, overIt, overRow, ROW, STEP_POP, STEP_POP_MAX, StepCard, StepLine, ThinkingLine, tok, took, tookOf, type Over } from "./said";
 export { overRow, STEP_POP, type Over };
 import { allStepsOf, readSteps, spanBlocks, spanBrief, spanSub, spanWhole, stepsOf } from "./spans";
@@ -260,7 +260,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
     if (!running && all && (whole || all.length > 0)) rememberWorkRows(channel, key, all.length);
   }, [channel, key, running, whole, all?.length]);
   const rememberedRows = !whole && !unread ? rememberedWorkRows(channel, key) : undefined;
-  const runs = useMemo(() => (all ? foldLine(all) : []), [all]);
+  const { steps: grouped, runs, pictures } = useMemo(() => foldSummary(all ?? []), [all]);
   // Its thinking after its first step, held till the record has it (otae-c, 2026-12-07: the key
   // went as a stretch ended and came back a moment later, read from the record, a jerk): each
   // stretch counted once a step follows it (one ended by writing is the next message's thinking:
@@ -292,7 +292,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   const bgShells = useMemo(() => (all ?? []).filter((s) => s.kind === "tool" && bgLaunch(s) === "shell").length, [all]);
   // One step done: the step itself on the line, pressed its card; nothing to fold (kumo, 2026-11-25).
   // Running too: its first step is taken for its only one till a second comes, then its sorts' icons (kumo, 2026-11-25).
-  const one = !thinksOn && !pending && all?.length === 1 && (!work || steps <= 1) ? all[0] : undefined;
+  const one = !pictures.length && !thinksOn && !pending && all?.length === 1 && (!work || steps <= 1) ? all[0] : undefined;
   const oneWithImages = opens && one && hasScript(one.name) && one.result?.images?.length ? one : undefined;
   const [previewAt, setPreviewAt] = useState<string | null>(null);
   // A press anywhere outside the open card puts it away; when that press lands on the button that
@@ -412,9 +412,13 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
     if (!open || stays) setOnly(to);
     if (!stays) setOpen(channel, key, !open);
   };
+  const summaryKey = (o: Only) => cn("flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm outline-none hover:text-ink-2 focus-visible:text-ink-2 pointer-coarse:h-9", open && sameOnly(o, only) && "text-ink");
+  const pictureCount = runs.find((r) => r.name === SCRIPT_IMAGES)?.n ?? 0;
+  const gallery = only?.name === SCRIPT_IMAGES;
+  const listSteps = !only ? all : gallery ? pictures : grouped;
   // A single match opens its card at the summary key without changing the fold.
   const groupKey = (o: Only, count: number) => {
-    const step = opens && count === 1 && all?.find((s) => isOnly(s, o));
+    const step = opens && count === 1 && grouped.find((s) => isOnly(s, o));
     return step ? stepKey(step, true) : { "aria-pressed": open && sameOnly(o, only), onClick: () => toggle(o) };
   };
   // While closing the steps are inert. A second press at the original
@@ -496,18 +500,18 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
         {/* What was done, by its sorts, as before (kumo, 2026-11-24): each pressed opens its own
             steps alone. */}
         {!one && runs.length > 0 && all && (
-          <span className="g-fade flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">
+          <span className={cn("g-fade flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap", !pictureCount && "flex-1")}>
             {keys.map((r) => {
-              const groups = r.name ? runCmds(all, r.name) : [{ cmd: undefined, image: undefined, n: r.n, failed: false }];
+              if (r.name === SCRIPT_IMAGES) return null;
+              const groups = r.name ? runCmds(grouped, r.name) : [{ cmd: undefined, image: undefined, n: r.n, failed: false }];
               const apart = groups.length > 1 || isShell(r.name);
-              const key = (o: Only) => cn("flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm outline-none hover:text-ink-2 focus-visible:text-ink-2 pointer-coarse:h-9", open && sameOnly(o, only) && "text-ink");
               if (apart)
                 return (
                   <span key={r.name} className="flex shrink-0 items-center gap-1.5">
                     {groups.map((g, j) => {
                       const o: Only = { name: r.name, sorted: true, ...(g.cmd ? { cmd: g.cmd } : {}), ...(g.image ? { image: true } : {}), ...(g.failed ? { failed: true } : {}) };
                       return (
-                        <button key={j} type="button" {...groupKey(o, g.n)} className={key(o)}>
+                        <button key={j} type="button" {...groupKey(o, g.n)} className={summaryKey(o)}>
                           <KindIcon kind={g.image ? "image" : kindOf(r.name)} cmd={g.cmd} shell={isShell(r.name)} failed={g.failed} />
                           {g.n > 1 && <span className={cn("text-xs tabular-nums", g.failed && "text-err")}>×{g.n}</span>}
                         </button>
@@ -516,9 +520,9 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
                   </span>
                 );
               const o: Only = { name: r.name };
-              if (!r.name && thinksOn) return <ThinkingKey key="think" pressed={open && sameOnly(o, only)} className={key(o)} onPress={() => toggle(o)} />;
+              if (!r.name && thinksOn) return <ThinkingKey key="think" pressed={open && sameOnly(o, only)} className={summaryKey(o)} onPress={() => toggle(o)} />;
               return (
-                <button key={r.name} type="button" {...groupKey(o, r.n)} className={cn(key(o), "gap-1.5")}>
+                <button key={r.name} type="button" {...groupKey(o, r.n)} className={cn(summaryKey(o), "gap-1.5")}>
                   <KindIcon kind={r.name ? (groups[0]?.image ? "image" : kindOf(r.name)) : "thinking"} cmd={groups[0]?.cmd} failed={groups[0]?.failed} />
                   <span className="text-ink-2">{toolLabel(r.name) || t("msg.thinking")}</span>
                   {r.n > 1 && <span className="text-xs tabular-nums">×{r.n}</span>}
@@ -527,6 +531,14 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
             })}
             {diff && <DiffStat d={diff} />}
           </span>
+        )}
+        {/* Keep the image key reachable even when the tool names overflow on a phone. */}
+        {pictureCount > 0 && (
+          <button type="button" aria-expanded={open && gallery} aria-label={`${t(open && gallery ? "msg.hidePictures" : "msg.showPictures")} (${pictureCount})`}
+            onClick={() => toggle({ name: SCRIPT_IMAGES })} className={summaryKey({ name: SCRIPT_IMAGES })}>
+            <KindIcon kind="image" />
+            <span className="text-xs tabular-nums">×{pictureCount}</span>
+          </button>
         )}
         {!running && !!work?.agents && <span className="shrink-0 text-xs tabular-nums">{t("work.agents", { n: work.agents })}</span>}
         {!running && !one && bgShells > 0 && <span className="shrink-0 text-xs tabular-nums">{t("work.bgShell")}{bgShells > 1 && ` ×${bgShells}`}</span>}
@@ -538,7 +550,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
         {running && may && can.stop && <StopKey session={session} esc={esc} />}
       </div>
       {oneWithImages && previewAt === oneWithImages.at && <Pictures session={session} s={oneWithImages} />}
-      {opens && <StepList reveal={reveal} session={session} cwd={cwd} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} reserve={!whole && !unread ? Math.max(work?.steps ?? 0, rememberedRows ?? 0) : 0} card={card} setCard={setCard} stepKey={stepKey} warm={load} shut={() => toggle()} />}
+      {opens && <StepList reveal={reveal} session={session} cwd={cwd} steps={listSteps} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} reserve={!whole && !unread ? Math.max(work?.steps ?? 0, rememberedRows ?? 0) : 0} card={card} setCard={setCard} stepKey={stepKey} warm={load} shut={() => toggle()} />}
     </div>
   );
 }
@@ -770,7 +782,8 @@ function useStepReveal(ref: RefObject<HTMLDivElement | null>, open: boolean) {
 /** The steps under a line, opened in place: a row each, all of them, none scrolled in the list
  *  itself. A row pressed: its card out of the row; pressed again, or a press elsewhere, puts it away. */
 function StepList({ reveal, session, cwd, steps, live, held, only, open, reserve, card, setCard, stepKey, warm, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; cwd?: string; steps?: Step[]; live?: string; held?: string; only: Only | null; open: boolean; reserve: number; card: Card | null; setCard: (c: Card | null) => void; stepKey: (step: Step) => ButtonHTMLAttributes<HTMLButtonElement>; warm?: (step: Step) => Promise<unknown>; shut: () => void }) {
-  const list = useMemo(() => (only ? steps?.filter((s) => isOnly(s, only)) : steps) ?? [], [steps, only]);
+  const gallery = only?.name === SCRIPT_IMAGES;
+  const list = useMemo(() => gallery ? [] : (only ? steps?.filter((s) => isOnly(s, only)) : steps) ?? [], [steps, only, gallery]);
   // Reserve a remembered size only until summaries arrive. The advertised
   // count may include calls omitted from the displayable record.
   const missing = !only && steps === undefined ? reserve : 0;
@@ -870,7 +883,7 @@ function StepList({ reveal, session, cwd, steps, live, held, only, open, reserve
         <div className="min-w-0 shrink-0">
           {mounted && (
             <div ref={body} className="ml-0.75 flex min-w-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
-              {rows}
+              {gallery && steps ? <PictureGrid session={session} steps={steps} /> : rows}
               {/* What it thinks now, after its steps: the last of it, whole, as it goes. */}
               {/* Its thinking now, or just done and not yet in the record (held): its last words. */}
               {(live ?? held) !== undefined && (!only || only.name === "") && (

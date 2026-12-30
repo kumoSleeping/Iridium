@@ -20,9 +20,8 @@ import { recordID, who } from "../who";
 import { listFromDevice, nodeRowsFromDevice } from "./first";
 import { asked, db, done, drop, entries, getConf } from "./store";
 
-/** The copy's format: one that is not this is dropped whole (5: minimal brief step spans kept
- *  with each channel's copy so reload draws tool rows from cache without storing heavy outputs). */
-export const FORMAT = 5;
+/** Earlier copies mark transcript spans complete without Codex script pictures. */
+export const FORMAT = 6;
 /** As much of the record as its newest page (internal/transcript PageMessages, PageBlocks). */
 const PAGE_MESSAGES = 20;
 const PAGE_BLOCKS = 200;
