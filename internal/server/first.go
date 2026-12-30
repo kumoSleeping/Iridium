@@ -399,13 +399,37 @@ func parentAt(at string) string {
 	return at
 }
 
+// hasUnpairedSpanTool reports whether any tool call in [from, to) still lacks a paired result.
+func hasUnpairedSpanTool(blocks []api.Block, from, to int64) bool {
+	results := map[string]bool{}
+	for _, b := range blocks {
+		if b.Kind == api.BlockKindResult && b.ID != "" && line(b.At) >= from {
+			results[b.ID] = true
+		}
+	}
+	for _, b := range blocks {
+		if b.Kind != api.BlockKindTool {
+			continue
+		}
+		l := line(b.At)
+		if l < from || (to > 0 && l >= to) {
+			continue
+		}
+		if b.Result == nil && (b.ID == "" || !results[b.ID]) {
+			return true
+		}
+	}
+	return false
+}
+
 func briefSpan(blocks []api.Block, block string, from *int64, to int64, steps int) []api.Block {
 	var picked []api.Block
 	if from != nil && *from >= 0 {
-		// Pair separate result blocks in the same window so error/timing stay attached.
+		// Pair separate result blocks (including results landing on the page right after to, e.g.
+		// an old sliced span or a tool running across a user steer) onto calls inside [from, to).
 		res := map[string]api.Block{}
 		for _, b := range blocks {
-			if b.Kind == api.BlockKindResult && b.ID != "" && line(b.At) >= *from && (to == 0 || line(b.At) < to) {
+			if b.Kind == api.BlockKindResult && b.ID != "" && line(b.At) >= *from {
 				res[b.ID] = b
 			}
 		}
@@ -537,18 +561,23 @@ func firstWorks(self string, ask func(method, path string, body any) (json.RawMe
 				return -1
 			}
 			slices.SortStableFunc(idxs, func(i, j int) int { return cmp.Compare(start(i), start(j)) })
-			fetch := func(dir string, at int64) (api.MessagePage, bool) {
+			type fetchedPage struct {
+				api.MessagePage
+				hasNext bool
+			}
+			fetch := func(dir string, at int64) (fetchedPage, bool) {
 				body := map[string]any{"channel_id": sess, "next": strconv.FormatInt(at, 10), "direction": dir, "_data": map[string]bool{"brief": true}}
 				var p struct {
+					Next string          `json:"next"`
 					Page api.MessagePage `json:"_data"`
 				}
 				raw, code := ask("POST", "/v1/internal/block.list", body)
 				if code != http.StatusOK || json.Unmarshal(raw, &p) != nil || !p.Page.Brief {
-					return api.MessagePage{}, false
+					return fetchedPage{}, false
 				}
-				return p.Page, true
+				return fetchedPage{MessagePage: p.Page, hasNext: p.Next != ""}, true
 			}
-			var pages []api.MessagePage
+			var pages []fetchedPage
 		requests:
 			for _, idx := range idxs {
 				w := want[idx]
@@ -568,8 +597,9 @@ func firstWorks(self string, ask func(method, path string, body any) (json.RawMe
 					calls := 0
 					lastParent := ""
 					more := false
+					hasNext := false
 					for hop := 0; hop < 4; hop++ {
-						var page api.MessagePage
+						var page fetchedPage
 						if hop < len(pages) {
 							page = pages[hop]
 						} else {
@@ -580,6 +610,7 @@ func firstWorks(self string, ask func(method, path string, body any) (json.RawMe
 							}
 							if page.End <= cur {
 								more = false
+								hasNext = false
 								break
 							}
 							pages = append(pages, page)
@@ -587,6 +618,7 @@ func firstWorks(self string, ask func(method, path string, body any) (json.RawMe
 						collected = append(collected, page.Blocks...)
 						cur = page.End
 						more = page.More
+						hasNext = page.hasNext
 						if w.to > 0 && cur >= w.to {
 							break
 						}
@@ -606,6 +638,26 @@ func firstWorks(self string, ask func(method, path string, body any) (json.RawMe
 					}
 					if w.to > 0 && cur < w.to && more {
 						to = cur
+					} else if w.to > 0 && cur >= w.to && hasNext && hasUnpairedSpanTool(collected, *w.from, w.to) {
+						// Look ahead at most 1 extra page past to so a cross-page result (such as an
+						// older sliced span or mid-tool user steer) still pairs with its call.
+						var nextPage fetchedPage
+						have := false
+						for _, cached := range pages {
+							if cached.Start == cur || (cached.Start < cur && cached.End > cur) {
+								nextPage, have = cached, true
+								break
+							}
+						}
+						if !have {
+							if p, ok := fetch("after", cur); ok && p.End > cur {
+								pages = append(pages, p)
+								nextPage, have = p, true
+							}
+						}
+						if have {
+							collected = append(collected, nextPage.Blocks...)
+						}
 					}
 				}
 				bs := briefSpan(collected, w.block, w.from, w.to, w.steps)

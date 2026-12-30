@@ -444,3 +444,33 @@ func TestChannelWorkCrossLink(t *testing.T) {
 	a.want(400, "web", "GET", "/v1/internal/channels/"+ch+"/work?before=1&after=2", nil, nil)
 	a.want(400, "web", "GET", "/v1/internal/channels/"+ch+"/work?limit=0", nil, nil)
 }
+
+// Old sliced spans (e.g. a tool at < to on page 1 whose image result sits on page 2 at >= to)
+// still pair their result via a bounded 1-page lookahead without leaking later tools.
+func TestFirstWorksPairsCrossPageResult(t *testing.T) {
+	log := &firstPage{Data: []json.RawMessage{
+		json.RawMessage(`{"user":{"id":"home/agent:a"},"content":"<iridium:work steps=\"1\" from=\"0\" to=\"10\"/>"}`),
+	}}
+	calls := 0
+	ask := func(_, path string, body any) (json.RawMessage, int) {
+		calls++
+		m, _ := body.(map[string]any)
+		switch m["next"] {
+		case "0":
+			return json.RawMessage(`{"next":"10","_data":{"brief":true,"start":0,"end":10,"more":false,"blocks":[{"kind":"tool","at":"8.0","id":"t1","name":"read","input":"{\"file_path\":\"/tmp/a.png\"}"}]}}`), 200
+		case "10":
+			return json.RawMessage(`{"_data":{"brief":true,"start":10,"end":20,"more":true,"blocks":[{"kind":"result","at":"12.0","id":"t1","images":[{"mime":"image/png","w":1325,"h":945}]},{"kind":"tool","at":"14.0","id":"t2","name":"bash","input":"{\"command\":\"ls\"}"}]}}`), 200
+		default:
+			t.Fatalf("unexpected block.list next=%v", m["next"])
+			return nil, 400
+		}
+	}
+	work := firstWorks("home", ask, log, "", 0)
+	if calls != 2 || len(work) != 1 || len(work[0].Blocks) != 1 {
+		t.Fatalf("calls=%d work=%+v", calls, work)
+	}
+	b := work[0].Blocks[0]
+	if b.ID != "t1" || b.Result == nil || b.Result.At != "12.0" || len(b.Result.Images) != 1 || b.Result.Images[0].W != 1325 {
+		t.Fatalf("paired block = %+v, want image result at 12.0", b)
+	}
+}

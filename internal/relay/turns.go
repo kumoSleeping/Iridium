@@ -157,13 +157,17 @@ func (r *Relay) routeOf(id, turn string) string {
 
 // stretch is m, words session's agent says in its turn where it was called,
 // with the stretch of its record that led to them (channel.Data.From, To): from where it was
-// called, or last spoke there, to its record's end now. Its calls there have it spoke.
-func (r *Relay) stretch(m channel.Message, turn string) channel.Message {
+// called, or last spoke there, to to (the assistant block's After offset when known, else the
+// record's end now). Its calls there have it spoke at the same offset so restart recovery keeps
+// m.D.To == call.Line and reads strictly past this message.
+func (r *Relay) stretch(m channel.Message, turn string, to int64) channel.Message {
 	id, ok := r.sessionOf(m.Author)
 	if !ok || m.Kind != channel.KindSaid || m.D.Sent {
 		return m
 	}
-	to := r.endOf(id)
+	if to <= 0 {
+		to = r.endOf(id)
+	}
 	from := r.route.Spoke(id, turn, m.Channel, to)
 	if got, ok := r.log.Revise(m.Channel, m.Seq, nil, func(d *channel.Data) { d.From, d.To = from, to }); ok {
 		return got

@@ -170,3 +170,155 @@ test("merging batch and row step reads keeps the result in either arrival order"
     { id: "t11", error: true, images: ["shot.png"] },
   ]);
 });
+
+// Paired bounded-sealing tests:
+// 1. Mid-tool user steer: reaching EOF while sessionActive is true must NOT seal early; once the
+//    result lands on a later read it pairs onto the tool and seals.
+// 2. Permanently result-less tool: once the session is inactive (or 1 lookahead page past to is
+//    checked), the span seals and subsequent readSteps calls issue 0 requests.
+test("mid-tool steer waits while session is active and pairs late result, while permanently result-less calls seal with 0 later requests", async () => {
+  const img = { mime: "image/png", w: 2560, h: 6509 };
+  const readCall: Block = { at: "10.0", kind: "tool", id: "c1", name: "read", input: '{"file_path":"/tmp/a.png"}' };
+  const lateRes: Block = { at: "22.0", kind: "result", id: "c1", text: "", images: [img] };
+
+  const spy = vi.spyOn(api, "messages")
+    // First read when user steers at to=20: EOF reached while tool is still in flight.
+    .mockResolvedValueOnce({ blocks: [readCall], start: 0, end: 20, more: false, brief: true })
+    // Second read after session end grows: late result at 22.0 (>= to=20) arrives.
+    .mockResolvedValueOnce({ blocks: [lateRes], start: 20, end: 25, more: false, brief: true });
+
+  await readSteps("s-steer", 0, 20, undefined, { urgent: true, sessionActive: true });
+  expect(spanWhole("s-steer", 0, 20)).toBe(false);
+  expect(stepsOf(spanBlocks("s-steer", 0) ?? [], false)[0]?.result).toBeUndefined();
+
+  await readSteps("s-steer", 0, 20, undefined, { urgent: true, sessionActive: true });
+  expect(spanWhole("s-steer", 0, 20)).toBe(true);
+  expect(stepsOf(spanBlocks("s-steer", 0) ?? [], false)[0]?.result?.images).toEqual([img]);
+  expect(spy).toHaveBeenCalledTimes(2);
+
+  // Permanently result-less tool call seals once turn is inactive, and later opens make 0 requests.
+  spy.mockClear();
+  const orphan: Block = { at: "10.0", kind: "tool", id: "orphan1", name: "bash", input: '{"command":"sleep 99"}' };
+  const orphanSpy = vi.spyOn(api, "messages")
+    .mockResolvedValueOnce({ blocks: [orphan], start: 0, end: 20, more: false, brief: true });
+  await readSteps("s-orphan", 0, 20, undefined, { urgent: true, sessionActive: false });
+  expect(spanWhole("s-orphan", 0, 20)).toBe(true);
+  expect(orphanSpy).toHaveBeenCalledTimes(1);
+
+  await readSteps("s-orphan", 0, 20, undefined, { urgent: true, sessionActive: false });
+  expect(orphanSpy).toHaveBeenCalledTimes(1);
+});
+
+// Old sliced span split across pages: tool < to on page 1 (next present), image result >= to on page 2.
+test("readSteps looks ahead at most 1 page past to for cross-page result images without leaking later tools", async () => {
+  const img = { mime: "image/png", w: 1325, h: 945 };
+  const spy = vi.spyOn(api, "messages")
+    .mockResolvedValueOnce({
+      blocks: [{ at: "8.0", kind: "tool", id: "t1", name: "read", input: '{"file_path":"/tmp/old.png"}' }],
+      start: 0,
+      end: 10,
+      more: false,
+      brief: true,
+      next: "10",
+    })
+    .mockResolvedValueOnce({
+      blocks: [
+        { at: "12.0", kind: "result", id: "t1", text: "", images: [img] },
+        { at: "14.0", kind: "tool", id: "t2", name: "bash", input: '{"command":"echo later"}' },
+      ],
+      start: 10,
+      end: 20,
+      more: true,
+      brief: true,
+    });
+
+  await readSteps("s-old", 0, 10, undefined, { urgent: true, sessionActive: false });
+  expect(spy).toHaveBeenCalledTimes(2);
+  expect(spanWhole("s-old", 0, 10)).toBe(true);
+  const steps = stepsOf(spanBlocks("s-old", 0) ?? [], false);
+  expect(steps.map((s) => s.id)).toEqual(["t1"]);
+  expect(steps[0]?.result?.at).toBe("12.0");
+  expect(steps[0]?.result?.images).toEqual([img]);
+});
+
+test("incremental growth past to seals after 1 cumulative page (200 blocks) even while session stays active", async () => {
+  const orphan: Block = { at: "10.0", kind: "tool", id: "o-cap", name: "bash", input: '{"command":"hang"}' };
+  let step = 0;
+  const spy = vi.spyOn(api, "messages").mockImplementation(async (_id, q) => {
+    const after = q?.after ?? 0;
+    if (after < 20) return { blocks: [orphan], start: 0, end: 20, more: false, brief: true };
+    const line = 20 + step;
+    step++;
+    return {
+      blocks: [{ at: `${line}.0`, kind: "thinking", text: `later ${line}` }],
+      start: line,
+      end: line + 1,
+      more: false,
+      brief: true,
+    };
+  });
+
+  await readSteps("s-cap", 0, 20, undefined, { urgent: true, sessionActive: true });
+  expect(spanWhole("s-cap", 0, 20)).toBe(false);
+  for (let i = 0; i < 300; i++) {
+    await readSteps("s-cap", 0, 20, undefined, { urgent: true, sessionActive: true });
+  }
+  expect(spanWhole("s-cap", 0, 20)).toBe(true);
+  // 1 initial read + 200 incremental blocks past to = 201 reads; growths 201..300 make 0 requests.
+  expect(spy).toHaveBeenCalledTimes(201);
+});
+
+test("seedSpans and restoreSpans keep unpaired spans open so late results pair and then seal", async () => {
+  const img = { mime: "image/png", w: 640, h: 480 };
+  const call: Block = { at: "10.0", kind: "tool", id: "c-reload", name: "read", input: '{"file_path":"/tmp/r.png"}' };
+  const res: Block = { at: "22.0", kind: "result", id: "c-reload", text: "", images: [img] };
+
+  // 1. First-screen seedSpans entry with an unpaired tool must not prematurely seal.
+  seedSpans([{ session: "s-seed-open", from: 0, to: 20, brief: true, blocks: [call] }]);
+  expect(spanWhole("s-seed-open", 0, 20)).toBe(false);
+  const spy = vi.spyOn(api, "messages")
+    .mockResolvedValueOnce({ blocks: [res], start: 20, end: 25, more: false, brief: true })
+    .mockResolvedValueOnce({ blocks: [res], start: 20, end: 25, more: false, brief: true });
+
+  await readSteps("s-seed-open", 0, 20, undefined, { urgent: true, sessionActive: true });
+  expect(spanWhole("s-seed-open", 0, 20)).toBe(true);
+  expect(stepsOf(spanBlocks("s-seed-open", 0) ?? [], false)[0]?.result?.images).toEqual([img]);
+
+  // 2. Device-cache restoreSpans entry with an unpaired tool must not prematurely seal either.
+  restoreSpans([{ session: "s-restore-open", from: 0, to: 20, next: 20, whole: false, brief: true, blocks: [call] }]);
+  expect(spanWhole("s-restore-open", 0, 20)).toBe(false);
+  await readSteps("s-restore-open", 0, 20, undefined, { urgent: true, sessionActive: true });
+  expect(spanWhole("s-restore-open", 0, 20)).toBe(true);
+  expect(stepsOf(spanBlocks("s-restore-open", 0) ?? [], false)[0]?.result?.images).toEqual([img]);
+  expect(spy).toHaveBeenCalledTimes(2);
+
+  // 3. A legitimately sealed orphan persisted with pastTo=true stays sealed on restore with 0 requests.
+  restoreSpans([{ session: "s-restore-sealed", from: 0, to: 20, next: 20, whole: true, pastTo: true, brief: true, blocks: [call] }]);
+  expect(spanWhole("s-restore-sealed", 0, 20)).toBe(true);
+  await readSteps("s-restore-sealed", 0, 20, undefined, { urgent: true, sessionActive: false });
+  expect(spy).toHaveBeenCalledTimes(2);
+});
+
+test("session going idle while readSteps is in flight still seals the span once the read settles", async () => {
+  const orphan: Block = { at: "10.0", kind: "tool", id: "c-mid-idle", name: "bash", input: '{"command":"x"}' };
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const spy = vi.spyOn(api, "messages")
+    .mockImplementationOnce(async () => {
+      await gate;
+      return { blocks: [orphan], start: 0, end: 20, more: false, brief: true };
+    })
+    .mockResolvedValueOnce({ blocks: [], start: 20, end: 20, more: false, brief: true });
+
+  const p1 = readSteps("s-mid-idle", 0, 20, undefined, { urgent: true, sessionActive: true });
+  // Session flips idle while p1 is still awaiting api.messages.
+  const p2 = readSteps("s-mid-idle", 0, 20, undefined, { urgent: true, sessionActive: false });
+  release();
+  await Promise.all([p1, p2]);
+
+  expect(spanWhole("s-mid-idle", 0, 20)).toBe(true);
+  expect(spy).toHaveBeenCalledTimes(2);
+  // Sealed: subsequent read issues 0 requests.
+  await readSteps("s-mid-idle", 0, 20, undefined, { urgent: true, sessionActive: false });
+  expect(spy).toHaveBeenCalledTimes(2);
+});

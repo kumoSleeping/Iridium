@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ident"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/testagent"
@@ -1172,5 +1174,65 @@ func TestLinkChannelCallsWhateverTheGrant(t *testing.T) {
 				t.Errorf("%s by %q: %v", m, who, err)
 			}
 		}
+	}
+}
+
+// NoticeMessage Before/After offsets cross Link intact so a linked OwnRecord (agy) agent's
+// work spans do not swallow the next message's tool call or slice its result.
+func TestLinkRemoteMessageBounds(t *testing.T) {
+	t.Parallel()
+	a, b := start(t), start(t)
+	pairBoth(t, a, b)
+
+	ch := a.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: atHost(a.work), Text: "seed"})
+	a.waitReply("web", ch, "ok:")
+	a.idle(a.agentOf(ch))
+	a.settled(a.agentOf(ch))
+
+	// Add an agy agent hosted on B into A's channel.
+	var ms api.ChannelMembers
+	a.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Node: b.s.self, Agent: api.AgentAgy, Nick: "Kana"}, &ms)
+	var kana string
+	for _, m := range ms.Members {
+		if m.Nick == "Kana" {
+			kana = m.Session
+		}
+	}
+	if kana == "" {
+		t.Fatalf("Kana not added: %+v", ms)
+	}
+
+	var mu sync.Mutex
+	var got []session.Notice
+	a.s.ss.Watch(func(n session.Notice) {
+		if n.Session == kana && n.Kind == session.NoticeMessage {
+			mu.Lock()
+			got = append(got, n)
+			mu.Unlock()
+		}
+	})
+
+	if code, _ := a.send("web", ch, api.Send{Text: "@Kana hello"}); code != 200 {
+		t.Fatalf("send: %d", code)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) == 0 {
+		t.Fatal("no NoticeMessage received across Link")
+	}
+	last := got[len(got)-1]
+	if last.Before < 0 || last.After <= last.Before {
+		t.Fatalf("cross-Link NoticeMessage bounds = [%d, %d), want valid range", last.Before, last.After)
 	}
 }

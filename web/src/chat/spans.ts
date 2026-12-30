@@ -3,18 +3,31 @@
 // straight from cache without waiting for the network. Kept apart from work.tsx so device/chats.ts
 // never pulls UI or Markdown into its chunk.
 import { api } from "../api/client";
-import type { Block } from "../api/types.gen";
+import type { Block, Result } from "../api/types.gen";
 import { diffOf, folded, inputOf, kindOf, type Step } from "./fold";
 
 const lineOf = (b: { at: string }) => parseInt(b.at);
+/** Max cumulative blocks inspected past a span's end when pairing late results (matches transcript.PageBlocks). */
+const LOOKAHEAD_BLOCKS = 200;
 
 /** Lines from..to of a session's record as read so far: the blocks, where to read on from,
  *  whether it has all of it, and whether the blocks are brief summaries (collapsed rendering only;
  *  full details are fetched on demand when opened/hovered). */
-export type Span = { blocks: Block[]; next: number; to?: number; whole: boolean; brief?: boolean; coming?: Promise<Span>; want?: number };
+export type Span = {
+  blocks: Block[];
+  next: number;
+  to?: number;
+  whole: boolean;
+  brief?: boolean;
+  coming?: Promise<Span>;
+  want?: number;
+  pastTo?: boolean;
+  pastBlocks?: number;
+  active?: boolean;
+};
 
 /** Serialized minimal span kept in this device's cache (device/chats.ts). */
-export type KeptSpan = { session: string; from: number; to?: number; next: number; whole: boolean; brief?: boolean; blocks: Block[] };
+export type KeptSpan = { session: string; from: number; to?: number; next: number; whole: boolean; pastTo?: boolean; brief?: boolean; blocks: Block[] };
 
 const spans = new Map<string, Span>();
 /** When each was last changed, one number counted up over them all: a span not in it is as it was
@@ -42,11 +55,63 @@ export const spanKey = (session: string, from: number) => `${session} ${from}`;
 export const spanBlocks = (session: string, from: number): Block[] | undefined => spans.get(spanKey(session, from))?.blocks;
 export const spanWhole = (session: string, from: number, to?: number) => {
   const sp = spans.get(spanKey(session, from));
+  if (!sp) return false;
   // Messages can share a start. WorkLine clips the shared record at each message's end.
-  return !!sp?.whole && (to === undefined || (sp.to !== undefined && sp.to >= to));
+  if (sp.whole) return to === undefined || (sp.to !== undefined && sp.to >= to);
+  return to !== undefined && sp.to !== undefined && sp.to >= to && spanComplete(sp.blocks, sp.next, to);
 };
 export const spanBrief = (session: string, from: number) => !!spans.get(spanKey(session, from))?.brief;
+export const spanNext = (session: string, from: number) => spans.get(spanKey(session, from))?.next ?? from;
 export const spansVersion = () => spanVer;
+
+/** Whether blocks in [from, to) still include a tool call with no paired result. */
+export function hasUnpairedTool(blocks: readonly Block[], to?: number): boolean {
+  const results = new Set<string>();
+  for (const b of blocks) {
+    if (b.kind === "result" && b.id) results.add(b.id);
+  }
+  for (const b of blocks) {
+    if (b.kind !== "tool") continue;
+    if (to !== undefined && lineOf(b) >= to) continue;
+    if (!b.result && (!b.id || !results.has(b.id))) return true;
+  }
+  return false;
+}
+
+/** Shared sealing rule across readSteps, seedSpans and restoreSpans: covered through `to` with no unpaired tool. */
+function spanComplete(blocks: readonly Block[], next: number, to?: number): boolean {
+  return to !== undefined && next >= to && !hasUnpairedTool(blocks, to);
+}
+
+/** Attaches a result learned from a single-block detail read back onto its span tool row. */
+export function attachStepResult(session: string, from: number | undefined, at: string, result: Result): boolean {
+  if (from === undefined) return false;
+  const sp = spans.get(spanKey(session, from));
+  if (!sp) return false;
+  let updated = false;
+  const blocks = sp.blocks.map((b) => {
+    if (b.kind !== "tool" || b.at !== at) return b;
+    if (b.result?.at === result.at && (!!b.result.images?.length || !result.images?.length)) return b;
+    updated = true;
+    return {
+      ...b,
+      result: {
+        at: result.at,
+        ...(result.time ? { time: result.time } : {}),
+        text: sp.brief ? "" : result.text,
+        ...(result.error ? { error: true } : {}),
+        ...(result.images?.length ? { images: result.images } : {}),
+      },
+    };
+  });
+  if (!updated) return false;
+  sp.blocks = blocks;
+  if (sp.to !== undefined && sp.next >= sp.to && !hasUnpairedTool(sp.blocks, sp.to)) sp.whole = true;
+  changed(sp);
+  told();
+  notifySaved();
+  return true;
+}
 
 /** Max wait for batched /work before rendering messages and applying late steps afterward. */
 export const WORK_WAIT = 400;
@@ -77,7 +142,7 @@ export function waitWork<T>(p: Promise<T | null>, ms = WORK_WAIT): Promise<{ ok:
 }
 
 /** Scheduling hints for per-row fallback reads when batched /work is unavailable. */
-export type ReadStepsOpts = { urgent?: boolean; visible?: () => boolean; low?: boolean; active?: () => boolean };
+export type ReadStepsOpts = { urgent?: boolean; visible?: () => boolean; low?: boolean; active?: () => boolean; sessionActive?: boolean };
 
 const MAX_STEP_READS = 4;
 type QueuedStep = {
@@ -145,15 +210,19 @@ export function readSteps(session: string, from: number, to?: number, want?: num
   let sp = spans.get(k);
   if (!sp) sp = put(k, { blocks: [], next: from, whole: false });
   const it = sp;
+  if (opts?.sessionActive !== undefined) it.active = opts.sessionActive;
+  else if (!it.coming) it.active = false;
   if (to !== undefined && (it.to === undefined || to > it.to)) {
     // The last page may have extended past the end we kept. Resume at the first omitted line.
     if (it.to !== undefined) it.next = Math.min(it.next, it.to);
     it.to = to;
-    it.whole = it.next >= to;
+    it.pastTo = false;
+    it.pastBlocks = 0;
+    it.blocks = pairResults(it.blocks.filter((b) => lineOf(b) < to), it.blocks, to);
+    it.whole = spanComplete(it.blocks, it.next, to);
     if (it.whole) {
       // A cached page may already cover the final boundary. Notify the
       // open list even when no further request will complete.
-      it.blocks = it.blocks.filter((b) => lineOf(b) < to);
       changed(it);
       told();
       notifySaved();
@@ -185,13 +254,22 @@ export function readSteps(session: string, from: number, to?: number, want?: num
       const at = it.next;
       const toAtStart = it.to;
       const wasWhole = it.whole;
+      const wasActive = !!it.active;
       const p = await api.messages(session, { after: at, brief: true }, { priority: "low" } as RequestInit);
       if (p.end <= at) {
         // Turn finished while this poll was in flight: read once more with the final boundary known.
         if (toAtStart === undefined && it.to !== undefined && it.to > p.end) continue;
         // While a turn is still running (toAtStart === undefined), p.end <= at only means the record
         // has not flushed its next block yet — never seal the span whole prematurely.
+        // Likewise, if a settled span still has an unpaired tool (e.g. user steered mid-tool) while
+        // the session is still running, leave it open until the record grows, 1 page is checked, or
+        // the turn ends.
         if (toAtStart !== undefined && !it.whole) {
+          if (hasUnpairedTool(it.blocks, it.to)) {
+            if (wasActive && !it.active && (it.pastBlocks ?? 0) < LOOKAHEAD_BLOCKS) continue;
+            if (it.active) break;
+          }
+          it.pastTo = true;
           it.whole = true;
           grew = true;
           changed(it);
@@ -199,18 +277,62 @@ export function readSteps(session: string, from: number, to?: number, want?: num
         }
         break;
       }
-      const got = p.blocks.filter((b) => lineOf(b) >= at && (it.to === undefined || lineOf(b) < it.to));
+      const inWindow = p.blocks.filter((b) => lineOf(b) >= at && (it.to === undefined || lineOf(b) < it.to));
+      const merged = joined(it.blocks, inWindow);
+      const paired = pairResults(merged, p.blocks, it.to);
+      const blocksChanged = inWindow.length > 0 || paired !== merged;
       it.next = Math.max(it.next, p.end);
-      it.whole = it.to !== undefined && it.next >= it.to;
-      if (got.length || (!wasWhole && it.whole)) {
-        if (got.length) {
-          it.blocks = joined(it.blocks, got);
+      if (it.to !== undefined && it.next >= it.to) {
+        const afterTo = p.blocks.filter((b) => lineOf(b) >= at && lineOf(b) >= it.to!).length;
+        it.pastBlocks = (it.pastBlocks ?? 0) + (at >= it.to ? Math.max(afterTo, 1) : afterTo);
+      }
+      let hold = false;
+      let recheck = false;
+      if (it.to !== undefined && it.next >= it.to) {
+        const unpaired = hasUnpairedTool(paired, it.to);
+        if (!unpaired) {
+          it.whole = true;
+        } else if ((it.pastBlocks ?? 0) >= LOOKAHEAD_BLOCKS) {
+          it.pastTo = true;
+          it.whole = true;
+        } else if (at >= it.to) {
+          // We just fetched a lookahead read past to.
+          if (p.next) {
+            it.pastTo = true;
+            it.whole = true;
+          } else if (!it.active) {
+            if (wasActive) recheck = true;
+            else {
+              it.pastTo = true;
+              it.whole = true;
+            }
+          } else {
+            // Reached current EOF while the agent is still active; wait for end growth or idle.
+            hold = true;
+          }
+        } else if (p.next && !it.pastTo) {
+          // More pages exist past this page boundary; loop once more for at most 1 lookahead page.
+        } else if (it.active) {
+          // Reached current EOF while the agent is still active; wait for end growth or idle.
+          hold = true;
+        } else if (wasActive) {
+          recheck = true;
+        } else {
+          it.pastTo = true;
+          it.whole = true;
+        }
+      }
+      if (blocksChanged || (!wasWhole && it.whole)) {
+        if (blocksChanged) {
+          it.blocks = paired;
           it.brief ||= !!p.brief;
         }
         grew = true;
         changed(it);
         told();
       }
+      if (recheck) continue;
+      if (hold) break;
     } while (!done());
     return it;
   };
@@ -270,6 +392,37 @@ function joined(held: Block[], came: Block[]): Block[] {
   const by = new Map(held.map((b) => [b.at, b]));
   for (const b of came) if (b.result || !by.get(b.at)?.result) by.set(b.at, b);
   return [...by.values()].sort((a, b) => order(a.at, b.at));
+}
+
+/** Attaches standalone result blocks (including those at >= to from a lookahead page) onto
+ *  unpaired tool calls inside the span so results survive boundary clipping without leaking
+ *  later tools or thoughts into the span. */
+function pairResults(held: Block[], incoming: readonly Block[], to?: number): Block[] {
+  const byID = new Map<string, Block>();
+  for (const b of incoming) {
+    if (b.kind === "result" && b.id) byID.set(b.id, b);
+  }
+  if (!byID.size) return held;
+  let updated = false;
+  const out = held.map((b) => {
+    if (b.kind !== "tool" || b.result || !b.id) return b;
+    if (to !== undefined && lineOf(b) >= to) return b;
+    const r = byID.get(b.id);
+    if (!r) return b;
+    updated = true;
+    return {
+      ...b,
+      result: {
+        at: r.at,
+        ...(r.time ? { time: r.time } : {}),
+        text: r.text ?? "",
+        ...(r.length ? { length: r.length } : {}),
+        ...(r.error ? { error: true } : {}),
+        ...(r.images?.length ? { images: r.images } : {}),
+      },
+    };
+  });
+  return updated ? out : held;
 }
 
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n));
@@ -371,9 +524,10 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
       const q = cur.coming ? queuedBySpan.get(cur) : undefined;
       if (end !== undefined && (cur.to === undefined || end > cur.to)) cur.to = end;
       const to = cur.to;
-      cur.blocks = joined(cur.blocks, to === undefined ? item.blocks : item.blocks.filter((b) => lineOf(b) < to));
+      const seeded = to === undefined ? item.blocks : pairResults(item.blocks.filter((b) => lineOf(b) < to), item.blocks, to);
+      cur.blocks = pairResults(joined(cur.blocks, seeded), item.blocks, to);
       cur.next = Math.max(cur.next, next);
-      cur.whole ||= to !== undefined && cur.next >= to;
+      if (spanComplete(cur.blocks, cur.next, to)) cur.whole = true;
       cur.brief = isBrief;
       if (q && cur.whole) {
         const idx = stepQueued.indexOf(q);
@@ -383,11 +537,12 @@ export function seedSpans(items: readonly { session: string; from?: number; to?:
       }
       changed(cur);
     } else {
+      const blocks = end === undefined ? item.blocks : pairResults(item.blocks.filter((b) => lineOf(b) < end), item.blocks, end);
       put(k, {
-        blocks: item.blocks,
+        blocks,
         next,
         ...(end !== undefined ? { to: end } : {}),
-        whole: end !== undefined,
+        whole: spanComplete(blocks, next, end),
         brief: isBrief,
       });
     }
@@ -469,7 +624,7 @@ export function collectSpans(msgs: readonly SpanRef[]): KeptSpan[] {
     const blocks = briefBlocks(sp.blocks);
     const ended = sp.whole && sp.to !== undefined && sp.to > from;
     if (!blocks.length && (!ended || hasWorkSteps)) return;
-    out.push({ session, from, ...(sp.to !== undefined ? { to: sp.to } : {}), next: sp.next, whole: sp.whole, brief: true, blocks });
+    out.push({ session, from, ...(sp.to !== undefined ? { to: sp.to } : {}), next: sp.next, whole: sp.whole, ...(sp.pastTo ? { pastTo: true } : {}), brief: true, blocks });
   });
   return out;
 }
@@ -479,13 +634,22 @@ export function restoreSpans(kept: readonly KeptSpan[] | undefined): boolean {
   if (!kept?.length) return false;
   let any = false;
   for (const c of kept) {
-    const ended = (c.whole || (typeof c.to === "number" && c.next >= c.to)) && typeof c.to === "number" && c.to > c.from;
+    const sealed = !!c.whole && !!c.pastTo;
+    const whole = sealed || spanComplete(c.blocks, c.next, c.to);
+    const ended = whole && typeof c.to === "number" && c.to > c.from;
     if (!c.session || typeof c.from !== "number" || !Array.isArray(c.blocks) || (!c.blocks.length && !ended)) continue;
     const k = spanKey(c.session, c.from);
     const cur = spans.get(k);
     const isBrief = c.brief ?? false;
     if (cur && ((!cur.brief && cur.blocks.length > 0) || cur.blocks.length > c.blocks.length || cur.whole)) continue;
-    put(k, { blocks: c.blocks, next: c.next, ...(c.to !== undefined ? { to: c.to } : {}), whole: c.whole || (c.to !== undefined && c.next >= c.to), brief: isBrief });
+    put(k, {
+      blocks: c.blocks,
+      next: c.next,
+      ...(c.to !== undefined ? { to: c.to } : {}),
+      whole,
+      ...(sealed ? { pastTo: true } : {}),
+      brief: isBrief,
+    });
     any = true;
   }
   if (any) told();

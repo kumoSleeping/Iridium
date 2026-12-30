@@ -211,17 +211,24 @@ type Hosted struct {
 	draftN  int
 	// thinkN counts the stretches of thought told as drafts (api.DraftEvent Thinking); thinking:
 	// one goes on now, begun at thinkAt (ms).
-	thinkN     int
-	thinking   bool
-	thinkAt    int64
-	toolDraft  string        // the tool call draft draftN is being written as, if one is
-	toolName   string        // its tool's name
-	ready      chan struct{} // closed once the process said its use so far (attached)
-	file       *transcript.File
-	recordUsed time.Time // last transcript access, independent of sidebar and agent activity
-	end        int64
-	hasUserAt  bool
-	lastUserAt int64
+	thinkN        int
+	thinking      bool
+	thinkAt       int64
+	toolDraft     string        // the tool call draft draftN is being written as, if one is
+	toolName      string        // its tool's name
+	ready         chan struct{} // closed once the process said its use so far (attached)
+	file          *transcript.File
+	recordUsed    time.Time // last transcript access, independent of sidebar and agent activity
+	end           int64
+	hasUserAt     bool
+	lastUserAt    int64
+	hasMsgAt      bool
+	lastMsgAt     int64
+	hasTurnFloor  bool
+	turnFloor     int64
+	lastMsgText   string
+	lastMsgBefore int64
+	lastMsgAfter  int64
 	// mirroredAt: when the transcript's mirror was last brought up to date (remote.go).
 	mirroredAt time.Time
 	said       cached
@@ -1278,8 +1285,9 @@ func (h *Hosted) onEvent(e agent.Event) {
 	}()
 	h.mu.Lock()
 	proc := h.proc
-	list := false  // whether the session list changes
-	ended := false // a turn ended: its use is closed before the next event's is counted
+	list := false        // whether the session list changes
+	ended := false       // a turn ended: its use is closed before the next event's is counted
+	turnStarted := false // a turn started: capture current transcript size as floor for tailMessageBounds
 	switch e := e.(type) {
 	case agent.TextDelta, agent.MessageDone, agent.ToolDraft, agent.TurnEnd, agent.Compacted:
 		h.thinking = false // it writes, calls, or is done: what it thought is over
@@ -1314,19 +1322,39 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.mu.Unlock()
 		if !replay || e.Sent {
 			before, after, wrote := h.record(e.Entry, e.Sent)
-			if !replay && wrote && e.Entry.Kind == string(api.BlockKindUser) && !h.consumeInternalInput(e.Entry.ID, e.Entry.Text) {
-				h.m.notify(Notice{Session: h.id, Kind: NoticeUserRecorded, Text: e.Entry.ID, Before: before, After: after})
+			if !replay && wrote {
+				switch e.Entry.Kind {
+				case string(api.BlockKindUser):
+					if !h.consumeInternalInput(e.Entry.ID, e.Entry.Text) {
+						h.m.notify(Notice{Session: h.id, Kind: NoticeUserRecorded, Text: e.Entry.ID, Before: before, After: after})
+					}
+				case string(api.BlockKindAssistant):
+					h.mu.Lock()
+					h.lastMsgText, h.lastMsgBefore, h.lastMsgAfter = e.Entry.Text, before, after
+					h.mu.Unlock()
+				}
 			}
 		}
 		return
 	case agent.MessageDone:
 		n := h.draftN
 		h.draftN++ // seals the draft: the transcript has it now
+		var before, after int64
+		if !replay && h.lastMsgAfter > h.lastMsgBefore && h.lastMsgText == e.Text {
+			before, after = h.lastMsgBefore, h.lastMsgAfter
+			h.lastMsgText, h.lastMsgBefore, h.lastMsgAfter = "", 0, 0
+		}
+		agentKind := h.meta.Agent
 		h.mu.Unlock()
 		if !replay {
 			h.m.o.Hub.Seal(h.id, proc, n)
+			if after == 0 {
+				if info, ok := agents.Get(agentKind); !ok || !info.OwnRecord {
+					before, after = h.tailMessageBounds(e.Text)
+				}
+			}
 		}
-		note(Notice{Kind: NoticeMessage, Text: transcript.WithoutNameLines(e.Text)})
+		note(Notice{Kind: NoticeMessage, Text: transcript.WithoutNameLines(e.Text), Before: before, After: after})
 		h.m.notify(notes...)
 		return
 	case agent.TextDropped:
@@ -1402,6 +1430,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 		if !replay {
 			h.turnAt = time.Now()
 			h.turnFailed, h.deniedTold, h.awaitingTurn = "", false, false
+			h.hasTurnFloor, h.turnFloor = true, h.end
+			turnStarted = true
 		}
 		if hid := h.hidProc.Load(); !replay && (hid == 0 || hid != int64(proc)) {
 			h.shownLater() // activity: out of the archive
@@ -1572,6 +1602,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		if info, ok := agents.Get(h.meta.Agent); ok && info.OwnID && e.Session != "" && e.Session != h.meta.AgentID {
 			h.meta.AgentID = e.Session
 			h.file, h.end, h.said = nil, 0, cached{}
+			h.hasMsgAt, h.lastMsgAt, h.hasTurnFloor, h.turnFloor = false, 0, false, 0
 			if err := writeJSON(filepath.Join(h.dir, fileMeta), h.meta); err != nil {
 				h.logf("saving the agent's id: %v", err)
 			}
@@ -1658,6 +1689,17 @@ func (h *Hosted) onEvent(e agent.Event) {
 		}
 	}
 	h.mu.Unlock()
+	if turnStarted {
+		if f := h.transcript(); f != nil {
+			if sz, err := f.Size(); err == nil {
+				h.mu.Lock()
+				if !h.hasTurnFloor || sz > h.turnFloor {
+					h.hasTurnFloor, h.turnFloor = true, sz
+				}
+				h.mu.Unlock()
+			}
+		}
+	}
 	if ended {
 		h.endUsage()
 	}
@@ -1906,6 +1948,76 @@ func (h *Hosted) notifyTailUsers(blocks []api.Block, old, size int64) {
 		}
 	}
 	h.m.notify(Notice{Session: h.id, Kind: NoticeUserRecorded, Text: blocks[idx].ID, Before: before, After: after})
+}
+
+// tailMessageBounds returns [before, after) for the newest assistant text block in a file-tailed
+// transcript when it is already on disk and unambiguous. Never waits or guesses: returns (0, 0)
+// when not yet flushed, clipped, or sharing a transcript line with a tool call so relay falls back.
+func (h *Hosted) tailMessageBounds(text string) (before, after int64) {
+	want := strings.TrimSpace(transcript.WithoutNameLines(text))
+	if want == "" {
+		return 0, 0
+	}
+	f := h.transcript()
+	if f == nil {
+		return 0, 0
+	}
+	p, err := f.Latest()
+	if err != nil || len(p.Blocks) == 0 {
+		return 0, 0
+	}
+	h.mu.Lock()
+	hasPrev, prevLine := h.hasMsgAt, h.lastMsgAt
+	hasFloor, floor := h.hasTurnFloor, h.turnFloor
+	h.mu.Unlock()
+	idx := -1
+	for i := len(p.Blocks) - 1; i >= 0; i-- {
+		b := p.Blocks[i]
+		line := blockLine(b.At)
+		if line < 0 {
+			continue
+		}
+		if hasFloor && line < floor {
+			break
+		}
+		if b.Kind == api.BlockKindUser {
+			break
+		}
+		if b.Kind != api.BlockKindAssistant {
+			continue
+		}
+		if hasPrev && line <= prevLine {
+			break
+		}
+		if b.Length == 0 && strings.TrimSpace(b.Text) == want {
+			idx, before = i, line
+			break
+		}
+	}
+	if idx < 0 {
+		return 0, 0
+	}
+	for _, b := range p.Blocks {
+		if b.Kind == api.BlockKindTool && blockLine(b.At) == before {
+			return 0, 0
+		}
+	}
+	after = p.End
+	for j := idx + 1; j < len(p.Blocks); j++ {
+		if line := blockLine(p.Blocks[j].At); line > before {
+			after = line
+			break
+		}
+	}
+	if after <= before {
+		return 0, 0
+	}
+	h.mu.Lock()
+	if !h.hasMsgAt || before > h.lastMsgAt {
+		h.hasMsgAt, h.lastMsgAt = true, before
+	}
+	h.mu.Unlock()
+	return before, after
 }
 
 func (h *Hosted) markInternalInput(id, text string) {

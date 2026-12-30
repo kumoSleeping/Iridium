@@ -5,7 +5,8 @@ import { api, queryClient, type ChannelMessage } from "../src/api/client";
 import { msgOf } from "../src/chat/channel/lib";
 import { channelLog } from "../src/chat/channel/log";
 import { lineSpans, overheard } from "../src/chat/channel/overhear";
-import { resetSpans, spanBlocks, spanWhole } from "../src/chat/spans";
+import { resetSpans, spanBlocks, spanWhole, stepsOf } from "../src/chat/spans";
+import { setCarried } from "../src/store";
 import { events } from "../src/stream";
 
 type Work = { from: number; to?: number; steps?: number; running?: boolean };
@@ -131,5 +132,73 @@ describe("the steps of its lines", () => {
     vi.setSystemTime(Date.now() + 60_000);
     tell(id, agent(2));
     await until(() => spanWhole("a", 50, 53));
+  });
+  test("background prefetch keeps an unpaired span open while its session is active so a late result pairs and seals", async () => {
+    const img = { mime: "image/png", w: 640, h: 480 };
+    const call = { at: "10.0", kind: "tool", id: "c-bg", name: "read", input: '{"file_path":"/tmp/bg.png"}' };
+    const res = { at: "22.0", kind: "result", id: "c-bg", text: "", images: [img] };
+    let landed = false;
+    reads(async (_, after) => {
+      if (after < 20) return { blocks: [call], start: 0, end: 20, more: false, brief: true };
+      if (!landed) return { blocks: [], start: 20, end: 20, more: false, brief: true };
+      return { blocks: [res], start: 20, end: 25, more: false, brief: true };
+    });
+    setCarried("session:a", { id: "a", status: "running", end: 20, asks: [], tasks: [], proc: 1 });
+    try {
+      const { id } = held(agent(1, "steered", { from: 0, to: 20, steps: 1 }));
+      await until(() => asked.length === 1);
+      await settle();
+      // Session is still active and result has not landed: background prefetch must NOT seal early.
+      expect(spanWhole("a", 0, 20)).toBe(false);
+
+      // Once the result lands and the channel is revisited / prefetched again, it pairs and seals.
+      landed = true;
+      overheard(id);
+      await until(() => spanWhole("a", 0, 20));
+      expect(stepsOf(spanBlocks("a", 0) ?? [], false)[0]?.result?.images).toEqual([img]);
+
+      // When list reports idle (even if an unsubscribed session: cache is stale running), prefetch seals.
+      resetSpans();
+      asked = [];
+      landed = false;
+      setCarried("list", [{ id: "a", status: "idle" }]);
+      held(agent(2, "done", { from: 0, to: 20, steps: 1 }));
+      await until(() => spanWhole("a", 0, 20));
+    } finally {
+      setCarried("session:a", null);
+      setCarried("list", null);
+    }
+  });
+  test("background span waiting for a late result is throttled to AGAIN (4s) on new messages but reads immediately on overheard", async () => {
+    const call = { at: "70.0", kind: "tool", id: "c-throttle", name: "bash", input: '{"command":"sleep 99"}' };
+    let workCalls = 0;
+    vi.spyOn(api, "channelWork").mockImplementation((async () => {
+      workCalls++;
+      return [];
+    }) as never);
+    reads(async (_, after) => {
+      if (after < 80) return { blocks: [call], start: 60, end: 80, more: false, brief: true };
+      return { blocks: [], start: 80, end: 80, more: false, brief: true };
+    });
+    setCarried("session:a", { id: "a", status: "running", end: 80, asks: [], tasks: [], proc: 1 });
+    try {
+      const { id } = held(agent(1, "steered", { from: 60, to: 80, steps: 1 }));
+      await until(() => asked.length === 1);
+      // 20 new messages arriving 1s apart while the tool still has no result: must throttle to ~4s.
+      for (let i = 2; i <= 21; i++) {
+        tell(id, agent(i, `msg ${i}`));
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      await settle();
+      expect(asked.length).toBeLessThanOrEqual(7);
+      expect(workCalls).toBeLessThanOrEqual(7);
+
+      // Opening/hovering the channel row (overheard) bypasses the 4s throttle immediately.
+      const before = asked.length;
+      overheard(id);
+      await until(() => asked.length === before + 1);
+    } finally {
+      setCarried("session:a", null);
+    }
   });
 });

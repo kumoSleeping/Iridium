@@ -3,9 +3,10 @@
 // lines read, so that going back to one draws it at its full height at once. A channel on screen
 // hears its own (page.tsx) and its lines read theirs (work.tsx).
 import { api, ApiError, queryClient, type ChannelMessage } from "../../api/client";
-import type { Me } from "../../api/types.gen";
+import type { Me, Session, SessionState } from "../../api/types.gen";
 import { mayWarm } from "../../chats";
 import { canUseHost } from "../../data";
+import { getCarried, rowIn, type LiveLamps } from "../../store";
 import { events } from "../../stream";
 import { recordID } from "../../who";
 import { readSteps, seedSpans, spanBlocks, spanKey, spanWhole, stepsOf } from "../spans";
@@ -54,7 +55,10 @@ export function overheard(id: string) {
   putIn(id);
   const log = heldLog(id);
   if (!log || log.shown) return;
-  for (const s of lineSpans(log.msgs)) if (s.to === undefined) notBefore.delete(waitKey(s));
+  for (const s of lineSpans(log.msgs)) {
+    const key = waitKey(s);
+    if (notBefore.get(key) !== Infinity) notBefore.delete(key);
+  }
   want(id);
 }
 
@@ -92,6 +96,14 @@ function want(id: string) {
 onChannelLog(want);
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => void read());
 
+function sessionActive(session: string): boolean {
+  const status =
+    getCarried<LiveLamps>("liveLamps")?.get(session)?.status ??
+    rowIn(getCarried<Session[]>("list"), session)?.status ??
+    getCarried<SessionState>(`session:${session}`)?.status;
+  return status === "running" || status === "compacting" || status === "starting" || status === "waiting";
+}
+
 /** Reads them one after another, at low priority, while the page is in view. */
 async function read() {
   if (reading) return;
@@ -104,14 +116,21 @@ async function read() {
       if (!log || log.shown) continue;
       const need = lineSpans(log.msgs).reverse().filter((s) => !spanWhole(s.session, s.from, s.to) && (notBefore.get(waitKey(s)) ?? 0) <= Date.now());
       if (!need.length) continue;
-      for (const s of need) if (s.to === undefined) notBefore.set(waitKey(s), Date.now() + AGAIN);
+      for (const s of need) if (s.to === undefined || sessionActive(s.session)) notBefore.set(waitKey(s), Date.now() + AGAIN);
       const work = await api.channelWork(id, { limit: LAST }, { priority: "low" } as RequestInit).catch(() => undefined);
       if (Array.isArray(work) && work.length) seedSpans(work);
       for (const s of need) {
         const key = waitKey(s);
         const satisfied = s.to !== undefined ? spanWhole(s.session, s.from, s.to) : stepsOf(spanBlocks(s.session, s.from) ?? [], false).length >= (s.steps ?? 0);
-        if (satisfied) continue;
-        await readSteps(s.session, s.from, s.to, s.steps, { low: true }).catch((e: unknown) => void notBefore.set(key, e instanceof ApiError ? Infinity : Date.now() + AGAIN));
+        if (satisfied) {
+          if (s.to !== undefined) notBefore.delete(key);
+          continue;
+        }
+        await readSteps(s.session, s.from, s.to, s.steps, { low: true, sessionActive: sessionActive(s.session) })
+          .then(() => {
+            if (s.to !== undefined && spanWhole(s.session, s.from, s.to)) notBefore.delete(key);
+          })
+          .catch((e: unknown) => void notBefore.set(key, e instanceof ApiError ? Infinity : Date.now() + AGAIN));
       }
     }
   } finally {

@@ -45,10 +45,12 @@ func (q *notices) close() {
 	<-q.done
 }
 
-// held is an agent's last message of its turn, not told whole yet, and the turn.
+// held is an agent's last message of its turn, not told whole yet, the turn, and the assistant
+// block's After offset (> 0 when known) so stretch advances the call's spoken line to it.
 type held struct {
 	m    channel.Message
 	turn string
+	to   int64
 }
 
 // Notice takes a session's notice (sessions.Sessions.Watch). It does not wait.
@@ -199,7 +201,14 @@ func (r *Relay) handle(n session.Notice) {
 		echo := st.toolDraft && n.Text == st.last
 		st.toolDraft = false
 		if !echo {
-			r.say(n.Session, st, n.Text, origin)
+			r.say(n.Session, st, n.Text, n.Before, n.After, origin)
+		} else if hasMessageBounds(n.Before, n.After) {
+			r.reviseWorkEnd(st.ch, st.draftPrev, n.Before, origin)
+			r.reviseWorkFrom(st.ch, st.carrier, n.After, origin)
+			st.from, st.hasFrom = n.After, true
+			st.draftPrev = 0
+		} else {
+			st.draftPrev = 0
 		}
 	case session.NoticeTool:
 		// The channel's work lists transcript rows, not subcalls made inside a row's tool.
@@ -209,9 +218,13 @@ func (r *Relay) handle(n session.Notice) {
 			// Words its agent never told whole (their message lost on the way) are as written
 			// once it calls a tool: said, never left being written over the work that follows.
 			if st.seq != 0 {
+				prev := st.settledSeq
 				draft := r.host.Embed(n.Session, st.text.String())
-				r.say(n.Session, st, draft, origin)
+				r.say(n.Session, st, draft, 0, 0, origin)
 				st.toolDraft = st.last == draft
+				if st.toolDraft {
+					st.draftPrev = prev
+				}
 			}
 			r.flush(n.Session, "progress", origin)
 			r.step(n.Session, st, n.Tool, origin)
@@ -222,7 +235,7 @@ func (r *Relay) handle(n session.Notice) {
 		// it was writing after them: that one is as far as it got (rest).
 		st := r.turnOf(n.Session, n.Turn, origin)
 		if n.Text != "" && !channel.Same(n.Text, held.m.Text) && !channel.Same(n.Text, st.last) && !st.said[sha256.Sum256([]byte(strings.TrimSpace(n.Text)))] {
-			r.say(n.Session, st, n.Text, origin)
+			r.say(n.Session, st, n.Text, 0, 0, origin)
 		}
 		r.flush(n.Session, "reply", origin)
 		lastText := cmp.Or(st.last, held.m.Text)
@@ -394,7 +407,7 @@ func (r *Relay) flush(session, kind, origin string) {
 	} else if cur, ok := r.log.Get(m.Channel, m.Seq); ok {
 		m = cur
 	}
-	m = r.stretch(m, h.turn)
+	m = r.stretch(m, h.turn, h.to)
 	r.out.Whole(m, kind, origin)
 	if m.Kind == channel.KindSaid && !m.D.Sent {
 		r.routeSaid(m)
