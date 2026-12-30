@@ -64,7 +64,25 @@ var reIridiumTag = regexp.MustCompile(`^<iridium:(done|working)(?:\s*/>|\s*>\s*<
 //     stripped from the displayed body; Satori action/attach buttons (id="..." or non-send/secret
 //     type="...") are left untouched.
 //   - A status tag alone in an inline code span on the text's last line is read as the bare tag.
+//   - Trailing status tags attached to a closing fence count as if on the next line.
 func ExtractStatus(text string) (string, TurnStatus) {
+	return extractStatus(text, false)
+}
+
+// An agent may omit the newline between a closing fence and its status. Restore it before
+// scanning, since even opening a list-indented fence depends on finding its matching close.
+var fenceBeforeStatus = regexp.MustCompile("\n *(?:`{3,}|~{3,})[ \t]*<")
+
+func extractStatus(text string, streaming bool) (string, TurnStatus) {
+	if strings.Contains(text, "<") && (strings.Contains(text, "```") || strings.Contains(text, "~~~")) {
+		for _, m := range fenceBeforeStatus.FindAllStringIndex(text, -1) {
+			at := m[1] - 1
+			if isStatusTags(text[at:], streaming) && !markdown.InCode(text[:at]) {
+				text = text[:at] + "\n" + text[at:]
+				break
+			}
+		}
+	}
 	if !strings.Contains(text, "<iridium:") && !strings.Contains(text, "<at") && !strings.Contains(text, "<button") {
 		return text, TurnStatus{}
 	}
@@ -120,7 +138,7 @@ func ExtractStatus(text string) (string, TurnStatus) {
 			}
 			if end := markdown.SpanEnd(text, k, k-i); end >= 0 {
 				if inner := strings.TrimSpace(text[k : end-(k-i)]); onlySpacesSinceNewline(out.String()) &&
-					strings.TrimSpace(text[end:]) == "" && isStatusTags(inner) {
+					strings.TrimSpace(text[end:]) == "" && isStatusTags(inner, false) {
 					text = text[:i] + inner
 					n = len(text)
 					continue
@@ -214,7 +232,8 @@ func ExtractStatus(text string) (string, TurnStatus) {
 
 // isStatusTags reports whether s consists of one or more <iridium:done/>, <iridium:working/>,
 // <iridium:next ...>...</iridium:next>, or legacy <at ... wait="..."/> tags separated by whitespace.
-func isStatusTags(s string) bool {
+// A live reply may still be writing the last tag.
+func isStatusTags(s string, streaming bool) bool {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return false
@@ -232,7 +251,7 @@ func isStatusTags(s string) bool {
 			s = strings.TrimSpace(s[end:])
 			continue
 		}
-		return false
+		return streaming && isPendingStatusTail(s)
 	}
 	return true
 }
@@ -680,7 +699,7 @@ func skipTrailingTagSpace(out *strings.Builder, text string, i int, startedLine 
 // <iridium:done, <iridium:working, <iridium:next, <button, or <at ... wait= fragment during live
 // streaming so users do not see raw status XML flicker while an agent is finishing its reply.
 func StripPendingStatusTail(text string) string {
-	clean, _ := ExtractStatus(text)
+	clean, _ := extractStatus(text, true)
 	if idx := findPendingStatusTail(clean); idx >= 0 {
 		return strings.TrimRight(clean[:idx], " \t\r\n")
 	}

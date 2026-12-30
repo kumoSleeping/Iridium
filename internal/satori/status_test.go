@@ -285,6 +285,27 @@ func TestExtractStatus(t *testing.T) {
 			want: TurnStatus{Has: true},
 		},
 		{
+			name:      "status attached to the closing fence",
+			in:        "```markdown\n- Rendered\n```<iridium:done/>",
+			wantClean: "```markdown\n- Rendered\n```",
+			want:      TurnStatus{Has: true},
+		},
+		{
+			name:      "handoffs after a list fence keep example tags in code",
+			in:        "- Example\n    ~~~xml\n    <iridium:done/>\n    ~~~~ <iridium:next name=\"A\">review</iridium:next>\n<iridium:next name=\"B\">verify</iridium:next>",
+			wantClean: "- Example\n    ~~~xml\n    <iridium:done/>\n    ~~~~",
+			want: TurnStatus{
+				Has:   true,
+				Need:  "verify",
+				Waits: []WaitTarget{{Name: "A", Wait: "review"}, {Name: "B", Wait: "verify"}},
+			},
+		},
+		{
+			name:      "a shorter fence or a status followed by prose stays code",
+			in:        "````xml\n````<iridium:done/> sample\n```<iridium:working/>",
+			wantClean: "````xml\n````<iridium:done/> sample\n```<iridium:working/>",
+		},
+		{
 			name:      "done in backticks alone on the last line",
 			in:        "All fixed.\n\n`<iridium:done/>`\n",
 			wantClean: "All fixed.",
@@ -442,6 +463,13 @@ func TestExtractStatus(t *testing.T) {
 
 func TestStripPendingStatusTail(t *testing.T) {
 	t.Parallel()
+	const fenced = "```xml\n<iridium:working/>\n```"
+	const handoff = `<iridium:next name="A">review</iridium:next><iridium:next name="B">verify</iridium:next>`
+	for i := 1; i <= len(handoff); i++ {
+		if got := StripPendingStatusTail(fenced + handoff[:i]); got != fenced {
+			t.Fatalf("streaming after fence at %q: %q", handoff[:i], got)
+		}
+	}
 	if got := StripPendingStatusTail("Hello\n<irid"); got != "Hello" {
 		t.Fatalf("partial done prefix: %q", got)
 	}
