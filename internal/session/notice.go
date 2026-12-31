@@ -71,8 +71,10 @@ type Notice struct {
 	Status     api.Status
 	Background bool
 	TaskIDs    []string `json:",omitempty"` // Running tasks on NoticeCaught and NoticeTasks.
-	// Before, After on NoticeUserRecorded: byte offsets [Before, After) of the user block in the
-	// session's transcript, used to bound the settled prior work and start the next carrier's work.
+	// Before, After on NoticeUserRecorded and NoticeMessage: byte offsets [Before, After) of the
+	// recorded block in the session's transcript. On NoticeUserRecorded they bound the user block;
+	// on NoticeMessage (when After > Before) Before closes the prior work span and After starts the
+	// next work span and advances the call's spoken line. Zero when unknown so relay falls back.
 	Before, After int64
 	// Resets, on NoticeQuota: when the quota that refused it comes back (ms; 0 not said; -1 it was
 	// not refused).

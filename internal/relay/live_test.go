@@ -726,3 +726,152 @@ func TestLiveStreamingButtonNotSplitBySubagentTool(t *testing.T) {
 		t.Fatalf("wait = %+v", m.D.Wait)
 	}
 }
+
+// NoticeMessage carries exact [Before, After) of the assistant text block. Even when the next
+// tool call is already written to the transcript (with no result yet) before relay handles
+// NoticeWriting, NoticeMessage revises the previous work span's To back to Before, pushes the
+// update, sets the new message's stretch To/call.Line to After, and starts its work at After.
+func TestLiveMessageBoundsPreventToolSlice(t *testing.T) {
+	g := newRig(t)
+	g.session("s1", 1) // End = 10
+	g.channel("c1", 2, "s1")
+	g.called("s1", "t1", "c1", 2)
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnStart, From: "app1"})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Step 1."})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Step 1.", Before: 10, After: 60})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})
+
+	// Simulate the exact agy race: before relay processes NoticeWriting for message #4,
+	// the transcript already has assistant text [200, 260) AND the next Read call [260, 340)
+	// with NO result written yet (End = 340).
+	g.ss.mu.Lock()
+	g.ss.states["s1"].End = 340
+	g.ss.blocks["s1"] = []api.Block{
+		{At: "10.0", Kind: api.BlockKindAssistant, Text: "Step 1."},
+		{At: "60.0", Kind: api.BlockKindTool, ID: "c1", Name: "Bash", Result: &api.Result{At: "120.0", Text: "ok"}},
+		{At: "200.0", Kind: api.BlockKindAssistant, Text: "Checking image."},
+		{At: "260.0", Kind: api.BlockKindTool, ID: "c2", Name: "Read", Input: `{"file_path":"/tmp/a.png"}`},
+	}
+	g.ss.mu.Unlock()
+
+	// Provisional settle on NoticeWriting sees End=340 and temporarily swallows Read at 260.
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Checking image."})
+	m3, _ := g.log.Get("c1", 3)
+	if m3.D.Work == nil || m3.D.Work.Running || m3.D.Work.To != 340 {
+		t.Fatalf("provisional #3 work = %+v, want To=340", m3.D.Work)
+	}
+
+	// NoticeMessage arrives with exact [200, 260): must revise #3 Work.To back to 200 and push update.
+	evn := g.ev.count()
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Checking image.", Before: 200, After: 260})
+	m3, _ = g.log.Get("c1", 3)
+	if m3.D.Work == nil || m3.D.Work.From != 60 || m3.D.Work.To != 200 {
+		t.Fatalf("revised #3 work = %+v, want [60, 200)", m3.D.Work)
+	}
+	pushed := false
+	for _, x := range g.ev.since(evn) {
+		if x.what == "message-updated" && x.m.Seq == 3 && x.m.D.Work != nil && x.m.D.Work.To == 200 {
+			pushed = true
+		}
+	}
+	if !pushed {
+		t.Fatalf("revised #3 Work.To=200 was not pushed: %s", whats(g.ev.since(evn)))
+	}
+
+	// Next tool call flushes #4 with stretch To=After=260 (matching call.Line) and opens #4's work at 260.
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
+	m4, _ := g.log.Get("c1", 4)
+	if m4.D.To != 260 {
+		t.Fatalf("#4 D.To = %d, want 260 (After)", m4.D.To)
+	}
+	if m4.D.Work == nil || m4.D.Work.From != 260 || !m4.D.Work.Running || m4.D.Work.Steps != 1 {
+		t.Fatalf("#4 work = %+v, want running From=260 Steps=1", m4.D.Work)
+	}
+	open := g.rt.Open("s1")
+	if len(open) != 1 || open[0].Line != 260 || open[0].Line != m4.D.To {
+		t.Fatalf("call.Line = %+v, want 260 == #4.D.To", open)
+	}
+}
+
+// When NoticeMessage carries no bounds (0, 0 — older peer, unflushed file-tailed record, or
+// text+tool sharing one transcript line), relay falls back to the current record end.
+func TestLiveMessageWithoutBoundsFallsBackToEnd(t *testing.T) {
+	g := newRig(t)
+	g.session("s1", 1) // End = 10
+	g.channel("c1", 2, "s1")
+	g.called("s1", "t1", "c1", 2)
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTurnStart, From: "app1"})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Step 1."})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Step 1."})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Bash"})
+
+	g.ss.mu.Lock()
+	g.ss.states["s1"].End = 340
+	g.ss.mu.Unlock()
+
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Step 2."})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Step 2."})
+	g.notice("s1", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
+
+	m3, _ := g.log.Get("c1", 3)
+	m4, _ := g.log.Get("c1", 4)
+	if m3.D.Work == nil || m3.D.Work.To != 340 {
+		t.Fatalf("#3 fallback Work.To = %+v, want 340", m3.D.Work)
+	}
+	if m4.D.Work == nil || m4.D.Work.From != 340 || m4.D.To != 340 {
+		t.Fatalf("#4 fallback = D.To:%d work:%+v, want 340", m4.D.To, m4.D.Work)
+	}
+	if open := g.rt.Open("s1"); len(open) != 1 || open[0].Line != 340 {
+		t.Fatalf("fallback call.Line = %+v, want 340", open)
+	}
+}
+
+// Restart after speaking a progress line while its tool is still running must resume the turn:
+// call.Line and m.D.To use After (180), so recoverReply reads strictly past the progress text
+// at 100.0 instead of mistaking it for an already-delivered final reply and closing the call.
+func TestRestartAfterProgressMidToolResumes(t *testing.T) {
+	g := newRig(t)
+	g.session("a", 1)
+	g.channel("c1", 0, "a")
+	g.withFacts("a")
+	g.called("a", "t1", "c1", 1)
+
+	g.ss.mu.Lock()
+	g.ss.states["a"].End = 250
+	g.ss.blocks["a"] = []api.Block{
+		{At: "100.0", Kind: api.BlockKindAssistant, Text: "Checking the preview image."},
+		{At: "180.0", Kind: api.BlockKindTool, ID: "c1", Name: "Read", Input: `{"file_path":"/tmp/a.png"}`},
+	}
+	g.ss.mu.Unlock()
+
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTurnStart, From: "app1"})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeWriting, Text: "Checking the preview image."})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeMessage, Text: "Checking the preview image.", Before: 100, After: 180})
+	g.notice("a", "t1", session.Notice{Kind: session.NoticeTool, Tool: "Read"})
+
+	m, ok := g.log.Get("c1", 1)
+	if !ok || m.D.To != 180 {
+		t.Fatalf("progress message = %+v, want D.To=180", m)
+	}
+	if open := g.rt.Open("a"); len(open) != 1 || open[0].Line != 180 {
+		t.Fatalf("call before restart = %+v, want Line=180", open)
+	}
+
+	// Simulate Iridium restarting while Read is still mid-flight (process died, Live=false).
+	g.ss.mu.Lock()
+	g.ss.states["a"].Live = false
+	g.ss.states["a"].Status = api.StatusIdle
+	g.ss.mu.Unlock()
+
+	facts, ledger := g.r.facts, g.r.ledger
+	g.r.Close()
+	g.rt = route.New(g.st)
+	g.r = New(Deps{Log: g.log, Sessions: g.ss, Route: g.rt, Store: g.st, Events: g.ev, Host: g.h, Facts: facts, Ledger: ledger, Logf: t.Logf})
+	g.r.SettleMissed()
+
+	g.wait("resumed after restart", func() bool { return len(g.ss.given("a")) > 0 })
+	got := g.ss.given("a")[0]
+	if !strings.Contains(got.text, "Iridium restarted") {
+		t.Fatalf("expected restart continuation prompt, got:\n%s", got.text)
+	}
+}

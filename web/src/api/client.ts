@@ -493,7 +493,7 @@ function makeApi(node: string) {
   /** A page of session id's transcript: the newest, the one before line before, or what came after
    *  line after. internal/block.list (docs/satori.md "记录"), a message per block; _data says
    *  where the page is. */
-  messages: async (id: string, q: { before?: number; after?: number; brief?: boolean } = {}, init?: RequestInit): Promise<MessagePage> => {
+  messages: async (id: string, q: { before?: number; after?: number; brief?: boolean } = {}, init?: RequestInit): Promise<MessagePage & { next?: string }> => {
     await whoKnown();
     const next = q.before ?? q.after;
     const r = await request("/v1/internal/block.list", {
@@ -504,10 +504,11 @@ function makeApi(node: string) {
       body: JSON.stringify({ channel_id: id, ...(next !== undefined && { next: String(next), direction: q.after !== undefined ? "after" : "before" }), ...(q.brief && { _data: { brief: true } }) }),
     });
     if (!r.ok) return fail(r);
-    const p = (await r.json()) as { data: SatoriMessage[]; _data?: Partial<MessagePage> };
-    if (p._data?.brief) return { blocks: p._data.blocks ?? [], brief: true, start: p._data.start ?? 0, end: p._data.end ?? 0, more: !!p._data.more };
+    const p = (await r.json()) as { data: SatoriMessage[]; next?: string; _data?: Partial<MessagePage> };
+    const afterNext = p.next ? { next: p.next } : {};
+    if (p._data?.brief) return { blocks: p._data.blocks ?? [], brief: true, start: p._data.start ?? 0, end: p._data.end ?? 0, more: !!p._data.more, ...afterNext };
     for (const fn of seenBlocks) fn(id, p.data);
-    return { blocks: p.data.map(blockOf), start: p._data?.start ?? 0, end: p._data?.end ?? 0, more: p._data?.more ?? false };
+    return { blocks: p.data.map(blockOf), start: p._data?.start ?? 0, end: p._data?.end ?? 0, more: p._data?.more ?? false, ...afterNext };
   },
   /** A page of channel id's log, what was said there (Satori's message.list): the newest, the one
    *  before number before, what came after number after, or that around number around (it and

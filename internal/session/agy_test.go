@@ -236,3 +236,91 @@ func TestSendIfRunningSuppressesUserRecorded(t *testing.T) {
 		}
 	})
 }
+
+// OwnRecord (agy) attaches exact [Before, After) byte offsets of the assistant line onto
+// NoticeMessage, while file-tailed tailMessageBounds returns (0, 0) when text and a tool call
+// share a single transcript line.
+func TestMessageNoticeBounds(t *testing.T) {
+	r := newRig(t, nil)
+	var mu sync.Mutex
+	var msgs []Notice
+	r.m.Watch(func(n Notice) {
+		if n.Kind == NoticeMessage {
+			mu.Lock()
+			msgs = append(msgs, n)
+			mu.Unlock()
+		}
+	})
+	id, err := r.m.Create(context.Background(), api.NewSession{Agent: api.AgentAgy, Cwd: r.cwd, Text: "hello"}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "reply", func(s *api.SessionState) bool {
+		return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok"
+	})
+	mu.Lock()
+	got := append([]Notice(nil), msgs...)
+	mu.Unlock()
+	if len(got) == 0 {
+		t.Fatal("no NoticeMessage observed")
+	}
+	m := got[len(got)-1]
+	if m.Before < 0 || m.After <= m.Before {
+		t.Fatalf("NoticeMessage bounds = [%d, %d), want valid range", m.Before, m.After)
+	}
+	raw, err := os.ReadFile(filepath.Join(r.cfg.StatePath(), "hold", id, transcript.OwnFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(m.After) > len(raw) {
+		t.Fatalf("After %d > record size %d", m.After, len(raw))
+	}
+	line := string(raw[m.Before:m.After])
+	if !strings.Contains(line, `"kind":"assistant"`) || !strings.Contains(line, `"text":"ok"`) {
+		t.Fatalf("record[%d:%d] = %q, want assistant line", m.Before, m.After, line)
+	}
+
+	// File-tailed transcript where assistant text and tool_use share one JSONL line must return (0, 0).
+	p := filepath.Join(t.TempDir(), "claude.jsonl")
+	sameLine := `{"type":"assistant","timestamp":"2026-12-30T00:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Checking now."},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/a.png"}}]}}` + "\n"
+	if err := os.WriteFile(p, []byte(sameLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := transcript.Open(p, nil)
+	h := &Hosted{file: f}
+	if b, a := h.tailMessageBounds("Checking now."); b != 0 || a != 0 {
+		t.Fatalf("same-line text+tool bounds = [%d, %d), want (0, 0)", b, a)
+	}
+
+	// Identical assistant text in a later turn before it flushes must not match the earlier turn's block.
+	p2 := filepath.Join(t.TempDir(), "claude-repeat.jsonl")
+	u1 := `{"type":"user","timestamp":"2026-12-30T00:00:00Z","message":{"role":"user","content":"first"}}` + "\n"
+	a1 := `{"type":"assistant","timestamp":"2026-12-30T00:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}` + "\n"
+	u2 := `{"type":"user","timestamp":"2026-12-30T00:00:02Z","message":{"role":"user","content":"second"}}` + "\n"
+	a2 := `{"type":"assistant","timestamp":"2026-12-30T00:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}` + "\n"
+	if err := os.WriteFile(p2, []byte(u1+a1+u2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f2 := transcript.Open(p2, nil)
+	h2 := &Hosted{file: f2}
+	if b, a := h2.tailMessageBounds("Done."); b != 0 || a != 0 {
+		t.Fatalf("unflushed second-turn identical text matched prior turn: [%d, %d), want (0, 0)", b, a)
+	}
+	// Even without an intervening user block, a recorded turn floor blocks matching the prior turn.
+	p3 := filepath.Join(t.TempDir(), "claude-floor.jsonl")
+	if err := os.WriteFile(p3, []byte(u1+a1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h3 := &Hosted{file: transcript.Open(p3, nil), hasTurnFloor: true, turnFloor: int64(len(u1 + a1))}
+	if b, a := h3.tailMessageBounds("Done."); b != 0 || a != 0 {
+		t.Fatalf("turnFloor failed to exclude prior turn: [%d, %d), want (0, 0)", b, a)
+	}
+	// Once turn 2's "Done." flushes, tailMessageBounds returns its exact new offsets.
+	if err := os.WriteFile(p2, []byte(u1+a1+u2+a2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantBefore, wantAfter := int64(len(u1+a1+u2)), int64(len(u1+a1+u2+a2))
+	if b, a := h2.tailMessageBounds("Done."); b != wantBefore || a != wantAfter {
+		t.Fatalf("flushed second-turn bounds = [%d, %d), want [%d, %d)", b, a, wantBefore, wantAfter)
+	}
+}

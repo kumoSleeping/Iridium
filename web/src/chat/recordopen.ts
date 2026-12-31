@@ -39,17 +39,29 @@ export function recordChat(id: string): Chat {
 // refer to the same block. Keep the node in id. Share requests and let the
 // query cache evict details instead of retaining all outputs on the page.
 const blockKey = (id: string, at: string) => ["record-block", id, at] as const;
+const incompleteKey = (id: string, at: string) => `${id}\0${at}`;
+/** Tool blocks cached before their result was written (or before their span settled). */
+const incompleteTools = new Set<string>();
 const cachedBlock = (id: string, at: string) => queryClient.getQueryData<Block>(blockKey(id, at)) ?? kept.get(id)?.log.blocks.find((b) => b.at === at && !b.length);
 export const heldBlock = (id: string, at: string) => queryClient.getQueryData<Block>(blockKey(id, at));
 export const wholeText = (b: Block) => (b.kind === "tool" ? b.input : b.text) ?? "";
 
-export function wholeBlock(id: string, at: string): Promise<Block> {
-  return queryClient.fetchQuery({
-    queryKey: blockKey(id, at),
-    staleTime: Infinity,
-    initialData: () => kept.get(id)?.log.blocks.find((b) => b.at === at && !b.length),
-    queryFn: () => api.block(id, at),
-  });
+export function wholeBlock(id: string, at: string, refresh = false): Promise<Block> {
+  const k = incompleteKey(id, at);
+  return queryClient
+    .fetchQuery({
+      queryKey: blockKey(id, at),
+      staleTime: refresh ? 0 : Infinity,
+      initialData: refresh ? undefined : () => kept.get(id)?.log.blocks.find((b) => b.at === at && !b.length),
+      queryFn: () => api.block(id, at),
+    })
+    .then((b) => {
+      if (b.kind === "tool") {
+        if (b.result) incompleteTools.delete(k);
+        else incompleteTools.add(k);
+      }
+      return b;
+    });
 }
 
 function mergeStep(step: Step, b: Block, r?: Block): Step {
@@ -64,32 +76,56 @@ function mergeStep(step: Step, b: Block, r?: Block): Step {
   return full;
 }
 
+export type ReadStepOpts = {
+  /** Background prefetch (idle/hover/focus/warm): reuse an already-cached incomplete tool
+   *  without re-fetching on every hover, and never seal it as permanently result-less. */
+  prefetch?: boolean;
+  /** The containing work span is settled and its session is no longer active. */
+  settled?: boolean;
+};
+
 /** Synchronous readStep when the block (and any detached/clipped result) is already in cache. */
-export function heldStep(id: string, step: Step, brief = false): Step | undefined {
+export function heldStep(id: string, step: Step, brief = false, opts?: ReadStepOpts): Step | undefined {
+  const prefetch = !!opts?.prefetch;
+  const settled = opts?.settled ?? !prefetch;
   const b = brief || step.length ? cachedBlock(id, step.at) : step;
   if (!b || b.at !== step.at || b.kind !== step.kind) return undefined;
   const at = step.result?.at || b.result?.at;
+  if (!prefetch && !at && b.kind === "tool" && !b.result && incompleteTools.has(incompleteKey(id, step.at))) {
+    // A result-less tool block cached before its result arrived must re-check once on open
+    // instead of pinning the stale prefetch forever.
+    return undefined;
+  }
   if (at && (b.result?.at !== at || b.result.length)) {
     const r = cachedBlock(id, at);
     if (!r || r.at !== at || r.kind !== "result") return undefined;
     return mergeStep(step, b, r);
   }
+  if (!prefetch && settled && b.kind === "tool" && !b.result) incompleteTools.delete(incompleteKey(id, step.at));
   return mergeStep(step, b);
 }
 
 // Most results arrive on their tool. Only read one separately when it
 // was clipped or arrived on a later page, possibly after we cached its call.
-export async function readStep(id: string, step: Step, brief = false): Promise<Step> {
-  const ready = heldStep(id, step, brief);
+export async function readStep(id: string, step: Step, brief = false, opts?: ReadStepOpts): Promise<Step> {
+  const prefetch = !!opts?.prefetch;
+  const settled = opts?.settled ?? !prefetch;
+  const ready = heldStep(id, step, brief, opts);
   if (ready) return ready;
-  const b = brief || step.length ? await wholeBlock(id, step.at) : step;
+  const k = incompleteKey(id, step.at);
+  const refresh = !prefetch && !step.result?.at && step.kind === "tool" && incompleteTools.has(k);
+  const b = brief || step.length || refresh ? await wholeBlock(id, step.at, refresh) : step;
   if (b.at !== step.at || b.kind !== step.kind) throw new Error("record changed");
   const at = step.result?.at || b.result?.at;
   if (at && (b.result?.at !== at || b.result.length)) {
     const r = await wholeBlock(id, at);
     if (r.at !== at || r.kind !== "result") throw new Error("record changed");
-    return mergeStep(step, b, r);
+    const full = mergeStep(step, b, r);
+    queryClient.setQueryData(blockKey(id, step.at), full);
+    incompleteTools.delete(k);
+    return full;
   }
+  if (!prefetch && settled && b.kind === "tool" && !b.result) incompleteTools.delete(k);
   return mergeStep(step, b);
 }
 

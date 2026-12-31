@@ -32,7 +32,7 @@ import { StopKey } from "./live";
 import { Pictures, PictureToggle } from "./pictures";
 import { DiffStat, KindIcon, lasted, overIt, overRow, ROW, STEP_POP, STEP_POP_MAX, StepCard, StepLine, ThinkingLine, tok, took, tookOf, type Over } from "./said";
 export { overRow, STEP_POP, type Over };
-import { allStepsOf, readSteps, spanBlocks, spanBrief, spanSub, spanWhole, stepsOf } from "./spans";
+import { allStepsOf, attachStepResult, readSteps, spanBlocks, spanBrief, spanNext, spanSub, spanWhole, stepsOf } from "./spans";
 import { engineOf } from "./scroll/engine";
 
 export { allStepsOf, readSteps, stepsOf };
@@ -204,6 +204,10 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   const end = !running && to !== undefined && from !== undefined && to > from ? to : undefined;
   const blocks = useSpan(rec, from);
   const whole = useSpanWhole(rec, from, end);
+  const watchSession = !!rec && !running && end !== undefined && !whole;
+  const sessionActive = useCarriedPick<SessionState, boolean>(watchSession ? `session:${rec}` : null, (st) => !!st && (st.status === "running" || st.status === "compacting" || st.status === "starting" || st.status === "waiting"));
+  const sessionEnd = useCarriedPick<SessionState, number>(watchSession ? `session:${rec}` : null, (st) => st?.end ?? 0);
+  const sessionGrew = watchSession && from !== undefined && sessionEnd > spanNext(rec!, from) ? sessionEnd : 0;
   const [card, setCard] = useState<Card | null>(null);
   const [only, setOnly] = useState<Only | null>(null);
   // Before its first step: being reached for its first REACH ms, thinking after (kumo, 2026-11-24).
@@ -235,14 +239,14 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
     if (!opens || from === undefined) return;
     if (whole && !running) return;
     let active = true;
-    void readSteps(session, from, end, work && end === undefined ? steps : undefined, { urgent: open, visible: () => inView(rootRef.current), active: () => active })
+    void readSteps(session, from, end, work && end === undefined ? steps : undefined, { urgent: open, visible: () => inView(rootRef.current), active: () => active, sessionActive })
       .then(() => { if (active) (setMisses(0), setRefused(false)); }, (e: unknown) => {
         if (!active) return;
         setMisses((n) => n + 1);
         setRefused(faultOf(e) === "no_permission");
       });
     return () => { active = false; };
-  }, [opens, open, session, from, steps, running, end, thinking, whole, attempt]);
+  }, [opens, open, session, from, steps, running, end, thinking, whole, attempt, sessionActive, sessionGrew]);
   useEffect(() => {
     if (!misses || refused) return;
     const again = () => retry((x) => x + 1);
@@ -331,10 +335,17 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
   const intent = useRef(0);
   useEffect(() => () => { intent.current++; }, [channel, key, session, from, opens]);
   const isBrief = () => from !== undefined && spanBrief(session, from);
-  const load = (step: Step) => readStep(session, step, isBrief());
-  useAhead(opens && one ? () => void load(one).catch(() => {}) : undefined, [opens, session, from, one?.at, one?.result?.at]);
+  const stepSettled = whole && !running && !sessionActive;
+  const load = (step: Step, prefetch = false) =>
+    readStep(session, step, isBrief(), { prefetch, settled: prefetch ? false : stepSettled }).then((full) => {
+      if (full.kind === "tool" && full.result && (!step.result || (!step.result.images?.length && full.result.images?.length))) {
+        attachStepResult(session, from, full.at, full.result);
+      }
+      return full;
+    });
+  useAhead(opens && one ? () => void load(one, true).catch(() => {}) : undefined, [opens, session, from, one?.at, one?.result?.at]);
   const stepKey = (step: Step, summary = false) => ({
-    ...ahead(() => { if (opens) void load(step).catch(() => {}); }),
+    ...ahead(() => { if (opens) void load(step, true).catch(() => {}); }),
     "aria-haspopup": "dialog" as const,
     "aria-expanded": !!card?.open && card.step.at === step.at,
     "data-step-row": summary ? undefined : step.at,
@@ -350,9 +361,9 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
       const show = (s: Step) => {
         if (id === intent.current && el.isConnected) setCard({ step: s, el, open: true, over: overRow(el) });
       };
-      const ready = heldStep(session, step, isBrief());
+      const ready = heldStep(session, step, isBrief(), { prefetch: false, settled: stepSettled });
       if (ready) return show(ready);
-      const full = load(step);
+      const full = load(step, false);
       void waitOpen(full).then(
         (r) => {
           if (r.done) return show(r.value);
@@ -538,7 +549,7 @@ export function WorkLine({ channel, n, part, session, work, did, span, may, esc,
         {running && may && can.stop && <StopKey session={session} esc={esc} />}
       </div>
       {oneWithImages && previewAt === oneWithImages.at && <Pictures session={session} s={oneWithImages} />}
-      {opens && <StepList reveal={reveal} session={session} cwd={cwd} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} reserve={!whole && !unread ? Math.max(work?.steps ?? 0, rememberedRows ?? 0) : 0} card={card} setCard={setCard} stepKey={stepKey} warm={load} shut={() => toggle()} />}
+      {opens && <StepList reveal={reveal} session={session} cwd={cwd} steps={all} live={thinksOn ? (work?.thought ?? "") : undefined} held={heldLast} only={only} open={open} reserve={!whole && !unread ? Math.max(work?.steps ?? 0, rememberedRows ?? 0) : 0} card={card} setCard={setCard} stepKey={stepKey} warm={(s) => load(s, true)} shut={() => toggle()} />}
     </div>
   );
 }

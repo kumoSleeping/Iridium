@@ -71,6 +71,11 @@ type saying struct {
 	saidAt time.Time
 	// A tool can close the draft before its whole-message notice arrives.
 	toolDraft bool
+	// settledSeq: the previous carrier settled provisionally when writing began, so say() can
+	// revise its Work.To to Before once the assistant block's exact offset arrives.
+	// draftPrev: settledSeq preserved when toolDraft closed the draft ahead of NoticeMessage.
+	settledSeq int64
+	draftPrev  int64
 	// TurnEnd is a fallback. Codex may report an earlier final answer after
 	// later commentary. Keep just the fingerprints for this turn.
 	said map[[32]byte]bool
@@ -226,12 +231,24 @@ func (r *Relay) toolFrom(id, tool string) int64 {
 
 // settle: the work message seq of st's channel carries is done, at id's record's end.
 func (r *Relay) settle(id string, st *saying, seq int64, origin string) {
-	r.settleAt(id, st, seq, r.endOf(id), origin)
+	r.settleAt(id, st, seq, 0, origin)
+}
+
+func hasMessageBounds(before, after int64) bool {
+	return before >= 0 && after > before
 }
 
 // settleAt ends the work on message seq of channel ch with To capped at to (endOf(id) when to
 // is 0; none, left open, when it is below).
 func (r *Relay) settleAt(id string, st *saying, seq, to int64, origin string) {
+	if to < 0 {
+		r.settleExact(id, st, seq, 0, false, origin)
+		return
+	}
+	r.settleExact(id, st, seq, to, to == 0, origin)
+}
+
+func (r *Relay) settleExact(id string, st *saying, seq, to int64, resolveEnd bool, origin string) {
 	ch := st.ch
 	if seq == 0 || ch == "" {
 		return
@@ -240,10 +257,7 @@ func (r *Relay) settleAt(id string, st *saying, seq, to int64, origin string) {
 	if !ok || cur.D.Work == nil || (!cur.D.Work.Running && st.resumed != seq) {
 		return
 	}
-	switch {
-	case to < 0:
-		to = 0 // left open
-	case to == 0:
+	if resolveEnd {
 		to = r.endOf(id)
 	}
 	var n, agents int
@@ -265,6 +279,40 @@ func (r *Relay) settleAt(id string, st *saying, seq, to int64, origin string) {
 			w.Ms = max(time.Now().UnixMilli()-w.At, 1)
 		}
 		w.To = to
+	}); ok {
+		r.out.Live("message-updated", m, false, origin)
+	}
+}
+
+// reviseWorkEnd updates an already-settled carrier's Work.To once the next message's exact
+// transcript offset (Before) arrives, bypassing settleExact's Running guard and pushing the update.
+func (r *Relay) reviseWorkEnd(ch string, seq, to int64, origin string) {
+	if seq == 0 || ch == "" || to < 0 {
+		return
+	}
+	cur, ok := r.log.Get(ch, seq)
+	if !ok || cur.D.Work == nil || cur.D.Work.Running || to < cur.D.Work.From || cur.D.Work.To == to {
+		return
+	}
+	if m, ok := r.log.SetWork(ch, seq, func(w *channel.Work) {
+		w.To = to
+	}); ok {
+		r.out.Live("message-updated", m, false, origin)
+	}
+}
+
+// reviseWorkFrom updates a carrier's Work.From if a work placeholder was opened before exact
+// bounds arrived (e.g. toolDraft closed a draft ahead of NoticeMessage).
+func (r *Relay) reviseWorkFrom(ch string, seq, from int64, origin string) {
+	if seq == 0 || ch == "" || from < 0 {
+		return
+	}
+	cur, ok := r.log.Get(ch, seq)
+	if !ok || cur.D.Work == nil || cur.D.Work.From == from || (cur.D.Work.To > 0 && from > cur.D.Work.To) {
+		return
+	}
+	if m, ok := r.log.SetWork(ch, seq, func(w *channel.Work) {
+		w.From = from
 	}); ok {
 		r.out.Live("message-updated", m, false, origin)
 	}
@@ -382,7 +430,7 @@ func (r *Relay) userRecorded(id string, st *saying, input string, before, after 
 		return
 	}
 	r.settleAt(id, st, st.carrier, before, origin)
-	st.carrier = 0
+	st.carrier, st.settledSeq, st.draftPrev = 0, 0, 0
 	if after > 0 {
 		st.from, st.hasFrom = after, true
 	} else {
@@ -403,6 +451,7 @@ func (r *Relay) writing(id string, st *saying, piece, origin string) {
 		return
 	}
 	st.toolDraft = false
+	st.draftPrev = 0
 	st.text.WriteString(piece)
 	ch := r.where(id, st)
 	if ch == "" {
@@ -425,8 +474,10 @@ func (r *Relay) writing(id string, st *saying, piece, origin string) {
 		// It speaks again: what it did since it last spoke is done. Told after the new words: a
 		// page takes the old line's "thinking" away as they come, never before, or it is shorter
 		// for a moment and all of it drops and comes back up.
+		prev := st.carrier
 		r.begun(st, pre, m, origin)
-		r.settle(id, st, st.carrier, origin)
+		r.settle(id, st, prev, origin)
+		st.settledSeq = prev
 		st.seq, st.carrier, st.told, st.ats = m.Seq, m.Seq, time.Now(), 0
 		r.prestart(id, st, shown)
 		return
@@ -445,7 +496,7 @@ func (r *Relay) writing(id string, st *saying, piece, origin string) {
 // made of it goes; the work that follows is a message's of its own.
 func (r *Relay) unwrite(id string, st *saying, origin string) {
 	seq := st.seq
-	st.seq = 0
+	st.seq, st.settledSeq, st.draftPrev = 0, 0, 0
 	st.text.Reset()
 	if seq == 0 || st.ch == "" || r.log == nil {
 		return
@@ -522,13 +573,14 @@ func (r *Relay) prestart(id string, st *saying, shown string) {
 // say: id's agent said text, whole: the message it was writing is that, or (an agent that says
 // its words whole) a message is made of it now. It is held: what the agent does next tells
 // whether it was its reply.
-func (r *Relay) say(id string, st *saying, text, origin string) {
+func (r *Relay) say(id string, st *saying, text string, before, after int64, origin string) {
+	bounded := hasMessageBounds(before, after)
 	ch := r.where(id, st)
 	if ch == "" {
 		if st.seq != 0 {
 			r.log.DiscardDraft(st.ch, st.seq)
 		}
-		st.seq, st.last = 0, text
+		st.seq, st.settledSeq, st.draftPrev, st.last = 0, 0, 0, text
 		st.text.Reset()
 		return
 	}
@@ -542,6 +594,10 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 	}
 	r.requestSecrets(id, st.turn, ch, status)
 	if strings.TrimSpace(clean) == "" && waitNote == nil && len(buttons) == 0 {
+		if bounded && st.settledSeq != 0 {
+			r.reviseWorkEnd(ch, st.settledSeq, before, origin)
+		}
+		st.settledSeq, st.draftPrev = 0, 0
 		if st.seq != 0 {
 			seq := st.seq
 			st.seq = 0
@@ -559,7 +615,7 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 	case st.seq != 0:
 		got, ok := r.log.Wrote(ch, st.seq, clean)
 		if !ok {
-			st.seq = 0
+			st.seq, st.settledSeq, st.draftPrev = 0, 0, 0
 			st.text.Reset()
 			return
 		}
@@ -573,8 +629,18 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 			}
 		}
 		r.out.Live("message-updated", m, false, origin)
+		if bounded {
+			r.reviseWorkEnd(ch, st.settledSeq, before, origin)
+			st.from, st.hasFrom = after, true
+			r.reviseWorkFrom(ch, m.Seq, after, origin)
+		}
+		st.settledSeq = 0
 	default:
-		st.from, st.hasFrom = r.endOf(id), true
+		if bounded {
+			st.from, st.hasFrom = after, true
+		} else {
+			st.from, st.hasFrom = r.endOf(id), true
+		}
 		st.thinking = false
 		pre := st.pre
 		got, err := r.log.Begin(ch, id, clean, false, pre)
@@ -592,7 +658,12 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 			}
 		}
 		r.begun(st, pre, m, origin) // before the old line's end, as in writing
-		r.settle(id, st, st.carrier, origin)
+		if bounded {
+			r.settleExact(id, st, st.carrier, before, false, origin)
+		} else {
+			r.settle(id, st, st.carrier, origin)
+		}
+		st.settledSeq = 0
 	}
 	if st.said == nil {
 		st.said = make(map[[32]byte]bool)
@@ -604,8 +675,12 @@ func (r *Relay) say(id string, st *saying, text, origin string) {
 	st.text.Reset()
 	time.AfterFunc(goesOnAfter, func() { r.queue(session.Notice{Session: id, Kind: noticeSaid}) })
 	r.flush(id, "progress", origin)
+	heldTo := int64(0)
+	if bounded {
+		heldTo = after
+	}
 	r.mu.Lock()
-	r.held[id] = held{m, st.turn}
+	r.held[id] = held{m: m, turn: st.turn, to: heldTo}
 	r.mu.Unlock()
 
 	// A complete message can delegate immediately. Only final vs progress

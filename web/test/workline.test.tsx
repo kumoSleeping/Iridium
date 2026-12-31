@@ -5,7 +5,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { queryClient, knowMe } from "../src/api/client";
+import { api, queryClient, knowMe } from "../src/api/client";
+import type { Block } from "../src/api/types.gen";
 import { CAN_NODE } from "../src/who";
 import { workIn } from "../src/chat/channel/lib";
 import { t } from "../src/i18n";
@@ -14,7 +15,7 @@ import { settled } from "../src/prefetch";
 import { setCarried } from "../src/store";
 import { opened } from "../src/stream";
 import { recordChat, readStep } from "../src/chat/recordopen";
-import { allStepsOf, readSteps, collectSpans, resetSpans, restoreSpans, seedSpans } from "../src/chat/spans";
+import { allStepsOf, readSteps, collectSpans, resetSpans, restoreSpans, seedSpans, spanWhole } from "../src/chat/spans";
 
 /** This machine's own page, logged in as a person (docs/node.md "本机"). */
 const LOCAL_ME = { id: "home/o1", name: "kumo", app: "home", node: "home", login: "o1", local: true, public: false, admin: true, bash: true, usedToday: 0 };
@@ -592,4 +593,165 @@ test("a record refused is not read again", async () => {
     expect(el.textContent).toContain(t("work.refusedRecord"));
     expect(el.textContent).not.toContain("go test");
   } finally { vi.useRealTimers(); }
+});
+
+test("prefetched tool block before result lands refreshes on click and displays the image", async () => {
+  vi.useFakeTimers();
+  try {
+    knowMe({ id: "home/a", app: "home", login: "a" });
+    const toolNoRes: Block = { at: "10.0", kind: "tool", id: "r1", name: "read", input: '{"file_path":"/tmp/pic.png"}' };
+    const toolWithRes: Block = {
+      ...toolNoRes,
+      result: { at: "12.0", text: "", images: [{ mime: "image/png", w: 400, h: 300 }] },
+    };
+    let resultWritten = false;
+    let blockGets = 0;
+    vi.spyOn(api, "messages").mockResolvedValue({ blocks: [toolNoRes], start: 10, end: 11, more: false, brief: true });
+    vi.spyOn(api, "block").mockImplementation(async () => {
+      blockGets++;
+      return resultWritten ? toolWithRes : toolNoRes;
+    });
+
+    const work = workIn('<iridium:work steps="1" tool="read" from="10" to="11"/>');
+    const el = draw(<WorkLine channel="ch-prefetch" n={1} session="s-prefetch" work={work} may />);
+    await comes(() => el.textContent!.includes("/tmp/pic.png"));
+
+    // Idle/hover prefetch happens while the result is not yet written to disk.
+    const btn = el.querySelector<HTMLButtonElement>("button")!;
+    act(() => {
+      for (const cb of idleQueue.splice(0)) cb({ didTimeout: false, timeRemaining: () => 50 });
+      btn.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      btn.focus();
+    });
+    await comes(() => blockGets >= 1);
+    await act(async () => {});
+    expect(blockGets).toBe(1);
+
+    // Result lands on disk; clicking must refresh instead of sticking to the stale result-less prefetch.
+    resultWritten = true;
+    act(() => btn.click());
+    await comes(() => !!document.querySelector('[role=dialog] img[src*="/image"]'));
+    expect(blockGets).toBe(2);
+  } finally { vi.useRealTimers(); }
+});
+
+test("permanently result-less tool block refreshes once after sealing then makes 0 requests on reopen", async () => {
+  vi.useFakeTimers();
+  try {
+    knowMe({ id: "home/a", app: "home", login: "a" });
+    const orphan: Block = { at: "10.0", kind: "tool", id: "r-orphan", name: "read", input: '{"file_path":"/tmp/orphan.png"}' };
+    let blockGets = 0;
+    vi.spyOn(api, "messages").mockResolvedValue({ blocks: [orphan], start: 10, end: 11, more: false, brief: true });
+    vi.spyOn(api, "block").mockImplementation(async () => {
+      blockGets++;
+      return orphan;
+    });
+
+    const work = workIn('<iridium:work steps="1" tool="read" from="10" to="11"/>');
+    const el = draw(<WorkLine channel="ch-orphan" n={1} session="s-orphan" work={work} may />);
+    await comes(() => el.textContent!.includes("/tmp/orphan.png"));
+
+    // Prefetch runs while prefetch=true, caching the result-less block once as incomplete.
+    const btn = el.querySelector<HTMLButtonElement>("button")!;
+    act(() => {
+      for (const cb of idleQueue.splice(0)) cb({ didTimeout: false, timeRemaining: () => 50 });
+      btn.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      btn.focus();
+    });
+    await comes(() => blockGets >= 1);
+    await act(async () => {});
+    expect(blockGets).toBe(1);
+
+    // First click on a sealed span refreshes once to confirm no result landed, then marks settled.
+    act(() => btn.click());
+    await comes(() => !!document.querySelector("[role=dialog]"));
+    expect(blockGets).toBe(2);
+
+    // Close and reopen: must be served from cache with 0 extra api.block requests.
+    act(() => btn.click());
+    await comes(() => !document.querySelector("[role=dialog]"));
+    act(() => btn.click());
+    await comes(() => !!document.querySelector("[role=dialog]"));
+    expect(blockGets).toBe(2);
+  } finally { vi.useRealTimers(); }
+});
+
+test("WorkLine re-reads a settled span with an unpaired tool when session end grows and stops once idle", async () => {
+  vi.useFakeTimers();
+  try {
+    knowMe({ id: "home/a", app: "home", login: "a" });
+    const img = { mime: "image/png", w: 2560, h: 6509 };
+    const call: Block = { at: "10.0", kind: "tool", id: "c43", name: "read", input: '{"file_path":"/tmp/ef.png"}' };
+    const res: Block = { at: "22.0", kind: "result", id: "c43", text: "", images: [img] };
+    let calls = 0;
+    vi.spyOn(api, "messages").mockImplementation(async (_id, q) => {
+      calls++;
+      if ((q?.after ?? 0) < 20) return { blocks: [call], start: 0, end: 20, more: false, brief: true };
+      return { blocks: [res], start: 20, end: 25, more: false, brief: true };
+    });
+
+    setCarried("session:s-steer-wl", { id: "s-steer-wl", status: "running", end: 20, asks: [], tasks: [], proc: 1 });
+    const work = workIn('<iridium:work steps="1" tool="read" from="0" to="20"/>');
+    const el = draw(<WorkLine channel="ch-steer-wl" n={43} session="s-steer-wl" work={work} may />);
+    await comes(() => calls === 1);
+    expect(el.textContent).toContain("/tmp/ef.png");
+
+    // Result lands later -> session state end advances -> WorkLine re-reads and seals with result.
+    act(() => setCarried("session:s-steer-wl", { id: "s-steer-wl", status: "running", end: 25, asks: [], tasks: [], proc: 1 }));
+    await comes(() => calls === 2);
+    await comes(() => spanWhole("s-steer-wl", 0, 20));
+    expect(calls).toBe(2);
+
+    // Subsequent session end changes must issue 0 requests after sealing.
+    act(() => setCarried("session:s-steer-wl", { id: "s-steer-wl", status: "idle", end: 50, asks: [], tasks: [], proc: 1 }));
+    await act(async () => void (await vi.runOnlyPendingTimersAsync()));
+    expect(calls).toBe(2);
+  } finally { vi.useRealTimers(); }
+});
+
+test("messages sharing a start show full steps in all three read orderings without truncating the longer span", async () => {
+  knowMe({ id: "home/a", app: "home", login: "a" });
+  const b1: Block = { at: "110.0", kind: "tool", id: "t1", name: "Bash", input: '{"command":"one"}', result: { at: "120.0", text: "" } };
+  const b2: Block = { at: "180.0", kind: "tool", id: "t2", name: "Bash", input: '{"command":"two"}', result: { at: "200.0", text: "" } };
+
+  for (const order of ["earlier-first", "later-first", "concurrent"] as const) {
+    resetSpans();
+    const session = `s-shared-${order}`;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.spyOn(api, "messages").mockImplementation(async (_id, q) => {
+      if (order === "concurrent") await gate;
+      const after = q?.after ?? 0;
+      const blocks = [b1, b2].filter((b) => parseInt(b.at) >= after);
+      return { blocks, start: after, end: 250, more: false, brief: true };
+    });
+
+    const w1 = workIn('<iridium:work steps="1" tool="Bash" from="100" to="150"/>');
+    const w2 = workIn('<iridium:work steps="2" tool="Bash" from="100" to="250"/>');
+
+    let el1!: HTMLDivElement;
+    let el2!: HTMLDivElement;
+    if (order === "earlier-first") {
+      el1 = draw(<WorkLine channel={`c-${order}`} n={1} session={session} work={w1} may />);
+      await act(async () => {});
+      el2 = draw(<WorkLine channel={`c-${order}`} n={2} session={session} work={w2} may />);
+      await act(async () => {});
+    } else if (order === "later-first") {
+      el2 = draw(<WorkLine channel={`c-${order}`} n={2} session={session} work={w2} may />);
+      await act(async () => {});
+      el1 = draw(<WorkLine channel={`c-${order}`} n={1} session={session} work={w1} may />);
+      await act(async () => {});
+    } else {
+      // Later starts reading first (in flight), then earlier requests the same shared start concurrently.
+      el2 = draw(<WorkLine channel={`c-${order}`} n={2} session={session} work={w2} may />);
+      el1 = draw(<WorkLine channel={`c-${order}`} n={1} session={session} work={w1} may />);
+      release();
+      await act(async () => {});
+      await act(async () => {});
+    }
+
+    expect(el1.textContent).toContain("one");
+    expect(el1.textContent).not.toContain("×2");
+    expect(el2.textContent).toContain("×2");
+  }
 });
