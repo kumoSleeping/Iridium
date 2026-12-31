@@ -71,14 +71,6 @@ type File interface {
 // BrowseTimeout bounds one call of a Browser folder at a computer.
 const BrowseTimeout = 20 * time.Second
 
-// Pieces is the size f is best read in (a computer's: each read a call there); 0: any.
-func Pieces(f File) int {
-	if p, ok := f.(interface{ Pieces() int }); ok {
-		return p.Pieces()
-	}
-	return 0
-}
-
 // IsNotExist: err says nothing is at the path, here or at a computer.
 func IsNotExist(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || wire.IsCode(err, wire.CodeNotFound)

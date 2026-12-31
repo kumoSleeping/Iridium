@@ -115,7 +115,7 @@ func (s *Server) browseFile(w http.ResponseWriter, r *http.Request) {
 // browserRangeLogWindow.
 func (s *Server) serveBrowserFile(w http.ResponseWriter, r *http.Request, at *browserLocation, name string, mtime time.Time, src folder.File) {
 	machine := cmp.Or(at.fold.App(), gate.HostID)
-	if n := folder.Pieces(src); n > 0 {
+	if n := files.Pieces(src); n > 0 {
 		w = piecesWriter{w, n}
 	}
 	out := browserFileResponse{ResponseWriter: w}

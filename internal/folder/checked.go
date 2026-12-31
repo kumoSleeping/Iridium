@@ -202,7 +202,7 @@ func (c checked) Open(ctx context.Context, path string) (File, error) {
 		return nil, err
 	}
 	cf := checkedFile{File: f, pc: &pieceChecker{still: func() error { return c.recheckPath(path) }}}
-	if n := Pieces(f); n > 0 {
+	if n := files.Pieces(f); n > 0 {
 		return checkedPieceFile{cf, n}, nil
 	}
 	return cf, nil

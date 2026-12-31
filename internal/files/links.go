@@ -488,7 +488,11 @@ func (s *Service) copyLink(l link, src io.Reader) (string, error) {
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(tmp, h), io.LimitReader(src, linkCopyMax+1))
+	var buf []byte
+	if n := Pieces(src); n > 0 && l.Size > 0 {
+		buf = make([]byte, min(int64(n), l.Size))
+	}
+	_, err = io.CopyBuffer(io.MultiWriter(tmp, h), io.LimitReader(src, linkCopyMax+1), buf)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}

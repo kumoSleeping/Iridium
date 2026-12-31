@@ -16,6 +16,15 @@ import (
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 )
 
+// Pieces returns the preferred read size in bytes, or 0 for no preference.
+// On a connected computer each read is a round trip.
+func Pieces(r io.Reader) int {
+	if p, ok := r.(interface{ Pieces() int }); ok {
+		return p.Pieces()
+	}
+	return 0
+}
+
 type beforeCommitKey struct{}
 
 // WithBeforeCommit attaches a check run immediately before final file commit.

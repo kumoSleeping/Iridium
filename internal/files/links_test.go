@@ -143,6 +143,41 @@ func TestLinkFrom(t *testing.T) {
 	}
 }
 
+// Each read returning data costs a round trip, up to one piece at a time.
+type linkSource struct {
+	strings.Reader
+	trips int
+}
+
+func (*linkSource) Pieces() int { return 128 << 10 }
+
+func (s *linkSource) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p[:min(len(p), s.Pieces())])
+	if n > 0 {
+		s.trips++
+	}
+	return n, err
+}
+
+func TestLinkFromRemotePieces(t *testing.T) {
+	r := newRig(t)
+	src := &linkSource{}
+	data := strings.Repeat("x", 2*src.Pieces()) + "end"
+	src.Reset(data)
+	l, err := r.s.LinkFrom("s1", "pc:/big.bin", "big.bin", int64(len(data)), time.Now(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.trips != 3 {
+		t.Errorf("two full pieces and a tail took %d round trips, want 3", src.trips)
+	}
+	if p, err := r.s.Linked(l.File.Ref); err != nil {
+		t.Fatal(err)
+	} else if b, err := os.ReadFile(p); err != nil || string(b) != data {
+		t.Fatalf("linked copy: %d bytes, %v", len(b), err)
+	}
+}
+
 func TestProtectedLinkIDsAndForgetLinksCacheEviction(t *testing.T) {
 	r := newRig(t)
 	directSrc := r.file("direct.png", "direct-1to1")

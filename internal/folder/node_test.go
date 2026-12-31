@@ -84,7 +84,7 @@ func TestNode(t *testing.T) {
 	}
 	// In its pieces (as the server copies it, piecesWriter).
 	var got strings.Builder
-	n2, err := io.CopyBuffer(struct{ io.Writer }{&got}, file, make([]byte, Pieces(file)))
+	n2, err := io.CopyBuffer(struct{ io.Writer }{&got}, file, make([]byte, files.Pieces(file)))
 	if err != nil || n2 != bigSize || got.String() != strings.Repeat("x", bigSize) {
 		t.Fatalf("read: %d %v", n2, err)
 	}
