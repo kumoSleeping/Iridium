@@ -1134,7 +1134,7 @@ function Empty({ onSheet, listOut, onMe, onSide, dockExtras }: { onSheet?: () =>
           </div>
         )}
         <Suspense fallback={null}>
-          <HomeMyDevicesKey compact={!!onSheet} phone={!!onSheet} />
+          <HomeMyDevicesKey phone={!!onSheet} />
         </Suspense>
         {full && (
           <Suspense fallback={null}>

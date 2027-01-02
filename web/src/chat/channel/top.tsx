@@ -6,8 +6,8 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Bot, Check, ChevronDown, History, Plus, TextSearch, Users } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Archive, Bot, Check, ChevronDown, ChevronRight, History, Plus, TextSearch, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, farPeopleOf, rawPeople, setFarPeople } from "../../api/client";
 import { TypeBot, type Agent, type AgentChoices, type App, type ChannelBot, type ChannelMember, type ChannelMembers, type Script, type Viewer } from "../../api/types.gen";
 import { agentsAt, appsAt, useApps, useAppsAt, useMe, useHostAccess } from "../../data";
@@ -42,7 +42,6 @@ import { ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { useChannelWork, WorkFaces, WorkGroups, WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
-import { MyDevicesKey } from "../../mydevices";
 import { barLog, barTerm, usePortraitBar } from "../../topbar";
 import { hideLog, logAhead, showLog, useLog } from "./chatlog";
 import { channelTermTarget, mayShell, openAnyTerm, termAhead } from "../../tty/open";
@@ -52,6 +51,9 @@ import { peopleOf } from "./setup";
 import { farNode, isFar, nodeIn, type Placed } from "../../node";
 import { NodeChip, NodeChipOf, stripNodePrefix, useNode } from "../../nodebadge";
 import { PersonCard, PersonItems, usePersonActs } from "./person";
+import { useApp } from "../../irapp";
+import { ComputerFace, deviceDotTone, devicesOfOwner, isDesktopAppComputer } from "../../machines";
+import { openSettings } from "../../route";
 
 const HEAD = "truncate px-2.5 pt-2 pb-0.5 text-xs text-ink-3 select-none first:pt-1";
 
@@ -95,7 +97,16 @@ function PersonSub({ of, name, face, call }: { of?: Placed; name: string; face: 
   const node = useNode(of);
   const shown = stripNodePrefix(name, node);
   const acts = usePersonActs(name, call);
-  if (!acts.length)
+  const me = useMe().data;
+  const apps = useApps().data?.apps ?? [];
+  const appState = useApp();
+  const memberId = typeof of === "string" ? of : (of?.member ?? "");
+  const isSelf = !!me && !!memberId && oneID(memberId) === oneID(me.id);
+  const ownerLogin = isSelf ? me?.login : memberId && !who(memberId).node ? who(memberId).login : undefined;
+  const devices = useMemo(() => devicesOfOwner(apps, ownerLogin, appState), [apps, ownerLogin, appState]);
+  const onlineCount = devices.filter((d) => d.online).length;
+  const deviceSummary = devices.length > 0 ? t("computers.onlineSummary", { online: onlineCount, total: devices.length }) : undefined;
+  if (!acts.length && devices.length === 0)
     return (
       <div className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
         <span className="grid">{face}</span>
@@ -103,8 +114,34 @@ function PersonSub({ of, name, face, call }: { of?: Placed; name: string; face: 
       </div>
     );
   return (
-    <Sub icon={face} label={shown} chip={<NodeChip node={node} compact />} i={0}>
+    <Sub icon={face} label={shown} chip={<NodeChip node={node} compact />} now={deviceSummary} i={0}>
       <PersonItems name={name} call={call} />
+      {devices.length > 0 && (
+        <>
+          {acts.length > 0 && <div className="my-1 h-px bg-edge" />}
+          <div className={HEAD}>{t("computers.devices")}</div>
+          {devices.map((d) => (
+            <Menu.Item
+              key={d.id}
+              onClick={() => requestAnimationFrame(() => openSettings(isDesktopAppComputer(d) ? "me" : "computers", `c:${d.id}`))}
+              className={ITEM}
+            >
+              <ComputerFace a={d} size={16} />
+              <span className={cn("min-w-0 flex-1 truncate", !d.online && "text-ink-3")}>{d.name}</span>
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", deviceDotTone(d))} />
+            </Menu.Item>
+          ))}
+          {isSelf && (
+            <Menu.Item
+              onClick={() => requestAnimationFrame(() => openSettings("me"))}
+              className={ITEM}
+            >
+              <span className="min-w-0 flex-1 truncate text-ink-2">{t("manage.accounts")}</span>
+              <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden />
+            </Menu.Item>
+          )}
+        </>
+      )}
     </Sub>
   );
 }
@@ -271,7 +308,6 @@ export function TopRight({ id }: { id: string }) {
           <TerminalIcon size={16} />
         </IconKey>
       )}
-      <MyDevicesKey compact phone={phone} />
       <CUScreenKey id={id} hideIdleOnPhone={!bar.cu} />
       {(!phone || bar.splitFaces) && <WorkKey id={id} members={members} />}
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,

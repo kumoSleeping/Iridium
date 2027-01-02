@@ -5,11 +5,11 @@ import { ChevronRight, Laptop, Link2, Monitor } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { App } from "./api/types.gen";
 import { ComputerFolders, useGrant } from "./apps";
-import { isComputer, useApps, useMe } from "./data";
+import { useApps, useMe } from "./data";
 import { t, useLang } from "./i18n";
 import { ask, useApp } from "./irapp";
 import { Seen } from "./itemrow";
-import { ComputerFace, computerModLocks, isCurrentDesktopDevice, isDesktopAppComputer, isNoFSRoots, isStandbyComputer, osName } from "./machines";
+import { ComputerFace, computerModLocks, deviceDotTone, devicesOfOwner, isCurrentDesktopDevice, isDesktopAppComputer, isNoFSRoots, isStandbyComputer, osName } from "./machines";
 import { LinkTag, ModBar, type ModBarItem } from "./modbar";
 import { PillTab, PillTabTrack } from "./pills";
 import { openSettings } from "./route";
@@ -220,9 +220,9 @@ export function DirectComputerMods({
   );
 }
 
-/** Global top-right "My Devices" entry (kumo #531, #583): sits beside CUScreenKey on Home and
- *  Channel top bars, opening a compact PopSurface switcher over the signed-in user's own devices. */
-export function MyDevicesKey({ compact = false, phone = false }: { compact?: boolean; phone?: boolean }) {
+/** Home top-right "My Devices" entry (kumo #531, #583, #654): sits beside CUScreenKey on Home,
+ *  opening a compact PopSurface switcher over the signed-in user's own devices. */
+export function MyDevicesKey({ phone = false }: { phone?: boolean }) {
   useLang();
   const me = useMe().data;
   const apps = useApps().data?.apps ?? [];
@@ -230,20 +230,7 @@ export function MyDevicesKey({ compact = false, phone = false }: { compact?: boo
   const curSrv = appState?.servers.find((s) => s.current);
   const isThisDevice = (a: App) => isCurrentDesktopDevice(a, appState);
 
-  const ownDevices = useMemo(() => {
-    const ownId = me?.login;
-    if (!ownId) return [];
-    const mine = apps.filter((a) => !a.host && isComputer(a) && a.owner?.id === ownId);
-    return [...mine].sort((a, b) => {
-      const da = Number(isCurrentDesktopDevice(a, appState)), db = Number(isCurrentDesktopDevice(b, appState));
-      if (da !== db) return db - da;
-      const oa = Number(!!a.online), ob = Number(!!b.online);
-      if (oa !== ob) return ob - oa;
-      const desktopA = Number(isDesktopAppComputer(a)), desktopB = Number(isDesktopAppComputer(b));
-      if (desktopA !== desktopB) return desktopB - desktopA;
-      return a.name.localeCompare(b.name);
-    });
-  }, [apps, me?.login, appState]);
+  const ownDevices = useMemo(() => devicesOfOwner(apps, me?.login, appState), [apps, me?.login, appState]);
 
   const [open, setOpen] = useState(false);
   const [pickedId, setPickedId] = useState("");
@@ -270,7 +257,7 @@ export function MyDevicesKey({ compact = false, phone = false }: { compact?: boo
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      {compact || phone ? (
+      {phone ? (
         <Tip label={`${t("computers.devices")} · ${lead.name}`} side="bottom">
           <Popover.Trigger
             render={
@@ -279,10 +266,7 @@ export function MyDevicesKey({ compact = false, phone = false }: { compact?: boo
                 type="button"
                 data-my-devices-key=""
                 aria-label={t("computers.devices")}
-                className={cn(
-                  "g-press relative grid place-items-center rounded-md text-ink-2 transition-colors duration-(--dur-1) hover:g-picked hover:text-ink data-popup-open:g-picked data-popup-open:text-ink",
-                  phone ? "h-9 w-8" : "size-8 pointer-coarse:size-10",
-                )}
+                className="g-press relative grid h-9 w-8 place-items-center rounded-md text-ink-2 transition-colors duration-(--dur-1) hover:g-picked hover:text-ink data-popup-open:g-picked data-popup-open:text-ink"
               >
                 <Laptop size={16} strokeWidth={1.7} aria-hidden />
                 <span aria-hidden className={cn("absolute top-1.5 right-1.5 size-1.5 rounded-full ring-[1.5px] ring-paper", dotTone)} />
@@ -318,8 +302,7 @@ export function MyDevicesKey({ compact = false, phone = false }: { compact?: boo
             <PillTabTrack count={ownDevices.length} label={t("computers.devices")} className="pb-0.5">
               {ownDevices.map((d) => {
                 const on = d.id === active.id;
-                const st = isStandbyComputer(d);
-                const tone = d.online ? (st ? "bg-(--need)" : "bg-(--run)") : "bg-ink-4";
+                const tone = deviceDotTone(d);
                 return (
                   <PillTab
                     key={d.id}

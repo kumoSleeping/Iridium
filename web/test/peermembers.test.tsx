@@ -555,19 +555,15 @@ describe("top-right global MyDevicesKey popover (kumo #531, #583)", () => {
     await click(pop.querySelector<HTMLButtonElement>("[data-device-detail-link]")!);
     expect(route()).toEqual({ name: "settings", tab: "computers", item: "c:pc_lite_me" });
 
-    // Compact (channel topbar) & phone icon triggers open the popover on click (Tip must wrap Popover.Trigger).
+    // Phone icon trigger on Home opens the popover on click (Tip must wrap Popover.Trigger),
+    // and clicking Computer Use tile inside popover navigates straight to that device's detail.
     openHome();
-    const compactEl = await draw(<MyDevicesKey compact />);
-    await click(compactEl.querySelector<HTMLButtonElement>("[data-my-devices-key]")!);
-    const compactPop = document.querySelector<HTMLElement>("[data-my-devices-pop]")!;
-    expect(compactPop).not.toBeNull();
-    // Clicking Computer Use tile inside popover navigates straight to that device's detail.
-    await click(compactPop.querySelector<HTMLButtonElement>(`button[aria-label="${t("computers.cuMod")}"]`)!);
-    expect(route()).toEqual({ name: "settings", tab: "me", item: "c:pc_desk_me" });
-
     const phoneEl = await draw(<MyDevicesKey phone />);
     await click(phoneEl.querySelector<HTMLButtonElement>("[data-my-devices-key]")!);
-    expect(document.querySelector<HTMLElement>("[data-my-devices-pop]")).not.toBeNull();
+    const phonePop = document.querySelector<HTMLElement>("[data-my-devices-pop]")!;
+    expect(phonePop).not.toBeNull();
+    await click(phonePop.querySelector<HTMLButtonElement>(`button[aria-label="${t("computers.cuMod")}"]`)!);
+    expect(route()).toEqual({ name: "settings", tab: "me", item: "c:pc_desk_me" });
 
     // SettingsWindow opened with item="c:pc_desk_me" lands directly on that device's detail page.
     const detailEl = await draw(

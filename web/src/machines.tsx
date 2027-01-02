@@ -30,6 +30,26 @@ export function isCurrentDesktopDevice(a: Pick<App, "name">, appState?: Pick<App
   return !!appState && !!curSrv && !curSrv.local && !!selfName && a.name === selfName;
 }
 
+/** Status dot class for a personal computer: green online, amber standby, muted offline. */
+export function deviceDotTone(a: App): string {
+  return a.online ? (isStandbyComputer(a) ? "bg-(--need)" : "bg-(--run)") : "bg-ink-4";
+}
+
+/** Visible computers owned by `ownerLogin`, ordered: this device -> online -> desktop app -> name. */
+export function devicesOfOwner(apps: App[], ownerLogin?: string, appState?: Pick<AppState, "name" | "servers"> | null): App[] {
+  if (!ownerLogin) return [];
+  const mine = apps.filter((a) => !a.host && (a.type === "computer" || !!a.computer) && a.owner?.id === ownerLogin);
+  return [...mine].sort((a, b) => {
+    const da = Number(isCurrentDesktopDevice(a, appState)), db = Number(isCurrentDesktopDevice(b, appState));
+    if (da !== db) return db - da;
+    const oa = Number(!!a.online), ob = Number(!!b.online);
+    if (oa !== ob) return ob - oa;
+    const desktopA = Number(isDesktopAppComputer(a)), desktopB = Number(isDesktopAppComputer(b));
+    if (desktopA !== desktopB) return desktopB - desktopA;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 /** An app's computer (GET /v1/internal/apps, its computer) as the page goes by it: its app's ID
  *  (empty for Iridium), name and avatar with it, the agents turned off there left out (data.ts useMachines). */
 /** A computer with its app's ID, name, face, whether it is connected (App.online) and whose it is
