@@ -39,6 +39,12 @@ export function LogPanel({ channel, more }: { channel: string; more: RefObject<H
   const phone = usePhone();
   useEffect(() => () => leaveLog(channel, true), [channel]);
   const anchor = useMemo(() => ({ getBoundingClientRect: () => (keyOf(channel) ?? more.current ?? document.body).getBoundingClientRect() }), [channel, more]);
+  // At the conversation's right edge, not under its key's: no strip of it left beside the panel
+  // (kumo, 2027-01-02).
+  const toEdge = () => {
+    const key = keyOf(channel) ?? more.current, bar = key?.closest("header");
+    return key && bar ? key.getBoundingClientRect().right - bar.getBoundingClientRect().right + 8 : 0;
+  };
   return (
     <Popover.Root
       open={open}
@@ -51,7 +57,7 @@ export function LogPanel({ channel, more }: { channel: string; more: RefObject<H
     >
       {/* Put away with a way back: kept as it is, back at once. */}
       <PopoverPortal keepMounted={!!log?.away}>
-        <Popover.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} anchor={anchor} className="z-50">
+        <Popover.Positioner side="bottom" align="end" sideOffset={6} alignOffset={toEdge} collisionPadding={8} anchor={anchor} className="z-50">
           <Popover.Popup
             initialFocus={(type) => type === "keyboard"}
             finalFocus={false}
