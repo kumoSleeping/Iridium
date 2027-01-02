@@ -158,7 +158,7 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
   const go = useCallback((n: number, k: string, el: Element) => goLog(n, k, el.getBoundingClientRect().top - (box.current?.getBoundingClientRect().top ?? 0), stay), [stay]);
 
   return (
-    <div data-chatlog="" className="relative min-h-0 flex-1 overflow-hidden">
+    <div data-chatlog="" className="relative min-h-0 flex-1 overflow-hidden [--chip-bg-a:20%] in-data-[theme=dark]:[--chip-bg-a:32%]">
       <div data-page={page === "in" ? "under" : "top"} inert={page === "in" || undefined} className="g-page g-page-first absolute inset-0 flex flex-col">
         <label className="g-field mx-2 mt-2 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-ink-3 pointer-coarse:h-9">
           <Search size={15} aria-hidden className="shrink-0" />
