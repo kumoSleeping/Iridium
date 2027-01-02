@@ -7,7 +7,7 @@ import { ApiError, noAnswer } from "./api/client";
 import type { Agent } from "./api/types.gen";
 import { faultOf, faultText } from "./faults";
 import { t } from "./i18n";
-import { Logo } from "./ui";
+import { cn, Logo } from "./ui";
 
 export const toasts = Toast.createToastManager();
 
@@ -18,7 +18,7 @@ type DownloadProgress = { pct?: number; got?: number; total?: number; cancel?: (
  *  with a progress ring, fixed-width byte readout, and cancel key, and disables swipe-to-dismiss. */
 type Data = { agent?: Agent; jump?: string; open?: () => void; error?: boolean; undo?: () => void; mark?: "download"; file?: boolean; progress?: DownloadProgress };
 
-/** A toast: title, maybe a line after it; error ones stay 8 s. undo: a key that takes back what
+/** A toast: title, maybe a line after it; errors stay 8 s unless expanded. undo: a key that takes back what
  *  was done, the toast staying 6 s; open: a key 打开 to what was made (a role kept). */
 export function toast(title: string, { description, timeout, ...data }: Data & { description?: string; timeout?: number } = {}): string {
   return toasts.add({ title, description, timeout: timeout ?? (data.error ? 8000 : data.undo || data.open ? 6000 : 2500), data });
@@ -83,28 +83,54 @@ function downloadBytes(got: number, total?: number) {
 }
 
 export function ToastList({ onJump }: { onJump: (id: string) => void }) {
-  const { toasts: list } = Toast.useToastManager();
+  const { toasts: list, update } = Toast.useToastManager<Data & { expanded?: boolean }>();
   return list.map((toast) => {
-    const d = toast.data as Data | undefined;
+    const d = toast.data;
     const progress = d?.progress;
+    const expanded = d?.expanded;
+    const expand = d?.error && !expanded ? () => update(toast.id, { timeout: 0, data: { ...d, expanded: true } }) : undefined;
     return (
-      <Toast.Root key={toast.id} toast={toast} data-overlay-keep="" swipeDirection={progress ? [] : undefined} className="g-pop-t glass thick float flex h-10 max-w-full items-center gap-2.5 rounded-full pr-1.5 pl-3.5 text-sm text-ink">
+      <Toast.Root
+        key={toast.id}
+        toast={toast}
+        data-overlay-keep=""
+        swipeDirection={progress || expanded ? [] : undefined}
+        onClick={expand && ((e) => !(e.target as Element).closest("button") && expand())}
+        aria-keyshortcuts={expand ? "Enter Space" : undefined}
+        onKeyDown={expand && ((e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            expand();
+          }
+        })}
+        className={cn(
+          "g-pop-t glass thick float flex max-w-full gap-2.5 pr-1.5 pl-3.5 text-sm text-ink",
+          expanded ? "items-start rounded-2xl py-2" : "h-10 items-center rounded-full",
+          expand && "cursor-pointer select-none",
+        )}
+      >
         {d?.agent && <Logo agent={d.agent} size={15} />}
-        {d?.error && <CircleAlert size={15} className="shrink-0 text-err" />}
+        {d?.error && <CircleAlert size={15} className={cn("shrink-0 text-err", expanded && "mt-1")} />}
         {progress && <DownloadRing pct={progress.pct} />}
         {d?.mark === "download" && <Download size={15} className="shrink-0 text-ink-3" />}
-        {/* The title whole beside a description (已下载, not 已...): only the description gives way;
-            a download's, its file's name, gives way itself to the bytes. */}
-        <Toast.Title className={progress ? "min-w-0 truncate font-medium tabular-nums" : "max-w-full shrink-0 truncate font-medium tabular-nums"} />
-        {progress ? (
-          progress.got !== undefined && <span className="w-[14ch] shrink-0 text-right text-xs whitespace-nowrap text-ink-2 tabular-nums">{downloadBytes(progress.got, progress.total)}</span>
-        ) : d?.file && typeof toast.description === "string" ? (
-          <Toast.Description className="flex min-w-0 shrink text-ink-2">
-            <FileName name={toast.description} />
-          </Toast.Description>
-        ) : (
-          <Toast.Description className="min-w-0 shrink truncate text-ink-2" />
-        )}
+        <div className={cn(
+          "min-w-0",
+          expanded
+            ? "g-fade no-bar max-h-[60dvh] overflow-y-auto overscroll-contain py-0.5 leading-5 wrap-anywhere whitespace-pre-wrap select-text"
+            : "flex items-center gap-2.5 overflow-hidden",
+        )}>
+          {/* Keep the title whole beside a description (已下载, not 已...); a download's file name gives way to the bytes. */}
+          <Toast.Title className={cn("font-medium tabular-nums", !expanded && "truncate", !progress && "max-w-full shrink-0")} />
+          {progress ? (
+            progress.got !== undefined && <span className="w-[14ch] shrink-0 text-right text-xs whitespace-nowrap text-ink-2 tabular-nums">{downloadBytes(progress.got, progress.total)}</span>
+          ) : d?.file && typeof toast.description === "string" ? (
+            <Toast.Description className="flex min-w-0 shrink text-ink-2">
+              <FileName name={toast.description} />
+            </Toast.Description>
+          ) : (
+            <Toast.Description className={cn("text-ink-2", expanded ? "mt-1" : "min-w-0 truncate")} />
+          )}
+        </div>
         {progress?.cancel ? (
           <Toast.Action onClick={progress.cancel} className={toastKey}>
             {t("me.cancel")}
