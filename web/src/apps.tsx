@@ -69,7 +69,8 @@ export { connectLine, INSTALL_PS1, INSTALL_SH, installLine, irLine, joinArgs, ty
 /** A join code of this Iridium for the caller (POST /v1/internal/computers/code): asked for
  *  ahead of the page that shows it (joinCodeAhead), again before it runs out, and once it was
  *  used (a computer came). */
-export const joinCodeQ = { queryKey: ["joincode"], queryFn: ({ client }: { client: QueryClient }) => apiOf(client).joinCode(), staleTime: 8 * 60_000, refetchInterval: 8 * 60_000, gcTime: 8 * 60_000 };
+const JOIN_CODE_REFRESH_MS = 23 * 60 * 60_000;
+export const joinCodeQ = { queryKey: ["joincode"], queryFn: ({ client }: { client: QueryClient }) => apiOf(client).joinCode(), staleTime: JOIN_CODE_REFRESH_MS, refetchInterval: JOIN_CODE_REFRESH_MS, gcTime: JOIN_CODE_REFRESH_MS };
 export const joinCodeAhead = (qc: QueryClient) => void qc.prefetchQuery(joinCodeQ);
 
 /** Personal computer script connector: configurable options and single-user commands for

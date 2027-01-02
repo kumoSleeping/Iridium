@@ -24,7 +24,7 @@ import (
 
 // JoinCodeTTL is how long a join code may be used; joinCodesMax, how many wait at most.
 const (
-	JoinCodeTTL  = 10 * time.Minute
+	JoinCodeTTL  = 24 * time.Hour
 	joinCodesMax = 200
 )
 

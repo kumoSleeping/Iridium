@@ -403,7 +403,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 ## 配对
 
-配对是应用唯一的来路（电脑接入、轻量 Bash 连接、`ir bot`、dsh 插件、Link 都走它）。电脑带接入码（`joinCode`）来的不出配对卡：直接归要码的人，`GET …/pair/{request}` 第一次就给 TOKEN；码不对 403 `bad_code`，不是电脑带码 422 `bad_code`（码不消耗）。接入码：`POST /v1/internal/computers/code` → `{code, expiresAt}`，人本人（访客也行），一次，10 分钟；答复 `computer_connect` 时可带 `{need, computer?, shareOrigin?}` 只绑定该码新配对的电脑或本人指定的已有电脑 ID。会话内 agent 可调 `POST /v1/internal/computers/connect {who?, shell?, path?, note?, channel?}` 向频道成员发 `computer_connect` 授权卡。这台机器接到了哪些 Iridium：`GET /v1/internal/joined`、`POST /v1/internal/joined {address}`、`DELETE /v1/internal/joined/{host}`（非访客；agent 的得 202 和请求 `computer_join`、`computer_leave`），见 `docs/exec.md`“接入码”。
+配对是应用唯一的来路（电脑接入、轻量 Bash 连接、`ir bot`、dsh 插件、Link 都走它）。电脑带接入码（`joinCode`）来的不出配对卡：直接归要码的人，`GET …/pair/{request}` 第一次就给 TOKEN；码不对 403 `bad_code`，不是电脑带码 422 `bad_code`（码不消耗）。接入码：`POST /v1/internal/computers/code` → `{code, expiresAt}`，人本人（访客也行），一次，24 小时；答复 `computer_connect` 时可带 `{need, computer?, shareOrigin?}` 只绑定该码新配对的电脑或本人指定的已有电脑 ID。会话内 agent 可调 `POST /v1/internal/computers/connect {who?, shell?, path?, note?, channel?}` 向频道成员发 `computer_connect` 授权卡。这台机器接到了哪些 Iridium：`GET /v1/internal/joined`、`POST /v1/internal/joined {address}`、`DELETE /v1/internal/joined/{host}`（非访客；agent 的得 202 和请求 `computer_join`、`computer_leave`），见 `docs/exec.md`“接入码”。
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|

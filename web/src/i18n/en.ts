@@ -1467,7 +1467,7 @@ export const en: Dict = {
   "apps.joinProxy": "Download through here",
   "apps.joinHasIr": "With ir already",
   "apps.connectScript": "Connection command",
-  "apps.connectHint": "The command includes a single-use code valid for 10 minutes. Keep it private. The script links this machine to the current account and stops legacy iridium computer processes.",
+  "apps.connectHint": "The command includes a single-use code valid for 24 hours. Keep it private. The script links this machine to the current account and stops legacy iridium computer processes.",
   "apps.options": "Options",
   "apps.namePlaceholder": "Hostname",
   "apps.registerService": "Register as background service",
@@ -2492,6 +2492,6 @@ export const en: Dict = {
   "computerConnect.shareOriginHint": "{name} started this turn; remains active until removed in this computer's member list; turning off blocks this turn from using this computer",
   "computerConnect.otherComputer": "Connect another computer",
   "computerConnect.hideScript": "Hide command",
-  "computerConnect.scriptHint": "Run this single-line command on the target computer; code is single-use for 10 minutes",
+  "computerConnect.scriptHint": "Run this single-line command on the target computer; code is single-use for 24 hours",
   "computerConnect.scriptCrossOS": "Selected OS differs from the requested path's OS; --root restriction omitted",
 };

@@ -179,7 +179,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 **轻量 Bash 连接（Lite Bash）**
 
 - 在「设置 › 轻量 Bash 连接」点「添加轻量 Bash 连接」，选择是否开启命令行、注册后台服务，按需填写名称。
-- 复制对应系统的命令到目标机运行（可选 `--no-shell`、`--root <目录>` 限制文件读写目录、`--name <名称>`）。macOS 和 Linux 需安装 Python 3，Windows 用 PowerShell。命令内含一次性接入码，绑定当前账号，10 分钟内有效。遇到 `bad_code` 请重新获取。
+- 复制对应系统的命令到目标机运行（可选 `--no-shell`、`--root <目录>` 限制文件读写目录、`--name <名称>`）。macOS 和 Linux 需安装 Python 3，Windows 用 PowerShell。命令内含一次性接入码，绑定当前账号，24 小时内有效。遇到 `bad_code` 请重新获取。
 - 会话内 agent 也可调 `POST /v1/internal/computers/connect` 向频道成员发连接授权卡：桌面端经本机原生确认后直接接入，浏览器可授权名下指定在线电脑或运行带对应 `--no-shell` / `--root` 参数的单行命令，握手完成后自动唤醒原会话。
 - 用 `ir sh <电脑>@<节点> -- <命令>` 运行命令，Windows 也用它，另有 `ir ps`、`ir cmd`。文件路径写作 `/@ir/<电脑>@<节点>/<路径>`。屏幕控制需用本机或 Link。
 - Windows 接入时另从 `<地址>/install/iridium-bash-windows-<架构>.exe.gz` 下载 `ir sh` 用的 bash（约 2 MB），放到 `%LOCALAPPDATA%\iridium-connect\ir-bash.exe`。下载不到照样接入，只是没有 `ir sh`。更新它：重新接入。

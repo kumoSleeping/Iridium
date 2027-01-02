@@ -38,8 +38,13 @@ func TestJoinCode(t *testing.T) {
 	code := func(b *browser) string {
 		t.Helper()
 		var c api.JoinCode
+		before := time.Now()
 		if st := b.do("POST", "/v1/internal/computers/code", nil, &c); st != 200 || c.Code == "" || c.ExpiresAt == 0 {
 			t.Fatalf("code: %d %+v", st, c)
+		}
+		ttl := time.UnixMilli(c.ExpiresAt).Sub(before)
+		if ttl < JoinCodeTTL-time.Minute || ttl > JoinCodeTTL+time.Minute {
+			t.Fatalf("join code TTL = %v, want ~%v", ttl, JoinCodeTTL)
 		}
 		return c.Code
 	}

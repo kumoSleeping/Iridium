@@ -223,3 +223,64 @@ type testTermSink struct {
 
 func (s *testTermSink) Out(_ int64, data []byte) { s.out <- string(data) }
 func (s *testTermSink) Exit(e wire.TermExit)     { s.exit <- e }
+
+// Pairing errors (expired/used join code, unreachable server) exit with a clear message and no Python traceback.
+func TestPythonAgentPairErrors(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	dir := t.TempDir()
+	agentFile := filepath.Join(dir, "agent.py")
+	raw, err := connectscript.Render("agent.py", "http://127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentFile, raw, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	respBody := `{"code":"bad_code","message":"the join code is used, expired or not one"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(respBody))
+	}))
+	defer srv.Close()
+
+	cmd := exec.Command(py, agentFile, "pair", srv.URL, "EXPIREDCODE")
+	cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_DATA_HOME=")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected non-zero exit for bad_code, got output: %s", out)
+	}
+	s := string(out)
+	if !strings.Contains(s, "接入码无效、已使用或已过期") || strings.Contains(s, "Traceback") {
+		t.Fatalf("unexpected bad_code output: %s", s)
+	}
+
+	// 403 too_many_pending must NOT be misclassified as bad_code.
+	respBody = `{"code":"too_many_pending","message":"too many pending"}`
+	cmdPending := exec.Command(py, agentFile, "pair", srv.URL, "ANYCODE")
+	cmdPending.Env = append(os.Environ(), "HOME="+dir, "XDG_DATA_HOME=")
+	outPending, err := cmdPending.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected non-zero exit for too_many_pending, got output: %s", outPending)
+	}
+	if !strings.Contains(string(outPending), "待确认的配对请求过多") || strings.Contains(string(outPending), "Traceback") {
+		t.Fatalf("unexpected too_many_pending output: %s", outPending)
+	}
+
+	// Closed server -> clean network error, no traceback.
+	srv.Close()
+	cmd2 := exec.Command(py, agentFile, "pair", srv.URL, "ANYCODE")
+	cmd2.Env = append(os.Environ(), "HOME="+dir, "XDG_DATA_HOME=")
+	out2, err := cmd2.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected non-zero exit for unreachable server, got output: %s", out2)
+	}
+	s2 := string(out2)
+	if !strings.Contains(s2, "无法连接到服务器") || strings.Contains(s2, "Traceback") {
+		t.Fatalf("unexpected network error output: %s", s2)
+	}
+}

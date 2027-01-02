@@ -1011,6 +1011,32 @@ def http_json(url, payload=None):
             return exc.code, json.loads(body)
         except Exception:
             return exc.code, {"message": body}
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", exc)
+        is_timeout = isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower()
+        return 0, {"code": "timeout" if is_timeout else "network_error", "message": str(reason)}
+    except (TimeoutError, socket.timeout) as exc:
+        return 0, {"code": "timeout", "message": str(exc)}
+    except OSError as exc:
+        return 0, {"code": "network_error", "message": str(exc)}
+
+
+def format_pair_error(status, body, origin):
+    code = body.get("code") if isinstance(body, dict) else ""
+    msg = (body.get("message") if isinstance(body, dict) else "") or str(body)
+    if code == "bad_code":
+        return "配对失败：接入码无效、已使用或已过期（24 小时内单次有效），请回到页面重新复制命令。"
+    if code == "bad_name":
+        return "配对失败：设备名称不合法，请使用 --name 指定其他名称重试。"
+    if code == "too_many_pending":
+        return "配对失败：服务端待确认的配对请求过多，请稍后重试。"
+    if status == 403 and not code:
+        return "配对失败 (HTTP 403)：接入码可能无效、已使用或已过期（24 小时内单次有效），请回到页面重新复制命令。"
+    if status == 0 and code == "timeout":
+        return f"配对失败：连接服务器超时（{origin}），请检查网络与服务器地址。"
+    if status == 0:
+        return f"配对失败：无法连接到服务器（{origin}：{msg}），请检查网络与服务器地址。"
+    return f"配对失败 (HTTP {status})：{msg}"
 
 
 def cmd_pair(origin, code, name=None, shell=True, roots=None):
@@ -1034,9 +1060,9 @@ def cmd_pair(origin, code, name=None, shell=True, roots=None):
             break
         if status == 409 and body.get("code") == "name_taken":
             continue
-        raise SystemExit(f"配对失败 ({status}): {body.get('message') or body}")
+        raise SystemExit(format_pair_error(status, body, origin))
     if not req_id:
-        raise SystemExit("配对失败：名字已被占用")
+        raise SystemExit("配对失败：设备名称已被占用，请使用 --name 指定其他名称重试。")
     deadline = time.time() + 30
     token = ""
     while time.time() < deadline:
@@ -1044,11 +1070,15 @@ def cmd_pair(origin, code, name=None, shell=True, roots=None):
         if status == 200 and body.get("status") == "allowed" and body.get("token"):
             token = body["token"]
             break
-        if status != 200 or body.get("status") in ("denied", "expired"):
-            raise SystemExit(f"配对未完成: {body}")
+        if status != 200:
+            raise SystemExit(format_pair_error(status, body, origin))
+        if body.get("status") == "denied":
+            raise SystemExit("配对失败：服务端已拒绝该连接请求。")
+        if body.get("status") == "expired":
+            raise SystemExit("配对失败：配对请求已过期，请回到页面重新复制命令。")
         time.sleep(0.3)
     if not token:
-        raise SystemExit("配对超时")
+        raise SystemExit("配对失败：等待服务端确认超时。")
     clean_roots = []
     for raw in (roots or []):
         if raw and raw.strip():

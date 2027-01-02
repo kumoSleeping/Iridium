@@ -507,7 +507,7 @@ const zh: GuideContent = {
         {
           title: "连接机器",
           points: [
-            { title: "生成命令", detail: "在「设置 › Link」点「新建 Link › 轻量脚本」。按需关闭命令行或后台服务。脚本绑定当前登录账号，命令内含一次性接入码，10 分钟内有效，请勿转发。" },
+            { title: "生成命令", detail: "在「设置 › 轻量 Bash 连接」点「添加轻量 Bash 连接」。按需关闭命令行或后台服务。脚本绑定当前登录账号，命令内含一次性接入码，24 小时内有效，请勿转发。" },
             { title: "在目标机运行", detail: "复制对应系统的命令。macOS 和 Linux 需要 Python 3，Windows 使用 PowerShell。脚本主动连接节点，目标机无需公网地址。" },
             { title: "调整权限", detail: "在连接详情中管理可访问的文件夹和命令行权限。关闭命令行后仍可读写已授权的文件。" },
           ],
@@ -1113,7 +1113,7 @@ const en: GuideContent = {
         {
           title: "Connect a machine",
           points: [
-            { title: "Generate a command", detail: "Open Settings › Lite Bash Connections › Add Lite Bash Connection. Turn off the shell or background service if needed. The script belongs to the current account. Keep the command private. Its single-use code expires in 10 minutes." },
+            { title: "Generate a command", detail: "Open Settings › Lite Bash Connections › Add Lite Bash Connection. Turn off the shell or background service if needed. The script belongs to the current account. Keep the command private. Its single-use code expires in 24 hours." },
             { title: "Run it on the target", detail: "Copy the command for the target system. macOS and Linux require Python 3. Windows uses PowerShell. The script connects outbound, so the machine needs no public address." },
             { title: "Manage access", detail: "Open the connection details to adjust folder and shell access. File access still works with the shell disabled." },
           ],

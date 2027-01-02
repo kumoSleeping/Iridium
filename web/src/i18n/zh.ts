@@ -1467,7 +1467,7 @@ export const zh = {
   "apps.joinProxy": "经服务器下载",
   "apps.joinHasIr": "已装 ir",
   "apps.connectScript": "连接命令",
-  "apps.connectHint": "命令含一次性接入码，10 分钟内有效，请勿转发。脚本绑定当前账号，并停止旧版 iridium computer 进程。",
+  "apps.connectHint": "命令含一次性接入码，24 小时内有效，请勿转发。脚本绑定当前账号，并停止旧版 iridium computer 进程。",
   "apps.options": "选配",
   "apps.namePlaceholder": "默认电脑名",
   "apps.registerService": "注册为后台服务",
@@ -2492,7 +2492,7 @@ export const zh = {
   "computerConnect.shareOriginHint": "当前回合由 {name} 触发；长期有效，可在该电脑的成员名单中移除；关闭后本回合无法使用此电脑",
   "computerConnect.otherComputer": "连接其他电脑",
   "computerConnect.hideScript": "收起连接命令",
-  "computerConnect.scriptHint": "在目标电脑终端运行单行命令，接入码 10 分钟内单次有效",
+  "computerConnect.scriptHint": "在目标电脑终端运行单行命令，接入码 24 小时内单次有效",
   "computerConnect.scriptCrossOS": "当前所选系统与请求目录系统不一致，命令未附加 --root 目录限制",
 } as const;
 

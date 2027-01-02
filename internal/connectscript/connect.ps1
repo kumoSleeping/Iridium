@@ -1674,8 +1674,87 @@ $stateDir = Get-StateDir
 $key = Get-ShortHash $Origin
 Stop-PriorConnect $key ([bool]$NoService)
 
+function Get-RestErrorInfo([object]$ErrRecord) {
+  $status = 0
+  $code = ''
+  $msg = ''
+  $timeout = $false
+  $ex = $ErrRecord.Exception
+  if ($ex) {
+    $msg = $ex.Message
+    if ($ex -is [System.Threading.Tasks.TaskCanceledException]) { $timeout = $true }
+    try {
+      if ($ex.Status -eq [System.Net.WebExceptionStatus]::Timeout) { $timeout = $true }
+    } catch {}
+    if ($ex.Response) {
+      try { $status = [int]$ex.Response.StatusCode } catch {}
+    }
+  }
+  $raw = ''
+  if ($ErrRecord.ErrorDetails -and $ErrRecord.ErrorDetails.Message) {
+    $raw = [string]$ErrRecord.ErrorDetails.Message
+  } elseif ($ex -and $ex.Response) {
+    try {
+      $stream = $ex.Response.GetResponseStream()
+      if ($stream) {
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+        $raw = $reader.ReadToEnd()
+        $reader.Dispose()
+      }
+    } catch {}
+  }
+  if ($raw) {
+    try {
+      $parsed = $raw | ConvertFrom-Json
+      if ($parsed.code) { $code = [string]$parsed.code }
+      if ($parsed.message) { $msg = [string]$parsed.message }
+    } catch {
+      $msg = $raw.Trim()
+    }
+  }
+  return @{ Status = $status; Code = $code; Message = $msg; Timeout = $timeout }
+}
+
+function Fail-Pair([string]$Message) {
+  Write-Host $Message -ForegroundColor Red
+  exit 1
+}
+
+function Format-PairError([hashtable]$Info, [string]$ServerOrigin) {
+  if ($Info.Code -eq 'bad_code') {
+    return 'Pairing failed: join code is invalid, already used, or expired (valid for 24h, single-use). Please copy a fresh command from the web page.'
+  }
+  if ($Info.Code -eq 'bad_name') {
+    return 'Pairing failed: device name is invalid. Re-run with --name <name>.'
+  }
+  if ($Info.Code -eq 'too_many_pending') {
+    return 'Pairing failed: too many pending pairing requests on the server. Please try again later.'
+  }
+  if ($Info.Status -eq 403 -and -not $Info.Code) {
+    return 'Pairing failed (HTTP 403): join code may be invalid, already used, or expired (valid for 24h, single-use). Please copy a fresh command from the web page.'
+  }
+  if ($Info.Timeout) {
+    return "Pairing failed: request to $ServerOrigin timed out. Please check your network and server address."
+  }
+  if ($Info.Status -eq 0) {
+    return "Pairing failed: could not reach $ServerOrigin ($($Info.Message)). Please check your network and server address."
+  }
+  return "Pairing failed (HTTP $($Info.Status)): $($Info.Message)"
+}
+
 $agentPath = Join-Path $stateDir 'connect.ps1'
-Invoke-WebRequest -UseBasicParsing -UserAgent $UserAgent -Uri "$Origin/connect.ps1" -OutFile $agentPath
+try {
+  Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -UserAgent $UserAgent -Uri "$Origin/connect.ps1" -OutFile $agentPath
+} catch {
+  $info = Get-RestErrorInfo $_
+  if ($info.Timeout) {
+    Fail-Pair "Download failed: request to $Origin/connect.ps1 timed out. Please check your network and server address."
+  }
+  if ($info.Status -eq 0) {
+    Fail-Pair "Download failed: could not reach $Origin/connect.ps1 ($($info.Message)). Please check your network and server address."
+  }
+  Fail-Pair "Download failed (HTTP $($info.Status)): $($info.Message)"
+}
 
 $rawName = if ($Name) { $Name } else { $env:COMPUTERNAME }
 $baseName = ($rawName -replace '[^A-Za-z0-9_-]', '')
@@ -1693,25 +1772,32 @@ $chosen = $baseName
 for ($i = 0; $i -lt 10; $i++) {
   $cand = if ($i -eq 0) { $baseName } else { ($baseName.Substring(0, [Math]::Min(9, $baseName.Length))) + "-$($i + 1)" }
   try {
-    $resp = Invoke-RestMethod -Method Post -UserAgent $UserAgent -Uri "$Origin/v1/internal/pair" -ContentType 'application/json' -Body (@{
+    $resp = Invoke-RestMethod -Method Post -TimeoutSec 15 -UserAgent $UserAgent -Uri "$Origin/v1/internal/pair" -ContentType 'application/json' -Body (@{
       name = $cand; os = 'windows'; arch = $arch; program = 'ir-script 1'; shell = $shellEnabled; joinCode = $Code
     } | ConvertTo-Json -Compress)
     if ($resp.request) { $reqId = $resp.request; $chosen = $cand; break }
   } catch {
-    if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 409) { continue }
-    throw
+    $info = Get-RestErrorInfo $_
+    if ($info.Status -eq 409 -and ($info.Code -eq 'name_taken' -or -not $info.Code)) { continue }
+    Fail-Pair (Format-PairError $info $Origin)
   }
 }
-if (-not $reqId) { throw 'Pairing failed' }
+if (-not $reqId) { Fail-Pair 'Pairing failed: device name is already taken. Re-run with --name <name>.' }
 
 $token = ''
 for ($i = 0; $i -lt 100; $i++) {
-  $st = Invoke-RestMethod -Method Get -UserAgent $UserAgent -Uri "$Origin/v1/internal/pair/$reqId"
+  try {
+    $st = Invoke-RestMethod -Method Get -TimeoutSec 15 -UserAgent $UserAgent -Uri "$Origin/v1/internal/pair/$reqId"
+  } catch {
+    $info = Get-RestErrorInfo $_
+    Fail-Pair (Format-PairError $info $Origin)
+  }
   if ($st.status -eq 'allowed' -and $st.token) { $token = $st.token; break }
-  if ($st.status -in @('denied', 'expired')) { throw "Pairing not completed: $($st.status)" }
+  if ($st.status -eq 'denied') { Fail-Pair 'Pairing was denied on the server.' }
+  if ($st.status -eq 'expired') { Fail-Pair 'Pairing request expired. Please copy a fresh command from the web page.' }
   Start-Sleep -Milliseconds 300
 }
-if (-not $token) { throw 'Pairing timed out' }
+if (-not $token) { Fail-Pair 'Pairing timed out waiting for server confirmation.' }
 
 $cleanRoots = @()
 foreach ($rp in $Roots) {
