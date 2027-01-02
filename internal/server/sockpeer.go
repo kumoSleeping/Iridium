@@ -44,7 +44,10 @@ type socketPeerOwner struct {
 	term    *term.Terminal
 	script  string
 	session string
-	other   bool
+	webTerm bool // from a person's web terminal, which one is not known
+	// uncertain: caller cannot be proved not to come from a hosted agent.
+	uncertain bool
+	other     bool
 }
 
 // resolveSocketPeer maps a unix-socket peer PID to the local terminal, channel script, hosted

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/procmon"
 )
 
@@ -91,6 +92,14 @@ func userManagerPrefix(cg string) string {
 
 func (s *Server) resolveSocketPeerOS(pid int, sessByUnit map[string]string, otherByUnit map[string]bool) socketPeerOwner {
 	cg := linuxCgroupPath(pid)
+	if s.detached {
+		// Before an empty cg: cgroup v1 alone has none.
+		if !s.PeerMarked {
+			return socketPeerOwner{uncertain: true}
+		}
+		o := platform.OriginOf(pid)
+		return socketPeerOwner{webTerm: o == platform.OriginWebTerminal, uncertain: o == platform.OriginUnknown}
+	}
 	if cg == "" {
 		return socketPeerOwner{}
 	}
