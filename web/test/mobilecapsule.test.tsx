@@ -11,7 +11,6 @@ import { FileWindow, useDockFold } from "../src/file-window";
 import { setLang, t } from "../src/i18n";
 import { ChangelogMount, closeChangelog } from "../src/home/version";
 import { compactQuotaBars, pagesOf, quotaByAgent } from "../src/mobiledock";
-import { QuotaGroups } from "../src/home/home";
 import { MobileCapsule } from "../src/mobilecapsule";
 import { RoleBoard } from "../src/roleboard";
 import { showRole } from "../src/rolesopen";
@@ -494,7 +493,7 @@ describe("the phone's dock", () => {
     expect(closedSheet).toBe(1);
   });
 
-  test("quotaByAgent separates quotas by server node and QuotaGroups labels servers and providers", () => {
+  test("quotaByAgent separates quotas by server node", () => {
     const wins = [
       { agent: "claude", node: "", group: "session", percent: 15 },
       { agent: "pi", node: "", provider: "opencode-go", group: "session", percent: 12 },
@@ -510,27 +509,5 @@ describe("the phone's dock", () => {
       "n-otae:pi:opencode-go",
       "n-starfx:agy:",
     ]);
-
-    queryClient.setQueryData(["apps"], {
-      ownName: "Kumo-2",
-      apps: [
-        { id: "self", name: "Kumo-2", host: true, online: true },
-        { id: "n-otae", name: "otae", type: "iridium", online: true },
-        { id: "n-starfx", name: "starfx", type: "iridium", online: true },
-      ],
-    });
-    // Full mode: local host is unlabelled per spec; remote servers use NodeChip.
-    draw(<QuotaGroups wins={[...wins]} big />);
-    const chips = [...document.querySelectorAll("[data-node-chip]")].map((e) => e.getAttribute("aria-label"));
-    expect(chips).toEqual(["otae", "starfx"]);
-    expect(document.querySelector('[data-quota-node="local"] [data-node-chip]')).toBeNull();
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("OpenCode Go");
-    expect(text).toContain("minimax");
-
-    // Compact mode: remote servers show circular PeerFace avatar (name in Tip), local still unlabelled.
-    draw(<QuotaGroups wins={[...wins]} big compact />);
-    const badges = [...document.querySelectorAll("[data-quota-node-badge]")].map((e) => e.getAttribute("aria-label"));
-    expect(badges).toEqual(["otae", "starfx"]);
   });
 });

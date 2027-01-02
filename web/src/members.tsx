@@ -15,7 +15,7 @@ import { GroupMark, useShownGroups, useAccessWrite } from "./guest";
 import { t, useLang } from "./i18n";
 import { AddItemRow } from "./itemrow";
 import { ALL, BoundTag, DefaultCard, EMPTY_LINK_DEFAULT, HOST_DEFAULT, HUES, memberKit, MemberCard as Card, Part, ResetKey, Rights, rowOf, type Row } from "./memberparts";
-import { LocalNodeHead, PeerMemberRights } from "./peermembers";
+import { MemberNodeRights } from "./peermembers";
 import { accessQ, isPersonLogin, peerLoginsQ } from "./machineroster";
 import { Unfold } from "./rows";
 import { showSecret, useSecret } from "./secrets";
@@ -289,7 +289,19 @@ export function LocalMembers({ logins, onRemove, own }: { logins: Login[]; onRem
             groups={groups}
             {...(editable ? { write: (r: Row) => rows.put(who, r) } : {})}
             {...(editable && onRemove ? { onRemove: () => onRemove(l) } : {})}
-            {...(!l.master ? { first: <LocalNodeHead who={who} />, extra: <PeerMemberRights who={who} /> } : {})}
+            {...(!l.master
+              ? {
+                  rightsBody: (
+                    <MemberNodeRights
+                      who={who}
+                      row={rowOf(rows.get(who)) ?? HOST_DEFAULT}
+                      {...(editable ? { put: (patch: Partial<Row>) => rows.put(who, { ...(rowOf(rows.get(who)) ?? HOST_DEFAULT), ...patch }) } : {})}
+                      kinds={AGENTS}
+                      groups={groups}
+                    />
+                  ),
+                }
+              : {})}
             {...issue(l)}
             {...(own && who === self ? { own: own(l) } : {})}
           />

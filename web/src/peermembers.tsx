@@ -1,7 +1,8 @@
-// Cross-node member rights inside a single person card and invite form (kumo #1, #14, #114, #178):
-// each linked Iridium where the caller is a Member (Admin+Bash) is edited in place, writing to
-// that peer's incoming Link roster for this node while keeping each node autonomous.
-import { useEffect, useMemo, useState } from "react";
+// Cross-node member rights inside a single person card and invite form (kumo #1, #14, #114, #178, #524):
+// each linked Iridium where the caller is a Member (Admin+Bash) is switched via a compact horizontal
+// node bar and edited in place, writing to that peer's incoming Link roster for this node while
+// keeping each node autonomous.
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, apiAt, clientAt } from "./api/client";
 import { useQuery } from "./api/query";
@@ -16,6 +17,7 @@ import { NODE_TYPE } from "./node";
 import { isMember, serverAhead } from "./server";
 import { errText, toast } from "./toast";
 import { agentName, AGENTS, cn, PeerFace, ServerFace } from "./ui";
+import { PillTab, PillTabTrack } from "./pills";
 
 export type ManageablePeer = {
   id: string;
@@ -65,69 +67,64 @@ export function peerMembersAhead(qc: QueryClient): void {
     if (cached) {
       prefetchRoster(cached);
     } else {
-      void peerClient.fetchQuery(appsQ).then(prefetchRoster, () => {});
+      void peerClient.fetchQuery({ ...appsQ, meta: { inside: true } }).then(prefetchRoster, () => {});
     }
   }
 }
 
-function peerShownGroups(g: Guilds | undefined): Shown[] {
-  const ws = g?.guilds;
-  if (!ws) return [];
-  return ws
-    .filter((w) => w.id !== 0 && !w.node)
-    .map((w) => shownGroup({ ...w, root: w.path }));
+function peerShownGroups(g: Guilds | null | undefined): Shown[] {
+  return (g?.guilds ?? []).map((x) => shownGroup(x));
 }
 
-function peerKinds(peer: ManageablePeer, peerAgents?: AgentInfo[] | null): string[] {
-  const fromAgents = (peerAgents ?? []).filter((a) => !a.missing).map((a) => a.agent);
-  if (fromAgents.length > 0) return fromAgents;
-  const offered = peer.app.received?.offered ?? [];
-  return offered.length > 0 ? offered : AGENTS;
+function peerKinds(peer: ManageablePeer, agents?: AgentInfo[] | null): string[] {
+  const list = agents?.map((a) => a.agent).filter((k): k is Agent => AGENTS.includes(k as Agent));
+  if (list && list.length > 0) return list;
+  const offered = peer.app.received?.offered?.filter((k): k is Agent => AGENTS.includes(k as Agent));
+  if (offered && offered.length > 0) return offered;
+  return AGENTS;
 }
 
-function sortedStrings(list: string[]): string[] {
-  return [...list].sort();
-}
-function sortedNums(list: number[]): number[] {
-  return [...list].sort((a, b) => a - b);
-}
 function rowsEqual(a: Row, b: Row): boolean {
   if (a.admin !== b.admin || a.all !== b.all) return false;
-  const ag = a.all ? [] : sortedNums(a.guilds);
-  const bg = b.all ? [] : sortedNums(b.guilds);
-  if (ag.length !== bg.length || ag.some((v, i) => v !== bg[i])) return false;
-  const ah = sortedStrings(a.harness);
-  const bh = sortedStrings(b.harness);
-  return ah.length === bh.length && ah.every((v, i) => v === bh[i]);
+  const gA = a.all ? [] : [...a.guilds].sort((x, y) => x - y);
+  const gB = b.all ? [] : [...b.guilds].sort((x, y) => x - y);
+  if (gA.length !== gB.length || gA.some((v, i) => v !== gB[i])) return false;
+  const hA = [...a.harness].sort();
+  const hB = [...b.harness].sort();
+  return hA.length === hB.length && hA.every((v, i) => v === hB[i]);
 }
 
 function peerSyncErrorText(code?: string): string {
-  if (!code) return "";
-  if (code === "no_admin") return t("members.peerSyncErr.no_admin");
-  if (code === "no_link") return t("members.peerSyncErr.no_link");
-  if (code === "inviter_gone") return t("members.peerSyncErr.inviter_gone");
-  return code;
+  switch (code) {
+    case "no_admin":
+      return t("members.peerSyncErr.no_admin");
+    case "no_link":
+      return t("members.peerSyncErr.no_link");
+    case "inviter_gone":
+      return t("members.peerSyncErr.inviter_gone");
+    default:
+      return code || "";
+  }
 }
 
-function peerGrantSummary(g: PeerGrant): string {
+function peerGrantSummary(g?: PeerGrant): string {
+  if (!g) return "";
   const parts: string[] = [];
   if (g.admin) parts.push(t("members.adminTag"));
-  const h = g.harness ?? [];
-  if (h.includes("*")) {
+  if (g.harness?.includes("*")) {
     parts.push(`${t("members.all")} Harness`);
-  } else if (h.length > 0) {
-    parts.push(h.map((k) => agentName(k as Agent)).join("、"));
+  } else if (g.harness?.length) {
+    parts.push(g.harness.map((k) => agentName(k as Agent)).join("、"));
   }
   if (g.all) {
     parts.push(t("members.allGroups"));
-  } else if ((g.guilds?.length ?? 0) > 0) {
-    parts.push(t("members.groupCount", { n: g.guilds!.length }));
+  } else if (g.guilds?.length) {
+    parts.push(t("members.groupCount", { n: g.guilds.length }));
   }
-  if (parts.length === 0) parts.push(t("members.noHarness"));
   return parts.join(" · ");
 }
 
-function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGrant; onCancel: () => void }) {
+function PendingPeerGrantBanner({ pending, onCancel, nodeLabel }: { pending: PendingPeerGrant; onCancel: () => void; nodeLabel?: string }) {
   const failed = pending.state === "failed";
   const reason = failed ? peerSyncErrorText(pending.error) : "";
   const summary = peerGrantSummary(pending.grant);
@@ -141,6 +138,7 @@ function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGra
       )}
     >
       <span className="min-w-0 flex-1 break-words leading-4">
+        {nodeLabel ? `${nodeLabel} · ` : ""}
         {failed ? t("members.peerSyncFailed") : t("members.peerSyncPending")}
         {reason ? ` · ${reason}` : ""}
         {summary ? ` · ${summary}` : ""}
@@ -156,7 +154,7 @@ function PendingPeerGrantBanner({ pending, onCancel }: { pending: PendingPeerGra
   );
 }
 
-/** One manageable peer's Link roster row for `who` ("<self>/<login>"), edited in place. */
+/** One manageable peer's Link roster row for `who` ("<self>/<login>"), edited inside the active tab. */
 function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: string; selfNode: string }) {
   const qc = useQueryClient();
   const peerClient = clientAt(peer.id);
@@ -193,26 +191,30 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
 
   if (!peer.online) {
     return (
-      <div data-peer-rights={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
-        <div className="flex items-center gap-2 text-xs text-ink-3 opacity-60">
-          <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
-          <span className="truncate font-medium text-ink-2">{peer.name}</span>
-          <span className="ml-auto shrink-0">{t("server.offline")}</span>
-        </div>
+      <div data-peer-rights={peer.id} className="pt-1">
+        <div className="flex h-8 items-center text-xs text-ink-3">{t("server.offline")}</div>
         {pending && <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />}
       </div>
     );
   }
 
-  if (!machine) {
-    if (!pending) return null;
-    return (
-      <div data-peer-rights={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
-        <div className="flex items-center gap-2 text-xs text-ink-3">
-          <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
-          <span className="truncate font-medium text-ink-2">{peer.name}</span>
-        </div>
+  // Wait silently while peer metadata loads instead of showing a false "no link" error.
+  if (peerApps === undefined) {
+    return pending ? (
+      <div data-peer-rights={peer.id} className="pt-1">
         <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />
+      </div>
+    ) : null;
+  }
+
+  if (!machine) {
+    return (
+      <div data-peer-rights={peer.id} className="pt-1">
+        {pending ? (
+          <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />
+        ) : (
+          <div className="flex h-8 items-center text-xs text-ink-3">{t("members.peerSyncErr.no_link")}</div>
+        )}
       </div>
     );
   }
@@ -231,7 +233,6 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
       .setAccess(machine, who, body)
       .then(
         async (saved) => {
-          // Update peer cache immediately so clearing draft never flashes back to stale values.
           peerClient.setQueryData<MachineAccess>(accessQ(machine).queryKey, (prev) => {
             if (!prev) return prev;
             const entry = { ...body, ...saved, who };
@@ -271,13 +272,15 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
     );
   };
 
+  const statusAside =
+    access.data !== undefined
+      ? own
+        ? <ResetKey onClick={reset} />
+        : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>
+      : undefined;
+
   return (
-    <div data-peer-rights={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
-      <div className="mb-1 flex items-center gap-2">
-        <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
-        {access.data !== undefined && (own ? <ResetKey onClick={reset} /> : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>)}
-      </div>
+    <div data-peer-rights={peer.id}>
       {pending && <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />}
       {access.data !== undefined && (
         <Rights
@@ -287,23 +290,9 @@ function PeerMemberBlock({ peer, who, selfNode }: { peer: ManageablePeer; who: s
           kinds={kinds}
           groups={groups}
           groupIds={groups.map((g) => g.id)}
+          aside={statusAside}
         />
       )}
-    </div>
-  );
-}
-
-/** Local node label rendered above the local Rights section whenever cross-node peers or pending grants are shown. */
-export function LocalNodeHead({ who }: { who?: string } = {}) {
-  const peers = useManageablePeers();
-  const data = useApps().data;
-  const ownName = data?.ownName || t("settings.local");
-  const hasOrphan = !!who && (data?.pendingPeerGrants ?? []).some((g) => g.who === who && !peers.some((p) => p.id === g.node));
-  if (peers.length === 0 && !hasOrphan) return null;
-  return (
-    <div data-local-rights-head="" className="mb-1 flex items-center gap-2">
-      <ServerFace here size={18} />
-      <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{ownName}</span>
     </div>
   );
 }
@@ -311,9 +300,6 @@ export function LocalNodeHead({ who }: { who?: string } = {}) {
 /** Orphaned pending/failed peer grant (e.g. caller lost admin permission on that peer after inviting). */
 function OrphanPeerGrantBlock({ pending, who }: { pending: PendingPeerGrant; who: string }) {
   const qc = useQueryClient();
-  const apps = useApps().data?.apps ?? [];
-  const peer = apps.find((a) => a.id === pending.node);
-  const name = peer?.name || pending.node;
   const login = who.includes("/") ? who.slice(who.indexOf("/") + 1) : who;
   const cancelPending = () => {
     if (!login) return;
@@ -323,34 +309,8 @@ function OrphanPeerGrantBlock({ pending, who }: { pending: PendingPeerGrant; who
     );
   };
   return (
-    <div data-peer-rights={pending.node} className="mt-2.5 border-t border-edge pt-2.5">
-      <div className="flex items-center gap-2 text-xs text-ink-3">
-        <PeerFace src={peer?.avatar} id={pending.node} name={name} size={18} />
-        <span className="truncate font-medium text-ink-2">{name}</span>
-      </div>
+    <div data-peer-rights={pending.node} className="pt-1">
       <PendingPeerGrantBanner pending={pending} onCancel={cancelPending} />
-    </div>
-  );
-}
-
-/** Cross-node rights section rendered inside a local member's card. */
-export function PeerMemberRights({ who }: { who: string }) {
-  const me = useMe().data;
-  const selfNode = me?.node ?? "";
-  const peers = useManageablePeers();
-  const pendingAll = useApps().data?.pendingPeerGrants ?? [];
-  const orphaned = pendingAll.filter((g) => g.who === who && !peers.some((p) => p.id === g.node));
-
-  if (!selfNode || (peers.length === 0 && orphaned.length === 0)) return null;
-
-  return (
-    <div data-peer-member-rights="">
-      {peers.map((p) => (
-        <PeerMemberBlock key={p.id} peer={p} who={who} selfNode={selfNode} />
-      ))}
-      {orphaned.map((g) => (
-        <OrphanPeerGrantBlock key={g.node} pending={g} who={who} />
-      ))}
     </div>
   );
 }
@@ -397,26 +357,32 @@ function InvitePeerBlock({ peer, selfNode, grant, onChange }: { peer: Manageable
 
   if (!peer.online) {
     return (
-      <div data-invite-peer={peer.id} className="mt-2.5 border-t border-edge pt-2.5 opacity-60">
-        <div className="mb-1 flex items-center gap-2">
-          <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
-          <span className="shrink-0 text-[11px] text-ink-3">{t("server.offline")}</span>
-        </div>
+      <div data-invite-peer={peer.id} className="pt-1 opacity-70">
+        <div className="flex h-8 items-center text-xs text-ink-3">{t("server.offline")}</div>
         {grant && <Rights kind="peer" row={shown} kinds={kinds} groups={groups} groupIds={groups.map((g) => g.id)} />}
       </div>
     );
   }
 
-  if (!machine) return null;
+  if (peerApps === undefined) return null;
+
+  if (!machine) {
+    return (
+      <div data-invite-peer={peer.id} className="flex h-8 items-center pt-1 text-xs text-ink-3">
+        {t("members.peerSyncErr.no_link")}
+      </div>
+    );
+  }
+
+  const statusAside =
+    access.data !== undefined
+      ? grant
+        ? <ResetKey onClick={() => onChange(null)} />
+        : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>
+      : undefined;
 
   return (
-    <div data-invite-peer={peer.id} className="mt-2.5 border-t border-edge pt-2.5">
-      <div className="mb-1 flex items-center gap-2">
-        <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={18} />
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{peer.name}</span>
-        {access.data !== undefined && (grant ? <ResetKey onClick={() => onChange(null)} /> : <span className="shrink-0 text-[11px] text-ink-3">{t("members.default")}</span>)}
-      </div>
+    <div data-invite-peer={peer.id}>
       {access.data !== undefined && (
         <Rights
           kind="peer"
@@ -428,35 +394,273 @@ function InvitePeerBlock({ peer, selfNode, grant, onChange }: { peer: Manageable
           kinds={kinds}
           groups={groups}
           groupIds={groups.map((g) => g.id)}
+          aside={statusAside}
         />
       )}
     </div>
   );
 }
 
-/** Cross-node pending grant pickers rendered inside NewInvite and InviteDetail. */
-export function InvitePeerRights({ peers: value, setPeers }: { peers: PeerGrant[]; setPeers: (next: PeerGrant[]) => void }) {
-  const me = useMe().data;
-  const selfNode = me?.node ?? "";
-  const manageable = useManageablePeers();
-  if (!selfNode || manageable.length === 0) return null;
+type TabBadge = "failed" | "pending" | "custom" | "default";
 
+function NodeTabButton({
+  id,
+  name,
+  face,
+  active,
+  badge,
+  offline,
+  onPick,
+}: {
+  id: string;
+  name: string;
+  face: ReactNode;
+  active: boolean;
+  badge?: TabBadge;
+  offline?: boolean;
+  onPick: (id: string) => void;
+}) {
+  return (
+    <PillTab
+      active={active}
+      muted={offline}
+      data-node-tab={id}
+      data-node-badge={badge}
+      onClick={() => onPick(id)}
+    >
+      {face}
+      <span className="max-w-28 truncate">{name}</span>
+      {badge === "failed" && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-err" />}
+      {badge === "pending" && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-need" />}
+      {badge === "custom" && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-(--run)" />}
+      {badge === "default" && <span className="shrink-0 text-[10.5px] font-normal text-ink-3">{t("members.default")}</span>}
+    </PillTab>
+  );
+}
+
+/** One peer tab inside MemberNodeRights: reflects live custom vs 默认 state (green dot vs 默认). */
+function PeerMemberTab({
+  peer,
+  who,
+  selfNode,
+  pending,
+  active,
+  onPick,
+}: {
+  peer: ManageablePeer;
+  who: string;
+  selfNode: string;
+  pending?: PendingPeerGrant;
+  active: boolean;
+  onPick: (id: string) => void;
+}) {
+  const peerClient = clientAt(peer.id);
+  const peerApps = useQuery({ ...appsQ, enabled: peer.online, meta: { inside: true } }, peerClient).data;
+  const peerLink = peerApps?.links?.find((l) => l.app === selfNode);
+  const machine = peerLink ? `link:${peerLink.id}` : "";
+  const access = useQuery({ ...accessQ(machine), enabled: peer.online && !!machine }, peerClient).data;
+
+  let badge: TabBadge | undefined;
+  if (pending) {
+    badge = pending.state === "failed" ? "failed" : "pending";
+  } else if (peer.online && access !== undefined) {
+    badge = access.users.some((u) => u.who === who) ? "custom" : "default";
+  }
+
+  return (
+    <NodeTabButton
+      id={peer.id}
+      name={peer.name}
+      face={<PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={16} />}
+      active={active}
+      badge={badge}
+      offline={!peer.online}
+      onPick={onPick}
+    />
+  );
+}
+
+function NodeTabTrack({ count, children }: { count: number; children: ReactNode }) {
+  return (
+    <PillTabTrack count={count} data-node-switcher="" className="mb-1.5 border-b border-edge pb-2">
+      {children}
+    </PillTabTrack>
+  );
+}
+
+/** Unified local + cross-node member rights with top horizontal node switcher (kumo #524 Option B). */
+export function MemberNodeRights({
+  who,
+  row,
+  put,
+  kinds,
+  groups,
+}: {
+  who: string;
+  row: Row;
+  put?: (p: Partial<Row>) => void;
+  kinds: string[];
+  groups: Shown[];
+}) {
+  const qc = useQueryClient();
+  const me = useMe().data;
+  const data = useApps().data;
+  const selfNode = me?.node ?? "";
+  const ownName = data?.ownName || t("settings.local");
+  const peers = useManageablePeers();
+  const apps = data?.apps ?? [];
+  const pendingForWho = (data?.pendingPeerGrants ?? []).filter((g) => g.who === who);
+  const orphaned = pendingForWho.filter((g) => !peers.some((p) => p.id === g.node));
+  const [active, setActive] = useState("local");
+
+  const validIds = useMemo(
+    () => new Set(["local", ...peers.map((p) => p.id), ...orphaned.map((g) => g.node)]),
+    [peers, orphaned],
+  );
+  const current = validIds.has(active) ? active : "local";
+
+  if (!selfNode || (peers.length === 0 && orphaned.length === 0)) {
+    return <Rights kind="person" row={row} put={put} kinds={kinds} groups={groups} groupIds={groups.map((g) => g.id)} />;
+  }
+
+  const activePeer = peers.find((p) => p.id === current);
+  const activeOrphan = orphaned.find((g) => g.node === current);
+  const hiddenPending = pendingForWho.filter((g) => g.node !== current);
+  const login = who.includes("/") ? who.slice(who.indexOf("/") + 1) : who;
+
+  const cancelPending = (node: string) => {
+    if (!login) return;
+    void api.cancelPeerGrant(node, login).then(
+      () => void qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => toast(t("guest.failed"), { error: true, description: errText(e) }),
+    );
+  };
+
+  return (
+    <div data-member-node-rights="">
+      <NodeTabTrack count={1 + peers.length + orphaned.length}>
+        <NodeTabButton
+          id="local"
+          name={ownName}
+          face={<ServerFace here size={16} />}
+          active={current === "local"}
+          onPick={setActive}
+        />
+        {peers.map((p) => (
+          <PeerMemberTab
+            key={p.id}
+            peer={p}
+            who={who}
+            selfNode={selfNode}
+            pending={pendingForWho.find((g) => g.node === p.id)}
+            active={current === p.id}
+            onPick={setActive}
+          />
+        ))}
+        {orphaned.map((g) => {
+          const app = apps.find((a) => a.id === g.node);
+          const name = app?.name || g.node;
+          return (
+            <NodeTabButton
+              key={g.node}
+              id={g.node}
+              name={name}
+              face={<PeerFace src={app?.avatar} id={g.node} name={name} size={16} />}
+              active={current === g.node}
+              badge={g.state === "failed" ? "failed" : "pending"}
+              onPick={setActive}
+            />
+          );
+        })}
+      </NodeTabTrack>
+      {current === "local" && (
+        <div data-local-rights="">
+          <Rights kind="person" row={row} put={put} kinds={kinds} groups={groups} groupIds={groups.map((g) => g.id)} />
+        </div>
+      )}
+      {activePeer && <PeerMemberBlock key={activePeer.id} peer={activePeer} who={who} selfNode={selfNode} />}
+      {activeOrphan && <OrphanPeerGrantBlock key={activeOrphan.node} pending={activeOrphan} who={who} />}
+      {hiddenPending.map((g) => {
+        const peerName = peers.find((p) => p.id === g.node)?.name || apps.find((a) => a.id === g.node)?.name || g.node;
+        return <PendingPeerGrantBanner key={g.node} pending={g} nodeLabel={peerName} onCancel={() => cancelPending(g.node)} />;
+      })}
+    </div>
+  );
+}
+
+/** Unified local + cross-node invite rights with top horizontal node switcher (kumo #524 Option B). */
+export function InviteNodeRights({
+  row,
+  put,
+  kinds,
+  groups,
+  peers: value,
+  setPeers,
+}: {
+  row: Row;
+  put: (p: Partial<Row>) => void;
+  kinds: string[];
+  groups: Shown[];
+  peers: PeerGrant[];
+  setPeers: (next: PeerGrant[]) => void;
+}) {
+  const me = useMe().data;
+  const data = useApps().data;
+  const selfNode = me?.node ?? "";
+  const ownName = data?.ownName || t("settings.local");
+  const manageable = useManageablePeers();
+  const [active, setActive] = useState("local");
+
+  const validIds = useMemo(() => new Set(["local", ...manageable.map((p) => p.id)]), [manageable]);
+
+  if (!selfNode || manageable.length === 0) {
+    return <Rights kind="person" row={row} put={put} kinds={kinds} groups={groups} groupIds={groups.map((g) => g.id)} />;
+  }
+
+  const current = validIds.has(active) ? active : "local";
+  const activePeer = manageable.find((p) => p.id === current);
   const update = (node: string, next: PeerGrant | null) => {
     const rest = value.filter((g) => g.node !== node);
     setPeers(next ? [...rest, next] : rest);
   };
 
   return (
-    <div data-invite-peers="">
-      {manageable.map((p) => (
-        <InvitePeerBlock
-          key={p.id}
-          peer={p}
-          selfNode={selfNode}
-          grant={value.find((g) => g.node === p.id)}
-          onChange={(next) => update(p.id, next)}
+    <div data-invite-node-rights="">
+      <NodeTabTrack count={1 + manageable.length}>
+        <NodeTabButton
+          id="local"
+          name={ownName}
+          face={<ServerFace here size={16} />}
+          active={current === "local"}
+          onPick={setActive}
         />
-      ))}
+        {manageable.map((p) => (
+          <NodeTabButton
+            key={p.id}
+            id={p.id}
+            name={p.name}
+            face={<PeerFace src={p.avatar} id={p.id} name={p.name} size={16} />}
+            active={current === p.id}
+            badge={value.some((g) => g.node === p.id) ? "custom" : p.online ? "default" : undefined}
+            offline={!p.online}
+            onPick={setActive}
+          />
+        ))}
+      </NodeTabTrack>
+      {current === "local" && (
+        <div data-local-rights="">
+          <Rights kind="person" row={row} put={put} kinds={kinds} groups={groups} groupIds={groups.map((g) => g.id)} />
+        </div>
+      )}
+      {activePeer && (
+        <InvitePeerBlock
+          key={activePeer.id}
+          peer={activePeer}
+          selfNode={selfNode}
+          grant={value.find((g) => g.node === activePeer.id)}
+          onChange={(next) => update(activePeer.id, next)}
+        />
+      )}
     </div>
   );
 }

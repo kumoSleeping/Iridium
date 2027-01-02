@@ -177,14 +177,17 @@ describe("Settings v3 (S2)", () => {
     await click(el.querySelector<HTMLElement>('[data-flip="item:m:lk1"] [role="button"]')!);
     const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_starfx/alice"]')!;
     await click(aliceCard.querySelector<HTMLElement>('[role="button"]'));
-    const everyGroup = [...aliceCard.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)][0]!;
-    expect(everyGroup.textContent).toBe(t("members.all"));
+    const groupsMore = aliceCard.querySelector<HTMLButtonElement>(`button[aria-label="${t("members.groups")} ${t("top.more")}"]`)!;
+    await click(groupsMore);
+    const everyGroup = [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === t("members.all"))!;
+    expect(everyGroup.textContent?.trim()).toBe(t("members.all"));
     await click(everyGroup);
+    await click(groupsMore);
     expect(setAccess).toHaveBeenCalledWith("link:lk1", "ir_starfx/alice", expect.objectContaining({ all: true, guilds: [] }));
 
-    // Account binding (我的账号) lives on the user's own kumo (me) personal page.
+    // Account binding (跨服务器账号) lives on the user's own kumo (me) personal page under 登录与账号.
     await click(el.querySelector<HTMLElement>('[data-flip="settings:me"]')!);
-    const mine = [...el.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]')].find((b) => b.textContent?.includes(t("bind.unbound")))!;
+    const mine = [...el.querySelectorAll<HTMLElement>('button[aria-expanded]')].find((b) => b.textContent?.includes(t("bind.unbound")))!;
     await click(mine);
     const bindKey = [...el.querySelectorAll("button")].find((b) => b.textContent === t("bind.start"))!;
     await act(async () => bindKey.click());
@@ -438,7 +441,7 @@ describe("Settings v3 (S2)", () => {
 
     // Unfold 我的账号: indirect peer shows "经 Kumo-2", unbound online peer fetches live logins for 绑定,
     // and only ONE unified pair of Name/Avatar switches is rendered across all bound peers.
-    const fold = [...el.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]')].find((b) =>
+    const fold = [...el.querySelectorAll<HTMLElement>('button[aria-expanded]')].find((b) =>
       b.textContent?.includes(t("bind.boundTo", { names: "Kumo-2 StarFX-GServ" })),
     )!;
     await click(fold);

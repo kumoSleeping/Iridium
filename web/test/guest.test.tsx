@@ -112,8 +112,13 @@ test("Master sees Harness in settings", async () => {
   expect(label("Harness")(document.body)).toBe(true);
 });
 
-const chipIn = (el: HTMLElement, group: string, label: string) =>
-  [...(el.querySelector(`[role="group"][aria-label="${group}"]`)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.textContent?.trim() === label);
+const pickIn = async (el: HTMLElement, group: string, label: string) => {
+  const more = el.querySelector<HTMLButtonElement>(`button[aria-label="${group} ${t("top.more")}"]`);
+  await click(more);
+  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === label);
+  await click(item);
+  await click(more);
+};
 const on = (b: Element | null | undefined) => b?.getAttribute("aria-checked") === "true";
 const lit = (el: HTMLElement) => [...el.querySelectorAll('[role="group"] button[aria-checked="true"]')].map((b) => b.textContent?.trim());
 
@@ -131,8 +136,8 @@ describe("the invite form", () => {
 
     const second = await draw(<NewInvite done={() => {}} />);
     await click(toggle(second, t("members.manage")));
-    await click(chipIn(second, "Harness", "Claude"));
-    await click(chipIn(second, t("members.groups"), "proj"));
+    await pickIn(second, "Harness", "Claude");
+    await pickIn(second, t("members.groups"), "proj");
     await click(keyOf(second, t("manage.makeLink")));
     expect(invite).toHaveBeenLastCalledWith("", { admin: true, all: false, guilds: [1], harness: ["claude"] });
 
@@ -147,7 +152,7 @@ describe("the invite form", () => {
     const set = vi.spyOn(api, "setInvite").mockResolvedValue({});
     const el = await draw(<InviteDetail i={{ id: "i1", name: "pad", createdAt: 1, expiresAt: 2, grant: { guilds: [1], harness: ["claude"] } }} gone={() => {}} />);
     expect(lit(el)).toEqual(["Claude", "proj"]);
-    await click(chipIn(el, t("members.groups"), "side"));
+    await pickIn(el, t("members.groups"), "side");
     expect(set).toHaveBeenLastCalledWith("i1", { admin: false, all: false, guilds: [1, 2], harness: ["claude"] });
   });
 });
@@ -220,7 +225,7 @@ describe("an agent's invite need", () => {
     expect(on(rights(el))).toBe(false);
     expect(lit(el)).toEqual([]);
     expect(line(el)!.textContent).toBe(`${t("guest.channels")}Alpha`);
-    await click(chipIn(el, "Harness", "Codex"));
+    await pickIn(el, "Harness", "Codex");
     await click(keyOf(el, t("confirm.allow")));
     expect(answer).toHaveBeenLastCalledWith("n1", true, { admin: false, all: false, guilds: [], harness: ["codex"], channels: ["c1"] });
   });

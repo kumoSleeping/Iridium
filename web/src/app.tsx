@@ -126,6 +126,7 @@ registerProcsLoader(ProcsWindow.load);
 const Home = part(() => import("./home/home").then((m) => ({ onList, dockExtras }: { onList?: () => void; dockExtras?: DockExtras }) => <m.Home onList={onList} dockExtras={dockExtras} />));
 export const loadHome = Home.load;
 const HomeCUScreenKey = part(() => import("./chat/channel/cuscreen").then((m) => () => <m.CUScreenKey id={m.CU_HOME} />));
+const HomeMyDevicesKey = part(() => import("./mydevices").then((m) => m.MyDevicesKey));
 const HomeCUScreenOverlay = part(() => import("./chat/channel/cuscreen").then((m) => () => <m.CUScreenOverlay id={m.CU_HOME} />));
 function GameMount() {
   return useGameOpen() && (
@@ -881,7 +882,11 @@ function SettingsHost({ phone, theme, setTheme }: { phone: boolean } & ThemeProp
   const r = useRoute();
   // It keeps the row it showed while it goes (its route already left).
   const tabWas = useRef<SettingsTab | undefined>(undefined);
-  if (r.name === "settings") tabWas.current = r.tab;
+  const itemWas = useRef<string | undefined>(undefined);
+  if (r.name === "settings") {
+    tabWas.current = r.tab;
+    itemWas.current = r.item;
+  }
   // Desktop has them in the main pane, their list in the sidebar (SettingsSurface); mobile uses the exact same shared
   // bottom FileWindow as Usage / Terminal / Files so the chat stays live behind it while pages
   // flip between the Settings overview list and details in place.
@@ -910,7 +915,7 @@ function SettingsHost({ phone, theme, setTheme }: { phone: boolean } & ThemeProp
     >
       <FileWindow keepMounted={settingsEver} className="@container">
         <Suspense fallback={<Waiting />}>
-          <SettingsWindow key={settingsRound} tab={r.name === "settings" ? r.tab : tabWas.current} theme={theme} setTheme={setTheme} onClose={closeSettings} />
+          <SettingsWindow key={settingsRound} tab={r.name === "settings" ? r.tab : tabWas.current} item={r.name === "settings" ? r.item : itemWas.current} theme={theme} setTheme={setTheme} onClose={closeSettings} />
         </Suspense>
       </FileWindow>
     </Dialog.Root>
@@ -918,6 +923,7 @@ function SettingsHost({ phone, theme, setTheme }: { phone: boolean } & ThemeProp
     <SettingsSurface
       open={r.name === "settings"}
       tab={r.name === "settings" ? r.tab : tabWas.current}
+      item={r.name === "settings" ? r.item : itemWas.current}
       theme={theme}
       setTheme={setTheme}
       onClose={closeSettings}
@@ -971,12 +977,14 @@ function LinkConfirmWindow() {
 function SettingsSurface({
   open,
   tab,
+  item,
   theme,
   setTheme,
   onClose,
 }: {
   open: boolean;
   tab?: SettingsTab;
+  item?: string;
   theme: ThemePref;
   setTheme: (v: ThemePref) => void;
   onClose: () => void;
@@ -1027,6 +1035,7 @@ function SettingsSurface({
           key={round}
           fullPage
           tab={tab}
+          item={item}
           theme={theme}
           setTheme={setTheme}
           onClose={onClose}
@@ -1124,6 +1133,9 @@ function Empty({ onSheet, listOut, onMe, onSide, dockExtras }: { onSheet?: () =>
             <LinkDot className="shrink-0" />
           </div>
         )}
+        <Suspense fallback={null}>
+          <HomeMyDevicesKey compact={!!onSheet} phone={!!onSheet} />
+        </Suspense>
         {full && (
           <Suspense fallback={null}>
             <HomeCUScreenKey />

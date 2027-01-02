@@ -178,7 +178,9 @@ test("PersonCard edits the person's row with the members page's own keys", async
   expect(chip("Claude").getAttribute("aria-checked")).toBe("true");
   expect(chip("Alpha").getAttribute("aria-checked")).toBe("true");
   // The rest of the row stays as it was.
-  await act(async () => chip("Beta").click());
+  const more = el.querySelector<HTMLButtonElement>(`button[aria-label="${t("members.groups")} ${t("top.more")}"]`)!;
+  await act(async () => more.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === "Beta")!.click());
   expect(setAccess).toHaveBeenLastCalledWith("link:lk1", "peer/otae", { admin: false, all: false, guilds: [10, 20], harness: ["claude"], shareLink: false });
 });
 

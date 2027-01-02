@@ -6,12 +6,29 @@ import { Laptop, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useServer } from "./at";
 import type { App, AppOwner, Computer } from "./api/types.gen";
+import type { AppState } from "./irapp";
 import { t } from "./i18n";
 import { useApps, useMachines, wasOnline } from "./data";
 import { remotePath } from "./tree";
 import type { NodeInfo } from "./node";
 import { Avatar, cn, IrMark, PeerFace, ServerFace } from "./ui";
 import { personPattern, selfNode } from "./who";
+
+export const systems: Record<string, string> = {
+  windows: "Windows",
+  darwin: "macOS",
+  linux: "Linux",
+};
+
+/** Display name of a computer's OS (shared across Settings, Account page, and MyDevicesKey). */
+export const osName = (m?: Pick<Computer, "os">) => (m?.os ? (systems[m.os] ?? m.os) : "");
+
+/** True when computer `a` represents this desktop app's own host connected to the current server. */
+export function isCurrentDesktopDevice(a: Pick<App, "name">, appState?: Pick<AppState, "name" | "servers"> | null): boolean {
+  const curSrv = appState?.servers.find((s) => s.current);
+  const selfName = curSrv?.computer || appState?.name || "";
+  return !!appState && !!curSrv && !curSrv.local && !!selfName && a.name === selfName;
+}
 
 /** An app's computer (GET /v1/internal/apps, its computer) as the page goes by it: its app's ID
  *  (empty for Iridium), name and avatar with it, the agents turned off there left out (data.ts useMachines). */

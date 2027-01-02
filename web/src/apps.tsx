@@ -3,7 +3,8 @@
 // requests and a grant's wait as cards (confirms.tsx). No TOKEN is handed out here.
 import { faultOf } from "./faults";
 import { preapproveGrant, selfComputer } from "./irapp";
-import { isDesktopAppComputer } from "./machines";
+import { isDesktopAppComputer, systems } from "./machines";
+export { systems };
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
@@ -45,11 +46,7 @@ import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLong
 import { connectLine, INSTALL_PS1, INSTALL_SH, installLine, irLine, joinArgs, type ConnectOptions, type JoinOS } from "./joinline";
 import { MenuItems, type MenuItem } from "./sidebar";
 
-export const systems: Record<string, string> = {
-  windows: "Windows",
-  darwin: "macOS",
-  linux: "Linux",
-};
+
 
 
 /** A computer's agents that have a mark (Iridium's own computer alone has any). */

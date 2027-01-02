@@ -40,7 +40,6 @@ const click = async (el: Element | null | undefined) => {
 };
 const keyOf = (el: HTMLElement, words: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === words);
 const chips = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)].slice(0, 3);
-const chipOf = (el: HTMLElement, name: string) => chips(el).find((b) => b.textContent === name);
 
 beforeEach(() => {
   queryClient.clear();
@@ -69,15 +68,20 @@ describe("per-person Link sharing without ceiling", () => {
   test("each member's Harness and groups are switched on its own card", async () => {
     const setAccess = vi.spyOn(api, "setAccess").mockImplementation(async (_m, who, g) => ({ who, admin: !!g.admin, bash: !!g.admin, ...g }));
     const el = await draw(<LinkMembers l={LINK} peerLogins={PEER_LOGINS} manage />);
+    const pickIn = async (scope: HTMLElement, group: string, label: string) => {
+      const more = scope.querySelector<HTMLButtonElement>(`button[aria-label="${group} ${t("top.more")}"]`);
+      await click(more);
+      const item = [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === label);
+      await click(item);
+      await click(more);
+    };
     const aliceCard = el.querySelector<HTMLElement>('[data-member="ir_bee/alice"]')!;
     await click(aliceCard.querySelector('[role="button"]'));
-    expect(chips(aliceCard).map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([[t("members.all"), "false"], ["proj", "false"], ["side", "false"]]);
-    expect(chipOf(aliceCard, "side")!.disabled).toBe(false);
-    await click(chipOf(aliceCard, "proj"));
+    expect(chips(aliceCard)).toEqual([]);
+    await pickIn(aliceCard, t("members.groups"), "proj");
     expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ all: false, guilds: [1] }));
 
-    const hGroup = aliceCard.querySelector<HTMLElement>('[role="group"][aria-label="Harness"]')!;
-    await click([...hGroup.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "OpenCode"));
+    await pickIn(aliceCard, "Harness", "OpenCode");
     expect(setAccess).toHaveBeenLastCalledWith("link:l1", "ir_bee/alice", expect.objectContaining({ harness: ["opencode"] }));
   });
 
@@ -109,10 +113,17 @@ describe("per-person Link sharing without ceiling", () => {
     expect(line("bob")).toContain(t("members.noHarness"));
     expect(line("bob")).not.toContain(t("members.default"));
 
-    await click(harness("*", "Codex"));
+    const pickHarness = async (login: string, label: string) => {
+      const more = card(login).querySelector<HTMLButtonElement>(`button[aria-label="Harness ${t("top.more")}"]`);
+      await click(more);
+      const item = [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === label);
+      await click(item);
+      await click(more);
+    };
+    await pickHarness("*", "Codex");
     expect(setAccess.mock.calls).toEqual([["link:l1", "ir_bee/*", expect.objectContaining({ admin: false, guilds: [1], harness: ["claude", "codex"] })]]);
     expect(harness("alice", "Codex").getAttribute("aria-checked")).toBe("true");
-    expect(harness("bob", "Codex").getAttribute("aria-checked")).toBe("false");
+    expect(harness("bob", "Codex")).toBeUndefined();
 
     // Alice changed: hers alone is written, from what the default gave.
     await click(harness("alice", "Claude"));

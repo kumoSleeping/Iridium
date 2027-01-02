@@ -52,39 +52,49 @@ test("a chip pressed writes the row; with 全部 on, all but it", async () => {
     ),
   );
   const card = host.querySelector<HTMLElement>('[data-member="home/oc"]')!;
+  const pickIn = async (scope: HTMLElement, group: string, name: string) => {
+    const more = scope.querySelector<HTMLButtonElement>(`button[aria-label="${group} ${t("top.more")}"]`)!;
+    await act(async () => more.click());
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[data-pick-list] [role="checkbox"]')].find((b) => b.textContent?.trim() === name)!;
+    await act(async () => item.click());
+    await act(async () => more.click());
+  };
   await act(async () => card.querySelector<HTMLElement>('[role="button"]')!.click());
-  const chip = (group: string, name: string) => [...card.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] button`)].find((b) => b.textContent === name)!;
-  await act(async () => chip("Harness", "Claude").click());
+  const chip = (group: string, name: string) => [...card.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] button`)].find((b) => b.textContent === name);
+  // With 全部 selected, only the single 全部 chip renders in the strip (kumo #524 Option B).
+  expect([...card.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Harness"] button[role="checkbox"]')].map((b) => b.textContent)).toEqual([t("members.all")]);
+  await pickIn(card, "Harness", "Claude");
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ harness: ["codex", "pi", "dsh", "agy", "opencode"] }));
   const groups = card.querySelectorAll(`[role="group"]`)[1]!.getAttribute("aria-label")!;
-  // Each group picked: 全部 lit; unpick one, then 全部 picks every one, and 全部 again clears all.
-  expect(chip(groups, t("members.all")).getAttribute("aria-checked")).toBe("true");
-  await act(async () => chip(groups, "proj").click());
+  // Each group picked: single 全部 chip lit; unpick one via dropdown, then 全部 picks every one, and 全部 again clears all.
+  expect(chip(groups, t("members.all"))?.getAttribute("aria-checked")).toBe("true");
+  await pickIn(card, groups, "proj");
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ all: false, guilds: [2] }));
-  await act(async () => chip(groups, t("members.all")).click());
+  await pickIn(card, groups, t("members.all"));
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ all: true, guilds: [] }));
-  await act(async () => chip(groups, t("members.all")).click());
+  await act(async () => chip(groups, t("members.all"))!.click());
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ all: false, guilds: [] }));
-  await act(async () => chip("Harness", t("members.all")).click());
+  await pickIn(card, "Harness", t("members.all"));
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ harness: ["*"] }));
-  await act(async () => chip("Harness", t("members.all")).click());
+  await act(async () => chip("Harness", t("members.all"))!.click());
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ harness: [] }));
 
   // 管理成员 does not force 全部群组 or lock group chips (kumo #930, #935).
-  await act(async () => chip(groups, t("members.all")).click());
-  await act(async () => chip("Harness", t("members.all")).click());
+  await pickIn(card, groups, t("members.all"));
+  await pickIn(card, "Harness", t("members.all"));
   const adminCard = host.querySelector<HTMLElement>('[data-member="home/oc"]')!;
   await act(async () => adminCard.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("members.manage")}"]`)!.click());
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ admin: true, all: true, guilds: [], harness: ["*"] }));
-  await act(async () => chip(groups, "proj").click());
+  await pickIn(card, groups, "proj");
   expect(set).toHaveBeenLastCalledWith("host", "home/oc", expect.objectContaining({ admin: true, all: false, guilds: [2] }));
 
   // Lit as it is pressed, before the server has answered (kumo #950).
   let resolveSlow!: (v: { who: string; admin: boolean; bash: boolean }) => void;
   set.mockImplementationOnce(() => new Promise((r) => (resolveSlow = r)));
-  expect(chip(groups, "proj").getAttribute("aria-checked")).toBe("false");
-  await act(async () => chip(groups, "proj").click());
-  expect(chip(groups, "proj").getAttribute("aria-checked")).toBe("true");
+  expect(chip(groups, "proj")).toBeUndefined();
+  await pickIn(card, groups, "proj");
+  // Both groups (side + proj) are now selected optimistically, collapsing the strip to 全部 before server answers.
+  expect(chip(groups, t("members.all"))?.getAttribute("aria-checked")).toBe("true");
   await act(async () => resolveSlow({ who: "home/oc", admin: true, bash: true }));
   act(() => root.unmount());
 });
@@ -131,12 +141,19 @@ test("this device's copy of a roster is drawn at once, and written only once ask
   expect(card.textContent).toContain(t("members.groupCount", { n: 1 }));
   await act(async () => card.querySelector<HTMLElement>('[role="button"]')!.click());
   const on = () => [...card.querySelectorAll('[role="group"] button[aria-checked="true"]')].map((b) => b.textContent);
-  const side = () => [...card.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((b) => b.textContent === "side")!;
+  const groupsLabel = card.querySelectorAll('[role="group"]')[1]!.getAttribute("aria-label")!;
+  const pickSide = async () => {
+    const more = card.querySelector<HTMLButtonElement>(`button[aria-label="${groupsLabel} ${t("top.more")}"]`)!;
+    await act(async () => more.click());
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === "side")!;
+    await act(async () => item.click());
+    await act(async () => more.click());
+  };
   expect(on()).toEqual(["Claude", "proj"]);
-  await act(async () => side().click());
+  await pickSide();
   expect(set).not.toHaveBeenCalled();
   await act(async () => read({ master: "home/k1", users: [{ who: "home/oc", admin: false, bash: true, guilds: [1], harness: ["codex"] }] }));
-  await act(async () => side().click());
+  await pickSide();
   expect(set).toHaveBeenCalledWith("host", "home/oc", expect.objectContaining({ guilds: [1, 2], harness: ["codex"] }));
   act(() => root.unmount());
 });

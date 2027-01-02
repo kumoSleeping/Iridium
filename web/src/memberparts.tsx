@@ -164,11 +164,12 @@ export function Part({ title, aside, children }: { title: string; aside?: ReactN
   );
 }
 
-export function SwitchLine({ icon, label, on, set }: { icon: ReactNode; label: string; on: boolean; set?: (on: boolean) => void }) {
+export function SwitchLine({ icon, label, on, set, aside }: { icon: ReactNode; label: string; on: boolean; set?: (on: boolean) => void; aside?: ReactNode }) {
   return (
     <div className="flex h-9 items-center gap-2.5">
       <span className="grid w-4 place-items-center text-ink-3">{icon}</span>
       <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+      {aside}
       <Switch label={label} on={on} onChange={(v) => set?.(v)} disabled={!set} />
     </div>
   );
@@ -370,6 +371,7 @@ export function MemberCard({
   admin,
   noRights,
   extra,
+  rightsBody,
 }: {
   who: string;
   face: ReactNode;
@@ -404,13 +406,15 @@ export function MemberCard({
   admin?: boolean;
   /** Whether this machine has no row for it now (first alone), where that changes. */
   noRights?: boolean;
+  /** Custom rights body replacing the default single-node Rights (e.g. multi-node switcher). */
+  rightsBody?: ReactNode;
 }) {
   const shown = master ? MASTER : (row ?? deflt);
   const set = master ? undefined : write;
   const put = (p: Partial<Row>) => set?.({ ...shown, ...p });
   const groupIds = groups.map((g) => g.id);
   const sureRemove = useSure(() => onRemove?.());
-  const rights = <Rights kind={kind} row={shown} put={set && put} kinds={kinds} groups={groups} groupIds={groupIds} />;
+  const rights = rightsBody ?? <Rights kind={kind} row={shown} put={set && put} kinds={kinds} groups={groups} groupIds={groupIds} />;
   return (
     <FoldCard
       who={who}
@@ -490,6 +494,9 @@ function ChipStrip({
   all,
   onToggleAll,
   options,
+  emptyLabel,
+  hasChips,
+  editable,
   children,
 }: {
   label: string;
@@ -497,6 +504,9 @@ function ChipStrip({
   all: boolean;
   onToggleAll?: () => void;
   options: StripOption[];
+  emptyLabel?: string;
+  hasChips: boolean;
+  editable?: boolean;
   children: ReactNode;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -554,9 +564,21 @@ function ChipStrip({
         style={fadeMask}
         className="no-bar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 [&>*]:shrink-0"
       >
-        {children}
+        {hasChips ? (
+          children
+        ) : editable && (options.length > 0 || !!onToggleAll) ? (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="g-press flex h-7 items-center rounded-full px-2.5 text-xs text-ink-3 shadow-[inset_0_0_0_1px_var(--edge)] hover:text-ink-2"
+          >
+            {emptyLabel}
+          </button>
+        ) : (
+          <span className="flex h-7 items-center px-1 text-xs text-ink-3">{emptyLabel}</span>
+        )}
       </div>
-      {options.length > 0 && (
+      {(options.length > 0 || !!onToggleAll) && (
         <Popover.Root open={open} onOpenChange={setOpen}>
           <Popover.Trigger
             render={
@@ -599,8 +621,9 @@ function ChipStrip({
   );
 }
 
-/** A row's rights: 设为管理员 switch (ShareLink merged into admin, kumo #975/#994), then single-row
- *  scrollable Harness and groups strips with right-side multi-select dropdowns (kumo #238). */
+/** A row's rights: 设为管理员 switch (with optional right-side peer reset/default badge), then
+ *  single-row scrollable Harness and groups strips showing ONLY selected chips (selecting 全部
+ *  collapses to one 全部 chip; unselected items live in the right-side PickPop dropdown; kumo #524). */
 export function Rights({
   kind,
   row,
@@ -608,6 +631,7 @@ export function Rights({
   kinds,
   groups,
   groupIds,
+  aside,
 }: {
   kind: Kind;
   row: Row;
@@ -615,9 +639,10 @@ export function Rights({
   kinds: string[];
   groups: Shown[];
   groupIds: number[];
+  aside?: ReactNode;
 }) {
   const everyH = kinds.length > 0 && (row.harness.includes(ALL) || kinds.every((k) => uses(row.harness, k)));
-  const everyG = groupIds.length > 0 && (row.all || groupIds.every((id) => row.guilds.includes(id)));
+  const everyG = row.all || (groupIds.length > 0 && groupIds.every((id) => row.guilds.includes(id)));
 
   const toggleAllHarness = () => {
     if (!put) return;
@@ -651,26 +676,59 @@ export function Rights({
     ...(put ? { onToggle: () => toggleGroup(w.id) } : {}),
   }));
 
+  const pickedKinds = everyH ? [] : kinds.filter((k) => row.harness.includes(k));
+  const pickedGroups = everyG ? [] : groups.filter((w) => row.guilds.includes(w.id));
+
   return (
     <>
-      {kind !== "actor" && <SwitchLine icon={<ShieldCheck size={15} />} label={t("members.manage")} on={row.admin} {...(put ? { set: (admin: boolean) => put({ admin }) } : {})} />}
+      {kind !== "actor" && (
+        <SwitchLine
+          icon={<ShieldCheck size={15} />}
+          label={t("members.manage")}
+          on={row.admin}
+          aside={aside}
+          {...(put ? { set: (admin: boolean) => put({ admin }) } : {})}
+        />
+      )}
       {kind !== "actor" && <div className="mt-1.5 h-px bg-edge" />}
       <Part title="Harness">
-        <ChipStrip label="Harness" search={t("members.search")} all={everyH} {...(put ? { onToggleAll: toggleAllHarness } : {})} options={harnessOpts}>
-          <KindChip kind={ALL} on={everyH} {...(put ? { onClick: toggleAllHarness } : { disabled: true })} />
-          {kinds.map((k) => {
-            const on = row.harness.includes(ALL) || row.harness.includes(k);
-            return <KindChip key={k} kind={k} on={on} {...(put ? { onClick: () => toggleHarness(k) } : { disabled: true })} />;
-          })}
+        <ChipStrip
+          label="Harness"
+          search={t("members.search")}
+          all={everyH}
+          {...(put ? { onToggleAll: toggleAllHarness } : {})}
+          options={harnessOpts}
+          emptyLabel={t("members.noHarness")}
+          hasChips={everyH || pickedKinds.length > 0}
+          editable={!!put}
+        >
+          {everyH ? (
+            <KindChip kind={ALL} on {...(put ? { onClick: toggleAllHarness } : { disabled: true })} />
+          ) : (
+            pickedKinds.map((k) => (
+              <KindChip key={k} kind={k} on {...(put ? { onClick: () => toggleHarness(k) } : { disabled: true })} />
+            ))
+          )}
         </ChipStrip>
       </Part>
       <Part title={t("members.groups")}>
-        <ChipStrip label={t("members.groups")} search={t("group.search")} all={everyG} {...(put ? { onToggleAll: toggleAllGroups } : {})} options={groupOpts}>
-          <GroupChip on={everyG} name={t("members.all")} {...(put ? { onClick: toggleAllGroups } : { disabled: true })} />
-          {groups.map((w) => {
-            const on = row.all || row.guilds.includes(w.id);
-            return <GroupChip key={w.id} on={on} face={kit.mark(w)} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />;
-          })}
+        <ChipStrip
+          label={t("members.groups")}
+          search={t("group.search")}
+          all={everyG}
+          {...(put ? { onToggleAll: toggleAllGroups } : {})}
+          options={groupOpts}
+          emptyLabel={t("members.noGroups")}
+          hasChips={everyG || pickedGroups.length > 0}
+          editable={!!put}
+        >
+          {everyG ? (
+            <GroupChip on name={t("members.all")} {...(put ? { onClick: toggleAllGroups } : { disabled: true })} />
+          ) : (
+            pickedGroups.map((w) => (
+              <GroupChip key={w.id} on face={kit.mark(w)} {...(w.color ? { hue: colorVar(w.color) } : {})} name={w.name} {...(put ? { onClick: () => toggleGroup(w.id) } : { disabled: true })} />
+            ))
+          )}
         </ChipStrip>
       </Part>
     </>

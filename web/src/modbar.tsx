@@ -41,12 +41,24 @@ export type ModBarItem = {
   onToggle: (on: boolean) => void;
 };
 
-export function ModBar({ items, cols = 4, className }: { items: ModBarItem[]; cols?: 3 | 4; className?: string }) {
+export function ModBar({ items, cols = 4, compact = false, className }: { items: ModBarItem[]; cols?: 2 | 3 | 4; compact?: boolean; className?: string }) {
+  const grid = compact
+    ? cols === 4
+      ? "grid-cols-4 @max-[420px]:grid-cols-2"
+      : cols === 3
+        ? "grid-cols-3 @max-[300px]:grid-cols-1"
+        : "grid-cols-2 @max-[220px]:grid-cols-1"
+    : cols === 4
+      ? "grid-cols-4 @max-[600px]:grid-cols-2"
+      : cols === 3
+        ? "grid-cols-3 @max-[560px]:grid-cols-1"
+        : "grid-cols-2 @max-[420px]:grid-cols-1";
   return (
     <section
       className={cn(
-        "grid rounded-[18px] p-1.5 shadow-(--shadow-rest)",
-        cols === 4 ? "grid-cols-4 @max-[600px]:grid-cols-2" : "grid-cols-3 @max-[560px]:grid-cols-1",
+        "grid rounded-[18px] shadow-(--shadow-rest)",
+        compact ? "p-1" : "p-1.5",
+        grid,
         className,
       )}
     >
@@ -55,7 +67,11 @@ export function ModBar({ items, cols = 4, className }: { items: ModBarItem[]; co
         return (
           <div
             key={m.key}
-            className={cn("relative flex min-w-0 flex-col rounded-[13px] px-3 py-2.5 transition-colors duration-(--dur-1)", m.on ? "text-ink" : "text-ink-3")}
+            className={cn(
+              "relative flex min-w-0 flex-col rounded-[13px] transition-colors duration-(--dur-1)",
+              compact ? "px-2.5 py-2" : "px-3 py-2.5",
+              m.on ? "text-ink" : "text-ink-3",
+            )}
           >
             <button
               type="button"
@@ -75,11 +91,11 @@ export function ModBar({ items, cols = 4, className }: { items: ModBarItem[]; co
                 )}
               </span>
             </span>
-            <span className="pointer-events-none relative mt-2 truncate text-[13.5px] leading-5 font-medium">
+            <span className={cn("pointer-events-none relative mt-2 truncate font-medium", compact ? "text-[12.5px] leading-4" : "text-[13.5px] leading-5")}>
               {m.label}
               {m.badge}
             </span>
-            <span className="pointer-events-none relative flex h-[18px] items-center gap-1.5 text-xs whitespace-nowrap text-ink-3 tabular-nums">
+            <span className={cn("pointer-events-none relative flex h-[18px] items-center whitespace-nowrap text-ink-3 tabular-nums", compact ? "gap-1 text-[11px]" : "gap-1.5 text-xs")}>
               <Lamp tone={m.tone} />
               <span className="truncate">{m.status}</span>
             </span>

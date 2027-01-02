@@ -213,16 +213,23 @@ describe("应用设置", () => {
   test("over a Link, one member's rights changed: its row alone; 默认配置 has a card, 恢复默认 gives a row up", async () => {
     const p = await open({ console: sample({ mod: { ...sample().mod, agent: { on: true } } }), roster: roster(true), focusServer: "https://beta.example" });
     const ann = p.host.querySelector<HTMLElement>('[data-member="b/ann"]')!;
+    const pickIn = async (scope: HTMLElement, group: string, label: string) => {
+      const more = scope.querySelector<HTMLButtonElement>(`button[aria-label="${group} 更多"]`)!;
+      await act(async () => more.click());
+      const item = [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === label)!;
+      await act(async () => item.click());
+      await act(async () => more.click());
+    };
     await act(async () => ann.querySelector<HTMLElement>("[role=button]")!.click());
-    await p.press("日常", ann);
+    await pickIn(ann, "群组", "日常");
     expect(p.sent("grant")).toEqual([
       { url: "https://beta.example", pc: false, rows: [{ who: "b/ann", admin: false, all: false, guilds: [3], harness: ["claude"] }] },
     ]);
     const kumo = p.host.querySelector<HTMLElement>('[data-member="b/kumo"]')!;
     expect(kumo.textContent).toContain("默认");
     expect(ann.querySelector("[role=button]")!.textContent).not.toContain("默认");
-    // All of it taken: a row that gives nothing, not the default again.
-    await p.press("日常", ann);
+    // All of it taken: 日常 is the only group so strip collapses to 全部; unpick via dropdown or chip.
+    await pickIn(ann, "群组", "日常");
     await p.press("Claude", ann);
     expect(p.sent("grant").at(-1).rows).toEqual([{ who: "b/ann", admin: false, all: false, guilds: [], harness: [] }]);
     expect(ann.querySelector("[role=button]")!.textContent).toContain("无 Harness");
@@ -232,7 +239,7 @@ describe("应用设置", () => {
 
     const all = p.host.querySelector<HTMLElement>('[data-member="default:b/*"]')!;
     await act(async () => all.querySelector<HTMLElement>("[role=button]")!.click());
-    await p.press("Codex", all);
+    await pickIn(all, "Harness", "Codex");
     expect(p.sent("grant").at(-1).rows).toEqual([{ who: "b/*", admin: false, all: false, guilds: [], harness: ["claude", "codex"] }]);
     expect(kumo.querySelector('[aria-label="Codex"]')).toBeTruthy();
     await p.close();

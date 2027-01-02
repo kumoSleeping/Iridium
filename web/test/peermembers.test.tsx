@@ -10,7 +10,11 @@ import type { App, Apps, Login, Me, ServerLink } from "../src/api/types.gen";
 import { setLang, t } from "../src/i18n";
 import { isStandbyComputer } from "../src/machines";
 import { NewInvite, SettingsWindow } from "../src/manage";
-import { PeerMemberRights } from "../src/peermembers";
+import { LocalMembers } from "../src/members";
+import { MyDevicesKey } from "../src/mydevices";
+import { MemberNodeRights } from "../src/peermembers";
+import { openHome, route } from "../src/route";
+import { HOST_DEFAULT } from "../src/memberparts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -171,7 +175,7 @@ describe("cross-node member rights & invites", () => {
     }
   });
 
-  test("PeerMemberRights orders online peers before offline, shows all without truncation, saves without stale flash, hides non-admin peers, and supports cancelling/dismissing queued peer grants", async () => {
+  test("MemberNodeRights orders online peers before offline, marks custom vs default tabs, waits silently while loading, saves without stale flash, and surfaces hidden sync alerts", async () => {
     const setAccess = vi.spyOn(apiAt(PEER), "setAccess").mockResolvedValue({ who: `${HERE}/alice`, admin: false, bash: false, harness: ["claude", "agy"] });
     const cancelGrant = vi.spyOn(api, "cancelPeerGrant").mockResolvedValue({ ok: true });
     const appsPayload = {
@@ -187,14 +191,16 @@ describe("cross-node member rights & invites", () => {
     } as unknown as Apps;
     queryClient.setQueryData(["apps"], appsPayload);
     vi.spyOn(api, "apps").mockResolvedValue(appsPayload);
-    const el = await draw(<PeerMemberRights who={`${HERE}/alice`} />);
+    const el = await draw(<MemberNodeRights who={`${HERE}/alice`} row={HOST_DEFAULT} kinds={["claude", "agy"]} groups={[]} />);
     await flush();
 
     // Online manageable peers first, offline peer next, and orphaned failed peer (even without admin) still visible.
-    const renderedIds = [...el.querySelectorAll<HTMLElement>("[data-peer-rights]")].map((n) => n.dataset.peerRights);
-    expect(renderedIds).toEqual([PEER, PEER2, OFFLINE_PEER, NO_ADMIN_PEER]);
+    const tabIds = [...el.querySelectorAll<HTMLElement>("[data-node-tab]")].map((n) => n.dataset.nodeTab);
+    expect(tabIds).toEqual(["local", PEER, PEER2, OFFLINE_PEER, NO_ADMIN_PEER]);
+    // PEER has only default access -> shows 默认 badge before editing; PEER2 has no link loaded yet -> never shows fake no_link.
+    expect(el.querySelector<HTMLElement>(`[data-node-tab="${PEER}"]`)?.dataset.nodeBadge).toBe("default");
 
-    // Pending banner on offline peer shows the queued grant summary and is cancellable.
+    // Pending banner on offline peer shows the queued grant summary even while on local tab and is cancellable.
     const pendingBanner = el.querySelector<HTMLElement>(`[data-pending-peer-grant="${OFFLINE_PEER}"][data-pending-state="pending"]`)!;
     expect(pendingBanner.textContent).toContain("Claude");
     expect(pendingBanner.textContent).toContain("Codex");
@@ -208,9 +214,20 @@ describe("cross-node member rights & invites", () => {
     await click(failedBanner.querySelector("button"));
     expect(cancelGrant).toHaveBeenCalledWith(NO_ADMIN_PEER, "alice");
 
+    // Switching to PEER2 while its peerApps has not arrived stays silent instead of showing a fake "no link" error.
+    clientAt(PEER2).removeQueries({ queryKey: ["apps"] });
+    await click(el.querySelector<HTMLButtonElement>(`[data-node-tab="${PEER2}"]`));
+    expect(el.textContent).not.toContain(t("members.peerSyncErr.no_link"));
+
+    // Switch to PEER and add Antigravity: saves cleanly and flips PEER tab badge from default to custom (green dot).
+    await click(el.querySelector<HTMLButtonElement>(`[data-node-tab="${PEER}"]`));
+    await flush();
     const onlineBlock = el.querySelector<HTMLElement>(`[data-peer-rights="${PEER}"]`)!;
-    const agyBtn = [...onlineBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Antigravity"))!;
-    await click(agyBtn);
+    const harnessMore = onlineBlock.querySelector<HTMLButtonElement>(`button[aria-label="Harness ${t("top.more")}"]`)!;
+    await click(harnessMore);
+    const agyOpt = [...document.querySelectorAll<HTMLButtonElement>('[data-pick-list] [role="checkbox"]')].find((b) => b.textContent?.includes("Antigravity"))!;
+    await click(agyOpt);
+    await click(harnessMore);
     await flush();
 
     expect(setAccess).toHaveBeenCalledWith("link:lk_here", `${HERE}/alice`, {
@@ -220,25 +237,38 @@ describe("cross-node member rights & invites", () => {
       guilds: [],
       harness: ["claude", "agy"],
     });
-    // Cache updated immediately so chip remains checked without flashing back to empty.
-    expect(agyBtn.getAttribute("aria-checked")).toBe("true");
+    expect(el.querySelector<HTMLElement>(`[data-node-tab="${PEER}"]`)?.dataset.nodeBadge).toBe("custom");
+    // Cache updated immediately: with both offered harnesses selected, strip collapses cleanly to single 全部 chip.
+    const harnessChips = [...onlineBlock.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Harness"] button[role="checkbox"]')];
+    expect(harnessChips.map((b) => b.textContent)).toEqual([t("members.all")]);
+    expect(harnessChips[0]?.getAttribute("aria-checked")).toBe("true");
   });
 
-  test("NewInvite starts from peer default access (never drops default Harness when adding a group) and resets back to default", async () => {
+  test("NewInvite uses top node switcher, starts from peer default access (never drops default Harness when adding a group), and resets back to default", async () => {
     const invite = vi.spyOn(api, "invite").mockResolvedValue({ id: "i1", url: "https://kumo.example/_ir/join#t", expiresAt: 1 });
     const el = await draw(<NewInvite done={() => {}} />);
     await flush();
 
-    const localClaude = [...el.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Harness"] button')].find((b) => b.textContent?.trim() === "Claude");
-    await click(localClaude);
+    // Node switcher renders local + manageable peers, showing one node at a time.
+    expect(el.querySelector('[data-node-tab="local"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(el.querySelector(`[data-invite-peer="${PEER}"]`)).toBeNull();
 
-    // PEER default already includes Claude; checking a group preserves Claude instead of wiping it out.
+    const localHarnessMore = el.querySelector<HTMLButtonElement>(`button[aria-label="Harness ${t("top.more")}"]`)!;
+    await click(localHarnessMore);
+    await click([...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.trim() === "Claude"));
+    await click(localHarnessMore);
+
+    // Switch to PEER tab: default already includes Claude; checking a group preserves Claude instead of wiping it out.
+    await click(el.querySelector<HTMLButtonElement>(`[data-node-tab="${PEER}"]`));
+    await flush();
     const peerBlock = el.querySelector<HTMLElement>(`[data-invite-peer="${PEER}"]`)!;
-    const peerClaude = [...peerBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Claude")!;
+    const peerClaude = [...peerBlock.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Harness"] button')].find((b) => b.textContent?.trim() === "Claude")!;
     expect(peerClaude.getAttribute("aria-checked")).toBe("true");
 
-    const peerGroup = [...peerBlock.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("fxproj"))!;
-    await click(peerGroup);
+    const peerGroupsMore = peerBlock.querySelector<HTMLButtonElement>(`button[aria-label="${t("members.groups")} ${t("top.more")}"]`)!;
+    await click(peerGroupsMore);
+    await click([...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((b) => b.textContent?.includes("fxproj")));
+    await click(peerGroupsMore);
 
     const createBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("manage.makeLink"));
     await click(createBtn);
@@ -251,6 +281,49 @@ describe("cross-node member rights & invites", () => {
     });
   });
 });
+
+
+  test("LocalMembers renders top node switcher editing one node at a time while keeping hidden peer sync alerts visible", async () => {
+    const appsPayload = {
+      ownName: "Kumo-2",
+      apps: [PEER_OFFLINE, PEER_ONLINE],
+      logins: [{ app: HERE, id: "alice", name: "alice", online: true, usedToday: 0 } as Login],
+      invites: [],
+      links: [],
+      pendingPeerGrants: [
+        { who: `${HERE}/alice`, node: OFFLINE_PEER, grant: { node: OFFLINE_PEER, harness: ["claude"] }, state: "failed", error: "no_admin", createdAt: 1 },
+      ],
+    } as unknown as Apps;
+    queryClient.setQueryData(["apps"], appsPayload);
+    queryClient.setQueryData(["machineAccess", "host"], {
+      master: `${HERE}/kumo`,
+      users: [{ who: `${HERE}/alice`, admin: false, bash: true, all: true, guilds: [], harness: ["*"] }],
+    });
+    vi.spyOn(api, "apps").mockResolvedValue(appsPayload);
+    vi.spyOn(api, "access").mockResolvedValue({
+      master: `${HERE}/kumo`,
+      users: [{ who: `${HERE}/alice`, admin: false, bash: true, all: true, guilds: [], harness: ["*"] }],
+    } as never);
+
+    const el = await draw(<LocalMembers logins={appsPayload.logins} />);
+    await flush();
+    const card = el.querySelector<HTMLElement>(`[data-member="${HERE}/alice"]`)!;
+    await click(card.querySelector('[role="button"]'));
+
+    // Top switcher starts on local node, showing only 1 全部 chip per strip (never all unselected chips).
+    expect(card.querySelector('[data-node-tab="local"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(card.querySelector(`[data-peer-rights="${PEER}"]`)).toBeNull();
+    expect([...card.querySelectorAll('[role="group"][aria-label="Harness"] button[role="checkbox"]')].map((b) => b.textContent)).toEqual([t("members.all")]);
+    expect([...card.querySelectorAll(`[role="group"][aria-label="${t("members.groups")}"] button[role="checkbox"]`)].map((b) => b.textContent)).toEqual([t("members.all")]);
+    // Hidden peer failed sync alert stays visible immediately on expand.
+    expect(card.querySelector(`[data-pending-peer-grant="${OFFLINE_PEER}"][data-pending-state="failed"]`)?.textContent).toContain("OfflinePeer");
+
+    // Switching to PEER tab swaps the active panel cleanly without stacking.
+    await click(card.querySelector<HTMLButtonElement>(`[data-node-tab="${PEER}"]`));
+    await flush();
+    expect(card.querySelector("[data-local-rights]")).toBeNull();
+    expect(card.querySelector(`[data-peer-rights="${PEER}"]`)).not.toBeNull();
+  });
 
 describe("pure Link vs Account desktop direct-connect vs Lite Bash separation", () => {
   test("Account hosts ir-app devices (desktop app & ir computer join); Lite Bash hosts ir-script; Link hosts servers only", async () => {
@@ -415,5 +488,92 @@ describe("pure Link vs Account desktop direct-connect vs Lite Bash separation", 
     expect(el.querySelector('[data-flip="item:computer:pc_script_1"]')).not.toBeNull();
     expect(el.querySelector('[data-flip="item:computer-add"]')).not.toBeNull();
     expect(el.querySelector('[data-flip="item:computer:pc_desk_1"]')).toBeNull();
+  });
+});
+
+describe("top-right global MyDevicesKey popover (kumo #531, #583)", () => {
+  test("hides when user has no own computers, switches between desktop 3-tile and Lite Bash 2-tile, and reuses DirectComputerMods grant toggles", async () => {
+    // 1. No own computers -> renders nothing.
+    queryClient.setQueryData(["apps"], { ownName: "Kumo-2", apps: [], logins: [], invites: [], links: [] } as unknown as Apps);
+    const emptyEl = await draw(<MyDevicesKey />);
+    expect(emptyEl.querySelector("[data-my-devices-key]")).toBeNull();
+
+    // 2. Own desktop device (online) + own Lite Bash device (online) + another user's computer (excluded).
+    const grantSpy = vi.spyOn(api, "grantMachine").mockResolvedValue({ os: "darwin", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, program: "ir-app", shell: false, cu: false, grantFiles: true, link: false } as never);
+    const desk: App = {
+      id: "pc_desk_me",
+      type: "app",
+      name: "kumodeMacBoo",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "darwin", home: "/Users/kumo", sep: "/", agents: [], seenAt: 1, program: "ir-app", shell: true, cu: false, grantFiles: true, link: false, roots: ["/Users/kumo"] },
+    };
+    const lite: App = {
+      id: "pc_lite_me",
+      type: "app",
+      name: "BBBUNNY",
+      online: true,
+      usedToday: 0,
+      owner: { id: "kumo", name: "kumo" },
+      computer: { os: "windows", home: "C:/Users/kumo", sep: "\\", agents: [], seenAt: 1, program: "ir-script", shell: true, cu: false, grantFiles: true, roots: ["C:/work"] },
+    };
+    const other: App = {
+      id: "pc_other",
+      type: "app",
+      name: "AlicePC",
+      online: true,
+      usedToday: 0,
+      owner: { id: "alice", name: "alice" },
+      computer: { os: "linux", home: "/home/alice", sep: "/", agents: [], seenAt: 1, program: "ir-app", shell: true, cu: false, grantFiles: true, link: false },
+    };
+    const payload = { ownName: "Kumo-2", apps: [desk, lite, other], logins: [], invites: [], links: [] } as unknown as Apps;
+    queryClient.setQueryData(["apps"], payload);
+    vi.spyOn(api, "apps").mockResolvedValue(payload);
+
+    const el = await draw(<MyDevicesKey />);
+    const trigger = el.querySelector<HTMLButtonElement>("[data-my-devices-key]")!;
+    expect(trigger.textContent).toContain("kumodeMacBoo");
+    expect(trigger.textContent).toContain("+1");
+    await click(trigger);
+
+    const pop = document.querySelector<HTMLElement>("[data-my-devices-pop]")!;
+    expect(pop).not.toBeNull();
+    // Only own devices appear in the switcher (never AlicePC).
+    expect([...pop.querySelectorAll<HTMLElement>("[data-device-tab]")].map((n) => n.dataset.deviceTab)).toEqual(["pc_desk_me", "pc_lite_me"]);
+    // Desktop device shows 3 tiles (including Link).
+    expect(pop.querySelector('button[role="switch"][aria-label="Link"]')).not.toBeNull();
+    await click(pop.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`));
+    expect(grantSpy).toHaveBeenCalledWith("pc_desk_me", { files: false });
+
+    // Switch to Lite Bash device: shows 2 tiles only (no fake Link tile), detail link routes to that device.
+    await click(pop.querySelector<HTMLButtonElement>('[data-device-tab="pc_lite_me"]'));
+    expect(pop.querySelector('button[role="switch"][aria-label="Link"]')).toBeNull();
+    expect(pop.querySelector(`button[role="switch"][aria-label="${t("computers.shellMod")}"]`)).not.toBeNull();
+
+    openHome();
+    await click(pop.querySelector<HTMLButtonElement>("[data-device-detail-link]")!);
+    expect(route()).toEqual({ name: "settings", tab: "computers", item: "c:pc_lite_me" });
+
+    // Compact (channel topbar) & phone icon triggers open the popover on click (Tip must wrap Popover.Trigger).
+    openHome();
+    const compactEl = await draw(<MyDevicesKey compact />);
+    await click(compactEl.querySelector<HTMLButtonElement>("[data-my-devices-key]")!);
+    const compactPop = document.querySelector<HTMLElement>("[data-my-devices-pop]")!;
+    expect(compactPop).not.toBeNull();
+    // Clicking Computer Use tile inside popover navigates straight to that device's detail.
+    await click(compactPop.querySelector<HTMLButtonElement>(`button[aria-label="${t("computers.cuMod")}"]`)!);
+    expect(route()).toEqual({ name: "settings", tab: "me", item: "c:pc_desk_me" });
+
+    const phoneEl = await draw(<MyDevicesKey phone />);
+    await click(phoneEl.querySelector<HTMLButtonElement>("[data-my-devices-key]")!);
+    expect(document.querySelector<HTMLElement>("[data-my-devices-pop]")).not.toBeNull();
+
+    // SettingsWindow opened with item="c:pc_desk_me" lands directly on that device's detail page.
+    const detailEl = await draw(
+      <SettingsWindow fullPage tab="me" item="c:pc_desk_me" theme="auto" setTheme={() => {}} onClose={() => {}} />,
+    );
+    expect(detailEl.querySelector(`button[role="switch"][aria-label="${t("apps.shell")}"]`)).not.toBeNull();
+    expect(detailEl.textContent).toContain("kumodeMacBoo");
   });
 });

@@ -13,7 +13,7 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 const OLD_TABS: Record<string, SettingsTab | undefined> = { accounts: undefined, terminals: "apps", public: "ir", names: "roles", managed: undefined };
 const tabOf = (x?: string): SettingsTab | undefined => (x && x in OLD_TABS ? OLD_TABS[x] : (SETTINGS_TABS as readonly string[]).includes(x ?? "") ? (x as SettingsTab) : undefined);
 
-export type Route = { name: "home" } | { name: "chat"; id: string; record?: boolean } | { name: "settings"; tab?: SettingsTab } | { name: "usage" } | { name: "link"; code: string };
+export type Route = { name: "home" } | { name: "chat"; id: string; record?: boolean } | { name: "settings"; tab?: SettingsTab; item?: string } | { name: "usage" } | { name: "link"; code: string };
 
 export function parse(hash: string): Route {
   const h = hash.replace(/^#/, "");
@@ -32,10 +32,11 @@ export function parse(hash: string): Route {
   const lk = /^\/link(?:\?(.*))?$/.exec(h);
   if (lk) return { name: "link", code: new URLSearchParams(lk[1] ?? "").get("code") ?? "" };
   // 管理's addresses (#/manage/<part>) are the settings' too.
-  const at = /^\/(?:settings|manage)(?:\/([a-z]+))?/.exec(h);
+  const at = /^\/(?:settings|manage)(?:\/([a-z]+))?(?:\?(.*))?/.exec(h);
   if (at) {
     const tab = tabOf(at[1]);
-    return tab ? { name: "settings", tab } : { name: "settings" };
+    const item = new URLSearchParams(at[2] ?? "").get("item") || undefined;
+    return { name: "settings", ...(tab ? { tab } : {}), ...(item ? { item } : {}) };
   }
   return { name: "home" };
 }
@@ -46,7 +47,7 @@ export const hashOf = (r: Route) =>
     : r.name === "home"
       ? "#/"
       : r.name === "settings"
-        ? `#/settings${r.tab ? `/${r.tab}` : ""}`
+        ? `#/settings${r.tab ? `/${r.tab}` : ""}${r.item ? `?item=${encodeURIComponent(r.item)}` : ""}`
         : r.name === "link"
           ? r.code
             ? `#/link?code=${encodeURIComponent(r.code)}`
@@ -158,9 +159,9 @@ export const needTab = (kind: string): SettingsTab => (kind.startsWith("secret_"
 
 /** The settings, pushed to a row's page (none: the column): a window over the page; going from one
  *  page to another is no step of its own. */
-export function openSettings(tab?: SettingsTab) {
-  const r: Route = tab ? { name: "settings", tab } : { name: "settings" };
-  if (current.name === "settings") return void (current.tab !== tab && go(r, true));
+export function openSettings(tab?: SettingsTab, item?: string) {
+  const r: Route = { name: "settings", ...(tab ? { tab } : {}), ...(item ? { item } : {}) };
+  if (current.name === "settings") return void ((current.tab !== tab || current.item !== item) && go(r, true));
   go(r, over(current));
 }
 export const useRoute = () =>

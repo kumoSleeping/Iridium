@@ -15,6 +15,7 @@ import {
   Cpu,
   Database,
   FileCode2,
+  Globe,
   HardDrive,
   Inbox,
   KeyRound,
@@ -34,16 +35,16 @@ import {
   VenetianMask,
   Paperclip,
 } from "lucide-react";
-import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AppDownloadPage } from "./appsettings";
 import { accessQ, HostRoster, isPersonLogin, linkAccessQ, MachineMembers, membersAhead, peerLoginsQ, rosterAhead } from "./machineroster";
 import { ask, needsAppUpgrade, tellTint, useApp } from "./irapp";
 import { install, useInstall } from "./install";
 import { useApi } from "./api/useapi";
-import { TypeBot, type ActorInfo, type ActorList, type Agent, type AgentQuota, type App, type Apps, type Bind, type Binds, type Computer, type ExecAgent, type Joined, type LinkDirectPatch, type LinkDirectSettings, type Login, type Me, type Need, type PeerGrant, type PendingInvite, type Phone, type QuotaLimit, type SecretInfo, type Settings, type ServerLink, type Color, type Appearance } from "./api/types.gen";
+import { TypeBot, type ActorInfo, type ActorList, type Agent, type AgentQuota, type App, type Apps, type Bind, type Binds, type ExecAgent, type Joined, type LinkDirectPatch, type LinkDirectSettings, type Login, type Me, type Need, type PeerGrant, type PendingInvite, type Phone, type QuotaLimit, type SecretInfo, type Settings, type ServerLink, type Color, type Appearance } from "./api/types.gen";
 import { QuotaLimitSlider } from "./chat/effort";
-import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, ComputerFolders, joinCodeAhead, clock, ofWeb, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConnectCard, useHeldConfirms } from "./confirms";
 import { deleteSecret, SecretsPane, secretLine, useMasterOf } from "./credentials";
@@ -58,7 +59,7 @@ import { DevicesCount, DevicesFold, devicesQ } from "./devices";
 import { AddItemRow, Disc, ItemRow, Seen } from "./itemrow";
 import { AddPhonePage, PhoneDetail, PhonesBlock, useManageablePhoneComputers, usePhonesList } from "./phones";
 import { BetaSwitch, SyncSwitch, SignOut, UpdateItem } from "./system";
-import { bindGitHubsQ, GitHubChoice, GitHubFold, githubsDiffer, GitHubWho, githubQ, useOwn } from "./github";
+import { GitHubMark, bindGitHubsQ, GitHubChoice, GitHubFold, githubsDiffer, GitHubWho, githubQ, useOwn } from "./github";
 import { GuidePage, GuideTopicPage } from "./guide";
 import type { GuideTopicId } from "./guidetopics";
 import { t, useLang } from "./i18n";
@@ -83,13 +84,13 @@ import { useComputers, useSettingsSight } from "./settingssight";
 import { getCarried, setCarried, useApplied, useConfirms } from "./store";
 import { errText, failed, nameError, toast } from "./toast";
 import { writeText } from "./clipboard";
-import { AGENTS, Avatar, AvatarKey, Bars, CopyKey, FaceChangeOver, IconKey, Logo, PHONE, PeerFace, ServerFace, SureKey, Switch, TerminalIcon, Tip, agentName, ago, cn, fine, useMedia, usePhone, useSure } from "./ui";
+import { AGENTS, Avatar, AvatarKey, Bars, CopyKey, FaceChangeOver, IconKey, Logo, PHONE, PeerFace, ServerFace, SureKey, Switch, Tip, agentName, ago, cn, fine, useMedia, usePhone, useSure } from "./ui";
 import { useQuery } from "./api/query";
 import { BindPicker, type BindTo, canEditAccess, ChannelPicker, GroupChip, useShownGroups } from "./guest";
 import { actorsQ } from "./actors";
-import { AccessRights, FoldCard, grantOfRow, inviteRow, keepInviteRow, KindChip, LinkMembers, LocalMembers, Rights, RunPill, useLinkPeople, type Row } from "./members";
-import { ComputerFace, LINK_COLOR, computerModLocks, isDesktopAppComputer, isLiteScriptComputer, isNoFSRoots, isStandbyComputer } from "./machines";
-import { LinkTag, ModBar } from "./modbar";
+import { AccessRights, FoldCard, grantOfRow, inviteRow, keepInviteRow, KindChip, LinkMembers, LocalMembers, RunPill, useLinkPeople, type Row } from "./members";
+import { ComputerFace, LINK_COLOR, computerModLocks, isCurrentDesktopDevice, isDesktopAppComputer, isLiteScriptComputer, isNoFSRoots, isStandbyComputer, osName } from "./machines";
+import { DirectComputerMods } from "./mydevices";
 import { CacheTotal } from "./device/total";
 import { CacheRows } from "./device/page";
 import { ahead as cacheAhead } from "./device/state";
@@ -109,7 +110,7 @@ import { oldText } from "./nodebadge";
 import { waveLeaf } from "./wavehue";
 import { orderByLink, placeLink, saveLinkOrder } from "./linkorder";
 import { useServer } from "./at";
-import { InvitePeerRights, LocalNodeHead, peerMembersAhead } from "./peermembers";
+import { InviteNodeRights, peerMembersAhead } from "./peermembers";
 import { useMoves } from "./motion";
 import { listDrop, type Edge } from "./reorder";
 import { DropLine, useRowDrag } from "./rowdrag";
@@ -200,6 +201,7 @@ function InSide({ children }: { children: ReactNode }) {
  *  while the conversation stays live behind it. */
 export function SettingsView({
   tab,
+  item,
   theme,
   setTheme,
   onClose,
@@ -208,6 +210,7 @@ export function SettingsView({
   end,
 }: {
   tab?: SettingsTab;
+  item?: string;
   theme: ThemePref;
   setTheme: (v: ThemePref) => void;
   onClose?: () => void;
@@ -370,21 +373,22 @@ export function SettingsView({
     if (x.startsWith("o:")) return me ? ["computers", x] : [];
     if (x.startsWith("c:")) {
       const target = computers.find((c) => c.id === x.slice(2));
-      const root = target && isDesktopEntry(target) ? "me" : "computers";
+      const root = target ? (isDesktopEntry(target) ? "me" : "computers") : tab === "me" ? "me" : "computers";
       return me ? [root, x] : [];
     }
     return tops.includes(x) ? [x] : [];
   };
-  const pathOf = (x?: SettingsTab): string[] => (x ? resolvePath(x) : []);
+  const pathOf = (x?: SettingsTab, sub?: string): string[] => (sub ? resolvePath(sub) : x ? resolvePath(x) : []);
   const [path, setPath] = useState<string[] | null>(null);
   const [focusLink, setFocusLink] = useState("");
   const [focusBot, setFocusBot] = useState("");
   const [focusRole, setFocusRole] = useState(() => (roleShown() ? "r:local" : ""));
   const [focusHarness, setFocusHarness] = useState("");
   const [roleReset, setRoleReset] = useState(0);
-  const [was, setWas] = useState(tab);
-  if (tab !== was) {
-    setWas(tab);
+  const routeKey = `${tab ?? ""}\0${item ?? ""}`;
+  const [was, setWas] = useState(routeKey);
+  if (routeKey !== was) {
+    setWas(routeKey);
     setPath(null);
     setFocusLink("");
     setFocusBot("");
@@ -400,7 +404,7 @@ export function SettingsView({
       }),
     [],
   );
-  const asked = path ?? pathOf(tab);
+  const asked = path ?? pathOf(tab, item);
   // Desktop shows a default page beside the sidebar; mobile starts at the overview list inside
   // the bottom panel and pushes/flips into the selected page in place.
   const at = wide ? (asked.length ? asked : ["me"]) : asked;
@@ -1728,6 +1732,156 @@ function BarHead({ bar, name, title, figures, avatar }: HeadOf & { bar: BarAt })
 /** 你: one's own account page (top Apple Settings item, kumo #241, #243): profile, desktop
  *  direct-connect computers (auto-detecting the current desktop app device, highlighting off
  *  capabilities / missing OS permissions, toggling in place via useGrant), bound accounts, sign out. */
+/** Shared avatar picker + cache invalidation used by both Account hero and LoginDetail. */
+function useProfileFace(id: string | undefined, mine: boolean, full: boolean) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useFacePick((b) =>
+    api.profile({ avatar: b }, full && id ? id : undefined).then((next) => {
+      if (mine) qc.setQueryData<Me>(["me"], (cur) => cur && { ...cur, avatar: next.avatar });
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: ["apps"] }),
+        qc.invalidateQueries({ queryKey: ["card"] }),
+        mine && qc.invalidateQueries({ queryKey: ["me"] }),
+      ]);
+    }),
+  );
+}
+
+/** Lightweight orbital planet emblem on the Account hero card, tinted with the active accent hue. */
+function MiniPlanetOrb() {
+  const gradId = `me-orb-${useId()}`;
+  return (
+    <span aria-hidden className="relative grid size-14 shrink-0 place-items-center max-[440px]:hidden">
+      <svg viewBox="0 0 64 64" className="size-14 overflow-visible">
+        <defs>
+          <radialGradient id={gradId} cx="32%" cy="28%" r="70%">
+            <stop offset="0%" stopColor="color-mix(in oklch, var(--wave-a, var(--tag-blue)) 42%, white)" />
+            <stop offset="52%" stopColor="var(--wave-a, var(--tag-blue))" />
+            <stop offset="100%" stopColor="color-mix(in oklch, var(--wave-a, var(--tag-blue)) 65%, black)" />
+          </radialGradient>
+        </defs>
+        <ellipse
+          cx="32"
+          cy="32"
+          rx="30"
+          ry="10.5"
+          transform="rotate(-22 32 32)"
+          fill="none"
+          stroke="color-mix(in oklch, var(--wave-a, var(--tag-blue)) 35%, transparent)"
+          strokeWidth="1.4"
+        />
+        <circle cx="32" cy="32" r="18.5" fill={`url(#${gradId})`} />
+        <circle cx="55.5" cy="22.5" r="2.2" fill="color-mix(in oklch, var(--wave-a, var(--tag-blue)) 78%, white)" />
+      </svg>
+    </span>
+  );
+}
+
+/** Account page hero identity card (kumo #524): avatar + name + role + copyable login ID + mini planet orb. */
+function MeHeroCard({ own }: { own?: Login }) {
+  const got = useMe().data;
+  const me = got ?? NO_ME;
+  const full = managesApps(got);
+  const member = own ? `${own.app}/${own.id}` : me.id;
+  const shownName = me.name || own?.name || "";
+  const shownAvatar = me.avatar ?? own?.avatar;
+  const face = useProfileFace(own?.id, true, full);
+  const roleTag = isMaster(got) ? "Master" : got?.admin ? t("members.adminTag") : "";
+  const rolePill = roleTag ? (
+    <span className="g-tag inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11px] leading-none font-medium text-ink-2">{roleTag}</span>
+  ) : undefined;
+  const shortId = member.length > 22 ? `${member.slice(0, 10)}…${member.slice(-8)}` : member;
+
+  return (
+    <>
+      <Head name={t("manage.accounts")} />
+      <section
+        data-me-hero=""
+        className="relative mb-2 flex items-center gap-4 overflow-hidden rounded-[20px] border border-edge px-5 py-4"
+        style={{ background: "linear-gradient(135deg, color-mix(in oklch, var(--wave-a, var(--tag-blue)) 7%, var(--paper)), var(--paper) 64%)" }}
+      >
+        {face.crop}
+        {face.input}
+        <div className="relative grid shrink-0">
+          <AvatarKey label={t("term.avatar")} onClick={face.open} src={shownAvatar} name={shownName} size={56} pattern={personPattern(me.id) ?? personPattern(member)} />
+          <DeviceKey />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="min-w-0 text-[20px] leading-7 font-semibold tracking-[-0.015em]">
+            {own ? (
+              <Name id={own.id} name={shownName} fixed={false} self={!full} badge={rolePill} />
+            ) : (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate">{shownName}</span>
+                {rolePill}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
+            {own && (
+              <span className="flex items-center gap-1.5">
+                <Seen online={own.online} at={own.lastSeenAt || own.createdAt || 0} />
+              </span>
+            )}
+            {member && (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-paper/80 py-0.5 pr-1 pl-2.5 font-mono text-[11px] text-ink-2 shadow-[inset_0_0_0_1px_var(--edge)]">
+                <span className="truncate select-all" title={member}>{shortId}</span>
+                <CopyKey text={member} />
+              </span>
+            )}
+          </div>
+        </div>
+        <MiniPlanetOrb />
+      </section>
+    </>
+  );
+}
+
+/** One expandable row inside the card-styled 登录与账号 section. */
+function AccountRow({
+  icon,
+  title,
+  hint,
+  value,
+  open,
+  onClick,
+  extra,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint?: string;
+  value?: ReactNode;
+  open: boolean;
+  onClick: () => void;
+  extra?: Record<string, unknown>;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-expanded={open}
+        {...extra}
+        className="g-press flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-(--dur-1) hover:g-picked"
+      >
+        <span className="grid size-6 shrink-0 place-items-center">{icon}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm leading-5 font-medium text-ink">{title}</span>
+          {hint && <span className="truncate text-xs leading-4.5 text-ink-3">{hint}</span>}
+        </span>
+        <span className="flex shrink-0 items-center gap-2 text-xs text-ink-2">{value}</span>
+        <ChevronRight size={15} className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-z-90")} />
+      </button>
+      <Unfold open={open}>
+        <div className="border-t border-edge/60 bg-fill-1/35 px-3 py-2">{children}</div>
+      </Unfold>
+    </div>
+  );
+}
+
 function MeDetail({
   own,
   boundPeers,
@@ -1740,19 +1894,24 @@ function MeDetail({
   sharedComputers: App[];
 }) {
   const got = useMe().data;
-  const me = got ?? NO_ME;
-  const devicesBlock = <DesktopComputersBlock ownComputers={ownComputers} sharedComputers={sharedComputers} />;
+  const full = managesApps(got);
+  const bindings = useQuery(githubQ).data?.bindings ?? [];
+  const member = own ? `${own.app}/${own.id}` : (got?.id ?? "");
   return (
     <div className="flex flex-col">
-      {own ? (
-        <LoginDetail key={own.id} l={own} top={devicesBlock} />
-      ) : (
-        <>
-          <Head name={me.name} title={t("manage.accounts")} />
-          {devicesBlock}
-        </>
-      )}
-      <MyAccounts peers={boundPeers} />
+      <MeHeroCard own={own} />
+      <LoginRows l={own} card boundPeers={boundPeers} />
+      <DesktopComputersBlock ownComputers={ownComputers} sharedComputers={sharedComputers} />
+      {own &&
+        got?.bash &&
+        !full &&
+        bindings
+          .filter((b) => b.member !== member)
+          .map((b) => (
+            <Block key={b.member} title={b.name}>
+              <GitHubFold member={b.member} mine={false} />
+            </Block>
+          ))}
       {/* Keep SignOut out of the bottom-right foot danger zone so rapid clicks never hit it by accident. */}
       {got && (!got.local || !!got.login) && (
         <div className="flex justify-start pt-4">
@@ -1779,7 +1938,7 @@ function DesktopComputersBlock({
   const selfName = curSrv?.computer || appState?.name || "";
   const [joinBusy, setJoinBusy] = useState(false);
 
-  const isThisDevice = (a: App) => !!appState && !!curSrv && !curSrv.local && !!selfName && a.name === selfName;
+  const isThisDevice = (a: App) => isCurrentDesktopDevice(a, appState);
   const ordered = [...ownComputers].sort((a, b) => Number(isThisDevice(b)) - Number(isThisDevice(a)));
   const hasThisEntry = ordered.some(isThisDevice);
   const showCurrentUnjoined = !!appState && !!curSrv && !curSrv.local && !hasThisEntry;
@@ -1864,198 +2023,41 @@ function DirectComputerCard({
 }) {
   const nav = useContext(Nav);
   const qc = useQueryClient();
-  const grant = useGrant(a);
   const m = a.computer;
   const standby = isStandbyComputer(a);
-  const filesOn = !!m && !isNoFSRoots(m.roots);
-  const [shellOpen, setShellOpen] = useState(false);
-  const [shellAsked, setShellAsked] = useState<boolean | null>(null);
-  const [cmdAsked, setCmdAsked] = useState<boolean | null>(null);
-  const [cuAsked, setCUAsked] = useState<boolean | null>(null);
-  const [linkAsked, setLinkAsked] = useState<boolean | null>(null);
-  const missingRights = (rights ?? []).filter((r) => !r.ok);
-  const { shellModOff, cuModOff, canToggleFiles, linkKnown, linkOn: linkTileOn, shellHeldBy, cuHeldBy } = computerModLocks(m, {
-    isThis,
-    curSrv,
-    cuOn: cuAsked ?? undefined,
-    linkOn: isThis ? (linkAsked ?? undefined) : undefined,
-  });
-
-  const shellTileOn = !shellModOff && (shellAsked ?? (filesOn || !!m?.shell));
-  const cuTileOn = !cuModOff && (cuAsked ?? !!m?.cu);
-
-  const shellTone: "on" | "need" | "off" = shellModOff ? "need" : shellTileOn ? "on" : "off";
-  const shellText = shellModOff
-    ? t("computers.modAppOff")
-    : !shellTileOn
-      ? t("computers.modOffState")
-      : m?.roots?.length && !isNoFSRoots(m.roots)
-        ? t("computers.foldersCount", { n: m.roots.length })
-        : m?.shell
-          ? t("grant.allFolders")
-          : t("computers.filesOnly");
-
-  const cuTone: "on" | "need" | "off" = cuModOff || (isThis && missingRights.length > 0) ? "need" : cuTileOn ? "on" : "off";
-  const cuText = cuModOff
-    ? t("computers.modAppOff")
-    : isThis && missingRights.length > 0
-      ? t("computers.rightsMissingCount", { n: missingRights.length })
-      : cuTileOn
-        ? t("computers.modOn")
-        : t("computers.modOffState");
-
-  const linkTone: "on" | "off" = linkTileOn ? "on" : "off";
-  const linkText = !linkKnown ? t("computers.oldUnknown") : linkTileOn ? t("link.connected") : t("computers.modOffState");
-
-  const toggleShellTile = async (on: boolean) => {
-    if (shellModOff) {
-      if (isThis) ask("console");
-      return;
-    }
-    if (!canToggleFiles) return;
-    if (!on && shellHeldBy) return;
-    setShellAsked(on);
-    // Toggle via Files: true/false so saved folder restrictions are preserved intact (CapGrantFiles).
-    await grant({ files: on });
-    setShellAsked(null);
-  };
-
-  const toggleCmd = async (on: boolean) => {
-    if (!on && shellHeldBy) return;
-    setCmdAsked(on);
-    await grant({ shell: on });
-    setCmdAsked(null);
-  };
-
-  const toggleCUTile = async (on: boolean) => {
-    if (cuModOff) {
-      if (isThis) ask("console");
-      return;
-    }
-    if (!on && cuHeldBy) return;
-    setCUAsked(on);
-    await grant({ cu: on });
-    setCUAsked(null);
-  };
-
-  const toggleLinkTile = (on: boolean) => {
-    // Only the current Desktop App device can toggle its own Link; remote devices stay read-only.
-    if (!isThis) return;
-    setLinkAsked(on);
-    ask("set", JSON.stringify({ link: on }));
-    setTimeout(() => setLinkAsked(null), 1500);
-  };
 
   return (
-    <div data-direct-computer={a.id} className="@container flex flex-col gap-1.5">
-      <ItemRow
-        id={`computer:${a.id}`}
-        face={<ComputerFace a={a} size={FACE} />}
-        name={
+    <div data-direct-computer={a.id} className="@container overflow-hidden rounded-[18px] border border-edge bg-paper">
+      <button
+        type="button"
+        data-flip={`item:computer:${a.id}`}
+        onClick={() => nav.open(`c:${a.id}`)}
+        {...ahead(() => rosterAhead(qc, a.id))}
+        className="g-press flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-(--dur-1) hover:g-picked"
+      >
+        <ComputerFace a={a} size={FACE} />
+        <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn("truncate", !a.online && "text-ink-3")}>{a.name}</span>
-            {isThis && <span className="g-tag shrink-0 rounded-sm px-1.5 text-[11px] leading-4.5 text-ink-2">{t("link.desktopHere")}</span>}
+            <span className={cn("truncate text-sm leading-5 font-medium", !a.online && "text-ink-3")}>{a.name}</span>
+            {isThis && <span className="g-tag shrink-0 rounded-full px-1.5 text-[11px] leading-4.5 text-ink-2">{t("link.desktopHere")}</span>}
           </span>
-        }
-        line={
-          <>
+          <span className="flex flex-wrap items-center gap-x-2 text-xs leading-4.5 text-ink-3">
             {standby ? <span>{t("link.standby")}</span> : <Seen online={a.online} at={Math.max(m?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}
             <span>{osName(m)}</span>
             {!!a.users?.length && <span>{t("share.count", { n: a.users.length })}</span>}
-          </>
-        }
-        end={<ChevronRight size={15} className="shrink-0 text-ink-4" />}
-        onClick={() => nav.open(`c:${a.id}`)}
-        extra={ahead(() => rosterAhead(qc, a.id))}
+          </span>
+        </span>
+        <ChevronRight size={15} className="shrink-0 text-ink-4" />
+      </button>
+      <DirectComputerMods
+        a={a}
+        isThis={isThis}
+        curSrv={curSrv}
+        rights={rights}
+        onOpenDetail={() => nav.open(`c:${a.id}`)}
+        onJumpLink={(node) => nav.jump?.(node ? `p:${node}` : "links")}
+        className="border-t border-edge"
       />
-      {a.online && m && (
-        <div className="flex flex-col gap-1.5 px-1">
-          <ModBar
-            cols={3}
-            className="bg-paper"
-            items={[
-              {
-                key: "shell",
-                label: t("computers.shellMod"),
-                icon: <TerminalIcon size={18} strokeWidth={1.8} />,
-                on: shellTileOn,
-                tone: shellTone,
-                status: shellText,
-                disabled: (!!shellHeldBy && shellTileOn) || (shellModOff && !isThis) || (!shellModOff && !canToggleFiles),
-                tip: shellModOff && !isThis
-                  ? t("computers.modOffRemote")
-                  : shellHeldBy && shellTileOn
-                    ? t("computers.heldBy", { name: shellHeldBy })
-                    : !shellModOff && !canToggleFiles
-                      ? t("computers.upgradeNeeded")
-                      : undefined,
-                onClick: () => (isThis && shellModOff ? ask("console") : filesOn && !shellModOff ? setShellOpen((o) => !o) : nav.open(`c:${a.id}`)),
-                onToggle: (on) => void toggleShellTile(on),
-              },
-              {
-                key: "cu",
-                label: t("computers.cuMod"),
-                icon: <Monitor size={18} strokeWidth={1.8} />,
-                on: cuTileOn,
-                tone: cuTone,
-                status: cuText,
-                disabled: (!!cuHeldBy && cuTileOn) || (cuModOff && !isThis),
-                tip: cuModOff && !isThis
-                  ? t("computers.modOffRemote")
-                  : cuHeldBy && cuTileOn
-                    ? t("computers.heldBy", { name: cuHeldBy })
-                    : undefined,
-                onClick: () => (isThis && cuModOff ? ask("console") : isThis && missingRights.length > 0 ? ask("right", missingRights[0]!.key) : nav.open(`c:${a.id}`)),
-                onToggle: (on) => void toggleCUTile(on),
-              },
-              {
-                key: "link",
-                label: "Link",
-                badge: <LinkTag label={t("computers.agentTag")} />,
-                icon: <Link2 size={18} strokeWidth={1.8} />,
-                on: linkTileOn,
-                tone: linkTone,
-                status: linkText,
-                disabled: !isThis,
-                tip: !isThis && !linkKnown ? t("computers.upgradeNeeded") : undefined,
-                onClick: () => (linkTileOn && a.node ? nav.jump?.(`p:${a.node}`) : isThis ? ask("console") : nav.jump?.("links")),
-                onToggle: toggleLinkTile,
-              },
-            ]}
-          />
-
-          {isThis && missingRights.length > 0 && (
-            <div className="flex flex-col px-1.5">
-              {missingRights.map((r) => (
-                <Field key={r.key} label={r.name}>
-                  <span className="flex items-center gap-2">
-                    <span className="text-xs text-need">{t("computers.rightMissing")}</span>
-                    <button type="button" onClick={() => ask("right", r.key)} className={cn(KEY, "h-7 px-2.5 text-xs")}>
-                      {t("computers.grantRight")}
-                    </button>
-                  </span>
-                </Field>
-              ))}
-            </div>
-          )}
-
-          {!shellModOff && (
-            <Unfold open={shellOpen && filesOn}>
-              <div className="flex flex-col px-1.5">
-                <Field label={t("apps.shell")}>
-                  {(() => {
-                    const cmdOn = cmdAsked ?? !!m.shell;
-                    const cmdLocked = !!shellHeldBy && cmdOn;
-                    const sw = <Switch label={t("apps.shell")} on={cmdOn} disabled={cmdLocked} onChange={(on) => void toggleCmd(on)} />;
-                    return cmdLocked ? <Tip label={t("computers.heldBy", { name: shellHeldBy })}><span className="inline-flex">{sw}</span></Tip> : sw;
-                  })()}
-                </Field>
-                {filesOn && <ComputerFolders a={a} m={m} grant={grant} />}
-              </div>
-            </Unfold>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -2754,12 +2756,13 @@ function AgentLines({ children }: { children: ReactNode }) {
 }
 
 /** A name in the head, its pencil after it renaming it in place. self: one's own (its profile's). */
-function Name({ id, name, fixed, self, save }: { id: string; name: string; fixed?: boolean; self?: boolean; save?: (name: string) => Promise<unknown> }) {
+function Name({ id, name, fixed, self, save, badge }: { id: string; name: string; fixed?: boolean; self?: boolean; save?: (name: string) => Promise<unknown>; badge?: ReactNode }) {
   const [renaming, setRenaming] = useState(false);
   if (renaming) return <Rename id={id} name={name} self={self} save={save} done={() => setRenaming(false)} />;
   return (
     <span className="group flex min-w-0 items-center gap-1.5">
       <span className="break-words">{name}</span>
+      {badge}
       {!fixed && (
         <IconKey label={t("term.renameIt")} onClick={() => setRenaming(true)} className="size-7 text-base opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
           <PencilLine size={14} />
@@ -2834,9 +2837,7 @@ function InviteRights({ row, put, peers, setPeers }: { row: Row; put: (p: Partia
   return (
     <Block>
       <div className="px-2.5 pb-1">
-        <LocalNodeHead />
-        <Rights kind="person" row={row} put={put} kinds={AGENTS} groups={groups} groupIds={groups.map((g) => g.id)} />
-        <InvitePeerRights peers={peers} setPeers={setPeers} />
+        <InviteNodeRights row={row} put={put} kinds={AGENTS} groups={groups} peers={peers} setPeers={setPeers} />
       </div>
     </Block>
   );
@@ -2920,57 +2921,213 @@ function InviteLink({ id }: { id: string }) {
 
 /** How a login gets in, each line unfolding under it: its passkeys, its devices, its GitHub. On its
  *  own page, and on one's own card in 成员 (kumo, 2026-12-22, #275). */
-function LoginRows({ l }: { l: Login }) {
+function LoginRows({
+  l,
+  card = false,
+  boundPeers,
+}: {
+  l?: Login;
+  card?: boolean;
+  boundPeers?: { peer: App; url?: string; people: Login[] }[];
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
   const me = useMe().data;
+  const ownName = useApps().data?.ownName ?? "";
   const full = managesApps(me);
-  const member = `${l.app}/${l.id}`;
+  const member = l ? `${l.app}/${l.id}` : (me?.id ?? "");
   const gh = useQuery(githubQ).data?.bindings?.find((b) => b.member === member);
   const mine = useOwn() === member;
-  const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices">("");
-  const flip = (x: "passkeys" | "github" | "devices") => () => setOpen((o) => (o === x ? "" : x));
-  const is = (x: "passkeys" | "github" | "devices") => open === x;
-  useQuery({ ...passkeysQ(l.id), enabled: !!me?.public }); // asked ahead: it unfolds whole
-  useQuery({ ...devicesQ(l.id), enabled: !!me?.public || !!me?.local });
-  return (
+  const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices" | "binds">("");
+  const flip = (x: "passkeys" | "github" | "devices" | "binds") => () => setOpen((o) => (o === x ? "" : x));
+  const is = (x: "passkeys" | "github" | "devices" | "binds") => open === x;
+  useQuery({ ...passkeysQ(l?.id ?? ""), enabled: !!l && !!me?.public }); // asked ahead: it unfolds whole
+  useQuery({ ...devicesQ(l?.id ?? ""), enabled: !!l && (!!me?.public || !!me?.local) });
+
+  const peers = boundPeers ?? [];
+  const binds = useBinds().filter((x) => x.here === me?.id);
+  const showBinds = !!me && peers.length > 0 && (!!me.web || binds.length > 0);
+  const boundRows = binds.filter((b) => b.state === "bound");
+  const firstBind = boundRows[0];
+  const boundList = peers.filter(({ peer }) => boundRows.some((b) => b.peer === peer.id));
+  const sides: { value: string; label: string }[] = me ? [{ value: me.node, label: ownName || me.node }] : [];
+  for (const { peer } of boundList) {
+    if (!sides.some((s) => s.value === peer.id)) sides.push({ value: peer.id, label: peer.name });
+  }
+  for (const b of boundRows) {
+    if (!sides.some((s) => s.value === b.peer)) sides.push({ value: b.peer, label: b.peerName });
+  }
+  const prefetchPeers = () => {
+    for (const { peer } of peers) {
+      if (peer.online && !boundRows.some((b) => b.peer === peer.id)) void qc.prefetchQuery(peerLoginsQ(peer.id));
+    }
+  };
+  const setLooks = (looks: { nameNode?: string; faceNode?: string }) => {
+    if (!firstBind || !me) return;
+    const prevCarried = getCarried<Binds>("binds");
+    const prevMe = qc.getQueryData<Me>(["me"]);
+    const prevApps = qc.getQueryData<Apps>(["apps"]);
+    const nextNameNode = looks.nameNode ?? firstBind.nameNode ?? me.node;
+    const nextFaceNode = looks.faceNode ?? firstBind.faceNode ?? me.node;
+    const nextName = nextNameNode === me.node ? firstBind.hereName : (boundRows.find((r) => r.peer === nextNameNode)?.thereName ?? firstBind.name);
+    const nextAvatar = nextFaceNode === me.node ? firstBind.hereAvatar : boundRows.find((r) => r.peer === nextFaceNode)?.thereAvatar;
+    const applyLooks = (nameNode: string, faceNode: string, name: string, avatar: string | undefined) => {
+      const curCarried = getCarried<Binds>("binds");
+      if (curCarried?.binds) {
+        setCarried("binds", {
+          binds: curCarried.binds.map((x): Bind =>
+            x.here === me.id && x.state === "bound" ? { ...x, nameNode, faceNode, name, avatar } : x,
+          ),
+        });
+      }
+      qc.setQueryData<Me>(["me"], (cur) => cur && { ...cur, name, avatar });
+      qc.setQueryData<Apps>(["apps"], (cur) =>
+        cur && {
+          ...cur,
+          logins: (cur.logins ?? []).map((x) => (x.app === me.node && x.id === me.login ? { ...x, name, avatar } : x)),
+        },
+      );
+    };
+    applyLooks(nextNameNode, nextFaceNode, nextName, nextAvatar);
+    void api.bindLooks(looks).then(
+      (got) => {
+        if (got?.name) applyLooks(got.nameNode ?? nextNameNode, got.faceNode ?? nextFaceNode, got.name, got.avatar);
+      },
+      (e) => {
+        if (prevCarried) setCarried("binds", prevCarried);
+        if (prevMe) qc.setQueryData(["me"], prevMe);
+        if (prevApps) qc.setQueryData(["apps"], prevApps);
+        toast(t("guest.failed"), { error: true, description: errText(e) });
+      },
+    );
+  };
+
+  const showSessions = !!l && (!!me?.public || !!me?.local);
+  const showPasskeys = !!l && !!me?.public;
+  const showGithub = !!l && (mine || (full && !!gh));
+  if (!showSessions && !showBinds && !showPasskeys && !showGithub) return null;
+
+  const renderRow = (p: {
+    key: string;
+    icon: ReactNode;
+    title: string;
+    hint?: string;
+    value: ReactNode;
+    open: boolean;
+    onClick: () => void;
+    extra?: Record<string, unknown>;
+    children: ReactNode;
+  }) =>
+    card ? (
+      <AccountRow key={p.key} icon={p.icon} title={p.title} hint={p.hint} value={p.value} open={p.open} onClick={p.onClick} extra={p.extra}>
+        {p.children}
+      </AccountRow>
+    ) : (
+      <Fragment key={p.key}>
+        <Field label={p.title} onClick={p.onClick} open={p.open}>
+          {p.value}
+        </Field>
+        <Unfold open={p.open}>{p.children}</Unfold>
+      </Fragment>
+    );
+
+  const rows = (
     <>
-      {me?.public && (
-        <>
-          <Field label={t("manage.passkeys")} onClick={flip("passkeys")} open={is("passkeys")}>
-            {l.passkeys ? t("manage.count", { n: l.passkeys }) : <span className="text-ink-3">{t("manage.none")}</span>}
-          </Field>
-          <Unfold open={open === "passkeys"}>
-            <PasskeysFold login={l} />
-          </Unfold>
-        </>
-      )}
-      {/* Its devices: a browser's, and this machine's own window's and ir's (本机登录). */}
-      {(me?.public || me?.local) && (
-        <>
-          <Field label={t("devices.title")} onClick={flip("devices")} open={is("devices")}>
-            <DevicesCount login={l} />
-          </Field>
-          <Unfold open={open === "devices"}>
-            <DevicesFold login={l} />
-          </Unfold>
-        </>
-      )}
-      {(mine || (full && gh)) && (
-        <>
-          <Field label="GitHub" onClick={flip("github")} open={is("github")}>
-            {gh ? <GitHubWho login={gh.login} avatar={gh.avatar} /> : <span className="text-ink-3">{t("manage.unbound")}</span>}
-          </Field>
-          <Unfold open={open === "github"}>
-            <GitHubFold member={member} mine={mine} />
-          </Unfold>
-        </>
-      )}
+      {showSessions && l &&
+        renderRow({
+          key: "devices",
+          icon: <MonitorSmartphone size={18} strokeWidth={1.7} className="text-[var(--tag-blue)]" />,
+          title: t("devices.title"),
+          hint: t("devices.sessionsHint"),
+          value: <DevicesCount login={l} />,
+          open: is("devices"),
+          onClick: flip("devices"),
+          children: <DevicesFold login={l} />,
+        })}
+      {showBinds && me &&
+        renderRow({
+          key: "binds",
+          icon: <Globe size={18} strokeWidth={1.7} className="text-[var(--tag-green)]" />,
+          title: t("bind.crossServer"),
+          hint: boundList.length > 0 ? t("bind.boundTo", { names: boundList.map(({ peer }) => peer.name).join(" ") }) : t("bind.crossServerHint"),
+          extra: ahead(prefetchPeers),
+          value:
+            boundList.length > 0 ? (
+              <span className="flex items-center gap-2">
+                <span className="flex [&>*+*]:-ml-1.5">
+                  {boundList.slice(0, 4).map(({ peer }) => (
+                    <span key={peer.id} className="inline-flex rounded-full ring-2 ring-paper">
+                      <PeerFace src={peer.avatar} id={peer.id} name={peer.name} size={20} />
+                    </span>
+                  ))}
+                </span>
+                <span>{t("bind.serverCount", { n: boundList.length })}</span>
+              </span>
+            ) : (
+              <span className="text-ink-3">{t("bind.unbound")}</span>
+            ),
+          open: is("binds"),
+          onClick: flip("binds"),
+          children: (
+            <div className="flex flex-col px-1">
+              {peers.map(({ peer, url, people }) => (
+                <PeerBindLine key={peer.id} peer={peer} people={people} open={is("binds")} {...(url ? { url } : {})} />
+              ))}
+              {firstBind && (
+                <div className="flex flex-col pt-1">
+                  <div className="flex min-h-8 items-center gap-2.5 pl-8">
+                    <span className="shrink-0 text-xs text-ink-2">{t("bind.name")}</span>
+                    <span className="ml-auto">
+                      <Pills wrap label={t("bind.name")} value={firstBind.nameNode || me.node} onChange={(nameNode) => setLooks({ nameNode })} options={sides} />
+                    </span>
+                  </div>
+                  <div className="flex min-h-8 items-center gap-2.5 pl-8">
+                    <span className="shrink-0 text-xs text-ink-2">{t("bind.face")}</span>
+                    <span className="ml-auto">
+                      <Pills wrap label={t("bind.face")} value={firstBind.faceNode || me.node} onChange={(faceNode) => setLooks({ faceNode })} options={sides} />
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ),
+        })}
+      {showPasskeys && l &&
+        renderRow({
+          key: "passkeys",
+          icon: <KeyRound size={18} strokeWidth={1.7} className="text-[var(--tag-orange)]" />,
+          title: t("manage.passkeys"),
+          hint: t("passkey.hint"),
+          value: l.passkeys ? t("manage.count", { n: l.passkeys }) : <span className="text-ink-3">{t("manage.unset")}</span>,
+          open: is("passkeys"),
+          onClick: flip("passkeys"),
+          children: <PasskeysFold login={l} />,
+        })}
+      {showGithub && l &&
+        renderRow({
+          key: "github",
+          icon: <GitHubMark size={18} className="text-ink-2" />,
+          title: "GitHub",
+          value: gh ? <GitHubWho login={gh.login} avatar={gh.avatar} /> : <span className="text-ink-3">{t("manage.unbound")}</span>,
+          open: is("github"),
+          onClick: flip("github"),
+          children: <GitHubFold member={member} mine={mine} />,
+        })}
     </>
+  );
+
+  if (!card) return rows;
+  return (
+    <Block title={t("account.loginAndAccount")}>
+      <div className="overflow-hidden rounded-[18px] border border-edge bg-paper [&>*+*]:border-t [&>*+*]:border-edge">
+        {rows}
+      </div>
+    </Block>
   );
 }
 
 /** add: one's own, Lite Bash at the foot of its computers. */
-export function LoginDetail({ l, computers = [], add, top }: { l: Login; computers?: App[]; add?: boolean; top?: ReactNode }) {
-  const api = useApi();
+export function LoginDetail({ l, computers = [], add }: { l: Login; computers?: App[]; add?: boolean }) {
   const qc = useQueryClient();
   const me = useMe().data;
   // Not a guest: anyone's, all of it. A guest sees its own alone (ManagePage): no 访客模式 to
@@ -2983,16 +3140,7 @@ export function LoginDetail({ l, computers = [], add, top }: { l: Login; compute
   const mine = l.id === me?.login;
   const shownName = mine ? (me?.name || l.name) : l.name;
   const shownAvatar = mine ? (me?.avatar ?? l.avatar) : l.avatar;
-  const face = useFacePick((b) =>
-    api.profile({ avatar: b }, full ? l.id : undefined).then((next) => {
-      if (mine) qc.setQueryData<Me>(["me"], (cur) => cur && { ...cur, avatar: next.avatar });
-      return Promise.all([
-        qc.invalidateQueries({ queryKey: ["apps"] }),
-        qc.invalidateQueries({ queryKey: ["card"] }),
-        mine && qc.invalidateQueries({ queryKey: ["me"] }),
-      ]);
-    }),
-  );
+  const face = useProfileFace(l.id, mine, full);
   const editable = canEditAccess(me, member, l);
   const removable = full && !mine && !l.master;
   return (
@@ -3027,7 +3175,6 @@ export function LoginDetail({ l, computers = [], add, top }: { l: Login; compute
           </div>
         </Block>
       )}
-      {top}
       <Block>
         <Field label={t("machines.login")}>
           <span className="min-w-0 truncate font-mono text-xs text-ink-2 select-all">{member}</span>
@@ -3951,111 +4098,6 @@ export function LinkDetail({ l, peer }: { l?: ServerLink; peer?: App; peerLogins
  *  one knows it can): 未绑定 and 绑定, the peer's people to pick from in place (BindPicker), for a
  *  person signed in here on the web (as the roster's 这是我); none of them known here, where to
  *  (在 {peer} 的 Link 页绑定, ↗ its settings where its address is known); asked, 待 {peer} 确认. */
-/** 我的账号 (docs/link.md "账号绑定"; kumo #739, #858): one card, one's own, a line for each other
- *  Iridium: bound (whom, 已绑定 N, 解绑, whose name and face are shown), waiting, or 绑定. */
-function MyAccounts({ peers }: { peers: { peer: App; url?: string; people: Login[] }[] }) {
-  const api = useApi();
-  const qc = useQueryClient();
-  const me = useMe().data;
-  const own = useApps().data?.ownName ?? "";
-  const [open, setOpen] = useState(false);
-  const binds = useBinds().filter((x) => x.here === me?.id);
-  if (!me || !peers.length || (!me.web && !binds.length)) return null;
-  const boundRows = binds.filter((b) => b.state === "bound");
-  const first = boundRows[0];
-  const bound = peers.filter(({ peer }) => boundRows.some((b) => b.peer === peer.id));
-  const sides: { value: string; label: string }[] = [{ value: me.node, label: own || me.node }];
-  for (const { peer } of bound) {
-    if (!sides.some((s) => s.value === peer.id)) sides.push({ value: peer.id, label: peer.name });
-  }
-  for (const b of boundRows) {
-    if (!sides.some((s) => s.value === b.peer)) sides.push({ value: b.peer, label: b.peerName });
-  }
-  const prefetchPeers = () => {
-    for (const { peer } of peers) {
-      if (peer.online && !boundRows.some((b) => b.peer === peer.id)) void qc.prefetchQuery(peerLoginsQ(peer.id));
-    }
-  };
-  const setLooks = (looks: { nameNode?: string; faceNode?: string }) => {
-    if (!first) return;
-    const prevCarried = getCarried<Binds>("binds");
-    const prevMe = qc.getQueryData<Me>(["me"]);
-    const prevApps = qc.getQueryData<Apps>(["apps"]);
-    const nextNameNode = looks.nameNode ?? first.nameNode ?? me.node;
-    const nextFaceNode = looks.faceNode ?? first.faceNode ?? me.node;
-    const nextName = nextNameNode === me.node ? first.hereName : (boundRows.find((r) => r.peer === nextNameNode)?.thereName ?? first.name);
-    const nextAvatar = nextFaceNode === me.node ? first.hereAvatar : boundRows.find((r) => r.peer === nextFaceNode)?.thereAvatar;
-    const applyLooks = (nameNode: string, faceNode: string, name: string, avatar: string | undefined) => {
-      const curCarried = getCarried<Binds>("binds");
-      if (curCarried?.binds) {
-        setCarried("binds", {
-          binds: curCarried.binds.map((x): Bind =>
-            x.here === me.id && x.state === "bound" ? { ...x, nameNode, faceNode, name, avatar } : x,
-          ),
-        });
-      }
-      qc.setQueryData<Me>(["me"], (cur) => cur && { ...cur, name, avatar });
-      qc.setQueryData<Apps>(["apps"], (cur) =>
-        cur && {
-          ...cur,
-          logins: (cur.logins ?? []).map((l) => (l.app === me.node && l.id === me.login ? { ...l, name, avatar } : l)),
-        },
-      );
-    };
-    applyLooks(nextNameNode, nextFaceNode, nextName, nextAvatar);
-    void api.bindLooks(looks).then(
-      (got) => {
-        if (got?.name) applyLooks(got.nameNode ?? nextNameNode, got.faceNode ?? nextFaceNode, got.name, got.avatar);
-      },
-      (e) => {
-        if (prevCarried) setCarried("binds", prevCarried);
-        if (prevMe) qc.setQueryData(["me"], prevMe);
-        if (prevApps) qc.setQueryData(["apps"], prevApps);
-        toast(t("guest.failed"), { error: true, description: errText(e) });
-      },
-    );
-  };
-  return (
-    <Block title={t("bind.account")}>
-      <FoldCard
-        open={open}
-        onOpenChange={setOpen}
-        extra={ahead(prefetchPeers)}
-        head={
-          <>
-            <Avatar src={me.avatar} name={me.name} size={32} pattern={me.id} />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm leading-5">{me.name}</span>
-              <span className="no-bar flex h-[18px] items-center gap-2 overflow-x-auto text-[11.5px] whitespace-nowrap text-ink-3">
-                <span>{bound.length > 0 ? t("bind.boundTo", { names: bound.map(({ peer }) => peer.name).join(" ") }) : t("bind.unbound")}</span>
-              </span>
-            </span>
-          </>
-        }
-      >
-        {peers.map(({ peer, url, people }) => (
-          <PeerBindLine key={peer.id} peer={peer} people={people} open={open} {...(url ? { url } : {})} />
-        ))}
-        {first && (
-          <div className="flex flex-col pt-1">
-            <div className="flex min-h-8 items-center gap-2.5 pl-8">
-              <span className="shrink-0 text-xs text-ink-2">{t("bind.name")}</span>
-              <span className="ml-auto">
-                <Pills wrap label={t("bind.name")} value={first.nameNode || me.node} onChange={(nameNode) => setLooks({ nameNode })} options={sides} />
-              </span>
-            </div>
-            <div className="flex min-h-8 items-center gap-2.5 pl-8">
-              <span className="shrink-0 text-xs text-ink-2">{t("bind.face")}</span>
-              <span className="ml-auto">
-                <Pills wrap label={t("bind.face")} value={first.faceNode || me.node} onChange={(faceNode) => setLooks({ faceNode })} options={sides} />
-              </span>
-            </div>
-          </div>
-        )}
-      </FoldCard>
-    </Block>
-  );
-}
 
 /** 我的账号's line for one other Iridium. */
 function PeerBindLine({ peer, people, url, open }: { peer: App; people: Login[]; url?: string; open: boolean }) {
@@ -4191,7 +4233,6 @@ function PeerSeen({ a }: { a: App }) {
 
 // --- 电脑 ---
 
-const osName = (m?: Computer) => (m?.os ? (systems[m.os] ?? m.os) : "");
 
 /** Computers as rows of a detail (a person's, Iridium's): face, name, online or last seen and the
  *  system, no version (docs/前端设计规范.md "电脑列表"); pressed, its detail. */

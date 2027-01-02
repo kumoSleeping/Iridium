@@ -42,6 +42,7 @@ import { ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { useChannelWork, WorkFaces, WorkGroups, WorkKey } from "./workkey";
 import { CUScreenKey } from "./cuscreen";
+import { MyDevicesKey } from "../../mydevices";
 import { barLog, barTerm, usePortraitBar } from "../../topbar";
 import { hideLog, logAhead, showLog, useLog } from "./chatlog";
 import { channelTermTarget, mayShell, openAnyTerm, termAhead } from "../../tty/open";
@@ -270,6 +271,7 @@ export function TopRight({ id }: { id: string }) {
           <TerminalIcon size={16} />
         </IconKey>
       )}
+      <MyDevicesKey compact phone={phone} />
       <CUScreenKey id={id} hideIdleOnPhone={!bar.cu} />
       {(!phone || bar.splitFaces) && <WorkKey id={id} members={members} />}
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,

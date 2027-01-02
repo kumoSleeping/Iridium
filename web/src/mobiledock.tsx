@@ -113,16 +113,32 @@ const subscribeQuotaStep = (fn: () => void) => {
 };
 const getQuotaStep = () => quotaStep;
 
-/** Compact quota indicator: starts from a random logged-in agent and calmly rotates through each
- *  agent's Logo + its own two-row quota tracks in lockstep across Home and MobileCapsule. */
-export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow[] | undefined; small?: boolean }) {
+/** Picks the highest-utilization window per row across every logged-in agent while preserving
+ *  its limit metadata so QuotaLimitVeil renders identically in static peak mode. */
+function peakQuotaWindows(wins: readonly HomeWindow[] | undefined): HomeWindow[] {
+  const groups = quotaByAgent(wins);
+  const rows: [HomeWindow[], HomeWindow[]] = [[], []];
+  for (const { wins: ws } of groups) {
+    const [r0, r1] = barRows(ws);
+    if (r0?.length) rows[0].push(...r0);
+    if (r1?.length) rows[1].push(...r1);
+  }
+  const best = (xs: HomeWindow[]) => (xs.length ? xs.reduce((a, b) => (b.percent > a.percent ? b : a)) : null);
+  return [best(rows[0]), best(rows[1])].filter((w): w is HomeWindow => w !== null);
+}
+
+/** Compact quota indicator shared by MobileCapsule and Home's desktop capsule.
+ *  - Default (mobile / narrow): calmly rotates through each agent's Logo + two-row tracks.
+ *  - peak (desktop capsule): stays still with a Gauge icon + peak two-row tracks across all nodes
+ *    (keeping QuotaLimitVeil intact) and never grows with server/harness count. */
+export function CompactQuota({ wins, small = true, big = false, peak = false }: { wins: readonly HomeWindow[] | undefined; small?: boolean; big?: boolean; peak?: boolean }) {
   const groups = quotaByAgent(wins);
   const nodeById = useNodeByID();
   const apps = useApps().data;
   const step = useSyncExternalStore(subscribeQuotaStep, getQuotaStep, getQuotaStep);
   const count = groups.length;
 
-  const current = count ? groups[step % count] : undefined;
+  const current = !peak && count ? groups[step % count] : undefined;
   const agentKey = current?.key ?? "none";
   const prevKey = useRef(agentKey);
   const fade = useRef(false);
@@ -136,21 +152,27 @@ export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow
   const currentTitle = current
     ? [hasNodes ? (remoteNode?.name ?? localName) : "", providerName(current.provider) || agentName(current.agent)].filter(Boolean).join(" · ")
     : undefined;
-  const items: Array<{ pct: number | null; limit?: HomeWindow["limit"] }> = current
-    ? agentQuotaWindows(current.wins)
-        .filter((w): w is HomeWindow => w !== null)
-        .map((w) => ({ pct: Math.round(w.percent), limit: w.limit }))
-    : compactQuotaBars(wins).map((pct) => ({ pct }));
+  const items: Array<{ pct: number | null; limit?: HomeWindow["limit"] }> = peak
+    ? peakQuotaWindows(wins).map((w) => ({ pct: Math.round(w.percent), limit: w.limit }))
+    : current
+      ? agentQuotaWindows(current.wins)
+          .filter((w): w is HomeWindow => w !== null)
+          .map((w) => ({ pct: Math.round(w.percent), limit: w.limit }))
+      : compactQuotaBars(wins).map((pct) => ({ pct }));
+
+  const iconSize = small ? 16 : big ? 21 : 18;
+  const trackWidth = small ? 20 : big ? 28 : 26;
+  const barHeight = big ? 3.5 : 3;
 
   return (
-    <span className="flex items-center gap-1.5">
+    <span className={cn("flex items-center", big ? "gap-2" : "gap-1.5")}>
       <span
         key={agentKey}
         data-quota-agent={current?.agent}
         data-quota-node={current?.node || undefined}
         title={currentTitle}
-        className={cn(fade.current && "g-fade", "relative grid shrink-0 place-items-center")}
-        style={{ width: small ? 16 : 18, height: small ? 16 : 18 }}
+        className={cn(!peak && fade.current && "g-fade", "relative grid shrink-0 place-items-center")}
+        style={{ width: iconSize, height: iconSize }}
       >
         {current ? (
           <>
@@ -158,24 +180,26 @@ export function CompactQuota({ wins, small = true }: { wins: readonly HomeWindow
             {remoteNode && <NodeBadge node={remoteNode} size={9} />}
           </>
         ) : (
-          <Gauge size={small ? 16 : 18} strokeWidth={1.6} aria-hidden className="text-ink-2 transition-colors duration-(--dur-1) group-hover:text-ink" />
+          <Gauge size={iconSize} strokeWidth={1.6} aria-hidden className="text-ink-2 transition-colors duration-(--dur-1) group-hover:text-ink" />
         )}
       </span>
-      <span className="flex flex-col justify-center" style={{ width: small ? 20 : 26, gap: 3 }}>
-        {items.map(({ pct, limit }, i) => (
-          <span key={i} className="relative block h-[3px] w-full overflow-hidden rounded-full bg-fill-2">
-            {pct !== null && (
-              <>
-                <span
-                  className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", quotaTone(pct)[0])}
-                  style={{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }}
-                />
-                <QuotaLimitVeil limit={limit} percent={pct} />
-              </>
-            )}
-          </span>
-        ))}
-      </span>
+      {items.length > 0 && (
+        <span className="flex flex-col justify-center" style={{ width: trackWidth, gap: big ? 3.5 : 3 }}>
+          {items.map(({ pct, limit }, i) => (
+            <span key={i} className="relative block w-full overflow-hidden rounded-full bg-fill-2" style={{ height: barHeight }}>
+              {pct !== null && (
+                <>
+                  <span
+                    className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-transform duration-(--dur-3)", quotaTone(pct)[0])}
+                    style={{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }}
+                  />
+                  <QuotaLimitVeil limit={limit} percent={pct} />
+                </>
+              )}
+            </span>
+          ))}
+        </span>
+      )}
     </span>
   );
 }
