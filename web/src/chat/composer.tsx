@@ -35,7 +35,8 @@ import { errText, toast } from "../toast";
 import { stopTurn } from "./live";
 import { getCarried, rowIn, useList } from "../store";
 import { foldersQ, useHome, useMachines, useHostAccess, useWorkspaces } from "../data";
-import { nodeRowOf } from "../noderows";
+import { nodeRowOf, useNodeChannels } from "../noderows";
+import { NodeChipOf } from "../nodebadge";
 import { ago, agentName, cn, fine, IconKey, keep, kept, own, OwnPopup, SHELL, SHELL_LINE, tilde, Tip, titleOf, useEver, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal } from "../ui";
 import { MenuItems } from "../sidebar";
 import { Menu } from "@base-ui/react/menu";
@@ -682,6 +683,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const cmds: Cmd[] = hasSolo ? [...commands.filter(isCommon), ...commands.filter((c) => !isCommon(c)), ...scriptCmds] : scriptCmds;
   const list = /^\/\S*$/.test(text) && text !== shut ? (text === "/" ? cmds : matching(cmds, text.slice(1))) : [];
   const sessions = useList();
+  const nodeChannels = useNodeChannels();
   const machines = useMachines();
   const full = useHostAccess();
   const workspaces = useWorkspaces().data ?? [];
@@ -709,7 +711,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     : path
       ? [pathSection(path, { path: folders.data?.path, folders: folders.data?.folders, missing: !!folders.error })]
       : sessions
-        ? atSections({ list: sessions, here: s.id, workspaces, machines }, word.q)
+        ? atSections({ list: sessions, nodeChannels, here: s.id, workspaces, machines }, word.q)
         : [];
   const opts = sections.flatMap((x) => x.rows).filter((r) => !r.off);
   const sel = opts.length ? Math.min(at ?? (path?.part && opts.length > 1 && opts[0]!.kind === "place" && opts[0]!.self ? 1 : 0), opts.length - 1) : 0;
@@ -1329,7 +1331,10 @@ function AtList({ open, sections, at, pick, point }: { open: boolean; sections: 
                   {r.kind === "session" ? (
                     <>
                       <SessionFace s={r.s} list={sessions ?? []} size={18} />
-                      <span className="min-w-0 flex-1 truncate">{titleOf(r.s)}</span>
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className="truncate">{titleOf(r.s)}</span>
+                        <NodeChipOf of={r.s} compact />
+                      </span>
                       <span className="shrink-0 text-xs text-ink-3 tabular-nums">{ago(r.s.updatedAt, now, true)}</span>
                     </>
                   ) : (

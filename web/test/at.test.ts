@@ -64,9 +64,11 @@ describe("the @ list", () => {
     s("r2", 7, { workspace: 4, computer: "m1", cwd: "C:\\Code\\Quiet" }),
   ];
   test("sections: the newest four sessions listed, this machine's groups, each machine's places", () => {
-    const out = atSections({ list, here: "here", workspaces: ws, machines: [win, mac] }, "");
+    // The linked group shares a number with Quiet, which must stay unlisted here.
+    const nodeChannels = [s("bee/0123abcd", 8, { node: "bee", workspace: 4, channel: true, cwd: "", title: "Release notes" })];
+    const out = atSections({ list, nodeChannels, here: "here", workspaces: ws, machines: [win, mac] }, "");
     expect(out.map((x) => x.key)).toEqual(["sessions", "local", "m:m1"]);
-    expect(out[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : ""))).toEqual(["r1", "e", "d", "c"]);
+    expect(out[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : ""))).toEqual(["bee/0123abcd", "r1", "e", "d"]);
     expect(out[1]!.rows.map((r) => (r.kind === "place" ? r.p.name : ""))).toEqual(["ir", "notes"]);
     // Quiet: a group at m1 no one opened, not listed; Bench once, by its group's name.
     expect(out[2]!.rows.map((r) => (r.kind === "place" ? [r.p.name, r.p.path, r.hint] : []))).toEqual([
@@ -79,7 +81,7 @@ describe("the @ list", () => {
       { id: 11, name: "frontend", path: "/home/k/repo" },
       { id: 12, name: "release", path: "/home/k/repo" },
     ] as Workspace[];
-    const out = atSections({ list: [], here: "", workspaces: shared, machines: [] }, "");
+    const out = atSections({ list: [], nodeChannels: [], here: "", workspaces: shared, machines: [] }, "");
     expect(out).toHaveLength(1);
     expect(out[0]!.rows.map((r) => [r.key, r.kind === "place" ? r.p.name : ""])).toEqual([
       ["p::11", "frontend"],

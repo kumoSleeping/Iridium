@@ -5,6 +5,7 @@
 import type { Session, Workspace } from "../api/types.gen";
 import type { Machine } from "../machines";
 import { homeAt, pathAtMachine } from "../machines";
+import { MAKING } from "../pending";
 import { atNode, cutAt, joinPlace, splitPlace, type Place } from "../places";
 import { listedRemote, machineOf, remotePath, standing } from "../tree";
 import { tilde } from "../ui";
@@ -73,7 +74,7 @@ export type AtRow = { key: string; off?: boolean } & ({ kind: "session"; s: Sess
 export type AtSection = { key: string; head: AtHead; rows: AtRow[]; off?: boolean };
 
 /** What the list is drawn from. */
-export type AtData = { list: Session[]; here: string; workspaces: Workspace[]; machines: Machine[] };
+export type AtData = { list: Session[]; nodeChannels: Session[]; here: string; workspaces: Workspace[]; machines: Machine[] };
 
 /** Places q finds: names that start with it first, then names, then paths that have it; as they were
  *  given in each. */
@@ -101,7 +102,10 @@ function rankPlaces<T extends { p: NamedPlace; hint?: string }>(xs: T[], q: stri
 export function atSections(d: AtData, q: string): AtSection[] {
   const st = standing(d.list, d.workspaces);
   const listed = new Set([...st.rows, ...[...st.hung].filter(([at]) => st.rows.has(at)).flatMap(([, ss]) => ss.map((s) => s.id))]);
-  const sessions = atSessions(d.list.filter((s) => listed.has(s.id)), q, d.here, q ? 8 : 4);
+  // Linked channels have their own workspace numbers. Only the session ranking is shared.
+  const localSessions = d.list.filter((s) => listed.has(s.id));
+  const nodeChannels = d.nodeChannels.filter((s) => !s.id.startsWith(MAKING));
+  const sessions = atSessions(localSessions.concat(nodeChannels), q, d.here, q ? 8 : 4);
   const out: AtSection[] = [];
   if (sessions.length) out.push({ key: "sessions", head: { kind: "sessions" }, rows: sessions.map((s) => ({ key: `s:${s.id}`, kind: "session", s })) });
   const latest = new Map<number, number>();
