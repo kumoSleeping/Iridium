@@ -328,6 +328,17 @@ func StartTrial(exe, current string, logf func(string, ...any)) bool {
 	return true
 }
 
+// UncountTrial takes back the start StartTrial counted: another daemon held the state directory,
+// which says nothing of the beta (a good one was put back so, each start made while the daemon
+// before it hung counted).
+func UncountTrial(exe, current string) {
+	var t trial
+	if readJSON(trialPath(exe), &t) == nil && t.Version == current && t.Starts > 0 {
+		t.Starts--
+		writeJSON(trialPath(exe), t)
+	}
+}
+
 // PassTrial keeps the beta on trial: it has run TrialFor.
 func PassTrial(exe, current string) {
 	var t trial

@@ -27,6 +27,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/bash"
 	"github.com/kumoSleeping/iridium/internal/cli"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/daemon"
 	"github.com/kumoSleeping/iridium/internal/desktop"
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/harness"
@@ -219,12 +220,28 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 		return 1, nil
 	}
 	// One daemon per state directory.
-	unlock, err := platform.TryLock(filepath.Join(state, "daemon.lock"))
+	unlock, err := platform.TryLock(daemon.LockFile(state))
+	if errors.Is(err, platform.ErrLocked) {
+		log.Printf("another daemon runs on %s", state)
+		// The one that runs is to blame, not this binary: no start of a beta's on trial.
+		if exe, err := update.OwnExe(); err == nil {
+			update.UncountTrial(exe, version.Version)
+		}
+		return desktop.ExitLocked, nil
+	}
 	if err != nil {
-		log.Printf("another daemon runs on %s: %v", state, err)
+		log.Printf("lock %s: %v", state, err)
 		return 1, nil
 	}
 	defer unlock()
+	// Who holds it and how far it is, for the runtime that keeps it up (docs/app.md "保活").
+	daemon.DumpOnAsk(state)
+	own := daemon.Enter(state, version.Version, handoff.Managed())
+	defer func() {
+		if socks == nil {
+			own.Leave()
+		}
+	}()
 	// The sockets served at once, before the store opens and the upgrade steps run: a browser
 	// loading the page meanwhile gets one that waits for it, not a tunnel's error after a
 	// while in the kernel's queue (docs/public.md "更新不断连").
@@ -244,8 +261,16 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	} else {
 		front = server.NewFront(nil, ku)
 	}
+	go func() {
+		<-front.Ready()
+		own.Phase(daemon.Serving)
+	}()
 	defer func() {
-		front.Close()
+		own.Phase(daemon.Stopping)
+		if err := front.Close(); err != nil {
+			log.Printf("stopping: %v: going on without it", err)
+			daemon.Dump(state)
+		}
 		if socks == nil {
 			if ft := front.TCP(); ft != nil {
 				if k, ok := ft.(*handoff.Kept); ok {
@@ -354,12 +379,13 @@ func serveOnce(cfgPath string, linkOnly bool) (code int, socks []handoff.Socket)
 	} else {
 		log.Printf("iridium %s: serving http://%s and %s", version.Version, tcp.Addr(), cfg.SocketPath())
 	}
-	dumpStacksOn(state)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, func() { own.Phase(daemon.Stopping) })
 	go func() {
 		select {
 		case <-restartAsk:
+			own.Phase(daemon.Stopping)
 			front.SetParkOnExit(true)
 			front.Park()
 			srv.PrepareLinkRestart()

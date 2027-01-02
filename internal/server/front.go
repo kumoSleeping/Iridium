@@ -26,7 +26,8 @@ import (
 // and the upgrade steps run (docs/public.md "更新不断连"). Till the server is in place (Use) the TCP
 // address answers as starting: a page navigation gets a page that waits and loads again, the rest
 // 503 {"code":"starting"}; the unix socket (the local ir) holds each request till the server is
-// there. One http.Server per socket for the whole run: the handler is swapped, nothing listens
+// there, but for GET /_ir/health, which Front itself answers there at any time: how the runtime tells
+// a daemon that starts from one that hangs (docs/app.md "保活"). One http.Server per socket for the whole run: the handler is swapped, nothing listens
 // twice.
 type runScope struct {
 	ctx    context.Context
@@ -48,6 +49,7 @@ type Front struct {
 	errs       chan error
 	useOnce    sync.Once
 	closeOnce  sync.Once
+	closeErr   error
 }
 
 // NewFront serves tcp and unix, starting till Use.
@@ -207,19 +209,35 @@ func (f *Front) Park() {
 // ResetToStarting is an alias for Park.
 func (f *Front) ResetToStarting() { f.Park() }
 
+// closeWait is how long Close waits for both to stop accepting. Tests change it.
+var closeWait = 3 * time.Second
+
 // Close ends the requests and stops accepting on both; the sockets themselves are closed as their
-// listeners' Close does (a handoff.Kept leaves them open to hand over).
-func (f *Front) Close() {
+// listeners' Close does (a handoff.Kept leaves them open to hand over). An error: one still accepts.
+func (f *Front) Close() error {
 	f.closeOnce.Do(func() {
 		f.Park()
 		close(f.gone)
 		f.cancel()
 		shut, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		for _, srv := range f.servers {
-			_ = srv.Shutdown(shut)
+		// Shutdown's context bounds its wait for the requests, not the one for Accept to return: one
+		// that did not held the daemon here for good, its lock with it, no other able to start
+		// (Windows 10, 2027-01-02).
+		done := make(chan struct{})
+		go func() {
+			for _, srv := range f.servers {
+				_ = srv.Shutdown(shut)
+			}
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(closeWait):
+			f.closeErr = errors.New("still accepting on a socket told to stop")
 		}
 	})
+	return f.closeErr
 }
 
 func (f *Front) serveWithRun(h http.Handler, w http.ResponseWriter, r *http.Request) {
@@ -237,7 +255,16 @@ func (f *Front) serveWithRun(h http.Handler, w http.ResponseWriter, r *http.Requ
 
 func (f *Front) handler(i int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h := f.h[i].Load(); h != nil {
+		h := f.h[i].Load()
+		if i == 1 && r.Method == http.MethodGet && r.URL.Path == "/_ir/health" {
+			if h == nil {
+				serveStarting(w, r)
+				return
+			}
+			reply(w, http.StatusOK, map[string]bool{"ok": true})
+			return
+		}
+		if h != nil {
 			f.serveWithRun(*h, w, r)
 			return
 		}

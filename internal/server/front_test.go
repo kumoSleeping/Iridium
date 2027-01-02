@@ -29,7 +29,7 @@ func frontFor(t *testing.T) (f *Front, base string, unix *http.Client) {
 		t.Fatal(err)
 	}
 	f = NewFront(tl, ul)
-	t.Cleanup(f.Close)
+	t.Cleanup(func() { f.Close() })
 	unix = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
@@ -51,6 +51,51 @@ func frontAsk(t *testing.T, c *http.Client, method, url string, hdr map[string]s
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
 	return res, string(b)
+}
+
+// The runtime asks the unix socket whether the daemon lives: answered at once in each phase, never
+// held as other requests are while it starts (one that starts would be taken to hang).
+func TestFrontHealthOnSocket(t *testing.T) {
+	f, _, unix := frontFor(t)
+	health := func(when string, want int) {
+		t.Helper()
+		if res, body := frontAsk(t, unix, "GET", "http://ir/_ir/health", nil); res.StatusCode != want {
+			t.Errorf("%s: %d %s", when, res.StatusCode, body)
+		}
+	}
+	health("starting", 503)
+	none := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("asked of the server") })
+	f.Use(none, none)
+	health("serving", 200)
+	f.Park()
+	health("parked for a restart", 503)
+}
+
+// deaf is a listener whose Accept does not return when it is closed.
+type deaf struct {
+	net.Listener
+	accepts, ended chan struct{}
+}
+
+func (d deaf) Accept() (net.Conn, error) { close(d.accepts); <-d.ended; return nil, net.ErrClosed }
+func (d deaf) Close() error              { return nil }
+
+// A socket that goes on accepting does not hold the daemon's end, its lock with it.
+func TestFrontCloseIsBounded(t *testing.T) {
+	was := closeWait
+	closeWait = 10 * time.Millisecond
+	t.Cleanup(func() { closeWait = was })
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := deaf{l, make(chan struct{}), make(chan struct{})}
+	t.Cleanup(func() { close(d.ended); l.Close() })
+	f := NewFront(nil, d)
+	<-d.accepts
+	if err := f.Close(); err == nil {
+		t.Error("closed, one still accepting")
+	}
 }
 
 // TestFrontStarting: while the daemon starts, its TCP address gives a page navigation the

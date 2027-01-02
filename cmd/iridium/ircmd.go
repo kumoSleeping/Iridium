@@ -349,12 +349,12 @@ func failedCmd(cmd string, err error) int {
 	return 1
 }
 
-// runtimeMain is iridium run: the runtime, as the service runs it.
+// runtimeMain is iridium run: the runtime, as the service runs it (on Windows its wrapper).
 func runtimeMain(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	cfg := fs.String("config", config.DefaultPath(), "this computer's Iridium's config file")
 	fs.Parse(args)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return desktop.Runtime(ctx, desktop.RuntimeOptions{Config: *cfg, Logf: log.Printf})
+	return desktop.RunRuntime(ctx, desktop.RuntimeOptions{Config: *cfg, Logf: log.Printf})
 }

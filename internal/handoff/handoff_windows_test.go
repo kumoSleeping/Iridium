@@ -9,14 +9,16 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The helper is this test binary run again: generation 0 listens and serves "gen 0"; on
-// "restart" it starts generation 1 with its socket (Spawn) and ends; generation 1 takes it
-// (Adopt), waits a while (a store being opened), then serves "gen 1" till "quit".
+// The helper is this test binary run again: generation 0 listens on a TCP address and a unix socket,
+// and serves "gen 0" on both; on "restart" it starts the next generation with its sockets (Spawn) and
+// ends; that one takes them (Adopt), then serves "gen 1", and so on till "quit".
 func TestMain(m *testing.M) {
 	Adopt()
 	if os.Getenv("HANDOFF_HELPER") != "" {
@@ -27,48 +29,60 @@ func TestMain(m *testing.M) {
 }
 
 func helper() {
-	tcp := Take("tcp")
-	gen := "1"
+	gen, _ := strconv.Atoi(os.Getenv("HANDOFF_GEN"))
+	tcp, unix := Take("tcp"), Take("unix")
+	var err error
 	if tcp == nil {
-		gen = "0"
-		var err error
+		if gen > 0 {
+			fmt.Fprintln(os.Stderr, "the address not handed over to generation", gen)
+			os.Exit(3)
+		}
 		if tcp, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			os.Exit(3)
 		}
 		fmt.Println(tcp.Addr())
-	} else {
-		time.Sleep(500 * time.Millisecond)
 	}
-	kt := Keep(tcp)
-	restart := make(chan struct{}, 1)
-	go func() {
-		for {
-			c, err := kt.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				line, _ := bufio.NewReader(c).ReadString('\n')
-				switch line {
-				case "restart\n":
-					select {
-					case restart <- struct{}{}:
-					default:
-					}
-				case "quit\n":
-					os.Exit(0)
-				default:
-					fmt.Fprintf(c, "gen %s\n", gen)
-				}
-			}()
+	if unix == nil { // as the daemon does (server.ListenMode)
+		sock := os.Getenv("HANDOFF_HELPER")
+		_ = os.Remove(sock)
+		if unix, err = net.Listen("unix", sock); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
 		}
-	}()
+	}
+	socks := []Socket{{"tcp", Keep(tcp)}, {"unix", Keep(unix)}}
+	restart := make(chan struct{}, 1)
+	for _, s := range socks {
+		go func() {
+			for {
+				c, err := s.L.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					line, _ := bufio.NewReader(c).ReadString('\n')
+					switch line {
+					case "restart\n":
+						select {
+						case restart <- struct{}{}:
+						default:
+						}
+					case "quit\n":
+						os.Exit(0)
+					default:
+						fmt.Fprintf(c, "gen %d\n", gen)
+					}
+				}()
+			}
+		}()
+	}
 	<-restart
 	exe, _ := os.Executable()
 	cmd := exec.Command(exe, "-test.run=^$")
-	cmd.Env = os.Environ()
-	started, err := Spawn(cmd, []Socket{{"tcp", kt}})
+	cmd.Env = append(os.Environ(), "HANDOFF_GEN="+strconv.Itoa(gen+1))
+	cmd.Stderr = os.Stderr
+	started, err := Spawn(cmd, socks)
 	if !started || err != nil {
 		fmt.Fprintln(os.Stderr, "spawn:", started, err)
 		os.Exit(4)
@@ -76,8 +90,8 @@ func helper() {
 	os.Exit(0)
 }
 
-func ask(addr, msg string) (string, error) {
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+func ask(network, addr, msg string) (string, error) {
+	c, err := net.DialTimeout(network, addr, 5*time.Second)
 	if err != nil {
 		return "", err
 	}
@@ -88,10 +102,18 @@ func ask(addr, msg string) (string, error) {
 	return strings.TrimSpace(b), err
 }
 
-func TestSpawnKeepsTheSocket(t *testing.T) {
+// The daemon restarted again and again, each on the sockets of the one before: never refused on its
+// address, and there on both each time.
+func TestSpawnKeepsTheSockets(t *testing.T) {
 	exe, _ := os.Executable()
 	cmd := exec.Command(exe, "-test.run=^$")
-	cmd.Env = append(os.Environ(), "HANDOFF_HELPER=1")
+	dir, err := os.MkdirTemp("", "ho") // short: a socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "s")
+	cmd.Env = append(os.Environ(), "HANDOFF_HELPER="+sock)
 	cmd.Stderr = os.Stderr
 	out, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
@@ -103,29 +125,30 @@ func TestSpawnKeepsTheSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr = strings.TrimSpace(addr)
-	defer ask(addr, "quit")
-	if got, err := ask(addr, "hi"); got != "gen 0" {
-		t.Fatalf("before: %q %v", got, err)
-	}
-	c, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	io.WriteString(c, "restart\n")
-	c.Close()
-	start := time.Now()
-	for i := 0; ; i++ {
-		got, err := ask(addr, "hi")
-		if err != nil {
-			t.Fatalf("#%d during the handover: %v", i, err)
+	defer ask("tcp", addr, "quit")
+	for gen := range 8 {
+		want := fmt.Sprint("gen ", gen)
+		end := time.Now().Add(20 * time.Second)
+		for {
+			got, err := ask("tcp", addr, "hi")
+			if err != nil {
+				t.Fatalf("handing over to %s: %v", want, err)
+			}
+			if got == want {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("still %s, not %s", got, want)
+			}
 		}
-		if got == "gen 1" {
-			break
+		for got := ""; got != want; time.Sleep(10 * time.Millisecond) {
+			if got, err = ask("unix", sock, "hi"); got != want && time.Now().After(end) {
+				t.Fatalf("on the unix socket: %q, not %s: %v", got, want, err)
+			}
 		}
-		if time.Since(start) > 10*time.Second {
-			t.Fatal("still gen 0")
+		if c, err := net.Dial("tcp", addr); err == nil {
+			io.WriteString(c, "restart\n")
+			c.Close()
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
-	t.Logf("handed over in %v", time.Since(start).Round(time.Millisecond))
 }

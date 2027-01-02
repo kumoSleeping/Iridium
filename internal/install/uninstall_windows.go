@@ -35,36 +35,47 @@ func installedImage(prefix, path string) bool {
 	return err == nil
 }
 
-// stopImage checks and terminates the same process handle, even if a PID is reused.
-func stopImage(prefix string, pid uint32) error {
+// stopImage checks and terminates the same process handle, even if a PID is reused. stopped: it was
+// one of the installation's.
+func stopImage(prefix string, pid uint32) (stopped bool, err error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
 	if err != nil {
-		return nil
+		return false, nil
 	} // Already gone or owned by another user.
 	defer windows.CloseHandle(h)
 	buf := make([]uint16, 32768)
 	n := uint32(len(buf))
 	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil || !installedImage(prefix, windows.UTF16ToString(buf[:n])) {
-		return nil
+		return false, nil
 	}
 	if err := windows.TerminateProcess(h, 0); err != nil {
-		return err
+		return true, err
 	}
 	status, err := windows.WaitForSingleObject(h, 5000)
 	if err != nil {
-		return err
+		return true, err
 	}
 	if status != windows.WAIT_OBJECT_0 {
-		return fmt.Errorf("waiting for process %d", pid)
+		return true, fmt.Errorf("waiting for process %d", pid)
 	}
-	return nil
+	return true, nil
 }
 
-// stopApp leaves the uninstaller itself and any other installation running.
+// stopApp leaves the uninstaller itself and any other installation running. It looks again till
+// none is left: they start one another (the logon task's process the runtime, that one the server).
 func stopApp(prefix string) error {
+	for range 10 {
+		if stopped, err := stopRound(prefix); err != nil || !stopped {
+			return err
+		}
+	}
+	return errors.New("Iridium keeps starting again")
+}
+
+func stopRound(prefix string) (stopped bool, err error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer windows.CloseHandle(snap)
 	var p windows.ProcessEntry32
@@ -73,14 +84,16 @@ func stopApp(prefix string) error {
 		if p.ProcessID == windows.GetCurrentProcessId() || !strings.HasPrefix(strings.ToLower(windows.UTF16ToString(p.ExeFile[:])), exeName) {
 			continue
 		}
-		if e := stopImage(prefix, p.ProcessID); e != nil {
-			return e
+		one, e := stopImage(prefix, p.ProcessID)
+		if e != nil {
+			return stopped, e
 		}
+		stopped = stopped || one
 	}
 	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		return nil
+		return stopped, nil
 	}
-	return err
+	return stopped, err
 }
 
 // UninstallApp removes the current user's desktop installation. Inno Setup removes program files,

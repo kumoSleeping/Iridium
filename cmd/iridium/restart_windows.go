@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -47,12 +48,16 @@ func handover(socks []handoff.Socket) int {
 	newCmd := func(flags uint32) *exec.Cmd {
 		cmd := exec.Command(exe, os.Args[1:]...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
+		if handoff.Managed() {
+			// The runtime's log goes on with it; a terminal's console is not its.
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		}
 		return cmd
 	}
 	const noWindow = 0x08000000 // CREATE_NO_WINDOW
 	cmd := newCmd(noWindow | windows.CREATE_BREAKAWAY_FROM_JOB)
 	started, err := handoff.Spawn(cmd, socks)
-	if !started {
+	if !started && !errors.Is(err, handoff.ErrAccepting) { // perhaps not let out of the job
 		cmd = newCmd(noWindow)
 		started, err = handoff.Spawn(cmd, socks)
 	}

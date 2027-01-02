@@ -15,17 +15,9 @@ import (
 // apart and keep running.
 func terminate(p *os.Process) { _ = p.Kill() }
 
-// reexecKeeping starts self again apart, with the same arguments, env its environment (naming its
-// server, to be taken over: no child of its, Windows waits for it all the same), and ends this
-// process; it returns only if it could not start it.
-func reexecKeeping(self string, env []string) {
-	cmd := exec.Command(self, os.Args[1:]...)
-	cmd.Env = env
-	detach(cmd)
-	if cmd.Start() == nil {
-		os.Exit(0)
-	}
-}
+// reexecKeeping ends this process: its wrapper starts it again, on the binary now there, which takes
+// its server over by the server's own entry (leftServer).
+func reexecKeeping(string, []string) { os.Exit(0) }
 
 // startServer starts the server out of the runtime's job if it may (as the server's own restart
 // starts the next one): the logon task's job closed with the runtime starting again would end
@@ -46,15 +38,8 @@ func startServer(cmd *exec.Cmd) (*exec.Cmd, error) {
 	return out, out.Start()
 }
 
-// reexec starts self again apart, with the same arguments, and ends this process (Windows has no
-// exec): the logon task sees it end; the new one runs on.
-func reexec(self string) {
-	cmd := exec.Command(self, os.Args[1:]...)
-	detach(cmd)
-	if cmd.Start() == nil {
-		os.Exit(0)
-	}
-}
+// reexec ends this process: its wrapper starts it again, on the binary now there.
+func reexec(string) { os.Exit(0) }
 
 // runtimeProcess: is pid the runtime whose record says since, alive (not another process given its
 // number since)? Started by then.

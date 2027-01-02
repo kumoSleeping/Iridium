@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/daemon"
+	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -107,9 +109,17 @@ func TestToBeTakenOverEndedWhenOff(t *testing.T) {
 
 // A runtime that ended without a word (the service restarted: Windows' task scheduler ends it,
 // not its children) left its server running: the next takes that one over, not one beside it on
-// the same address. Only one whose runtime ended, that lives, with a server answering.
+// the same address. One of before has no entry of its own (internal/daemon): it is asked, or known by
+// the ended runtime's record.
 func TestLeftServer(t *testing.T) {
 	t.Setenv("IR_APP_CONFIG", filepath.Join(t.TempDir(), "app.json"))
+	state := t.TempDir()
+	unlock, err := platform.TryLock(daemon.LockFile(state)) // one runs there
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	leftServer := func(ask func() (api.UpdateState, error)) int { return leftServer(state, ask) }
 	gone := exec.Command("true")
 	if err := gone.Run(); err != nil {
 		t.Skip(err)
@@ -125,8 +135,16 @@ func TestLeftServer(t *testing.T) {
 	if got := leftServer(answers); got != server.Process.Pid {
 		t.Fatalf("left: %d", got)
 	}
+	// Hanging: that one too, if it is surely the one of the record.
 	if got := leftServer(silent); got != 0 {
-		t.Fatalf("none answering: %d", got)
+		t.Fatalf("none answering, perhaps another process: %d", got)
+	}
+	was := runtimeProcess
+	runtimeProcess = func(pid int, _ time.Time) bool { return alive(pid) }
+	got := leftServer(silent)
+	runtimeProcess = was
+	if got != server.Process.Pid {
+		t.Fatalf("left, not answering: %d", got)
 	}
 	// Its runtime alive: handed on its own way (serverEnv), or still at it.
 	(&Record{Kind: "runtime", PID: gone.Process.Pid}).remove()

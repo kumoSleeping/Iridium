@@ -17,8 +17,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/cuhost"
+	"github.com/kumoSleeping/iridium/internal/daemon"
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/install"
+	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/version"
@@ -40,9 +42,15 @@ type RuntimeOptions struct {
 	Logf   func(string, ...any)
 }
 
-// Runtime runs till ctx ends.
+// Runtime runs till ctx ends, or another takes its place (exitYielded).
 func Runtime(ctx context.Context, o RuntimeOptions) int {
 	logf := o.Logf
+	unlock, err := onlyRuntime(ctx, logf)
+	if err != nil {
+		logf("runtime: %v", err)
+		return 1
+	}
+	defer unlock()
 	self, err := update.OwnExe()
 	if err != nil {
 		logf("runtime: %v", err)
@@ -74,7 +82,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		})
 	}
 	recordChanged := make(chan struct{}, 1)
-	srv := &child{argv: []string{self, "serve", "-config", o.Config}, logf: logf, onChange: func() {
+	srv := &child{argv: []string{self, "serve", "-config", o.Config}, config: o.Config, logf: logf, onChange: func() {
 		select {
 		case recordChanged <- struct{}{}:
 		default:
@@ -83,6 +91,9 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	if d, err := runDir(); err == nil && os.MkdirAll(d, 0o700) == nil {
 		srv.next = filepath.Join(d, "server.next")
 	}
+	// Known at once to the next one started (onlyRuntime) and to who waits for this one (ir start).
+	j.Record.Exe = self
+	j.Record.save(nil)
 	endRuntimes(logf)
 	stopCapSock := serveRuntimeCaptures(ctx, cuh, logf)
 	defer stopCapSock()
@@ -92,25 +103,31 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		}
 		return func() bool { return requestHandover(ctx, o.Config, pid) }
 	}
+	server := 0
 	if v := os.Getenv(serverEnv); v != "" {
 		_ = os.Unsetenv(serverEnv) // not the next children's
-		if pid, err := strconv.Atoi(v); err == nil {
-			srv.adopt = pid
-			go srv.checkVersion(askUpdate(o.Config, 3*time.Minute), handoverFor(pid), func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
-		}
-	} else if pid := leftServer(askUpdate(o.Config, 3*time.Minute)); pid != 0 {
+		server, _ = strconv.Atoi(v)
+	} else if cfg, err := config.Load(o.Config); err == nil {
 		// The runtime before this one ended without a word (the service restarted: schtasks /End
 		// leaves its children running), its server going on with nothing to look after it, on its
 		// address: taken over as one handed on is (otae-c #498: a server of before ran on for
-		// hours, the app's version never came).
-		logf("runtime: server %d of a runtime that ended taken over", pid)
-		srv.adopt = pid
-		go srv.checkVersion(askUpdate(o.Config, 3*time.Minute), handoverFor(pid), func() { prepareLocalRestart(ctx, o.Config, pid) }, 2*time.Second, time.Minute)
+		// hours, the app's version never came). Also one that does not answer: it is this one's to
+		// end (child.watch), or every server started beside it finds its lock taken.
+		if server = leftServer(cfg.StatePath(), askUpdate(o.Config, 3*time.Second)); server != 0 {
+			logf("runtime: server %d of a runtime that ended taken over", server)
+		}
 	}
-	defer srv.stop()
+	if server != 0 {
+		srv.adopt = server
+		go srv.checkVersion(askUpdate(o.Config, 3*time.Minute), handoverFor(server), func() { prepareLocalRestart(ctx, o.Config, server) }, 2*time.Second, time.Minute)
+	}
+	yielded := false
+	defer func() {
+		if !yielded {
+			srv.stop() // else the next runtime's
+		}
+	}()
 	defer j.Stop()
-	j.Record.Exe = self
-	j.Record.save(nil)
 	LoginPath(ctx, logf) // before the server and the joins, which start with it
 	linkChanges := make(chan struct{}, 1)
 	go watchPeerLinks(ctx, o.Config, linkChanges, logf)
@@ -215,6 +232,11 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 		j.Record.ICUState, j.Record.ICUTarget, j.Record.ICUMemBytes = icuState, icuTarget, cuh.MemoryBytes()
 		j.mu.Unlock()
 		j.Save()
+		if next := nextRuntime(); next != 0 {
+			logf("runtime: another one (%d) takes its place", next)
+			yielded = true
+			return exitYielded
+		}
 		select {
 		case <-ctx.Done():
 			return 0
@@ -247,9 +269,10 @@ func modTime(p string) time.Time {
 // (after a pause) if it ends on its own, stopped when not wanted.
 type child struct {
 	argv     []string
+	config   string // the server's config file: where it is looked at (watch); "" never (tests)
 	logf     func(string, ...any)
 	onChange func()
-	poll     time.Duration // program-file check interval when paused on ExitSchemaNewer (tests override)
+	poll     time.Duration // how often what it waits for is looked at: another program file, another daemon gone (tests override)
 
 	mu          sync.Mutex
 	on          bool
@@ -261,6 +284,9 @@ type child struct {
 	held        bool      // waiting for macOS to let the program open: said once (loop's own)
 	adopt       int       // a server to be taken over: the runtime before this one's (serverEnv), or the one it handed over to
 	next        string    // where a server handing over says to which process (handoff.NextEnv)
+	// unresponsive: proc has not answered for a while. outside: another daemon, not this one's to
+	// end, holds the state directory (heldByAnother).
+	unresponsive, outside bool
 }
 
 func (c *child) changed() {
@@ -306,7 +332,9 @@ func (c *child) state() string {
 		return "已关闭"
 	case c.serverErr != "":
 		return "未运行"
-	case c.proc != nil:
+	case c.proc != nil && c.unresponsive:
+		return "未响应"
+	case c.proc != nil || c.outside:
 		return "运行中"
 	}
 	return "启动中"
@@ -417,7 +445,7 @@ func (c *child) start() (p *os.Process, wait func() error, err error) {
 		c.adopt = 0
 		if p, err := os.FindProcess(pid); err == nil && alive(pid) {
 			c.logf("runtime: server %d taken over", pid)
-			return p, func() error { _, err := p.Wait(); return err }, nil
+			return p, func() error { return waitEnd(p) }, nil
 		}
 	}
 	cmd := exec.Command(c.argv[0], c.argv[1:]...)
@@ -472,8 +500,9 @@ func (c *child) loop() {
 			continue
 		}
 		done := make(chan struct{})
-		c.proc, c.done = p, done
+		c.proc, c.done, c.unresponsive = p, done, false
 		c.mu.Unlock()
+		go c.watch(p, done)
 		err = wait()
 		close(done)
 		// Handed over to another process (Windows: an update's restart is a process of its own):
@@ -508,6 +537,12 @@ func (c *child) loop() {
 			c.changed()
 			c.logf("runtime: server cannot open newer database (%v): waiting for program update", err)
 			if !c.waitProgramChange(exe, modTime(exe)) {
+				return
+			}
+			continue
+		}
+		if exitErr != nil && exitErr.ExitCode() == ExitLocked {
+			if !c.heldByAnother() {
 				return
 			}
 			continue
@@ -649,12 +684,12 @@ func (c *child) checkVersion(ask func() (api.UpdateState, error), handover func(
 	}
 }
 
-// endRuntimes ends the other runtimes running here and waits till they have gone: one runtime
-// here, for the joins and this computer's Iridium. On Windows a runtime started again on a new
-// binary is a process apart, which the logon task takes as ended: ir start (schtasks /End, /Run)
-// left it running and started a second beside it, its joins refused and its server ending again
-// and again on the first's lock (otae-c #1148). Their servers go on, taken over (leftServer). Not
-// one kept by a service of before (JoinsOnly): that is the server's own process.
+// endRuntimes ends the other runtimes running here and waits till they have gone: those of before,
+// which take no lock and give way to none (onlyRuntime). On Windows one started again on a new binary
+// was a process apart, which the logon task took as ended: ir start (schtasks /End, /Run) left it
+// running and started a second beside it, its joins refused and its server ending again and again on
+// the first's lock (otae-c #1148). Their servers go on, taken over (leftServer). Not one kept by a
+// service of before (JoinsOnly): that is the server's own process.
 func endRuntimes(logf func(string, ...any)) {
 	d, err := runDir()
 	if err != nil {
@@ -682,15 +717,22 @@ func endRuntimes(logf func(string, ...any)) {
 	}
 }
 
-// leftServer is the server a runtime that ended left running here (0: none): when the answering
-// daemon reports its PID over the local socket, adopt it only if it is runtime-managed (never a
-// user's foreground `ir serve`); older daemons that omit PID fall back to the ended runtime record.
-func leftServer(ask func() (api.UpdateState, error)) int {
-	st, err := ask()
-	if err != nil {
+// leftServer is the server that a runtime which ended left running on state (0: none), never one a
+// person runs in a terminal (ir serve). Its own entry says it, answering or not. One of before has
+// none: ask has it say its PID; older ones omit it, and one that hangs says nothing: the one in the
+// record of the runtime that ended.
+func leftServer(state string, ask func() (api.UpdateState, error)) int {
+	if e, ok := daemon.Read(state); ok {
+		if e.Managed && e.PID != os.Getpid() {
+			return e.PID
+		}
 		return 0
 	}
-	if st.PID > 0 {
+	if held, err := platform.Locked(daemon.LockFile(state)); err != nil || !held {
+		return 0
+	}
+	st, aerr := ask()
+	if aerr == nil && st.PID > 0 {
 		if st.Managed && st.PID != os.Getpid() && alive(st.PID) {
 			return st.PID
 		}
@@ -703,11 +745,16 @@ func leftServer(ask func() (api.UpdateState, error)) int {
 	ents, _ := os.ReadDir(d)
 	for _, e := range ents {
 		var r Record
-		b, err := os.ReadFile(filepath.Join(d, e.Name()))
+		p := filepath.Join(d, e.Name())
+		b, err := os.ReadFile(p)
 		if err != nil || json.Unmarshal(b, &r) != nil || r.Kind != "runtime" || r.PID == 0 || r.PID == os.Getpid() {
 			continue
 		}
-		if !alive(r.PID) && r.ServerPID != 0 && alive(r.ServerPID) {
+		if alive(r.PID) || r.ServerPID == 0 {
+			continue
+		}
+		// Silent: to be that server and no other, it ran when its runtime last wrote its record.
+		if aerr == nil && alive(r.ServerPID) || aerr != nil && runtimeProcess(r.ServerPID, modTime(p)) {
 			return r.ServerPID
 		}
 	}
