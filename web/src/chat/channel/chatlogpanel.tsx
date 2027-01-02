@@ -26,7 +26,7 @@ import { fromSatori } from "../refs";
 import { clock, dayOf, DiffStat } from "../said";
 import { spanBlocks, spansVersion, spanSub, stepsOf } from "../spans";
 import { changesQ, flip, goLog, HAS, hideLog, IS, leaveLog, logQ, narrow, now, PAGE, useLog, WHOLE, type Has, type Is, type Log, type LogRow, type Narrow, type Who } from "./chatlog";
-import { People, PeoplePage, PICK, runsOf, WhoFace, type Person } from "./chatlogpeople";
+import { People, PeoplePage, PICK, picked, runsOf, WhoFace, type Person } from "./chatlogpeople";
 import { useMembers } from "./gate";
 import { plain, type Msg } from "./lib";
 import { POPUP } from "./pages";
@@ -158,7 +158,7 @@ function Body({ log, phone }: { log: Log; phone: boolean }) {
   const go = useCallback((n: number, k: string, el: Element) => goLog(n, k, el.getBoundingClientRect().top - (box.current?.getBoundingClientRect().top ?? 0), stay), [stay]);
 
   return (
-    <div data-chatlog="" className="relative min-h-0 flex-1 overflow-hidden [--chip-bg-a:20%] in-data-[theme=dark]:[--chip-bg-a:32%]">
+    <div data-chatlog="" className="relative min-h-0 flex-1 overflow-hidden">
       <div data-page={page === "in" ? "under" : "top"} inert={page === "in" || undefined} className="g-page g-page-first absolute inset-0 flex flex-col">
         <label className="g-field mx-2 mt-2 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-ink-3 pointer-coarse:h-9">
           <Search size={15} aria-hidden className="shrink-0" />
@@ -219,16 +219,16 @@ const ROW = { className: "mx-1 min-w-0 shrink-0", row: "gap-1 px-1.5 py-1" };
 const Kinds = memo(function Kinds({ has, is }: { has: Has[]; is: Is[] }) {
   return (
     <PagedRow {...ROW} labels={{ back: t("row.back"), on: t("row.on") }}>
-      <button type="button" aria-pressed={!has.length && !is.length} onClick={() => narrow({ has: [], is: [] })} className={KEY}>
+      <button type="button" {...picked(!has.length && !is.length)} onClick={() => narrow({ has: [], is: [] })} className={KEY}>
         {t("log.all")}
       </button>
       {HAS.map((h) => (
-        <button key={h} type="button" aria-pressed={has.includes(h)} onClick={() => narrow({ has: flip(has, h) })} className={KEY}>
+        <button key={h} type="button" {...picked(has.includes(h))} onClick={() => narrow({ has: flip(has, h) })} className={KEY}>
           {t(`log.has.${h}`)}
         </button>
       ))}
       {IS.map((i) => (
-        <button key={i} type="button" aria-pressed={is.includes(i)} onClick={() => narrow({ is: flipIs(is, i) })} className={KEY}>
+        <button key={i} type="button" {...picked(is.includes(i))} onClick={() => narrow({ is: flipIs(is, i) })} className={KEY}>
           {t(`log.is.${i}`)}
         </button>
       ))}
