@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/platform"
 )
 
 // Record is what one iridium process here runs, kept on disk for iridium status: the window, or
@@ -30,6 +32,7 @@ type Record struct {
 	// never started or stopped by the settings (ir start puts the runtime in its place).
 	JoinsOnly bool              `json:"joinsOnly,omitempty"`
 	PID       int               `json:"pid"`
+	Process   uint64            `json:"process,omitempty"` // tells PID from another process given its number later
 	Since     time.Time         `json:"since"`
 	Joins     map[string]string `json:"joins"` // each Iridium joined: what it said last
 	// Links: each Iridium joined, its connection: up, the round trip, since when it is as it is.
@@ -80,6 +83,7 @@ func runDir() (string, error) {
 func (r *Record) save(joins map[string]string) {
 	if r.PID == 0 {
 		r.PID, r.Since = os.Getpid(), time.Now()
+		r.Process, _ = platform.ProcessStart(r.PID)
 	}
 	r.Joins = map[string]string{}
 	for k, v := range joins {
@@ -130,6 +134,9 @@ func Running() []Record {
 
 // ExitSchemaNewer is the daemon exit code when iridium.db is newer than the binary.
 const ExitSchemaNewer = 78
+
+// ExitLocked is the daemon exit code when another daemon holds its state directory.
+const ExitLocked = 75
 
 // ServerErrorDatabaseNewer is recorded in RuntimeRecord.ServerError on ExitSchemaNewer.
 const ServerErrorDatabaseNewer = "database-newer"

@@ -10,7 +10,7 @@ import (
 )
 
 // TryLock takes the file's lock for as long as the process runs (or till unlock), or fails at once
-// if another process has it.
+// (ErrLocked) if another process has it.
 func TryLock(path string) (unlock func(), err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -18,6 +18,9 @@ func TryLock(path string) (unlock func(), err error) {
 	}
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			err = ErrLocked
+		}
 		return nil, err
 	}
 	return func() {

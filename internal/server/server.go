@@ -809,7 +809,7 @@ func (s *Server) ServeOn(ctx context.Context, f *Front) error {
 			f.Park()
 			return
 		}
-		f.Close()
+		_ = f.Close() // the daemon's own says it (cmd/iridium)
 	}()
 	select {
 	case <-ctx.Done():

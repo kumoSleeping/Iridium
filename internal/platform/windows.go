@@ -17,8 +17,10 @@ import (
 // Windows has no SIGTERM. A process that takes stop requests (NotifyStop) waits on an event named
 // after its pid, which AskStop sets: what SIGTERM is for a holder and its supervisor elsewhere.
 
-func stopEvent(pid int) *uint16 {
-	p, _ := windows.UTF16PtrFromString(fmt.Sprintf(`Local\iridium-stop-%d`, pid))
+func stopEvent(pid int) *uint16 { return pidEvent("stop", pid) }
+
+func pidEvent(what string, pid int) *uint16 {
+	p, _ := windows.UTF16PtrFromString(fmt.Sprintf(`Local\iridium-%s-%d`, what, pid))
 	return p
 }
 
@@ -26,8 +28,13 @@ func stopEvent(pid int) *uint16 {
 // os.Interrupt for Ctrl+C or Ctrl+Break at its console. Like signal.Notify it never blocks.
 func NotifyStop(c chan<- os.Signal) {
 	signal.Notify(c, os.Interrupt)
+	notifyEvent(c, syscall.SIGTERM, stopEvent(os.Getpid()))
+}
+
+// notifyEvent sends sig on c each time the event is set.
+func notifyEvent(c chan<- os.Signal, sig os.Signal, name *uint16) {
 	// An event left by a gone process of the same pid is taken over (ERROR_ALREADY_EXISTS).
-	ev, _ := windows.CreateEvent(nil, 0, 0, stopEvent(os.Getpid()))
+	ev, _ := windows.CreateEvent(nil, 0, 0, name)
 	if ev == 0 {
 		return
 	}
@@ -37,24 +44,42 @@ func NotifyStop(c chan<- os.Signal) {
 				return
 			}
 			select {
-			case c <- syscall.SIGTERM:
+			case c <- sig:
 			default:
 			}
 		}
 	}()
 }
 
-// AskStop asks process pid to end, as SIGTERM would. A process that is gone is no error.
-func AskStop(pid int) error {
-	h, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, stopEvent(pid))
+// stacksAsked stands for SIGUSR1, which Windows has not.
+type stacksAsked struct{}
+
+func (stacksAsked) Signal()        {}
+func (stacksAsked) String() string { return "stacks asked" }
+
+// NotifyStacks sends on c each time AskStacks is called for this process.
+func NotifyStacks(c chan<- os.Signal) {
+	notifyEvent(c, stacksAsked{}, pidEvent("stacks", os.Getpid()))
+}
+
+// AskStacks asks process pid where it stands (internal/daemon).
+func AskStacks(pid int) error { return setEvent(pidEvent("stacks", pid)) }
+
+func setEvent(name *uint16) error {
+	h, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, name)
 	if err != nil {
-		if !Alive(pid) {
-			return nil
-		}
-		return fmt.Errorf("process %d takes no stop requests: %w", pid, err)
+		return err
 	}
 	defer windows.CloseHandle(h)
 	return windows.SetEvent(h)
+}
+
+// AskStop asks process pid to end, as SIGTERM would. A process that is gone is no error.
+func AskStop(pid int) error {
+	if err := setEvent(stopEvent(pid)); err != nil && Alive(pid) {
+		return fmt.Errorf("process %d takes no stop requests: %w", pid, err)
+	}
+	return nil
 }
 
 // Alive says whether process pid runs.
@@ -143,6 +168,22 @@ func NewJob(name string, killOnClose bool) (*Job, error) {
 }
 
 var procOpenJobObject = windows.NewLazySystemDLL("kernel32.dll").NewProc("OpenJobObjectW")
+
+// NewWrapperJob makes a job whose process ends with this one, but not what that process starts: they
+// are in no job of it.
+func NewWrapperJob() (*Job, error) {
+	j, err := NewJob("", false)
+	if err != nil {
+		return nil, err
+	}
+	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+	if _, err := windows.SetInformationJobObject(j.h, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		j.Close()
+		return nil, err
+	}
+	return j, nil
+}
 
 // OpenJob is the job NewJob named name, from another process.
 func OpenJob(name string) (*Job, error) {

@@ -10,6 +10,7 @@ package handoff
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -155,6 +156,9 @@ func Drop() {
 	}
 }
 
+// ErrAccepting: a socket still accepts though it was told to stop: it cannot be handed over.
+var ErrAccepting = errors.New("handoff: still accepting")
+
 // files are the sockets' own files (duplicates), each ready to hand over.
 func files(socks []Socket) ([]*os.File, error) {
 	var out []*os.File
@@ -163,7 +167,7 @@ func files(socks []Socket) ([]*os.File, error) {
 		k.Close()
 		if !k.idle(5 * time.Second) {
 			closeAll(out)
-			return nil, errors.New("handoff: " + s.Name + " still accepting")
+			return nil, fmt.Errorf("%s: %w", s.Name, ErrAccepting)
 		}
 		f, err := fileOf(k.Listener)
 		if err != nil {

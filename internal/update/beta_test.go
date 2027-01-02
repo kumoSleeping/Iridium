@@ -334,6 +334,13 @@ func TestTrial(t *testing.T) {
 	os.Remove(exe)
 	os.WriteFile(exe, []byte("beta"), 0o755)
 	writeJSON(trialPath(exe), trial{Version: betaA, From: "v1.2.0", At: time.Now()})
+	// A start that found another daemon holding the state directory says nothing of it.
+	for i := range 2 * trialStarts {
+		if StartTrial(exe, betaA, t.Logf) {
+			t.Fatalf("put back for the daemon before it, at start %d", i+1)
+		}
+		UncountTrial(exe, betaA)
+	}
 	for i := 1; i < trialStarts; i++ {
 		if StartTrial(exe, betaA, t.Logf) {
 			t.Fatalf("put back at start %d", i)

@@ -104,7 +104,9 @@ cloudflared 由 Iridium 跑，不再装成单独的系统服务（以前 Mac 是
 重启前先正常收尾：停 Accept（不关端口）、关库和连接（以前只有 Linux 的 systemd 那条会收尾，Mac、Windows 的 exec/Exit 直接跳过）。然后：
 
 - **Linux、Mac**：原地 exec 新二进制，端口的描述符清掉“exec 时关闭”、编号放在环境变量里，新程序 `net.FileListener` 接过去。PID 不变，systemd、launchd 不算重启。Mac 上用 `posix_spawn`（`POSIX_SPAWN_SETEXEC`）代替 exec，并让进程自己担责：普通 exec 之后，系统仍按最初启动的程序文件查隐私权限，那个文件更新时已被挪成 `iridium.prev`，录屏会以这个名字重新要授权（2026-12-22）。Linux 以前是 `systemctl --user restart`，改成 exec；只有更新改了服务单元文件时才照旧 restart。守护进程的锁是 flock，exec 时随描述符关掉，新程序重新拿。
-- **Windows**：起新进程（同以前），用 `WSADuplicateSocket` 把端口复制给它，新程序 `WSASocket` + `net.FileListener` 接过去，回一声后旧进程才关自己那份、退出。顺序要紧：先停 Accept（设过去的截止时间），`File()` 之后再调一次 `Fd()` 把它从旧进程的完成端口上摘下来（不然新进程报“参数错误”），等新进程回话再关（不然端口真没了）。
+- **Windows**：起新进程（同以前），用 `WSADuplicateSocket` 把端口复制给它，新程序 `WSASocket` + `net.FileListener` 接过去，回一声后旧进程才关自己那份、退出。顺序要紧：先停 Accept（设过去的截止时间），`File()` 之后再调一次 `Fd()` 把它从旧进程的完成端口上摘下来（不然新进程报“参数错误”），等新进程回话再关（不然端口真没了）。停 Accept 最多等 3 秒，还不停就写一份堆栈、关掉端口，新进程重新监听：以前没有上限，旧进程停在这里，锁一直不放，新的起不来（Windows 10，2027-01-02，原因没查到）。
+
+旧进程 15 秒没有收尾完，运行时结束它，启动新的（`docs/app.md`「保活」）。
 
 实测（2026-11-30，新进程开库 3 秒，期间每 100 ms 一个请求）：
 
@@ -118,7 +120,7 @@ cloudflared 由 Iridium 跑，不再装成单独的系统服务（以前 Mac 是
 
 - 浏览器打开任何页面（GET、Accept 含 `text/html`）：一张自带样式的页（Iridium 的标、星球、一排等待的小格（星球画不出来时是一个词“更新中 / Updating”；开机等普通启动也是它）、跟随主题），只另取星球的两个脚本（`/_ir/planet.js`、`/_ir/planet-engine.js`，地址带内容的 `?v=`，可长期缓存），CSP 只放行它自己的内联样式和脚本（哈希）和这两个，`no-store`，不透露这个实例的任何东西。每 500 ms 问一次 `/_ir/health`，答的不是“启动中”（隧道的 5xx 不算）就重新载入同一地址（保留 `#`）。
 - `/_ir/health`：503 `{"ok":false,"starting":true}`；其余（API、事件流、WebSocket、Bearer）：503 `{"code":"starting"}`；都带 `Retry-After: 1`。执行端、应用的跨服事件流和 Link 主连接见到它每秒重连一次，不加长间隔。
-- unix socket（`ir`）：请求挂着等，好了就答，同以前在内核里排队一样；启动失败则 503。
+- unix socket（`ir`）：请求挂着等，好了就答，同以前在内核里排队一样；启动失败则 503。只有 `/_ir/health` 立刻答，运行时靠它分清“启动中”和“卡住”。
 - 开着的网页：事件流断开时问的 `/v1/meta` 答 503 `starting`，连接信号写“更新中”，不写“断开”，按提示 1 秒后重试。普通断线仍等 3 秒。
 - 升级遮罩下（`web/src/upgrade.ts`）：断线后事件流不再重连，底下的页面停住不动；新版本就绪后，先取好它首屏和主页的文件，再重新加载。“启动中”页同样先取文件。遮罩里的星球在自己的线程里画，不占页面主线程。刷新前在当前标签页保存未发出内容、待发附件与状态并在首帧还原；待发附件存不下时不自动刷新。
 

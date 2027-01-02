@@ -10,6 +10,9 @@ on:
       - 'internal/apppath/**'
       - 'internal/install/**'
       - 'internal/update/**'
+      - 'internal/daemon/**'
+      - 'internal/desktop/**'
+      - 'internal/handoff/**'
       - 'internal/joinscript/install.ps1'
       - '.github/workflows/windows.yml'
 
@@ -34,5 +37,9 @@ jobs:
         run: |
           go test ./internal/apppath ./internal/install
           go test ./internal/update -run TestWriteInstalledVersion
+      - name: The runtime that keeps the server up, and sockets handed over
+        run: |
+          go test ./internal/daemon ./internal/handoff
+          go test ./internal/desktop -run "TestPulse|TestServerThatHangs|TestStateDirectoryHeld|TestOnlyRuntime|TestWrapper|TestRuntimeEnds" -v
       - name: ICU cursors and turns
         run: go test ./icu -run "WinP|Pointer|Turns" -v
